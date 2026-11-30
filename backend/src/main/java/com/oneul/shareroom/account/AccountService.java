@@ -1,0 +1,27 @@
+package com.oneul.shareroom.account;
+
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class AccountService {
+    private static final int DISPLAY_NAME_LIMIT = 80;
+    private final AccountRepository accounts;
+
+    public AccountService(AccountRepository accounts) {
+        this.accounts = accounts;
+    }
+
+    @Transactional
+    public UUID linkOidcAccount(String issuer, String subject, String fullName) {
+        String displayName = fullName == null || fullName.isBlank()
+                ? "공유함 멤버" : fullName.strip();
+        if (displayName.codePointCount(0, displayName.length()) > DISPLAY_NAME_LIMIT) {
+            displayName = displayName.substring(0, displayName.offsetByCodePoints(0, DISPLAY_NAME_LIMIT));
+        }
+        accounts.insertIfAbsent(UUID.randomUUID(), issuer, subject, displayName);
+        return accounts.findByOidcIssuerAndOidcSubject(issuer, subject).orElseThrow().getId();
+    }
+}

@@ -1,0 +1,74 @@
+package com.oneul.shareroom.account;
+
+import java.io.IOException;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.UUID;
+
+import com.oneul.shareroom.auth.AccountOidcUser;
+import com.oneul.shareroom.auth.ApiSecurityErrors;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
+import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
+
+@RestController
+@RequestMapping("/api")
+class SessionController {
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    private final AccountRepository accounts;
+    private final ApiSecurityErrors errors;
+    private final SecurityContextLogoutHandler logoutHandler = new SecurityContextLogoutHandler();
+
+    SessionController(AccountRepository accounts, ApiSecurityErrors errors) {
+        this.accounts = accounts;
+        this.errors = errors;
+    }
+
+    @GetMapping("/me")
+    ResponseEntity<Me> me(@AuthenticationPrincipal AccountOidcUser user, HttpServletResponse response)
+            throws IOException {
+        if (user == null) {
+            errors.loginRequired(response);
+            return null;
+        }
+        var account = accounts.findById(user.getAccountId());
+        if (account.isEmpty()) {
+            errors.loginRequired(response);
+            return null;
+        }
+        var current = account.get();
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
+                .body(new Me(current.getId(), current.getDisplayName(), LocalDate.now(SEOUL), SEOUL.getId()));
+    }
+
+    @GetMapping("/csrf")
+    ResponseEntity<Csrf> csrf(CsrfToken token) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
+                .body(new Csrf(token.getHeaderName(), token.getToken()));
+    }
+
+    @PostMapping("/logout")
+    void logout(HttpServletRequest request, HttpServletResponse response, Authentication authentication) {
+        logoutHandler.logout(request, response, authentication);
+        response.setStatus(HttpStatus.NO_CONTENT.value());
+        response.setHeader(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE);
+    }
+
+    private record Me(UUID id, String displayName, LocalDate today, String timeZone) {
+    }
+
+    private record Csrf(String headerName, String token) {
+    }
+}

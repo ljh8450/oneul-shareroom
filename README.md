@@ -81,13 +81,15 @@ Windows 로컬 개발에는 Eclipse Temurin `25.0.5.1+2`, Node.js `24.22.3`, Doc
 
 ```powershell
 Get-Content -LiteralPath .env | ForEach-Object {
-    if ($_ -match '^(SPRING_(DATASOURCE|FLYWAY)_[A-Z_]+)=(.*)$') {
-        Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[3]
+    if ($_ -match '^(SPRING_(?:DATASOURCE|FLYWAY)_[A-Z_]+|GOOGLE_CLIENT_(?:ID|SECRET)|SHAREROOM_PUBLIC_ORIGIN)=(.*)$') {
+        Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2]
     }
 }
 Set-Location backend
 .\gradlew.bat bootRun
 ```
+
+실제 Google 로그인을 확인하려면 Google Cloud의 테스트용 웹 클라이언트에 리디렉션 URI인 `http://localhost:5173/login/oauth2/code/google`을 등록하고, 로컬 `.env`에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 설정합니다. 위 명령으로 백엔드를 시작한 뒤 Vite의 `http://localhost:5173/oauth2/authorization/google`을 브라우저에서 엽니다. 인증 테스트는 로컬 모의 OIDC 공급자를 사용합니다.
 
 ## 프로젝트 문서
 - [초기 개발 기획안](https://github.com/ljh8450/oneul-shareroom/wiki)
