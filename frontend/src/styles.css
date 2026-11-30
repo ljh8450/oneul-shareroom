@@ -1,0 +1,43 @@
+:root {
+  font-family: system-ui, 'Malgun Gothic', sans-serif;
+  color: #192d29;
+  background: #edf3ef;
+  font-synthesis: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  display: grid;
+  min-height: 100vh;
+  margin: 0;
+  padding: 1.25rem;
+  place-items: center;
+}
+
+#root {
+  width: min(100%, 35rem);
+}
+
+.welcome {
+  padding: clamp(2rem, 7vw, 4.5rem);
+  border: 1px solid #cad9cf;
+  border-radius: 1.5rem;
+  background: #fff;
+}
+
+.welcome h1 {
+  margin: 0;
+  font-size: clamp(2rem, 7vw, 3.25rem);
+  letter-spacing: -0.045em;
+  line-height: 1.2;
+}
+
+.welcome p {
+  margin: 1rem 0 0;
+  color: #465d55;
+  font-size: 1rem;
+  line-height: 1.6;
+}
