@@ -74,6 +74,9 @@
 
 ## 개발 현황
 첫 멀티계정 파일럿을 준비하는 단계입니다. 브라우저 체험판에서 오늘 루틴 체크, 선택 공유, 예시 친구의 응원과 주간 기록 흐름을 확인했습니다. 다음 개발 목표는 초대받은 두 사람이 서로 다른 브라우저에서 같은 게시물을 확인하고 응원하는 것입니다.
+
+Windows 로컬 개발에는 Eclipse Temurin `25.0.5.1+2`, Node.js `24.22.3`, Docker Desktop의 Linux 엔진을 사용합니다. 휴대용 ZIP을 사용하는 경우 저장소와 같은 높이의 `.dev-tools` 폴더에 `jdk-25.0.5.1+2`와 `node-v24.22.3-win-x64` 디렉터리를 풀고, 저장소 루트에서 `& .\scripts\Enter-Development.ps1`을 실행합니다. 런타임을 다른 위치에 뒀다면 `-ToolsPath`로 경로를 지정할 수 있습니다. Docker Desktop을 시작한 뒤 `git status`, `java -version`, `node --version`, `docker info`, `docker compose version`으로 확인합니다.
+
 ## 프로젝트 문서
 - [초기 개발 기획안](https://github.com/ljh8450/oneul-shareroom/wiki)
 - [데일리 개발 기록 안내](https://github.com/ljh8450/oneul-shareroom/wiki#%EB%8D%B0%EC%9D%BC%EB%A6%AC-%EA%B0%9C%EB%B0%9C-%EA%B8%B0%EB%A1%9D)
