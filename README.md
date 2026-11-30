@@ -77,6 +77,18 @@
 
 Windows 로컬 개발에는 Eclipse Temurin `25.0.5.1+2`, Node.js `24.22.3`, Docker Desktop의 Linux 엔진을 사용합니다. 휴대용 ZIP을 사용하는 경우 저장소와 같은 높이의 `.dev-tools` 폴더에 `jdk-25.0.5.1+2`와 `node-v24.22.3-win-x64` 디렉터리를 풀고, 저장소 루트에서 `& .\scripts\Enter-Development.ps1`을 실행합니다. 런타임을 다른 위치에 뒀다면 `-ToolsPath`로 경로를 지정할 수 있습니다. Docker Desktop을 시작한 뒤 `git status`, `java -version`, `node --version`, `docker info`, `docker compose version`으로 확인합니다.
 
+로컬 DB를 처음 준비할 때는 저장소 루트의 `.env.example`을 `.env`로 복사하고 두 비밀번호 값을 같은 로컬 전용 값으로 바꿉니다. `docker compose up -d --wait postgres`를 실행하면 `127.0.0.1:5432`에서 `oneul-shareroom`을 사용할 수 있습니다. 아래 명령은 `.env`의 `SPRING_` 설정을 현재 PowerShell에 적용하고, Flyway 마이그레이션과 Hibernate 스키마 검증을 거쳐 백엔드를 시작합니다.
+
+```powershell
+Get-Content -LiteralPath .env | ForEach-Object {
+    if ($_ -match '^(SPRING_(DATASOURCE|FLYWAY)_[A-Z_]+)=(.*)$') {
+        Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[3]
+    }
+}
+Set-Location backend
+.\gradlew.bat bootRun
+```
+
 ## 프로젝트 문서
 - [초기 개발 기획안](https://github.com/ljh8450/oneul-shareroom/wiki)
 - [데일리 개발 기록 안내](https://github.com/ljh8450/oneul-shareroom/wiki#%EB%8D%B0%EC%9D%BC%EB%A6%AC-%EA%B0%9C%EB%B0%9C-%EA%B8%B0%EB%A1%9D)
