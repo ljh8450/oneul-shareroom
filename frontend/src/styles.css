@@ -1,8 +1,9 @@
 :root {
   font-family: system-ui, 'Malgun Gothic', sans-serif;
-  color: #192d29;
+  color: #172c25;
   background: #edf3ef;
   font-synthesis: none;
+  color-scheme: light;
 }
 
 * {
@@ -10,34 +11,335 @@
 }
 
 body {
-  display: grid;
+  min-width: 0;
   min-height: 100vh;
   margin: 0;
-  padding: 1.25rem;
-  place-items: center;
 }
 
-#root {
-  width: min(100%, 35rem);
+button, a {
+  -webkit-tap-highlight-color: transparent;
 }
 
-.welcome {
-  padding: clamp(2rem, 7vw, 4.5rem);
-  border: 1px solid #cad9cf;
-  border-radius: 1.5rem;
-  background: #fff;
+:focus-visible {
+  outline: 3px solid #2b7353;
+  outline-offset: 4px;
 }
 
-.welcome h1 {
-  margin: 0;
-  font-size: clamp(2rem, 7vw, 3.25rem);
+.site {
+  width: min(100% - 3rem, 66rem);
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1.5rem;
+  margin-inline: auto;
+  padding-block: 2rem 4rem;
+}
+
+.site-header {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  font-size: 1.12rem;
+  font-weight: 750;
   letter-spacing: -0.045em;
-  line-height: 1.2;
 }
 
-.welcome p {
-  margin: 1rem 0 0;
-  color: #465d55;
-  font-size: 1rem;
-  line-height: 1.6;
+.brand-mark {
+  position: relative;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.6rem;
+  background: #205140;
+}
+
+.brand-mark::before,
+.brand-mark::after {
+  position: absolute;
+  width: 0.65rem;
+  height: 0.86rem;
+  border-radius: 0.16rem;
+  content: '';
+}
+
+.brand-mark::before {
+  top: 0.49rem;
+  left: 0.57rem;
+  background: #b6dca6;
+  transform: rotate(-15deg);
+}
+
+.brand-mark::after {
+  top: 0.62rem;
+  left: 0.79rem;
+  background: #f3f8e9;
+  transform: rotate(12deg);
+}
+
+.auth-layout {
+  display: grid;
+  grid-template-columns: 1fr 0.94fr;
+  overflow: hidden;
+  min-height: 32.5rem;
+  border: 1px solid #d4e1d8;
+  border-radius: 1.75rem;
+  background: #fff;
+  box-shadow: 0 1.25rem 3.75rem #1a382818;
+}
+
+.intro {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 100%;
+  overflow: hidden;
+  padding: clamp(2rem, 5vw, 4.25rem);
+  color: #f2f8eb;
+  background:
+    radial-gradient(ellipse at 80% 88%, #327458 0, transparent 65%),
+    #194637;
+}
+
+.intro::before {
+  position: absolute;
+  inset: 45% -12% -12% 18%;
+  content: '';
+  background-image:
+    linear-gradient(#e0efd016 1px, transparent 1px),
+    linear-gradient(90deg, #e0efd016 1px, transparent 1px);
+  background-size: 1.6rem 1.6rem;
+  mask-image: linear-gradient(150deg, transparent 0, black 65%);
+  transform: rotate(-12deg);
+}
+
+.intro h1 {
+  position: relative;
+  margin: 0;
+  font-size: clamp(2.1rem, 4.9vw, 3.6rem);
+  font-weight: 760;
+  letter-spacing: -0.1em;
+  line-height: 1.28;
+  word-break: keep-all;
+}
+
+.paper-stack {
+  position: relative;
+  align-self: flex-end;
+  width: 12rem;
+  height: 10rem;
+  margin-top: 2.5rem;
+  margin-right: 0.4rem;
+}
+
+.sheet {
+  position: absolute;
+  width: 8.7rem;
+  height: 6.4rem;
+  border-radius: 0.8rem;
+  box-shadow: 0 0.7rem 1.5rem #0d302636;
+}
+
+.sheet-back {
+  right: 0.2rem;
+  bottom: 0.45rem;
+  background: #b6d88c;
+  transform: rotate(17deg);
+}
+
+.sheet-middle {
+  right: 2.2rem;
+  bottom: 0.65rem;
+  background: #76aa8d;
+  transform: rotate(-18deg);
+}
+
+.sheet-top {
+  display: grid;
+  align-content: center;
+  gap: 0.65rem;
+  right: 1.6rem;
+  bottom: 1.7rem;
+  padding: 1.1rem;
+  background: #fbf8df;
+  transform: rotate(4deg);
+}
+
+.paper-dot {
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 50%;
+  background: #80a95d;
+}
+
+.paper-line {
+  height: 0.28rem;
+  width: 100%;
+  border-radius: 1rem;
+  background: #a3b398;
+}
+
+.paper-line.short {
+  width: 68%;
+  background: #cbd4b7;
+}
+
+.session-panel {
+  display: grid;
+  align-content: center;
+  min-width: 0;
+  padding: clamp(2rem, 5vw, 4.1rem);
+}
+
+.session-content {
+  display: grid;
+  justify-items: start;
+  gap: 1.4rem;
+}
+
+.session-content h2 {
+  margin: 0;
+  color: #172c25;
+  font-size: clamp(1.8rem, 3.5vw, 2.65rem);
+  font-weight: 750;
+  line-height: 1.37;
+  letter-spacing: -0.075em;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+
+.google-sign-in {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  gap: 0.625rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid #747775;
+  border-radius: 1.5rem;
+  color: #1f1f1f;
+  background: #fff;
+  font-family: 'Google Sans', system-ui, sans-serif;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  text-decoration: none;
+}
+
+.google-sign-in:hover {
+  background: #f4f8ff;
+}
+
+.secondary-button {
+  min-height: 2.75rem;
+  padding: 0.56rem 1rem;
+  border: 1px solid #a8c2b5;
+  border-radius: 0.6rem;
+  color: #205140;
+  background: #fff;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.secondary-button:hover {
+  background: #edf5ef;
+}
+
+.notice,
+.loading {
+  margin: 0;
+  color: #445f52;
+  font-size: 0.945rem;
+  line-height: 1.7;
+  word-break: keep-all;
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.spinner {
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid #c4dbcd;
+  border-top-color: #205140;
+  border-radius: 50%;
+  animation: spin 0.85s linear infinite;
+}
+
+.today {
+  display: grid;
+  width: 100%;
+  gap: 0.38rem;
+  padding: 1.1rem 1.2rem;
+  border: 1px solid #d9e8dc;
+  border-radius: 0.9rem;
+  color: #214b3c;
+  background: #eff6ef;
+}
+
+.today-label {
+  color: #496759;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.today time {
+  font-size: clamp(1rem, 2.1vw, 1.2rem);
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
+}
+
+@media (max-width: 700px) {
+  .site {
+    width: min(100% - 2rem, 29rem);
+    justify-content: flex-start;
+    gap: 1rem;
+    padding-block: 1.35rem 2rem;
+  }
+
+  .auth-layout {
+    grid-template-columns: 1fr;
+    min-height: 0;
+    border-radius: 1.3rem;
+  }
+
+  .intro {
+    min-height: 10.5rem;
+    justify-content: center;
+    padding: 1.6rem;
+  }
+
+  .intro h1 {
+    z-index: 1;
+    width: 78%;
+    font-size: clamp(1.7rem, 6.2vw, 2.15rem);
+  }
+
+  .paper-stack {
+    position: absolute;
+    right: -1.8rem;
+    bottom: -1.7rem;
+    opacity: 0.58;
+    transform: scale(0.55);
+    transform-origin: right bottom;
+  }
+
+  .session-panel {
+    min-height: 17rem;
+    padding: 1.85rem 1.6rem;
+  }
 }

@@ -10,6 +10,7 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserService;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CsrfException;
 
@@ -40,7 +41,12 @@ class SecurityConfiguration {
         var registration = registrations.getIfAvailable();
         if (registration != null) {
             var oidcUsers = new OidcUserService();
+            var authorizationRequests = new DefaultOAuth2AuthorizationRequestResolver(
+                    registration, "/oauth2/authorization");
+            authorizationRequests.setAuthorizationRequestCustomizer(request -> request
+                    .additionalParameters(parameters -> parameters.put("prompt", "select_account")));
             http.oauth2Login(login -> login.clientRegistrationRepository(registration)
+                    .authorizationEndpoint(endpoint -> endpoint.authorizationRequestResolver(authorizationRequests))
                     .userInfoEndpoint(info -> info.oidcUserService(request -> {
                         var verifiedUser = oidcUsers.loadUser(request);
                         var idToken = verifiedUser.getIdToken();

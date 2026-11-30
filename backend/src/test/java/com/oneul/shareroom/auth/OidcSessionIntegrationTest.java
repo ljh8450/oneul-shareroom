@@ -151,6 +151,7 @@ class OidcSessionIntegrationTest {
                 .contains("SESSION=", "HttpOnly", "SameSite=Lax");
         String anonymousSession = browser.sessionCookie();
         URI location = URI.create(start.headers().firstValue("location").orElseThrow());
+        assertThat(formValue(location.getRawQuery(), "prompt")).isEqualTo("select_account");
         String nonce = formValue(location.getRawQuery(), "nonce");
         String state = formValue(location.getRawQuery(), "state");
         String code = provider.issueCode(subject, name, nonce);
