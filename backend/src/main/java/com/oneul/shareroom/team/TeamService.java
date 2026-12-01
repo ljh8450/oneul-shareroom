@@ -25,6 +25,7 @@ import static com.oneul.shareroom.team.TeamFailure.Reason.FORBIDDEN;
 import static com.oneul.shareroom.team.TeamFailure.Reason.IDEMPOTENCY_KEY_REUSED;
 import static com.oneul.shareroom.team.TeamFailure.Reason.INVITE_UNAVAILABLE;
 import static com.oneul.shareroom.team.TeamFailure.Reason.INVITE_USED;
+import static com.oneul.shareroom.team.TeamFailure.Reason.LEADER_REQUIRED;
 import static com.oneul.shareroom.team.TeamFailure.Reason.NOT_FOUND;
 
 @Service
@@ -69,7 +70,7 @@ class TeamService {
             if (!MessageDigest.isEqual(previous.hash(), requestHash)) {
                 throw new TeamFailure(IDEMPOTENCY_KEY_REUSED);
             }
-            return new CreatedTeam(requireActiveTeam(previous.teamId(), actor), false);
+            return new CreatedTeam(requireActiveMembership(previous.teamId(), actor).team(), false);
         }
 
         jdbc.update("INSERT INTO teams (id, name) VALUES (?, ?)", teamId, name);
@@ -82,7 +83,7 @@ class TeamService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public TeamDetail detail(UUID teamId, UUID actor) {
-        Team team = requireActiveTeam(teamId, actor);
+        Team team = requireActiveMembership(teamId, actor).team();
         var members = jdbc.query("""
                 SELECT m.id, m.account_id, a.display_name, m.role
                 FROM memberships m JOIN accounts a ON a.id = m.account_id
@@ -144,7 +145,7 @@ class TeamService {
                 .stream().findFirst().orElseThrow(() -> new TeamFailure(NOT_FOUND));
         lockTeam(target.teamId());
         Invitation invitation = lockInvitation(target.teamId(), target.id());
-        Optional<Team> current = findActiveTeam(target.teamId(), actor);
+        Optional<Team> current = findActiveMembership(target.teamId(), actor).map(ActiveMembership::team);
         if (invitation.acceptedBy() != null) {
             if (!actor.equals(invitation.acceptedBy())) {
                 throw new TeamFailure(INVITE_USED);
@@ -167,18 +168,41 @@ class TeamService {
                 """, UUID.randomUUID(), target.teamId(), actor, Timestamp.from(now));
         jdbc.update("UPDATE invitations SET accepted_at = ?, accepted_by = ? WHERE id = ?",
                 Timestamp.from(now), actor, target.id());
-        return requireActiveTeam(target.teamId(), actor);
+        return requireActiveMembership(target.teamId(), actor).team();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void revokeMembership(UUID teamId, UUID membershipId, UUID actor) {
+        lockTeam(teamId);
+        var current = requireActiveMembership(teamId, actor);
+        if (current.team().role() != Role.LEADER && !current.id().equals(membershipId)) {
+            throw new TeamFailure(FORBIDDEN);
+        }
+
+        var activeLeader = jdbc.queryForList("""
+                SELECT role = 'LEADER' AND revoked_at IS NULL
+                FROM memberships WHERE team_id = ? AND id = ?
+                """, Boolean.class, teamId, membershipId)
+                .stream().findFirst().orElseThrow(() -> new TeamFailure(NOT_FOUND));
+        if (activeLeader) {
+            throw new TeamFailure(LEADER_REQUIRED);
+        }
+
+        jdbc.update("""
+                UPDATE memberships SET revoked_at = ?
+                WHERE team_id = ? AND id = ? AND revoked_at IS NULL
+                """, Timestamp.from(now()), teamId, membershipId);
     }
 
     private void lockTeam(UUID teamId) {
-        // Invitation and membership writes take the team lock before locking an invitation.
+        // Invitation and membership changes use the same lock before checking current access.
         if (jdbc.queryForList("SELECT id FROM teams WHERE id = ? FOR UPDATE", UUID.class, teamId).isEmpty()) {
             throw new TeamFailure(NOT_FOUND);
         }
     }
 
     private void requireLeader(UUID teamId, UUID actor) {
-        if (requireActiveTeam(teamId, actor).role() != Role.LEADER) {
+        if (requireActiveMembership(teamId, actor).team().role() != Role.LEADER) {
             throw new TeamFailure(FORBIDDEN);
         }
     }
@@ -192,16 +216,17 @@ class TeamService {
                 .stream().findFirst().orElseThrow(() -> new TeamFailure(NOT_FOUND));
     }
 
-    private Team requireActiveTeam(UUID teamId, UUID actor) {
-        return findActiveTeam(teamId, actor).orElseThrow(() -> new TeamFailure(NOT_FOUND));
+    private ActiveMembership requireActiveMembership(UUID teamId, UUID actor) {
+        return findActiveMembership(teamId, actor).orElseThrow(() -> new TeamFailure(NOT_FOUND));
     }
 
-    private Optional<Team> findActiveTeam(UUID teamId, UUID actor) {
+    private Optional<ActiveMembership> findActiveMembership(UUID teamId, UUID actor) {
         return jdbc.query("""
-                SELECT t.id, t.name, m.role
+                SELECT t.id, t.name, m.role, m.id AS membership_id
                 FROM teams t JOIN memberships m ON m.team_id = t.id
                 WHERE t.id = ? AND m.account_id = ? AND m.revoked_at IS NULL
-                """, (row, index) -> team(row), teamId, actor)
+                """, (row, index) -> new ActiveMembership(row.getObject("membership_id", UUID.class), team(row)),
+                teamId, actor)
                 .stream().findFirst();
     }
 
@@ -249,5 +274,8 @@ class TeamService {
     }
 
     private record TeamRequest(byte[] hash, UUID teamId) {
+    }
+
+    private record ActiveMembership(UUID id, Team team) {
     }
 }

@@ -473,6 +473,96 @@ class OidcSessionIntegrationTest {
         assertThat(member.acceptInvitation(invite.token(), memberCsrf).statusCode()).isEqualTo(200);
     }
 
+    @Test
+    void leadersCanRemoveMembersAndMembersCanLeaveTheirOwnTeam() throws Exception {
+        var leader = signIn("access-leader", "접근 관리 팀장");
+        var member = signIn("access-member", "접근 관리 멤버");
+        var outsider = signIn("access-outsider", "접근 관리 외부 계정");
+        String leaderCsrf = csrfToken(leader);
+        String memberCsrf = csrfToken(member);
+        String outsiderCsrf = csrfToken(outsider);
+        String teamPath = createTeamPath(leader, leaderCsrf);
+        String otherTeamPath = createTeamPath(member, memberCsrf);
+        String invitations = teamPath + "/invitations";
+        var invite = issue(leader, invitations, leaderCsrf);
+        assertThat(member.acceptInvitation(invite.token(), memberCsrf).statusCode()).isEqualTo(200);
+        String leaderMembership = membershipId(leader, teamPath, 0);
+        String memberMembership = membershipId(member, teamPath, 1);
+        String leaderPath = teamPath + "/members/" + leaderMembership;
+        String memberPath = teamPath + "/members/" + memberMembership;
+        String otherMembership = membershipId(member, otherTeamPath, 0);
+
+        assertError(outsider.get(teamPath), 404, "NOT_FOUND");
+        assertError(outsider.write(invitations, "POST", outsiderCsrf, null), 404, "NOT_FOUND");
+        assertError(outsider.write(memberPath, "DELETE", outsiderCsrf, null), 404, "NOT_FOUND");
+        assertError(member.write(invitations, "POST", memberCsrf, null), 403, "FORBIDDEN");
+        assertError(member.write(leaderPath, "DELETE", memberCsrf, null), 403, "FORBIDDEN");
+        assertError(leader.write(teamPath + "/members/" + otherMembership, "DELETE", leaderCsrf, null),
+                404, "NOT_FOUND");
+        assertError(leader.write(leaderPath, "DELETE", leaderCsrf, null), 409, "LEADER_REQUIRED");
+
+        var removal = leader.write(memberPath, "DELETE", leaderCsrf, null);
+        assertThat(removal.statusCode()).isEqualTo(204);
+        assertThat(removal.body()).isEmpty();
+        assertPrivateNoStore(removal);
+        assertThat(leader.write(memberPath, "DELETE", leaderCsrf, null).statusCode()).isEqualTo(204);
+        assertError(member.get(teamPath), 404, "NOT_FOUND");
+        assertError(member.write(invitations, "POST", memberCsrf, null), 404, "NOT_FOUND");
+        assertError(member.write(invitations + "/" + invite.id(), "DELETE", memberCsrf, null), 404, "NOT_FOUND");
+        assertError(member.write(memberPath, "DELETE", memberCsrf, null), 404, "NOT_FOUND");
+        var items = json.readTree(member.get("/api/teams").body()).get("items");
+        assertThat(items).hasSize(1);
+        assertThat("/api/teams/" + items.get(0).get("id").asString()).isEqualTo(otherTeamPath);
+
+        var rejoin = issue(leader, invitations, leaderCsrf);
+        assertThat(member.acceptInvitation(rejoin.token(), memberCsrf).statusCode()).isEqualTo(200);
+        assertThat(membershipId(member, teamPath, 1)).isEqualTo(memberMembership);
+        assertThat(member.write(memberPath, "DELETE", memberCsrf, null).statusCode()).isEqualTo(204);
+        assertError(member.get(teamPath), 404, "NOT_FOUND");
+        assertError(member.write(invitations, "POST", memberCsrf, null), 404, "NOT_FOUND");
+        var afterLeaving = json.readTree(member.get("/api/teams").body()).get("items");
+        assertThat(afterLeaving).isEqualTo(items);
+        var remaining = json.readTree(leader.get(teamPath).body()).get("members");
+        assertThat(remaining).hasSize(1);
+        assertThat(remaining.get(0).get("membershipId").asString()).isEqualTo(leaderMembership);
+    }
+
+    @Test
+    void teamAccessFollowsCsrfSessionExpiryAndAccountSwitchInTheSameClient() throws Exception {
+        var client = signIn("switch-team-owner", "이전 팀 계정");
+        UUID owner = accountId(client);
+        String ownerCsrf = csrfToken(client);
+        String ownerTeam = createTeamPath(client, ownerCsrf);
+        String ownerMembership = ownerTeam + "/members/" + membershipId(client, ownerTeam, 0);
+
+        assertError(client.write(ownerMembership, "DELETE", null, null), 403, "CSRF_INVALID");
+        assertError(client.write(ownerMembership, "DELETE", "wrong-token", null), 403, "CSRF_INVALID");
+        assertThat(client.postLogout(ownerCsrf).statusCode()).isEqualTo(204);
+
+        signIn(client, "switch-team-next", "다음 팀 계정");
+        UUID nextAccount = accountId(client);
+        assertThat(nextAccount).isNotEqualTo(owner);
+        String nextCsrf = csrfToken(client);
+        assertError(client.get(ownerTeam), 404, "NOT_FOUND");
+        assertError(client.write(ownerMembership, "DELETE", nextCsrf, null), 404, "NOT_FOUND");
+        assertThat(json.readTree(client.get("/api/teams").body()).get("items")).isEmpty();
+
+        String nextTeam = createTeamPath(client, nextCsrf);
+        String nextMembership = nextTeam + "/members/" + membershipId(client, nextTeam, 0);
+        assertThat(jdbc.update("""
+                UPDATE spring_session SET last_access_time = 0, expiry_time = 0 WHERE principal_name = ?
+                """, nextAccount.toString())).isEqualTo(1);
+        assertError(client.get(nextTeam), 401, "AUTH_REQUIRED");
+        assertError(client.get("/api/teams"), 401, "AUTH_REQUIRED");
+        assertError(client.write(nextMembership, "DELETE", nextCsrf, null), 401, "AUTH_REQUIRED");
+    }
+
+    private String membershipId(Browser browser, String teamPath, int index) throws Exception {
+        var response = browser.get(teamPath);
+        assertThat(response.statusCode()).isEqualTo(200);
+        return json.readTree(response.body()).get("members").get(index).get("membershipId").asString();
+    }
+
     private String createTeamPath(Browser leader, String csrf) throws Exception {
         var response = leader.createTeam(UUID.randomUUID().toString(), csrf, "{\"name\":\"초대 검증 팀\"}");
         assertThat(response.statusCode()).isEqualTo(201);
@@ -508,6 +598,11 @@ class OidcSessionIntegrationTest {
 
     private Browser signIn(String subject, String name) throws Exception {
         var browser = new Browser();
+        signIn(browser, subject, name);
+        return browser;
+    }
+
+    private void signIn(Browser browser, String subject, String name) throws Exception {
         var start = browser.get("/oauth2/authorization/google");
         assertThat(start.statusCode()).isEqualTo(302);
         assertThat(start.headers().allValues("set-cookie").getFirst())
@@ -523,7 +618,6 @@ class OidcSessionIntegrationTest {
         assertThat(URI.create(callback.headers().firstValue("location").orElseThrow()).getPath())
                 .isEqualTo("/");
         assertThat(browser.sessionCookie()).isNotEqualTo(anonymousSession);
-        return browser;
     }
 
     private URI app(String path) {

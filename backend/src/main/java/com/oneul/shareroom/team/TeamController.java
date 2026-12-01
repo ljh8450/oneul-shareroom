@@ -103,6 +103,13 @@ class TeamController {
         return response(HttpStatus.OK).body(teams.acceptInvitation(token, accountId(user)));
     }
 
+    @DeleteMapping("/teams/{teamId}/members/{membershipId}")
+    ResponseEntity<Void> revokeMembership(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String membershipId) {
+        teams.revokeMembership(parseUuid(teamId), parseUuid(membershipId), accountId(user));
+        return response(HttpStatus.NO_CONTENT).build();
+    }
+
     @ExceptionHandler(TeamFailure.class)
     void teamFailure(TeamFailure failure, HttpServletResponse response) throws IOException {
         var reason = failure.reason;
