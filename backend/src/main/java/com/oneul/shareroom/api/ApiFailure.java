@@ -9,6 +9,8 @@ public final class ApiFailure extends RuntimeException {
         FORBIDDEN(HttpStatus.FORBIDDEN, "이 작업을 할 권한이 없어요."),
         NOT_FOUND(HttpStatus.NOT_FOUND, "항목을 찾을 수 없어요."),
         ACTIVE_MEETING_EXISTS(HttpStatus.CONFLICT, "진행 중인 회차가 있어요. 회차 목록을 확인해 주세요."),
+        VERSION_CONFLICT(HttpStatus.CONFLICT, "다른 화면의 변경 사항을 확인해 주세요."),
+        INVALID_MEETING_STATE(HttpStatus.CONFLICT, "마무리되거나 취소된 회차의 일정은 바꿀 수 없어요."),
         IDEMPOTENCY_KEY_REUSED(HttpStatus.CONFLICT, "이전 요청과 이름이 달라요. 팀 목록을 확인해 주세요."),
         INVITE_USED(HttpStatus.CONFLICT, "이미 사용한 초대예요. 팀장에게 새 초대를 요청해 주세요."),
         LEADER_REQUIRED(HttpStatus.CONFLICT, "팀에는 팀장이 한 명 필요해요."),

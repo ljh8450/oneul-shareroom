@@ -8,6 +8,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -45,5 +46,21 @@ class MeetingController {
             @PathVariable String teamId, @PathVariable String meetingId) {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
                 .body(meetings.detail(parseUuid(teamId), parseUuid(meetingId), accountId(user)));
+    }
+
+    @PutMapping("/{meetingId}/schedule")
+    ResponseEntity<MeetingService.Meeting> updateSchedule(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String meetingId, @RequestBody JsonNode body) {
+        var meeting = meetings.updateSchedule(parseUuid(teamId), parseUuid(meetingId), accountId(user),
+                MeetingWrite.parseSchedule(body));
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).body(meeting);
+    }
+
+    @PostMapping("/{meetingId}/cancel")
+    ResponseEntity<MeetingService.Meeting> cancel(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String meetingId, @RequestBody JsonNode body) {
+        var meeting = meetings.cancel(parseUuid(teamId), parseUuid(meetingId), accountId(user),
+                MeetingWrite.parseCancelVersion(body));
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).body(meeting);
     }
 }

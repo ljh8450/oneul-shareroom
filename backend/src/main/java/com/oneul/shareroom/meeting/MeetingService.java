@@ -9,11 +9,13 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.meeting.MeetingWrite.DueKind;
 import com.oneul.shareroom.meeting.MeetingWrite.PreparationWrite;
+import com.oneul.shareroom.meeting.MeetingWrite.ScheduleWrite;
 import com.oneul.shareroom.team.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -22,8 +24,10 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.ACTIVE_MEETING_EXISTS;
+import static com.oneul.shareroom.api.ApiFailure.Reason.INVALID_MEETING_STATE;
 import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
+import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
 
 @Service
 class MeetingService {
@@ -50,14 +54,12 @@ class MeetingService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Meeting create(UUID teamId, UUID actor, MeetingWrite request) {
         teams.lockForLeader(teamId, actor);
-        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-        if (request.startsAt() != null && !request.startsAt().isAfter(now)) {
-            throw new ApiFailure(VALIDATION_FAILED);
-        }
+        Instant now = now();
+        requireFutureStart(request.startsAt(), now);
         requireActiveAssignees(teamId, request.preparations());
 
         UUID id = UUID.randomUUID();
-        Status status = request.startsAt() == null ? Status.UNSCHEDULED : Status.SCHEDULED;
+        Status status = openStatus(request.startsAt());
         int inserted = jdbc.update("""
                 INSERT INTO meetings (id, team_id, title, starts_at, call_url, status, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -80,6 +82,22 @@ class MeetingService {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """, preparations);
         return findMeeting(teamId, id);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Meeting updateSchedule(UUID teamId, UUID meetingId, UUID actor, ScheduleWrite request) {
+        Meeting meeting = requireEditableMeeting(teamId, meetingId, actor, request.expectedVersion());
+        Instant now = now();
+        if (!Objects.equals(meeting.startsAt(), request.startsAt())) {
+            requireFutureStart(request.startsAt(), now);
+        }
+        return saveSchedule(meeting, request.startsAt(), request.callUrl(), openStatus(request.startsAt()), now);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Meeting cancel(UUID teamId, UUID meetingId, UUID actor, int expectedVersion) {
+        Meeting meeting = requireEditableMeeting(teamId, meetingId, actor, expectedVersion);
+        return saveSchedule(meeting, meeting.startsAt(), meeting.callUrl(), Status.CANCELED, now());
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -113,6 +131,51 @@ class MeetingService {
                             dueKind == DueKind.FIXED ? fixedDueAt : meetingDueAt);
                 }, teamId, meetingId);
         return new MeetingDetail(meeting, List.of(), preparations);
+    }
+
+    private Meeting requireEditableMeeting(UUID teamId, UUID meetingId, UUID actor, int expectedVersion) {
+        // Team membership changes and meeting writes use this lock through commit.
+        teams.lockForLeader(teamId, actor);
+        Meeting meeting = findMeeting(teamId, meetingId);
+        if (meeting.version() != expectedVersion) {
+            throw new ApiFailure(VERSION_CONFLICT);
+        }
+        if (meeting.status() == Status.COMPLETED || meeting.status() == Status.CANCELED) {
+            throw new ApiFailure(INVALID_MEETING_STATE);
+        }
+        return meeting;
+    }
+
+    private Meeting saveSchedule(Meeting meeting, Instant startsAt, String callUrl, Status status, Instant now) {
+        boolean scheduleChanged = meeting.status() != status || !Objects.equals(meeting.startsAt(), startsAt);
+        if (!scheduleChanged && Objects.equals(meeting.callUrl(), callUrl)) {
+            return meeting;
+        }
+        int updated = jdbc.update("""
+                UPDATE meetings
+                SET starts_at = ?, call_url = ?, status = ?, version = version + 1,
+                    schedule_revision = schedule_revision + ?, updated_at = ?
+                WHERE team_id = ? AND id = ? AND version = ?
+                """, sqlTime(startsAt), callUrl, status.name(), scheduleChanged ? 1 : 0, Timestamp.from(now),
+                meeting.teamId(), meeting.id(), meeting.version());
+        if (updated != 1) {
+            throw new ApiFailure(VERSION_CONFLICT);
+        }
+        return findMeeting(meeting.teamId(), meeting.id());
+    }
+
+    private Instant now() {
+        return clock.instant().truncatedTo(ChronoUnit.MICROS);
+    }
+
+    private static void requireFutureStart(Instant startsAt, Instant now) {
+        if (startsAt != null && !startsAt.isAfter(now)) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+    }
+
+    private static Status openStatus(Instant startsAt) {
+        return startsAt == null ? Status.UNSCHEDULED : Status.SCHEDULED;
     }
 
     private void requireActiveAssignees(UUID teamId, List<PreparationWrite> preparations) {

@@ -63,6 +63,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -634,12 +635,23 @@ class OidcSessionIntegrationTest {
         assertError(member.get(detailPath), 404, "NOT_FOUND");
         assertError(member.write(path, "POST", memberCsrf, UNSCHEDULED_MEETING), 404, "NOT_FOUND");
 
-        UUID id = UUID.fromString(meetingId);
-        assertThat(jdbc.update("UPDATE meetings SET status = 'CANCELED' WHERE id = ?", id)).isEqualTo(1);
+        var canceledResponse = leader.write(detailPath + "/cancel", "POST", leaderCsrf, versionWrite(1));
+        assertThat(canceledResponse.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(canceledResponse);
         var canceled = json.readTree(leader.get(detailPath).body());
+        assertThat(canceled.get("meeting")).isEqualTo(json.readTree(canceledResponse.body()));
+        assertThat(canceled.get("meeting").get("status").asString()).isEqualTo("CANCELED");
         assertThat(canceled.get("meeting").get("startsAt")).isEqualTo(meeting.get("startsAt"));
         assertThat(canceled.get("preparations").get(0).get("dueAt").isNull()).isTrue();
         assertThat(canceled.get("preparations").get(1).get("dueAt").asString()).isEqualTo("2030-01-01T09:00:00Z");
+        var emptyAfterCancel = json.readTree(leader.get(path).body());
+        assertThat(emptyAfterCancel.get("current").isNull()).isTrue();
+        assertThat(emptyAfterCancel.get("recent")).containsExactly(canceled.get("meeting"));
+        assertThat(scheduleRevision(meetingId)).isEqualTo(2);
+        assertError(leader.write(detailPath + "/schedule", "PUT", leaderCsrf, scheduleWrite(null, null, 2)),
+                409, "INVALID_MEETING_STATE");
+        assertError(leader.write(detailPath + "/cancel", "POST", leaderCsrf, versionWrite(2)),
+                409, "INVALID_MEETING_STATE");
         var replacement = leader.write(path, "POST", leaderCsrf, UNSCHEDULED_MEETING);
         assertThat(replacement.statusCode()).isEqualTo(201);
         var current = json.readTree(replacement.body());
@@ -768,6 +780,192 @@ class OidcSessionIntegrationTest {
         assertThat(history.get(1).get("nextMeetingId").asString()).isEqualTo(canceled.toString());
         assertThat(history.get(1).get("summary").asString()).isEqualTo("정리 내용");
         assertThat(history.get(19).get("title").asString()).isEqualTo("이력 2");
+    }
+
+    @Test
+    void updatesScheduleAndLinksWithoutReplacingTheMeetingOrPreparations() throws Exception {
+        var leader = signIn("schedule-leader", "일정 팀장");
+        var member = signIn("schedule-member", "일정 멤버");
+        String leaderCsrf = csrfToken(leader);
+        String memberCsrf = csrfToken(member);
+        String teamPath = createTeamPath(leader, leaderCsrf);
+        var invite = issue(leader, teamPath + "/invitations", leaderCsrf);
+        assertThat(member.acceptInvitation(invite.token(), memberCsrf).statusCode()).isEqualTo(200);
+
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T00:00:00Z"));
+        String body = withPreparations("""
+                {"title":"공통 준비","assigneeMembershipId":null,"dueKind":"MEETING_START","fixedDueAt":null},
+                {"title":"고정 준비","assigneeMembershipId":null,"dueKind":"FIXED",
+                 "fixedDueAt":"2030-01-01T09:00:00Z"}
+                """);
+        String detailPath = createMeetingPath(leader, leaderCsrf, teamPath, body);
+        var initialDetails = json.readTree(member.get(detailPath).body());
+        String meetingId = initialDetails.get("meeting").get("id").asString();
+        var initialPreparations = initialDetails.get("preparations");
+        assertThat(scheduleRevision(meetingId)).isEqualTo(1);
+
+        String firstStart = "2030-01-01T12:00:00Z";
+        var scheduled = updateSchedule(leader, leaderCsrf, detailPath,
+                scheduleWrite("2030-01-01T21:00:00+09:00", null, 1));
+        assertThat(scheduled.get("id").asString()).isEqualTo(meetingId);
+        assertThat(scheduled.get("status").asString()).isEqualTo("SCHEDULED");
+        assertThat(scheduled.get("startsAt").asString()).isEqualTo(firstStart);
+        assertThat(scheduled.get("version").asInt()).isEqualTo(2);
+        assertThat(scheduleRevision(meetingId)).isEqualTo(2);
+        var memberDetail = json.readTree(member.get(detailPath).body());
+        assertThat(memberDetail.get("meeting")).isEqualTo(scheduled);
+        assertThat(memberDetail.get("preparations").get(0).get("dueAt").asString()).isEqualTo(firstStart);
+
+        // Updating a link can preserve a time that has already passed.
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T13:00:00Z"));
+        String callUrl = "https://meet.example/updated";
+        var linked = updateSchedule(leader, leaderCsrf, detailPath, scheduleWrite(firstStart, callUrl, 2));
+        assertThat(linked.get("startsAt").asString()).isEqualTo(firstStart);
+        assertThat(linked.get("callUrl").asString()).isEqualTo(callUrl);
+        assertThat(linked.get("version").asInt()).isEqualTo(3);
+        assertThat(scheduleRevision(meetingId)).isEqualTo(2);
+        assertThat(updateSchedule(leader, leaderCsrf, detailPath, scheduleWrite(firstStart, callUrl, 3)))
+                .isEqualTo(linked);
+        assertError(leader.write(detailPath + "/schedule", "PUT", leaderCsrf, scheduleWrite(firstStart, callUrl, 2)),
+                409, "VERSION_CONFLICT");
+
+        String movedStart = "2030-01-02T12:00:00Z";
+        var moved = updateSchedule(leader, leaderCsrf, detailPath, scheduleWrite(movedStart, null, 3));
+        assertThat(moved.get("id").asString()).isEqualTo(meetingId);
+        assertThat(moved.get("startsAt").asString()).isEqualTo(movedStart);
+        assertThat(moved.get("callUrl").isNull()).isTrue();
+        assertThat(moved.get("version").asInt()).isEqualTo(4);
+        assertThat(scheduleRevision(meetingId)).isEqualTo(3);
+        var movedDetail = json.readTree(member.get(detailPath).body());
+        assertThat(movedDetail.get("meeting")).isEqualTo(moved);
+        assertThat(movedDetail.get("preparations").get(0).get("dueAt").asString()).isEqualTo(movedStart);
+        assertThat(movedDetail.get("preparations").get(1)).isEqualTo(initialPreparations.get(1));
+
+        var unscheduled = updateSchedule(leader, leaderCsrf, detailPath, scheduleWrite(null, null, 4));
+        assertThat(unscheduled.get("status").asString()).isEqualTo("UNSCHEDULED");
+        assertThat(unscheduled.get("startsAt").isNull()).isTrue();
+        assertThat(unscheduled.get("version").asInt()).isEqualTo(5);
+        assertThat(scheduleRevision(meetingId)).isEqualTo(4);
+        var finalDetails = json.readTree(member.get(detailPath).body());
+        assertThat(finalDetails.get("meeting")).isEqualTo(unscheduled);
+        assertThat(finalDetails.get("preparations")).isEqualTo(initialPreparations);
+    }
+
+    @Test
+    void concurrentScheduleChangeAndCancellationOnlyApplyOneWrite() throws Exception {
+        var first = signIn("schedule-race-leader", "일정 동시 변경 팀장");
+        var second = signIn("schedule-race-leader", "일정 동시 변경 팀장");
+        String firstCsrf = csrfToken(first);
+        String secondCsrf = csrfToken(second);
+        String teamPath = createTeamPath(first, firstCsrf);
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T00:00:00Z"));
+        String firstStart = "2030-01-01T12:00:00Z";
+        String nextStart = "2030-01-02T12:00:00Z";
+        String detailPath = createMeetingPath(first, firstCsrf, teamPath,
+                UNSCHEDULED_MEETING.replace("\"startsAt\":null", "\"startsAt\":\"" + firstStart + "\""));
+        var schedule = first.writeAsync(detailPath + "/schedule", "PUT", firstCsrf, scheduleWrite(nextStart, null, 1));
+        var cancel = second.writeAsync(detailPath + "/cancel", "POST", secondCsrf, versionWrite(1));
+        var scheduled = schedule.join();
+        var canceled = cancel.join();
+        assertThat(new int[]{scheduled.statusCode(), canceled.statusCode()}).containsExactlyInAnyOrder(200, 409);
+        boolean scheduleWon = scheduled.statusCode() == 200;
+        assertError(scheduleWon ? canceled : scheduled, 409, "VERSION_CONFLICT");
+
+        var detail = second.get(detailPath);
+        assertThat(detail.statusCode()).isEqualTo(200);
+        var latest = json.readTree(detail.body()).get("meeting");
+        assertThat(latest).isEqualTo(json.readTree((scheduleWon ? scheduled : canceled).body()));
+        assertThat(latest.get("version").asInt()).isEqualTo(2);
+        assertThat(latest.get("status").asString()).isEqualTo(scheduleWon ? "SCHEDULED" : "CANCELED");
+        assertThat(latest.get("startsAt").asString()).isEqualTo(scheduleWon ? nextStart : firstStart);
+        assertThat(scheduleRevision(latest.get("id").asString())).isEqualTo(2);
+    }
+
+    @Test
+    void rejectsInvalidScheduleWritesAndChecksCurrentTeamAccess() throws Exception {
+        var leader = signIn("schedule-check-leader", "일정 검증 팀장");
+        var member = signIn("schedule-check-member", "일정 검증 멤버");
+        var outsider = signIn("schedule-check-outsider", "일정 검증 외부인");
+        String leaderCsrf = csrfToken(leader);
+        String memberCsrf = csrfToken(member);
+        String outsiderCsrf = csrfToken(outsider);
+        String teamPath = createTeamPath(leader, leaderCsrf);
+        String detailPath = createMeetingPath(leader, leaderCsrf, teamPath, UNSCHEDULED_MEETING);
+        String meetingId = detailPath.substring(detailPath.lastIndexOf('/') + 1);
+        var invite = issue(leader, teamPath + "/invitations", leaderCsrf);
+        assertThat(member.acceptInvitation(invite.token(), memberCsrf).statusCode()).isEqualTo(200);
+        String membership = membershipId(member, teamPath, 1);
+        String foreignPath = createTeamPath(outsider, outsiderCsrf) + "/meetings/" + meetingId;
+        String schedule = scheduleWrite(null, null, 1);
+
+        assertError(new Browser().write(detailPath + "/cancel", "POST", null, versionWrite(1)),
+                401, "AUTH_REQUIRED");
+        assertError(leader.write(detailPath + "/schedule", "PUT", null, schedule), 403, "CSRF_INVALID");
+        assertError(member.write(detailPath + "/schedule", "PUT", memberCsrf, schedule), 403, "FORBIDDEN");
+        assertError(member.write(detailPath + "/cancel", "POST", memberCsrf, versionWrite(1)), 403, "FORBIDDEN");
+        assertError(outsider.write(detailPath + "/schedule", "PUT", outsiderCsrf, schedule), 404, "NOT_FOUND");
+        assertError(outsider.write(foreignPath + "/cancel", "POST", outsiderCsrf, versionWrite(1)),
+                404, "NOT_FOUND");
+        assertThat(leader.write(teamPath + "/members/" + membership, "DELETE", leaderCsrf, null).statusCode())
+                .isEqualTo(204);
+        assertError(member.write(detailPath + "/schedule", "PUT", memberCsrf, schedule), 404, "NOT_FOUND");
+        assertError(member.write(detailPath + "/cancel", "POST", memberCsrf, versionWrite(1)), 404, "NOT_FOUND");
+        assertError(member.get(detailPath), 404, "NOT_FOUND");
+
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T00:00:00Z"));
+        for (String invalid : List.of(scheduleWrite("2030-01-01T00:00:00Z", null, 1),
+                scheduleWrite("2030-01-02T12:00:00", null, 1),
+                scheduleWrite(null, "http://meet.example/room", 1),
+                scheduleWrite(null, "https://user:pass@meet.example/room", 1),
+                "{\"startsAt\":null,\"expectedVersion\":1}")) {
+            assertError(leader.write(detailPath + "/schedule", "PUT", leaderCsrf, invalid), 400, "VALIDATION_FAILED");
+        }
+        for (String invalid : List.of("{}", "{\"expectedVersion\":0}", "{\"expectedVersion\":1.5}",
+                "{\"expectedVersion\":2147483648}", "{\"expectedVersion\":\"1\"}",
+                "{\"expectedVersion\":1,\"extra\":null}")) {
+            assertError(leader.write(detailPath + "/cancel", "POST", leaderCsrf, invalid), 400, "VALIDATION_FAILED");
+        }
+        assertThat(json.readTree(leader.get(detailPath).body()).get("meeting").get("version").asInt()).isEqualTo(1);
+        assertThat(scheduleRevision(meetingId)).isEqualTo(1);
+
+        // Issue #17 will create completed meetings through its own HTTP endpoint.
+        assertThat(jdbc.update("""
+                UPDATE meetings SET status = 'COMPLETED', summary = '마무리 기록',
+                    completed_at = CURRENT_TIMESTAMP, completed_by = ?, version = 2
+                WHERE id = ?
+                """, accountId(leader), UUID.fromString(meetingId))).isEqualTo(1);
+        assertError(leader.write(detailPath + "/schedule", "PUT", leaderCsrf, scheduleWrite(null, null, 2)),
+                409, "INVALID_MEETING_STATE");
+        assertError(leader.write(detailPath + "/cancel", "POST", leaderCsrf, versionWrite(2)),
+                409, "INVALID_MEETING_STATE");
+    }
+
+    private String createMeetingPath(Browser leader, String csrf, String teamPath, String body) throws Exception {
+        String path = teamPath + "/meetings";
+        var response = leader.write(path, "POST", csrf, body);
+        assertThat(response.statusCode()).isEqualTo(201);
+        return path + "/" + json.readTree(response.body()).get("id").asString();
+    }
+
+    private JsonNode updateSchedule(Browser leader, String csrf, String detailPath, String body) throws Exception {
+        var response = leader.write(detailPath + "/schedule", "PUT", csrf, body);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(response);
+        return json.readTree(response.body());
+    }
+
+    private String scheduleWrite(String startsAt, String callUrl, int version) {
+        return json.createObjectNode().put("startsAt", startsAt).put("callUrl", callUrl)
+                .put("expectedVersion", version).toString();
+    }
+
+    private static String versionWrite(int version) {
+        return "{\"expectedVersion\":" + version + "}";
+    }
+
+    private int scheduleRevision(String meetingId) {
+        return jdbc.queryForObject("SELECT schedule_revision FROM meetings WHERE id = ?", Integer.class,
+                UUID.fromString(meetingId));
     }
 
     private static String withPreparations(String preparations) {
