@@ -70,11 +70,13 @@ const address = 'http://127.0.0.1:' + server.address().port;
 const browser = await chromium.launch(process.env.SHAREROOM_CHROME_PATH
   ? { executablePath: process.env.SHAREROOM_CHROME_PATH } : { channel: 'chrome' });
 const errors = [];
+const unexpectedTabs = [];
 
 async function page(viewport) {
   const tab = await browser.newPage({ viewport });
   tab.setDefaultTimeout(12_000);
   tab.on('pageerror', error => errors.push(error.message));
+  tab.context().on('page', () => unexpectedTabs.push(`${viewport.width}×${viewport.height}`));
   await tab.route(url => url.origin === oidc.origin && url.pathname === '/authorize', async route => {
     const url = new URL(route.request().url());
     assert.equal(url.searchParams.get('prompt'), 'select_account');
@@ -284,7 +286,9 @@ try {
   assert.equal(await heading(leader, '박여름님, 안녕하세요.').count(), 0);
   assert.equal(await heading(leader, '데이터베이스 스터디').count(), 0);
   assert.deepEqual(errors, []);
+  assert.deepEqual(unexpectedTabs, [], 'Team navigation must stay in each existing browser tab.');
   console.log('PASS rejoin, self-leave, session expiry and OIDC account switch denying the prior team address');
+  console.log('PASS team navigation did not open extra tabs in the desktop or mobile browser contexts');
 } finally {
   await browser.close();
   await new Promise(resolve => server.close(resolve));
