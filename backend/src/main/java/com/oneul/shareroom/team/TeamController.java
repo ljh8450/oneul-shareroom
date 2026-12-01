@@ -1,6 +1,5 @@
 package com.oneul.shareroom.team;
 
-import java.io.IOException;
 import java.net.URI;
 import java.time.Instant;
 import java.util.List;
@@ -8,21 +7,14 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
-import com.oneul.shareroom.auth.ApiSecurityErrors;
-import jakarta.servlet.http.HttpServletResponse;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -32,25 +24,23 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
+import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
+import static com.oneul.shareroom.api.ApiRequest.accountId;
+import static com.oneul.shareroom.api.ApiRequest.parseUuid;
+import static com.oneul.shareroom.api.ApiRequest.requiredText;
 import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
-import static com.oneul.shareroom.team.TeamFailure.Reason.AUTH_REQUIRED;
-import static com.oneul.shareroom.team.TeamFailure.Reason.VALIDATION_FAILED;
 
 @RestController
 @RequestMapping("/api")
 class TeamController {
-    private static final Logger LOG = LoggerFactory.getLogger(TeamController.class);
-    private static final Pattern UUID_FORMAT = Pattern.compile("(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private static final Pattern INVITE_TOKEN = Pattern.compile("[A-Za-z0-9_-]{32,256}");
 
     private final TeamService teams;
-    private final ApiSecurityErrors errors;
     private final URI publicOrigin;
 
-    TeamController(TeamService teams, ApiSecurityErrors errors,
+    TeamController(TeamService teams,
             @Value("${SHAREROOM_PUBLIC_ORIGIN:http://localhost:5173}") URI publicOrigin) {
         this.teams = teams;
-        this.errors = errors;
         this.publicOrigin = publicOrigin;
     }
 
@@ -62,12 +52,7 @@ class TeamController {
     @PostMapping("/teams")
     ResponseEntity<TeamService.Team> create(@AuthenticationPrincipal AccountOidcUser user,
             @RequestHeader("Idempotency-Key") String requestKey, @RequestBody JsonNode body) {
-        String name = textField(body, "name").strip();
-        if (name.isEmpty() || name.codePointCount(0, name.length()) > 80
-                || name.codePoints().anyMatch(codePoint -> codePoint == 0
-                        || (codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE))) {
-            throw new TeamFailure(VALIDATION_FAILED);
-        }
+        String name = requiredText(textField(body, "name"), 80);
         var result = teams.create(accountId(user), parseUuid(requestKey), name);
         return response(result.created() ? HttpStatus.CREATED : HttpStatus.OK).body(result.team());
     }
@@ -98,7 +83,7 @@ class TeamController {
             @RequestBody InvitationRequest request) {
         String token = textField(request.body, "token");
         if (!INVITE_TOKEN.matcher(token).matches()) {
-            throw new TeamFailure(VALIDATION_FAILED);
+            throw new ApiFailure(VALIDATION_FAILED);
         }
         return response(HttpStatus.OK).body(teams.acceptInvitation(token, accountId(user)));
     }
@@ -110,40 +95,9 @@ class TeamController {
         return response(HttpStatus.NO_CONTENT).build();
     }
 
-    @ExceptionHandler(TeamFailure.class)
-    void teamFailure(TeamFailure failure, HttpServletResponse response) throws IOException {
-        var reason = failure.reason;
-        errors.write(response, reason.status, reason.name(), reason.message);
-    }
-
-    @ExceptionHandler({HttpMessageNotReadableException.class, MissingRequestHeaderException.class})
-    void badInput(HttpServletResponse response) throws IOException {
-        teamFailure(new TeamFailure(VALIDATION_FAILED), response);
-    }
-
-    @ExceptionHandler(DataAccessException.class)
-    void storageFailure(DataAccessException failure, HttpServletResponse response) throws IOException {
-        LOG.error("Team storage operation failed ({})", failure.getClass().getSimpleName());
-        errors.write(response, HttpStatus.INTERNAL_SERVER_ERROR, "SERVER_ERROR", "잠시 후 다시 시도해 주세요.");
-    }
-
-    private static UUID accountId(AccountOidcUser user) {
-        if (user == null) {
-            throw new TeamFailure(AUTH_REQUIRED);
-        }
-        return user.getAccountId();
-    }
-
-    private static UUID parseUuid(String value) {
-        if (!UUID_FORMAT.matcher(value).matches()) {
-            throw new TeamFailure(VALIDATION_FAILED);
-        }
-        return UUID.fromString(value);
-    }
-
     private static String textField(JsonNode body, String name) {
         if (body == null || !body.isObject() || body.size() != 1 || !body.path(name).isString()) {
-            throw new TeamFailure(VALIDATION_FAILED);
+            throw new ApiFailure(VALIDATION_FAILED);
         }
         return body.get(name).asString();
     }

@@ -16,20 +16,21 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.oneul.shareroom.api.ApiFailure;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-import static com.oneul.shareroom.team.TeamFailure.Reason.FORBIDDEN;
-import static com.oneul.shareroom.team.TeamFailure.Reason.IDEMPOTENCY_KEY_REUSED;
-import static com.oneul.shareroom.team.TeamFailure.Reason.INVITE_UNAVAILABLE;
-import static com.oneul.shareroom.team.TeamFailure.Reason.INVITE_USED;
-import static com.oneul.shareroom.team.TeamFailure.Reason.LEADER_REQUIRED;
-import static com.oneul.shareroom.team.TeamFailure.Reason.NOT_FOUND;
+import static com.oneul.shareroom.api.ApiFailure.Reason.FORBIDDEN;
+import static com.oneul.shareroom.api.ApiFailure.Reason.IDEMPOTENCY_KEY_REUSED;
+import static com.oneul.shareroom.api.ApiFailure.Reason.INVITE_UNAVAILABLE;
+import static com.oneul.shareroom.api.ApiFailure.Reason.INVITE_USED;
+import static com.oneul.shareroom.api.ApiFailure.Reason.LEADER_REQUIRED;
+import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
 
 @Service
-class TeamService {
+public class TeamService {
     private static final String CREATE_TEAM = "createTeam";
     private static final Duration INVITE_LIFETIME = Duration.ofHours(24);
     private final JdbcTemplate jdbc;
@@ -68,7 +69,7 @@ class TeamService {
                     """, (row, index) -> new TeamRequest(row.getBytes("request_hash"), row.getObject("team_id", UUID.class)),
                     actor, CREATE_TEAM, requestKey);
             if (!MessageDigest.isEqual(previous.hash(), requestHash)) {
-                throw new TeamFailure(IDEMPOTENCY_KEY_REUSED);
+                throw new ApiFailure(IDEMPOTENCY_KEY_REUSED);
             }
             return new CreatedTeam(requireActiveMembership(previous.teamId(), actor).team(), false);
         }
@@ -103,8 +104,7 @@ class TeamService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public IssuedInvitation issueInvitation(UUID teamId, UUID actor) {
-        lockTeam(teamId);
-        requireLeader(teamId, actor);
+        lockForLeader(teamId, actor);
         Instant now = now();
         jdbc.update("""
                 UPDATE invitations SET revoked_at = ?
@@ -125,11 +125,10 @@ class TeamService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void revokeInvitation(UUID teamId, UUID invitationId, UUID actor) {
-        lockTeam(teamId);
-        requireLeader(teamId, actor);
+        lockForLeader(teamId, actor);
         Invitation invitation = lockInvitation(teamId, invitationId);
         if (invitation.acceptedBy() != null) {
-            throw new TeamFailure(INVITE_USED);
+            throw new ApiFailure(INVITE_USED);
         }
         if (!invitation.revoked()) {
             jdbc.update("UPDATE invitations SET revoked_at = ? WHERE id = ?", Timestamp.from(now()), invitationId);
@@ -142,19 +141,19 @@ class TeamService {
                 SELECT id, team_id FROM invitations WHERE token_digest = ?
                 """, (row, index) -> new InvitationTarget(row.getObject("id", UUID.class),
                 row.getObject("team_id", UUID.class)), digest(token))
-                .stream().findFirst().orElseThrow(() -> new TeamFailure(NOT_FOUND));
+                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
         lockTeam(target.teamId());
         Invitation invitation = lockInvitation(target.teamId(), target.id());
         Optional<Team> current = findActiveMembership(target.teamId(), actor).map(ActiveMembership::team);
         if (invitation.acceptedBy() != null) {
             if (!actor.equals(invitation.acceptedBy())) {
-                throw new TeamFailure(INVITE_USED);
+                throw new ApiFailure(INVITE_USED);
             }
-            return current.orElseThrow(() -> new TeamFailure(INVITE_USED));
+            return current.orElseThrow(() -> new ApiFailure(INVITE_USED));
         }
         Instant now = now();
         if (invitation.revoked() || !invitation.expiresAt().isAfter(now)) {
-            throw new TeamFailure(INVITE_UNAVAILABLE);
+            throw new ApiFailure(INVITE_UNAVAILABLE);
         }
         if (current.isPresent()) {
             return current.get();
@@ -176,16 +175,16 @@ class TeamService {
         lockTeam(teamId);
         var current = requireActiveMembership(teamId, actor);
         if (current.team().role() != Role.LEADER && !current.id().equals(membershipId)) {
-            throw new TeamFailure(FORBIDDEN);
+            throw new ApiFailure(FORBIDDEN);
         }
 
         var activeLeader = jdbc.queryForList("""
                 SELECT role = 'LEADER' AND revoked_at IS NULL
                 FROM memberships WHERE team_id = ? AND id = ?
                 """, Boolean.class, teamId, membershipId)
-                .stream().findFirst().orElseThrow(() -> new TeamFailure(NOT_FOUND));
+                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
         if (activeLeader) {
-            throw new TeamFailure(LEADER_REQUIRED);
+            throw new ApiFailure(LEADER_REQUIRED);
         }
 
         jdbc.update("""
@@ -194,16 +193,21 @@ class TeamService {
                 """, Timestamp.from(now()), teamId, membershipId);
     }
 
-    private void lockTeam(UUID teamId) {
-        // Invitation and membership changes use the same lock before checking current access.
-        if (jdbc.queryForList("SELECT id FROM teams WHERE id = ? FOR UPDATE", UUID.class, teamId).isEmpty()) {
-            throw new TeamFailure(NOT_FOUND);
+    public void requireMember(UUID teamId, UUID actor) {
+        requireActiveMembership(teamId, actor);
+    }
+
+    public void lockForLeader(UUID teamId, UUID actor) {
+        lockTeam(teamId);
+        if (requireActiveMembership(teamId, actor).team().role() != Role.LEADER) {
+            throw new ApiFailure(FORBIDDEN);
         }
     }
 
-    private void requireLeader(UUID teamId, UUID actor) {
-        if (requireActiveMembership(teamId, actor).team().role() != Role.LEADER) {
-            throw new TeamFailure(FORBIDDEN);
+    private void lockTeam(UUID teamId) {
+        // Team writes share the lock so membership checks and mutations happen in the same order.
+        if (jdbc.queryForList("SELECT id FROM teams WHERE id = ? FOR UPDATE", UUID.class, teamId).isEmpty()) {
+            throw new ApiFailure(NOT_FOUND);
         }
     }
 
@@ -213,11 +217,11 @@ class TeamService {
                 WHERE team_id = ? AND id = ? FOR UPDATE
                 """, (row, index) -> new Invitation(row.getTimestamp("expires_at").toInstant(),
                 row.getTimestamp("revoked_at") != null, row.getObject("accepted_by", UUID.class)), teamId, invitationId)
-                .stream().findFirst().orElseThrow(() -> new TeamFailure(NOT_FOUND));
+                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }
 
     private ActiveMembership requireActiveMembership(UUID teamId, UUID actor) {
-        return findActiveMembership(teamId, actor).orElseThrow(() -> new TeamFailure(NOT_FOUND));
+        return findActiveMembership(teamId, actor).orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }
 
     private Optional<ActiveMembership> findActiveMembership(UUID teamId, UUID actor) {

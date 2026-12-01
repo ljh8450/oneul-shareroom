@@ -1,13 +1,14 @@
-package com.oneul.shareroom.team;
+package com.oneul.shareroom.api;
 
 import org.springframework.http.HttpStatus;
 
-final class TeamFailure extends RuntimeException {
-    enum Reason {
+public final class ApiFailure extends RuntimeException {
+    public enum Reason {
         AUTH_REQUIRED(HttpStatus.UNAUTHORIZED, "다시 로그인해 주세요."),
         VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요."),
         FORBIDDEN(HttpStatus.FORBIDDEN, "이 작업을 할 권한이 없어요."),
         NOT_FOUND(HttpStatus.NOT_FOUND, "항목을 찾을 수 없어요."),
+        ACTIVE_MEETING_EXISTS(HttpStatus.CONFLICT, "진행 중인 회차가 있어요. 회차 목록을 확인해 주세요."),
         IDEMPOTENCY_KEY_REUSED(HttpStatus.CONFLICT, "이전 요청과 이름이 달라요. 팀 목록을 확인해 주세요."),
         INVITE_USED(HttpStatus.CONFLICT, "이미 사용한 초대예요. 팀장에게 새 초대를 요청해 주세요."),
         LEADER_REQUIRED(HttpStatus.CONFLICT, "팀에는 팀장이 한 명 필요해요."),
@@ -24,7 +25,7 @@ final class TeamFailure extends RuntimeException {
 
     final Reason reason;
 
-    TeamFailure(Reason reason) {
+    public ApiFailure(Reason reason) {
         super(reason.message);
         this.reason = reason;
     }
