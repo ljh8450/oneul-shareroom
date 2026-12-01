@@ -31,7 +31,7 @@ public class ApiSecurityErrors {
         write(response, HttpStatus.FORBIDDEN, "FORBIDDEN", "이 작업을 할 권한이 없어요.");
     }
 
-    private void write(HttpServletResponse response, HttpStatus status, String code, String message)
+    public void write(HttpServletResponse response, HttpStatus status, String code, String message)
             throws IOException {
         response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);

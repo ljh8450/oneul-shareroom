@@ -10,12 +10,14 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Date;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.nimbusds.jose.JOSEException;
@@ -143,6 +145,162 @@ class OidcSessionIntegrationTest {
         }
     }
 
+    @Test
+    void createsOneTeamPerAccountAndKeyAndLimitsReadsToActiveMemberships() throws Exception {
+        var leader = signIn("team-leader", "팀장");
+        var member = signIn("team-member", "멤버");
+        var outsider = signIn("team-outsider", "외부인");
+        UUID leaderId = accountId(leader);
+        UUID memberId = accountId(member);
+        String key = UUID.randomUUID().toString();
+        String csrf = csrfToken(leader);
+
+        var created = leader.createTeam(key, csrf, "{\"name\":\" DB 스터디 \"}");
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertPrivateNoStore(created);
+        var team = json.readTree(created.body());
+        UUID teamId = UUID.fromString(team.get("id").asString());
+        String path = "/api/teams/" + teamId;
+        assertThat(team.get("name").asString()).isEqualTo("DB 스터디");
+        assertThat(team.get("role").asString()).isEqualTo("LEADER");
+
+        var replay = leader.createTeam(key, csrf, "{\"name\":\"DB 스터디\"}");
+        assertThat(replay.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(replay.body())).isEqualTo(team);
+        assertError(leader.createTeam(key, csrf, "{\"name\":\"다른 팀 이름\"}"), 409, "IDEMPOTENCY_KEY_REUSED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM memberships WHERE account_id = ? AND role = 'LEADER'",
+                Long.class, leaderId)).isEqualTo(1);
+
+        var separateAccount = outsider.createTeam(key, csrfToken(outsider), "{\"name\":\"별도 팀\"}");
+        assertThat(separateAccount.statusCode()).isEqualTo(201);
+        assertThat(json.readTree(separateAccount.body()).get("id").asString()).isNotEqualTo(teamId.toString());
+        var outsiderList = outsider.get("/api/teams");
+        assertThat(outsiderList.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(outsiderList.body()).get("items")).hasSize(1);
+        assertError(outsider.get(path), 404, "NOT_FOUND");
+        assertError(outsider.get("/api/teams/" + UUID.randomUUID()), 404, "NOT_FOUND");
+
+        UUID membership = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO memberships (id, team_id, account_id, role, joined_at)
+                VALUES (?, ?, ?, 'MEMBER', CURRENT_TIMESTAMP)
+                """, membership, teamId, memberId);
+        UUID invitation = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO invitations (id, team_id, created_by, token_digest, expires_at)
+                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP + INTERVAL '1 hour')
+                """, invitation, teamId, leaderId, new byte[32]);
+
+        var memberList = member.get("/api/teams");
+        assertThat(memberList.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(memberList);
+        var items = json.readTree(memberList.body()).get("items");
+        assertThat(items).hasSize(1);
+        assertThat(items.get(0).get("id").asString()).isEqualTo(teamId.toString());
+        assertThat(items.get(0).get("role").asString()).isEqualTo("MEMBER");
+
+        var memberDetail = member.get(path);
+        assertThat(memberDetail.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(memberDetail);
+        var detail = json.readTree(memberDetail.body());
+        assertThat(detail.get("team")).isEqualTo(items.get(0));
+        assertThat(detail.get("activeInvitationId").isNull()).isTrue();
+        var members = detail.get("members");
+        assertThat(members).hasSize(2);
+        assertThat(members.get(0).get("accountId").asString()).isEqualTo(leaderId.toString());
+        assertThat(members.get(1)).isEqualTo(json.valueToTree(Map.of("membershipId", membership.toString(),
+                "accountId", memberId.toString(), "displayName", "멤버", "role", "MEMBER")));
+        assertThat(json.readTree(leader.get(path).body()).get("activeInvitationId").asString())
+                .isEqualTo(invitation.toString());
+
+        jdbc.update("UPDATE memberships SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?", membership);
+        assertError(member.get(path), 404, "NOT_FOUND");
+        assertThat(json.readTree(member.get("/api/teams").body()).get("items")).isEmpty();
+        assertThat(json.readTree(leader.get(path).body()).get("members")).hasSize(1);
+        jdbc.update("UPDATE invitations SET expires_at = CURRENT_TIMESTAMP WHERE id = ?", invitation);
+        assertThat(json.readTree(leader.get(path).body()).get("activeInvitationId").isNull()).isTrue();
+    }
+
+    @Test
+    void concurrentRetriesReturnTheSameTeam() throws Exception {
+        var browser = signIn("concurrent-team", "동시 생성 테스트");
+        UUID actor = accountId(browser);
+        String key = UUID.randomUUID().toString();
+        String csrf = csrfToken(browser);
+        String body = "{\"name\":\"동시 생성 팀\"}";
+
+        var first = browser.createTeamAsync(key, csrf, body);
+        var second = browser.createTeamAsync(key, csrf, body);
+        var firstResponse = first.join();
+        var secondResponse = second.join();
+
+        assertThat(new int[]{firstResponse.statusCode(), secondResponse.statusCode()})
+                .containsExactlyInAnyOrder(201, 200);
+        assertThat(json.readTree(firstResponse.body())).isEqualTo(json.readTree(secondResponse.body()));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM memberships WHERE account_id = ?", Long.class, actor))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM write_requests WHERE actor_id = ?", Long.class, actor))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM teams WHERE name = ?", Long.class, "동시 생성 팀"))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void rollsBackTeamAndRequestKeyWhenLeaderMembershipCannotBeSaved() throws Exception {
+        var browser = signIn("rollback-team", "롤백 테스트");
+        UUID actor = accountId(browser);
+        String key = UUID.randomUUID().toString();
+        String csrf = csrfToken(browser);
+        String teamName = "롤백 검증 팀";
+        String body = json.writeValueAsString(Map.of("name", teamName));
+        jdbc.execute("ALTER TABLE memberships ADD CONSTRAINT reject_test_leader CHECK (account_id <> '" + actor + "')");
+        try {
+            assertError(browser.createTeam(key, csrf, body), 500, "SERVER_ERROR");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM teams WHERE name = ?", Long.class, teamName)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM write_requests WHERE actor_id = ?", Long.class, actor))
+                    .isZero();
+        } finally {
+            jdbc.execute("ALTER TABLE memberships DROP CONSTRAINT reject_test_leader");
+        }
+
+        assertThat(browser.createTeam(key, csrf, body).statusCode()).isEqualTo(201);
+    }
+
+    @Test
+    void teamApiValidatesInputAndRequiresSessionAndCsrf() throws Exception {
+        var anonymous = new Browser();
+        String key = UUID.randomUUID().toString();
+        String valid = "{\"name\":\"입력 확인\"}";
+        assertError(anonymous.get("/api/teams"), 401, "AUTH_REQUIRED");
+        assertError(anonymous.createTeam(key, null, valid), 401, "AUTH_REQUIRED");
+
+        var browser = signIn("team-validation", "팀 입력 검증");
+        String csrf = csrfToken(browser);
+        assertError(browser.createTeam(key, null, valid), 403, "CSRF_INVALID");
+        assertError(browser.createTeam(key, "wrong-token", valid), 403, "CSRF_INVALID");
+        assertError(browser.createTeam(null, csrf, valid), 400, "VALIDATION_FAILED");
+        assertError(browser.createTeam("1-2-3-4-5", csrf, valid), 400, "VALIDATION_FAILED");
+        assertError(browser.get("/api/teams/1-2-3-4-5"), 400, "VALIDATION_FAILED");
+        for (String invalid : new String[]{"{", "null", "{}", "{\"name\":1}", "{\"name\":\"  \"}",
+                "{\"name\":\"팀\",\"role\":\"LEADER\"}", json.writeValueAsString(Map.of("name", "🎉".repeat(81)))}) {
+            assertError(browser.createTeam(key, csrf, invalid), 400, "VALIDATION_FAILED");
+        }
+        String eightyCharacters = json.writeValueAsString(Map.of("name", "🎉".repeat(80)));
+        assertThat(browser.createTeam(key, csrf, eightyCharacters).statusCode()).isEqualTo(201);
+    }
+
+    private UUID accountId(Browser browser) throws Exception {
+        var response = browser.get("/api/me");
+        assertThat(response.statusCode()).isEqualTo(200);
+        return UUID.fromString(json.readTree(response.body()).get("id").asString());
+    }
+
+    private String csrfToken(Browser browser) throws Exception {
+        var response = browser.get("/api/csrf");
+        assertThat(response.statusCode()).isEqualTo(200);
+        return json.readTree(response.body()).get("token").asString();
+    }
+
     private Browser signIn(String subject, String name) throws Exception {
         var browser = new Browser();
         var start = browser.get("/oauth2/authorization/google");
@@ -195,6 +353,28 @@ class OidcSessionIntegrationTest {
 
         HttpResponse<String> get(String path) throws Exception {
             return client.send(HttpRequest.newBuilder(app(path)).build(), HttpResponse.BodyHandlers.ofString());
+        }
+
+        HttpResponse<String> createTeam(String key, String csrfToken, String body) throws Exception {
+            return client.send(teamRequest(key, csrfToken, body), HttpResponse.BodyHandlers.ofString());
+        }
+
+        CompletableFuture<HttpResponse<String>> createTeamAsync(String key, String csrfToken, String body) {
+            return client.sendAsync(teamRequest(key, csrfToken, body), HttpResponse.BodyHandlers.ofString());
+        }
+
+        private HttpRequest teamRequest(String key, String csrfToken, String body) {
+            var request = HttpRequest.newBuilder(app("/api/teams"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body));
+            if (key != null) {
+                request.header("Idempotency-Key", key);
+            }
+            if (csrfToken != null) {
+                request.header("X-CSRF-TOKEN", csrfToken);
+            }
+            return request.build();
         }
 
         HttpResponse<String> postLogout(String csrfToken) throws Exception {
