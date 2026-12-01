@@ -6,6 +6,7 @@ import java.net.CookiePolicy;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -22,6 +23,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -38,6 +40,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -557,6 +560,41 @@ class OidcSessionIntegrationTest {
         assertError(client.write(nextMembership, "DELETE", nextCsrf, null), 401, "AUTH_REQUIRED");
     }
 
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SHAREROOM_TEAM_BROWSER_SMOKE", matches = ".+")
+    void runsTeamAcceptanceInChromeWithMockOidcAndPostgres() throws Exception {
+        var expiry = provider.server.createContext("/browser-fixture/expire", request -> {
+            if (!request.getRequestMethod().equals("POST")) {
+                MockOidcProvider.respond(request, 405, "{}");
+                return;
+            }
+            var query = request.getRequestURI().getRawQuery();
+            int changed = switch (formValue(query, "kind")) {
+                case "invitation" -> jdbc.update("UPDATE invitations SET expires_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        UUID.fromString(formValue(query, "id")));
+                case "session" -> jdbc.update("""
+                        UPDATE spring_session SET last_access_time = 0, expiry_time = 0
+                        WHERE principal_name IN (SELECT CAST(id AS text) FROM accounts
+                            WHERE oidc_issuer = ? AND oidc_subject = ?)
+                        """, provider.origin(), "browser-team-" + formValue(query, "id"));
+                default -> 0;
+            };
+            MockOidcProvider.respond(request, changed == 1 ? 200 : 404, "{}");
+        });
+        var command = new ProcessBuilder("node", System.getenv("SHAREROOM_TEAM_BROWSER_SMOKE"));
+        command.environment().put("SHAREROOM_BROWSER_BACKEND", app("/").toString());
+        command.environment().put("SHAREROOM_BROWSER_OIDC", provider.origin());
+        Process browser = null;
+        try {
+            browser = command.inheritIO().start();
+            assertThat(browser.waitFor(150, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
+            assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
+        } finally {
+            if (browser != null && browser.isAlive()) browser.destroyForcibly();
+            provider.server.removeContext(expiry);
+        }
+    }
+
     private String membershipId(Browser browser, String teamPath, int index) throws Exception {
         var response = browser.get(teamPath);
         assertThat(response.statusCode()).isEqualTo(200);
@@ -746,6 +784,7 @@ class OidcSessionIntegrationTest {
 
         MockOidcProvider() throws IOException, JOSEException {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/authorize", this::authorizeBrowserAccount);
             server.createContext("/jwks", request -> respond(request, 200, new JWKSet(key.toPublicJWK()).toString()));
             server.createContext("/token", request -> {
                 String form = new String(request.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
@@ -759,6 +798,31 @@ class OidcSessionIntegrationTest {
                 }
             });
             server.start();
+        }
+
+        private void authorizeBrowserAccount(HttpExchange request) throws IOException {
+            var query = request.getRequestURI().getRawQuery();
+            String account = formValue(query, "fixture_account");
+            String name = switch (account) {
+                case "a" -> "박여름";
+                case "b" -> "김가을";
+                case "c" -> "정겨울";
+                default -> throw new IllegalArgumentException("Unknown browser fixture account");
+            };
+            URI callback = URI.create(formValue(query, "redirect_uri"));
+            if (!"http".equals(callback.getScheme()) || !"127.0.0.1".equals(callback.getHost())
+                    || !"/login/oauth2/code/google".equals(callback.getPath()) || callback.getRawQuery() != null) {
+                respond(request, 400, "{}");
+                return;
+            }
+            try (request) {
+                String code = issueCode("browser-team-" + account, name, formValue(query, "nonce"));
+                String state = URLEncoder.encode(formValue(query, "state"), StandardCharsets.UTF_8);
+                request.getResponseHeaders().set("Location", callback + "?code=" + code + "&state=" + state);
+                request.sendResponseHeaders(302, -1);
+            } catch (JOSEException error) {
+                throw new IOException("Mock OIDC signing failed", error);
+            }
         }
 
         String origin() {
