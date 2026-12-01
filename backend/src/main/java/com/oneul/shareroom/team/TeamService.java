@@ -3,9 +3,17 @@ package com.oneul.shareroom.team;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -13,16 +21,23 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import static com.oneul.shareroom.team.TeamFailure.Reason.FORBIDDEN;
 import static com.oneul.shareroom.team.TeamFailure.Reason.IDEMPOTENCY_KEY_REUSED;
+import static com.oneul.shareroom.team.TeamFailure.Reason.INVITE_UNAVAILABLE;
+import static com.oneul.shareroom.team.TeamFailure.Reason.INVITE_USED;
 import static com.oneul.shareroom.team.TeamFailure.Reason.NOT_FOUND;
 
 @Service
 class TeamService {
     private static final String CREATE_TEAM = "createTeam";
+    private static final Duration INVITE_LIFETIME = Duration.ofHours(24);
     private final JdbcTemplate jdbc;
+    private final Clock clock;
+    private final SecureRandom random = new SecureRandom();
 
-    TeamService(JdbcTemplate jdbc) {
+    TeamService(JdbcTemplate jdbc, Clock clock) {
         this.jdbc = jdbc;
+        this.clock = clock;
     }
 
     @Transactional(readOnly = true)
@@ -79,19 +94,119 @@ class TeamService {
         if (team.role() == Role.LEADER) {
             activeInvitation = jdbc.queryForList("""
                     SELECT id FROM invitations
-                    WHERE team_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > CURRENT_TIMESTAMP
-                    """, UUID.class, teamId).stream().findFirst().orElse(null);
+                    WHERE team_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+                    """, UUID.class, teamId, Timestamp.from(now())).stream().findFirst().orElse(null);
         }
         return new TeamDetail(team, members, activeInvitation);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public IssuedInvitation issueInvitation(UUID teamId, UUID actor) {
+        lockTeam(teamId);
+        requireLeader(teamId, actor);
+        Instant now = now();
+        jdbc.update("""
+                UPDATE invitations SET revoked_at = ?
+                WHERE team_id = ? AND accepted_at IS NULL AND revoked_at IS NULL
+                """, Timestamp.from(now), teamId);
+
+        byte[] secret = new byte[32];
+        random.nextBytes(secret);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
+        UUID id = UUID.randomUUID();
+        Instant expiresAt = now.plus(INVITE_LIFETIME);
+        jdbc.update("""
+                INSERT INTO invitations (id, team_id, created_by, token_digest, expires_at)
+                VALUES (?, ?, ?, ?, ?)
+                """, id, teamId, actor, digest(token), Timestamp.from(expiresAt));
+        return new IssuedInvitation(id, token, expiresAt);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void revokeInvitation(UUID teamId, UUID invitationId, UUID actor) {
+        lockTeam(teamId);
+        requireLeader(teamId, actor);
+        Invitation invitation = lockInvitation(teamId, invitationId);
+        if (invitation.acceptedBy() != null) {
+            throw new TeamFailure(INVITE_USED);
+        }
+        if (!invitation.revoked()) {
+            jdbc.update("UPDATE invitations SET revoked_at = ? WHERE id = ?", Timestamp.from(now()), invitationId);
+        }
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Team acceptInvitation(String token, UUID actor) {
+        InvitationTarget target = jdbc.query("""
+                SELECT id, team_id FROM invitations WHERE token_digest = ?
+                """, (row, index) -> new InvitationTarget(row.getObject("id", UUID.class),
+                row.getObject("team_id", UUID.class)), digest(token))
+                .stream().findFirst().orElseThrow(() -> new TeamFailure(NOT_FOUND));
+        lockTeam(target.teamId());
+        Invitation invitation = lockInvitation(target.teamId(), target.id());
+        Optional<Team> current = findActiveTeam(target.teamId(), actor);
+        if (invitation.acceptedBy() != null) {
+            if (!actor.equals(invitation.acceptedBy())) {
+                throw new TeamFailure(INVITE_USED);
+            }
+            return current.orElseThrow(() -> new TeamFailure(INVITE_USED));
+        }
+        Instant now = now();
+        if (invitation.revoked() || !invitation.expiresAt().isAfter(now)) {
+            throw new TeamFailure(INVITE_UNAVAILABLE);
+        }
+        if (current.isPresent()) {
+            return current.get();
+        }
+
+        jdbc.update("""
+                INSERT INTO memberships (id, team_id, account_id, role, joined_at)
+                VALUES (?, ?, ?, 'MEMBER', ?)
+                ON CONFLICT (team_id, account_id) DO UPDATE
+                SET revoked_at = NULL, joined_at = EXCLUDED.joined_at, role = EXCLUDED.role
+                """, UUID.randomUUID(), target.teamId(), actor, Timestamp.from(now));
+        jdbc.update("UPDATE invitations SET accepted_at = ?, accepted_by = ? WHERE id = ?",
+                Timestamp.from(now), actor, target.id());
+        return requireActiveTeam(target.teamId(), actor);
+    }
+
+    private void lockTeam(UUID teamId) {
+        // Invitation and membership writes take the team lock before locking an invitation.
+        if (jdbc.queryForList("SELECT id FROM teams WHERE id = ? FOR UPDATE", UUID.class, teamId).isEmpty()) {
+            throw new TeamFailure(NOT_FOUND);
+        }
+    }
+
+    private void requireLeader(UUID teamId, UUID actor) {
+        if (requireActiveTeam(teamId, actor).role() != Role.LEADER) {
+            throw new TeamFailure(FORBIDDEN);
+        }
+    }
+
+    private Invitation lockInvitation(UUID teamId, UUID invitationId) {
+        return jdbc.query("""
+                SELECT expires_at, revoked_at, accepted_by FROM invitations
+                WHERE team_id = ? AND id = ? FOR UPDATE
+                """, (row, index) -> new Invitation(row.getTimestamp("expires_at").toInstant(),
+                row.getTimestamp("revoked_at") != null, row.getObject("accepted_by", UUID.class)), teamId, invitationId)
+                .stream().findFirst().orElseThrow(() -> new TeamFailure(NOT_FOUND));
+    }
+
     private Team requireActiveTeam(UUID teamId, UUID actor) {
+        return findActiveTeam(teamId, actor).orElseThrow(() -> new TeamFailure(NOT_FOUND));
+    }
+
+    private Optional<Team> findActiveTeam(UUID teamId, UUID actor) {
         return jdbc.query("""
                 SELECT t.id, t.name, m.role
                 FROM teams t JOIN memberships m ON m.team_id = t.id
                 WHERE t.id = ? AND m.account_id = ? AND m.revoked_at IS NULL
                 """, (row, index) -> team(row), teamId, actor)
-                .stream().findFirst().orElseThrow(() -> new TeamFailure(NOT_FOUND));
+                .stream().findFirst();
+    }
+
+    private Instant now() {
+        return clock.instant().truncatedTo(ChronoUnit.MICROS);
     }
 
     private static Team team(ResultSet row) throws SQLException {
@@ -118,6 +233,19 @@ class TeamService {
     }
 
     record CreatedTeam(Team team, boolean created) {
+    }
+
+    record IssuedInvitation(UUID id, String token, Instant expiresAt) {
+        @Override
+        public String toString() {
+            return "IssuedInvitation[id=" + id + ", expiresAt=" + expiresAt + "]";
+        }
+    }
+
+    private record InvitationTarget(UUID id, UUID teamId) {
+    }
+
+    private record Invitation(Instant expiresAt, boolean revoked, UUID acceptedBy) {
     }
 
     private record TeamRequest(byte[] hash, UUID teamId) {

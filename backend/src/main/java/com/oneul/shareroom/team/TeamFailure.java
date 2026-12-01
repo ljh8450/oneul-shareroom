@@ -6,8 +6,11 @@ final class TeamFailure extends RuntimeException {
     enum Reason {
         AUTH_REQUIRED(HttpStatus.UNAUTHORIZED, "다시 로그인해 주세요."),
         VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요."),
+        FORBIDDEN(HttpStatus.FORBIDDEN, "이 작업을 할 권한이 없어요."),
         NOT_FOUND(HttpStatus.NOT_FOUND, "항목을 찾을 수 없어요."),
-        IDEMPOTENCY_KEY_REUSED(HttpStatus.CONFLICT, "이전 요청과 이름이 달라요. 팀 목록을 확인해 주세요.");
+        IDEMPOTENCY_KEY_REUSED(HttpStatus.CONFLICT, "이전 요청과 이름이 달라요. 팀 목록을 확인해 주세요."),
+        INVITE_USED(HttpStatus.CONFLICT, "이미 사용한 초대예요. 팀장에게 새 초대를 요청해 주세요."),
+        INVITE_UNAVAILABLE(HttpStatus.GONE, "초대가 만료됐거나 취소됐어요. 팀장에게 새 초대를 요청해 주세요.");
 
         final HttpStatus status;
         final String message;
