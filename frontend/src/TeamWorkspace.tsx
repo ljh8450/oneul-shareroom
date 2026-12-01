@@ -1,0 +1,99 @@
+import type { Account } from './session';
+import { TeamHome, TeamUnavailable } from './TeamHome';
+import { TeamList } from './TeamList';
+import { acceptInvite, TeamApiError, teamErrorMessage } from './teamApi';
+import { clearInvite, clearTeamReturn, teamPath } from './teamEntry';
+import type { readTeamEntry } from './teamEntry';
+import { useTeamAction } from './useTeamRequests';
+import './teams.css';
+
+const seoulDate = new Intl.DateTimeFormat('ko-KR', {
+  timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
+});
+
+function Invite({ token, account, checkSession }: {
+  token: string | null;
+  account: Account;
+  checkSession: () => void;
+}) {
+  const action = useTeamAction(checkSession);
+  const terminal = action.error instanceof TeamApiError && [400, 404, 409, 410].includes(action.error.status);
+
+  function accept() {
+    if (!token) return;
+    void action.run(async signal => {
+      try {
+        const team = await acceptInvite(account.id, token, signal);
+        if (signal.aborted) return;
+        clearInvite();
+        clearTeamReturn();
+        window.location.replace(teamPath(team.id));
+      } catch (error) {
+        if (!signal.aborted && error instanceof TeamApiError && [400, 404, 409, 410].includes(error.status)) clearInvite();
+        throw error;
+      }
+    });
+  }
+
+  return (
+    <section className="team-card team-invite-page">
+      <h1>팀 초대</h1>
+      <p><strong>{account.displayName}</strong> 계정으로 참여합니다.</p>
+      {action.error != null && (
+        <p className="team-message team-error" role="alert">
+          {action.error instanceof TeamApiError && action.error.status === 404
+            ? '초대 링크를 확인할 수 없어요. 팀장에게 새 초대를 요청해 주세요.'
+            : teamErrorMessage(action.error)}
+        </p>
+      )}
+      {!token && action.error == null && (
+        <p className="team-message team-error" role="alert">초대 링크를 확인할 수 없어요. 팀장에게 새 초대를 요청해 주세요.</p>
+      )}
+      <div className="team-actions">
+        {token && !terminal && (
+          <button className="team-primary" type="button" disabled={action.busy} onClick={accept}>
+            {action.busy ? '참여 중' : '초대 수락'}
+          </button>
+        )}
+        <a className="team-secondary" href="/" onClick={clearInvite}>팀 목록으로</a>
+      </div>
+    </section>
+  );
+}
+
+export function TeamWorkspace({ account, active, entry, logoutFailed, checkSession, signOut }: {
+  account: Account;
+  active: boolean;
+  entry: ReturnType<typeof readTeamEntry>;
+  logoutFailed: boolean;
+  checkSession: () => void;
+  signOut: () => void;
+}) {
+  return (
+    <div className="team-site">
+      <header className="team-header">
+        <div className="team-header-inner">
+          <a className="team-brand" href="/" onClick={() => {
+            clearInvite();
+            clearTeamReturn();
+          }}><span className="brand-mark" aria-hidden="true" />오늘, 공유함</a>
+          <div className="team-account">
+            <div>
+              <h2>{account.displayName}님, 안녕하세요.</h2>
+              <time dateTime={account.today} title="오늘 · 서울 기준">{seoulDate.format(new Date(account.today))}</time>
+            </div>
+            <button className="team-secondary" type="button" onClick={signOut}>로그아웃</button>
+          </div>
+        </div>
+      </header>
+      <main className="team-main">
+        {logoutFailed && <p className="team-message team-error" role="alert">로그아웃을 완료하지 못했어요. 다시 시도해 주세요.</p>}
+        {entry.kind === 'invite' && <Invite key={entry.token} token={entry.token} account={account} checkSession={checkSession} />}
+        {entry.kind === 'detail' && <TeamHome key={entry.id} teamId={entry.id} accountId={account.id}
+          active={active} checkSession={checkSession} />}
+        {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
+        {entry.kind === 'not-found' && <TeamUnavailable />}
+      </main>
+    </div>
+  );
+}

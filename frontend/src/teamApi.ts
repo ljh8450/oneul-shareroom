@@ -1,0 +1,84 @@
+import { readAccount, readCsrfToken, sessionRequest } from './session';
+
+export type TeamRole = 'LEADER' | 'MEMBER';
+export type Team = { id: string; name: string; role: TeamRole };
+export type TeamMember = { membershipId: string; accountId: string; displayName: string; role: TeamRole };
+export type TeamDetail = { team: Team; members: TeamMember[]; activeInvitationId: string | null };
+export type IssuedInvite = { id: string; inviteUrl: string; expiresAt: string };
+
+export class TeamApiError extends Error {
+  constructor(readonly status: number, readonly code: string) {
+    super('Team request failed.');
+  }
+}
+
+export function teamErrorMessage(error: unknown): string {
+  if (error instanceof TeamApiError) {
+    switch (error.code) {
+      case 'VALIDATION_FAILED': return '입력값을 확인해 주세요.';
+      case 'CSRF_INVALID': return '요청을 확인하지 못했어요. 다시 시도해 주세요.';
+      case 'FORBIDDEN': return '이 작업을 할 권한이 없어요.';
+      case 'NOT_FOUND': return '팀이나 항목을 열 수 없어요.';
+      case 'IDEMPOTENCY_KEY_REUSED': return '이전 요청과 이름이 달라요. 팀 목록을 확인해 주세요.';
+      case 'INVITE_USED': return '이미 사용한 초대예요. 팀장에게 새 초대를 요청해 주세요.';
+      case 'LEADER_REQUIRED': return '팀에는 팀장이 한 명 필요해요.';
+      case 'INVITE_UNAVAILABLE': return '초대가 만료됐거나 취소됐어요. 팀장에게 새 초대를 요청해 주세요.';
+    }
+  }
+  return '연결을 확인하고 다시 시도해 주세요.';
+}
+
+async function checked(response: Response): Promise<Response> {
+  if (response.ok) return response;
+  const error = await response.json().catch(() => null);
+  throw new TeamApiError(response.status, typeof error?.code === 'string' ? error.code : '');
+}
+
+async function write(path: string, accountId: string, signal: AbortSignal, options: RequestInit) {
+  const token = await readCsrfToken(signal);
+  if (!token || (await readAccount(signal))?.id !== accountId) {
+    throw new TeamApiError(401, 'AUTH_REQUIRED');
+  }
+
+  const headers = new Headers(options.headers);
+  headers.set('X-CSRF-TOKEN', token);
+  if (options.body) headers.set('Content-Type', 'application/json');
+  // If the account changes after the check, its session cannot use this token.
+  return checked(await sessionRequest(path, signal, { ...options, headers }));
+}
+
+function teamApiPath(teamId: string) {
+  return '/api/teams/' + encodeURIComponent(teamId);
+}
+
+export async function listTeams(signal: AbortSignal): Promise<{ items: Team[] }> {
+  return (await checked(await sessionRequest('/api/teams', signal))).json();
+}
+
+export async function getTeam(teamId: string, signal: AbortSignal): Promise<TeamDetail> {
+  return (await checked(await sessionRequest(teamApiPath(teamId), signal))).json();
+}
+
+export async function createTeam(accountId: string, name: string, key: string, signal: AbortSignal): Promise<Team> {
+  return (await write('/api/teams', accountId, signal, {
+    method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ name }),
+  })).json();
+}
+
+export async function issueInvite(accountId: string, teamId: string, signal: AbortSignal): Promise<IssuedInvite> {
+  return (await write(teamApiPath(teamId) + '/invitations', accountId, signal, { method: 'POST' })).json();
+}
+
+export async function revokeInvite(accountId: string, teamId: string, invitationId: string, signal: AbortSignal) {
+  await write(teamApiPath(teamId) + '/invitations/' + encodeURIComponent(invitationId), accountId, signal, { method: 'DELETE' });
+}
+
+export async function acceptInvite(accountId: string, token: string, signal: AbortSignal): Promise<Team> {
+  return (await write('/api/invitations/accept', accountId, signal, {
+    method: 'POST', body: JSON.stringify({ token }),
+  })).json();
+}
+
+export async function revokeMember(accountId: string, teamId: string, memberId: string, signal: AbortSignal) {
+  await write(teamApiPath(teamId) + '/members/' + encodeURIComponent(memberId), accountId, signal, { method: 'DELETE' });
+}

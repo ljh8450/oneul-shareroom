@@ -1,0 +1,295 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile } from 'node:fs/promises';
+import { createServer, request as proxyRequest } from 'node:http';
+import { extname, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const { chromium } = await import(process.env.SHAREROOM_PLAYWRIGHT_MODULE
+  ? pathToFileURL(process.env.SHAREROOM_PLAYWRIGHT_MODULE).href : 'playwright-core');
+const backend = new URL(process.env.SHAREROOM_BROWSER_BACKEND);
+assert.equal(backend.origin.startsWith('http://localhost:'), true);
+const oidc = new URL(process.env.SHAREROOM_BROWSER_OIDC);
+assert.equal(oidc.hostname, '127.0.0.1');
+
+const dist = fileURLToPath(new URL('../frontend/dist', import.meta.url));
+const output = resolve(process.env.SHAREROOM_BROWSER_OUTPUT ?? 'build/team-browser');
+const contentTypes = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
+const createKeys = [];
+const teamCreateStatuses = [];
+const nextAccount = new WeakMap();
+const invitePosts = [];
+
+function relay(request, response) {
+  const create = request.url === '/api/teams' && request.method === 'POST';
+  if (create) createKeys.push(request.headers['idempotency-key']);
+  const firstCreate = create && createKeys.length === 1;
+  const target = proxyRequest(new URL(request.url, backend), {
+    method: request.method,
+    headers: request.headers,
+  }, upstream => {
+    if (create) teamCreateStatuses.push(upstream.statusCode);
+    if (request.url === '/api/invitations/accept' && request.method === 'POST') invitePosts.push(upstream.statusCode);
+    if (firstCreate) {
+      upstream.resume().once('end', () => {
+        response.writeHead(502, { 'Content-Type': 'application/json' });
+        response.end('{"code":"SERVER_ERROR"}');
+      });
+      return;
+    }
+    response.writeHead(upstream.statusCode, upstream.headers);
+    upstream.pipe(response);
+  });
+  target.on('error', () => {
+    response.statusCode = 502;
+    response.end();
+  });
+  request.pipe(target);
+}
+
+const server = createServer(async (request, response) => {
+  const { pathname } = new URL(request.url, 'http://localhost');
+  if (pathname.startsWith('/api/') || pathname.startsWith('/oauth2/') || pathname.startsWith('/login/oauth2/')) {
+    return relay(request, response);
+  }
+  const path = resolve(dist, pathname === '/' || pathname === '/invite' || pathname.startsWith('/teams/')
+    ? 'index.html' : '.' + pathname);
+  try {
+    if (!path.startsWith(dist + sep)) throw new Error('Invalid path.');
+    const content = await readFile(path);
+    response.writeHead(200, { 'Content-Type': contentTypes[extname(path)] ?? 'application/octet-stream' });
+    response.end(content);
+  } catch {
+    response.statusCode = 404;
+    response.end();
+  }
+});
+
+await mkdir(output, { recursive: true });
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const address = 'http://127.0.0.1:' + server.address().port;
+const browser = await chromium.launch(process.env.SHAREROOM_CHROME_PATH
+  ? { executablePath: process.env.SHAREROOM_CHROME_PATH } : { channel: 'chrome' });
+const errors = [];
+const unexpectedTabs = [];
+
+async function page(viewport) {
+  const tab = await browser.newPage({ viewport });
+  tab.setDefaultTimeout(12_000);
+  tab.on('pageerror', error => errors.push(error.message));
+  tab.context().on('page', () => unexpectedTabs.push(`${viewport.width}×${viewport.height}`));
+  await tab.route(url => url.origin === oidc.origin && url.pathname === '/authorize', async route => {
+    const url = new URL(route.request().url());
+    assert.equal(url.searchParams.get('prompt'), 'select_account');
+    assert.equal(new URL(url.searchParams.get('redirect_uri')).origin, address);
+    url.searchParams.set('fixture_account', nextAccount.get(tab));
+    await route.continue({ url: url.href });
+  });
+  return tab;
+}
+
+async function openLink(tab, link) {
+  const url = new URL(link);
+  assert.equal(url.pathname, '/invite');
+  assert.equal(url.search, '');
+  await tab.goto(address + url.pathname + url.hash);
+  await tab.waitForURL(value => value.pathname === '/invite' && !value.hash);
+  assert.equal(new URL(tab.url()).hash, '');
+}
+
+function signIn(tab, account) {
+  nextAccount.set(tab, account);
+  return tab.getByRole('link', { name: 'Google로 로그인' }).click();
+}
+
+function heading(tab, title) {
+  return tab.getByRole('heading', { name: title, exact: true });
+}
+
+async function expire(kind, id) {
+  const url = new URL('/browser-fixture/expire', oidc);
+  url.search = new URLSearchParams({ kind, id }).toString();
+  assert.equal((await fetch(url, { method: 'POST' })).status, 200);
+}
+
+try {
+  const leader = await page({ width: 1440, height: 900 });
+  await leader.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: () => Promise.reject(new Error('Denied for this test.')) },
+    });
+  });
+  await leader.goto(address);
+  await signIn(leader, 'a');
+  await heading(leader, '내 팀').waitFor();
+  await leader.getByText(/아직 참여 중인 팀이 없어요/).waitFor();
+  await leader.getByRole('button', { name: '팀 만들기' }).click();
+  const name = leader.getByRole('textbox', { name: '팀 이름' });
+  assert.equal(await name.evaluate(input => input === document.activeElement), true);
+  await leader.getByRole('button', { name: '팀 생성', exact: true }).click();
+  await leader.getByText(/팀 이름을 1자 이상/).waitFor();
+  await name.fill('데이터베이스 스터디');
+  await leader.screenshot({ path: resolve(output, '01-team-create.png') });
+  await leader.getByRole('button', { name: '팀 생성', exact: true }).click();
+  await leader.getByRole('alert').filter({ hasText: '연결을 확인하고' }).waitFor();
+  assert.equal(await name.inputValue(), '데이터베이스 스터디');
+  await leader.getByRole('button', { name: '팀 생성', exact: true }).click();
+  await heading(leader, '데이터베이스 스터디').waitFor();
+  assert.deepEqual(teamCreateStatuses, [201, 200]);
+  assert.equal(createKeys[0] === createKeys[1] && Boolean(createKeys[0]), true);
+  const team = leader.url();
+  await leader.getByRole('link', { name: '‹ 내 팀' }).click();
+  await heading(leader, '내 팀').waitFor();
+  await leader.getByRole('link', { name: /데이터베이스 스터디/ }).click();
+  await heading(leader, '데이터베이스 스터디').waitFor();
+  console.log('PASS desktop create, keyboard focus, empty input, lost response and idempotent retry');
+
+  await leader.getByRole('button', { name: '초대 링크 발급' }).click();
+  const link = leader.getByRole('textbox', { name: '공유할 초대 링크' });
+  const invite = await link.inputValue();
+  await leader.getByRole('button', { name: '링크 복사' }).click();
+  await leader.getByText(/직접 복사해 주세요/).waitFor();
+  assert.equal(await link.evaluate(input => input.selectionStart === 0 && input.selectionEnd === input.value.length), true);
+  await leader.screenshot({ path: resolve(output, '02-leader-invite.png'), mask: [link], maskColor: '#d5ddd4' });
+  await leader.evaluate(() => Reflect.deleteProperty(navigator, 'clipboard'));
+  await leader.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: address });
+  await leader.getByRole('button', { name: '링크 복사' }).click();
+  await leader.getByRole('status').filter({ hasText: '초대 링크를 복사했어요' }).waitFor();
+  assert.equal(await leader.evaluate(() => navigator.clipboard.readText()) === invite, true);
+
+  const member = await page({ width: 390, height: 844 });
+  await openLink(member, invite);
+  await heading(member, '팀 초대').waitFor();
+  await signIn(member, 'b');
+  await heading(member, '팀 초대').waitFor();
+  await member.getByText(/계정으로 참여합니다/).waitFor();
+  assert.equal(new URL(member.url()).pathname, '/invite');
+  assert.equal(new URL(member.url()).hash, '');
+  assert.equal(await member.evaluate(() => Object.keys(sessionStorage).includes('shareroom:pending-invite')), true);
+  await member.screenshot({ path: resolve(output, '03-invite-accept-mobile.png') });
+  await member.getByRole('button', { name: '초대 수락' }).click();
+  await heading(member, '데이터베이스 스터디').waitFor();
+  assert.equal(await member.evaluate(() => Object.keys(sessionStorage).includes('shareroom:pending-invite')), false);
+  assert.equal(await member.getByRole('button', { name: '초대 링크 발급' }).count(), 0);
+  assert.equal(await member.evaluate(() => document.documentElement.scrollWidth), 390);
+  await member.screenshot({ path: resolve(output, '04-member-home-mobile.png') });
+  await openLink(member, invite);
+  await member.getByRole('button', { name: '초대 수락' }).click();
+  await heading(member, '데이터베이스 스터디').waitFor();
+  console.log('PASS mobile OIDC return, fragment removed, explicit acceptance and same-account retry');
+
+  const outsider = await page({ width: 390, height: 844 });
+  await outsider.goto(team);
+  await signIn(outsider, 'c');
+  await heading(outsider, '팀을 열 수 없어요').waitFor();
+  assert.equal(outsider.url(), team);
+  assert.equal(await heading(outsider, '데이터베이스 스터디').count(), 0);
+  await openLink(outsider, invite);
+  await outsider.getByRole('button', { name: '초대 수락' }).click();
+  await outsider.getByRole('alert').filter({ hasText: '이미 사용한 초대' }).waitFor();
+  assert.equal(await outsider.evaluate(() => Object.keys(sessionStorage).includes('shareroom:pending-invite')), false);
+
+  await leader.reload();
+  const remove = leader.getByRole('button', { name: '김가을 멤버 제외' });
+  await remove.click();
+  await leader.getByRole('dialog').waitFor();
+  assert.equal(await leader.getByRole('button', { name: '돌아가기' }).evaluate(button => button === document.activeElement), true);
+  await leader.keyboard.press('Escape');
+  await leader.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.equal(await remove.evaluate(button => button === document.activeElement), true);
+  await remove.click();
+  await leader.getByRole('dialog').getByRole('button', { name: '멤버 제외' }).click();
+  await leader.getByRole('status').filter({ hasText: '멤버를 제외했어요' }).waitFor();
+  await member.reload();
+  await heading(member, '팀을 열 수 없어요').waitFor();
+  assert.equal(await heading(member, '팀을 열 수 없어요').evaluate(element => element === document.activeElement), true);
+  await member.screenshot({ path: resolve(output, '05-access-denied-mobile.png') });
+  await member.getByRole('link', { name: '팀 목록으로' }).click();
+  await member.getByText(/아직 참여 중인 팀이 없어요/).waitFor();
+
+  await leader.getByRole('button', { name: '초대 링크 발급' }).click();
+  const revoked = await link.inputValue();
+  await leader.getByRole('button', { name: '초대 취소' }).click();
+  await leader.getByRole('dialog').getByRole('button', { name: '초대 취소' }).click();
+  await leader.getByRole('status').filter({ hasText: '초대 링크를 취소했어요' }).waitFor();
+  await openLink(member, revoked);
+  await member.getByRole('button', { name: '초대 수락' }).click();
+  await member.getByRole('alert').filter({ hasText: '만료됐거나 취소됐어요' }).waitFor();
+
+  await leader.getByRole('button', { name: '초대 링크 발급' }).click();
+  const expired = await link.inputValue();
+  const detailApi = '/api' + new URL(team).pathname;
+  const info = await (await leader.request.get(address + detailApi)).json();
+  await expire('invitation', info.activeInvitationId);
+  await openLink(member, expired);
+  await member.getByRole('button', { name: '초대 수락' }).click();
+  await member.getByRole('alert').filter({ hasText: '만료됐거나 취소됐어요' }).waitFor();
+  assert.equal(invitePosts.at(-1), 410);
+  await leader.reload();
+  console.log('PASS outsider 404, used, revoked and expired links, role controls, keyboard dismissal and revocation');
+
+  await leader.getByRole('button', { name: '초대 링크 발급' }).click();
+  const freshInvite = await link.inputValue();
+  await openLink(member, freshInvite);
+  await member.getByRole('button', { name: '초대 수락' }).click();
+  await heading(member, '데이터베이스 스터디').waitFor();
+  await member.getByRole('button', { name: '팀 탈퇴' }).click();
+  await member.getByRole('dialog').getByRole('button', { name: '팀 탈퇴' }).click();
+  await member.getByText(/아직 참여 중인 팀이 없어요/).waitFor();
+
+  await leader.reload();
+  const issueUrl = address + detailApi + '/invitations';
+  await leader.route(issueUrl, route => {
+    const headers = route.request().headers();
+    delete headers['x-csrf-token'];
+    return route.continue({ headers });
+  }, { times: 1 });
+  const csrfFailure = leader.waitForResponse(response => response.url() === issueUrl && response.status() === 403);
+  await leader.getByRole('button', { name: '초대 링크 발급' }).click();
+  await csrfFailure;
+  await leader.getByRole('alert').filter({ hasText: '요청을 확인하지 못했어요' }).waitFor();
+  await leader.getByRole('button', { name: '초대 링크 발급' }).click();
+  const racingInvite = await link.inputValue();
+  await Promise.all([openLink(member, racingInvite), openLink(outsider, racingInvite)]);
+  const start = invitePosts.length;
+  const contenders = [member, outsider];
+  const acceptResponses = contenders.map(tab => tab.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/invitations/accept' && response.request().method() === 'POST'));
+  await Promise.all(contenders.map(tab => tab.getByRole('button', { name: '초대 수락' }).click()));
+  const results = await Promise.all(acceptResponses);
+  assert.deepEqual(invitePosts.slice(start).sort(), [200, 409]);
+  const winner = results[0].status() === 200 ? member : outsider;
+  const loser = winner === member ? outsider : member;
+  await heading(winner, '데이터베이스 스터디').waitFor();
+  await loser.getByRole('alert').filter({ hasText: '이미 사용한 초대' }).waitFor();
+  if (winner === outsider) {
+    await leader.reload();
+    await leader.getByRole('button', { name: '정겨울 멤버 제외' }).click();
+    await leader.getByRole('dialog').getByRole('button', { name: '멤버 제외' }).click();
+    await leader.getByRole('status').filter({ hasText: '멤버를 제외했어요' }).waitFor();
+  }
+  console.log('PASS two-account concurrent acceptance and recovery after a rejected CSRF token');
+
+  await member.bringToFront();
+  await member.goto(team);
+  await heading(member, winner === member ? '데이터베이스 스터디' : '팀을 열 수 없어요').waitFor();
+  await expire('session', 'b');
+  await member.reload();
+  await member.getByRole('alert').filter({ hasText: '로그인 시간이 만료됐어요' }).waitFor();
+
+  await leader.getByRole('button', { name: '로그아웃' }).click();
+  await leader.getByText('로그아웃했어요.').waitFor();
+  await signIn(leader, 'c');
+  await heading(leader, '정겨울님, 안녕하세요.').waitFor();
+  await leader.goto(team);
+  await heading(leader, '팀을 열 수 없어요').waitFor();
+  assert.equal(await heading(leader, '박여름님, 안녕하세요.').count(), 0);
+  assert.equal(await heading(leader, '데이터베이스 스터디').count(), 0);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(unexpectedTabs, [], 'Team navigation must stay in each existing browser tab.');
+  console.log('PASS rejoin, self-leave, session expiry and OIDC account switch denying the prior team address');
+  console.log('PASS team navigation did not open extra tabs in the desktop or mobile browser contexts');
+} finally {
+  await browser.close();
+  await new Promise(resolve => server.close(resolve));
+}

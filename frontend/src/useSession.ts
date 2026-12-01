@@ -5,7 +5,8 @@ import type { Account } from './session';
 type SignedOutReason = 'signed-out' | 'expired' | 'login-failed';
 
 type SessionState =
-  | { kind: 'checking' | 'signing-out' | 'unavailable' }
+  | { kind: 'checking'; account?: Account }
+  | { kind: 'signing-out' | 'unavailable' }
   | { kind: 'signed-in'; account: Account; logoutFailed: boolean }
   | { kind: 'signed-out'; reason?: SignedOutReason };
 
@@ -47,7 +48,10 @@ export function useSession() {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    setState({ kind: 'checking' });
+    setState(previous => ({
+      kind: 'checking',
+      account: previous.kind === 'signed-in' || previous.kind === 'checking' ? previous.account : undefined,
+    }));
     try {
       const account = await readAccount(controller.signal);
       if (controller.signal.aborted) return;
@@ -85,7 +89,7 @@ export function useSession() {
   }, [refresh]);
 
   async function signOut() {
-    if (endingSession.current) return;
+    if (endingSession.current) return false;
     endingSession.current = true;
     request.current?.abort();
     const controller = new AbortController();
@@ -93,13 +97,15 @@ export function useSession() {
     setState({ kind: 'signing-out' });
     try {
       const reason = await endSession(controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
       signedIn.current = false;
       rememberSession(false);
       setState({ kind: 'signed-out', reason });
+      return true;
     } catch {
       endingSession.current = false;
       if (!controller.signal.aborted) void refresh(true);
+      return false;
     } finally {
       endingSession.current = false;
     }
