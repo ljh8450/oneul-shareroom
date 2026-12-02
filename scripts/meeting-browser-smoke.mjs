@@ -178,6 +178,25 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   assert.equal(await summaryInput.inputValue(), summary);
   assert.equal(await focused(button(leader, '저장 결과 확인')), true);
   await shot(leader, '08-meeting-finalization-recovery-desktop.png');
+
+  for (const [url, errorHeading] of [
+    [address + '/api/me', '연결을 확인해 주세요'],
+    [api, '회차를 다시 불러오지 못했어요'],
+    [detailApi, '회차를 다시 불러오지 못했어요'],
+    [api + '/materials', '회차를 다시 불러오지 못했어요'],
+  ]) {
+    await leader.route(url, route => route.fulfill({ status: 503, json: { code: 'SERVER_ERROR' } }), { times: 1 });
+    await leader.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await heading(leader, errorHeading).waitFor();
+    assert.equal(await summaryInput.isVisible(), false);
+    await button(leader, '다시 시도').click();
+    await button(leader, '저장 결과 확인').waitFor();
+    assert.equal(await summaryInput.inputValue(), summary);
+    assert.equal(await field(leader, '다음 회차 제목').inputValue(), '인덱스 실행 계획');
+    assert.equal(await field(leader, '준비 제목').inputValue(), '실습 문제 한 개 풀기');
+    assert.equal(await leader.getByRole('checkbox', { name: /발표 양식/ }).isChecked(), true);
+  }
+
   await button(leader, '저장 결과 확인').click();
   await button(leader, '같은 요청으로 확인').click();
   await leader.waitForURL(detail);
@@ -204,7 +223,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await link(member, '트랜잭션 격리 수준').click();
   await text(member, summary).waitFor();
   assert.equal(member.url(), detail);
-  console.log('PASS AT-07 and AT-08 successor, stable request keys and input after a lost response');
+  console.log('PASS AT-07 and AT-08 successor, stable request keys and input after a lost response and refresh failures');
 
   await button(leader, '발표 양식 공개 철회').click();
   const dialog = leader.getByRole('dialog');

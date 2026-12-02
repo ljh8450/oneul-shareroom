@@ -3,17 +3,17 @@ import { TeamApiError } from './teamApi';
 
 type Result<T> =
   | { kind: 'loading' }
-  | { kind: 'ready'; data: T }
+  | { kind: 'ready'; data: T; refreshFailure?: { error: unknown } }
   | { kind: 'error'; error: unknown };
 
 export function useTeamQuery<T>(read: (signal: AbortSignal) => Promise<T>, active: boolean, checkSession: () => void,
-    keepMountedDuringCheck = false) {
+    keepReadyOnRefresh = false) {
   const [result, setResult] = useState<Result<T>>({ kind: 'loading' });
   const [checking, setChecking] = useState(true);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     setChecking(true);
-    if (!keepMountedDuringCheck) setResult({ kind: 'loading' });
+    if (!keepReadyOnRefresh) setResult({ kind: 'loading' });
     if (!active) {
       return;
     }
@@ -24,19 +24,22 @@ export function useTeamQuery<T>(read: (signal: AbortSignal) => Promise<T>, activ
       setChecking(false);
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
-      setResult({ kind: 'error', error });
+      const recoverable = !(error instanceof TeamApiError) || error.status >= 500 || [408, 429].includes(error.status);
+      setResult(previous => keepReadyOnRefresh && recoverable && previous.kind === 'ready'
+        ? { ...previous, refreshFailure: { error } }
+        : { kind: 'error', error });
       setChecking(false);
       if (error instanceof TeamApiError && error.status === 401) checkSession();
     });
     return () => controller.abort();
-  }, [read, active, revision, checkSession, keepMountedDuringCheck]);
+  }, [read, active, revision, checkSession, keepReadyOnRefresh]);
 
   function reload() {
     setRevision(value => value + 1);
   }
 
   function update(change: (data: T) => T) {
-    setResult(previous => previous.kind === 'ready' ? { kind: 'ready', data: change(previous.data) } : previous);
+    setResult(previous => previous.kind === 'ready' ? { ...previous, data: change(previous.data) } : previous);
   }
 
   return { result, checking, reload, update };

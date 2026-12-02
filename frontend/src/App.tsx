@@ -15,7 +15,7 @@ export function App() {
   const { state, refresh, signOut } = useSession();
   const isBusy = state.kind === 'checking' || state.kind === 'signing-out';
   const active = state.kind === 'signed-in';
-  const account = state.kind === 'signed-in' || state.kind === 'checking' ? state.account : undefined;
+  const account = 'account' in state ? state.account : undefined;
   const checkSession = useCallback(() => { void refresh(); }, [refresh]);
   const [entry, setEntry] = useState(readTeamEntry);
 

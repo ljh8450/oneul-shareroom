@@ -51,11 +51,15 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, active, ch
     <button className="team-secondary" type="button" onClick={reload}>다시 시도</button>
   </section>;
 
-  const { team, detail, catalog } = result.data;
+  const { data: { team, detail, catalog }, refreshFailure } = result;
   const leader = team.team.role === 'LEADER';
   return <>
-    {checking && <p role="status">회차를 확인하고 있어요.</p>}
-    <div hidden={checking}>
+    {checking ? <p role="status">회차를 확인하고 있어요.</p> : refreshFailure && <section className="team-card">
+      <MeetingHeading>회차를 다시 불러오지 못했어요</MeetingHeading>
+      <MeetingError error={refreshFailure.error} />
+      <button className="team-secondary" type="button" onClick={reload}>다시 시도</button>
+    </section>}
+    <div hidden={checking || Boolean(refreshFailure)}>
       {finalize ? leader
         ? <MeetingFinalization meeting={detail.meeting} materials={catalog} members={team.members} accountId={accountId}
           checkSession={checkSession} refresh={refresh} recheck={recheck} />
