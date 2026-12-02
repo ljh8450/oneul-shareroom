@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
@@ -62,5 +63,16 @@ class MeetingController {
         var meeting = meetings.cancel(parseUuid(teamId), parseUuid(meetingId), accountId(user),
                 MeetingWrite.parseCancelVersion(body));
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).body(meeting);
+    }
+
+    @PostMapping("/{meetingId}/finalize")
+    ResponseEntity<MeetingService.FinalizeResult> finalizeMeeting(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String meetingId,
+            @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
+        var finalized = meetings.finalizeMeeting(parseUuid(teamId), parseUuid(meetingId), accountId(user),
+                parseUuid(key), MeetingWrite.parseFinalize(body));
+        var status = finalized.created() ? HttpStatus.CREATED : HttpStatus.OK;
+        return ResponseEntity.status(status).header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
+                .body(finalized.result());
     }
 }

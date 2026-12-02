@@ -4,6 +4,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -12,6 +13,7 @@ import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.meeting.MeetingService.Status;
 import com.oneul.shareroom.team.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,12 +31,14 @@ class MaterialService {
             """;
 
     private final JdbcTemplate jdbc;
+    private final JdbcClient queries;
     private final TeamService teams;
     private final WriteRequests writes;
     private final Clock clock;
 
     MaterialService(JdbcTemplate jdbc, TeamService teams, WriteRequests writes, Clock clock) {
         this.jdbc = jdbc;
+        this.queries = JdbcClient.create(jdbc);
         this.teams = teams;
         this.writes = writes;
         this.clock = clock;
@@ -88,6 +92,30 @@ class MaterialService {
                 WHERE link.team_id = ? AND link.meeting_id = ? AND m.revoked_at IS NULL
                 ORDER BY link.position, m.id
                 """, MaterialService::material, teamId, meetingId);
+    }
+
+    void requirePublic(UUID teamId, List<UUID> materialIds) {
+        if (materialIds.isEmpty()) {
+            return;
+        }
+        long publicCount = queries.sql("""
+                SELECT count(*) FROM materials
+                WHERE team_id = :teamId AND id IN (:ids) AND revoked_at IS NULL
+                """).param("teamId", teamId).param("ids", materialIds).query(Long.class).single();
+        if (publicCount != materialIds.size()) {
+            throw new ApiFailure(NOT_FOUND);
+        }
+    }
+
+    void linkToNewMeeting(UUID teamId, UUID meetingId, List<UUID> materialIds) {
+        var links = new ArrayList<Object[]>(materialIds.size());
+        for (UUID materialId : materialIds) {
+            links.add(new Object[]{teamId, meetingId, materialId, links.size()});
+        }
+        jdbc.batchUpdate("""
+                INSERT INTO meeting_materials (team_id, meeting_id, material_id, position)
+                VALUES (?, ?, ?, ?)
+                """, links);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

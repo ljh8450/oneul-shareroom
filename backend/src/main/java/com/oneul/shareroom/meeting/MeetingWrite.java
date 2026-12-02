@@ -5,6 +5,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -27,6 +28,10 @@ record MeetingWrite(String title, Instant startsAt, String callUrl, List<Prepara
 
     static MeetingWrite parse(JsonNode body) {
         requireObjectSize(body, 4);
+        return meetingFields(body);
+    }
+
+    private static MeetingWrite meetingFields(JsonNode body) {
         String title = requiredText(stringValue(body.path("title")), 120);
         Instant startsAt = timestamp(body.path("startsAt"));
         String callUrl = callUrl(body.path("callUrl"));
@@ -50,6 +55,28 @@ record MeetingWrite(String title, Instant startsAt, String callUrl, List<Prepara
     static int parseCancelVersion(JsonNode body) {
         requireObjectSize(body, 1);
         return expectedVersion(body);
+    }
+
+    static FinalizeWrite parseFinalize(JsonNode body) {
+        requireObjectSize(body, 3);
+        int version = expectedVersion(body);
+        String summary = requiredText(stringValue(body.path("summary")), 4000);
+        JsonNode next = body.path("nextMeeting");
+        requireObjectSize(next, 5);
+        MeetingWrite meeting = meetingFields(next);
+
+        JsonNode ids = next.path("materialIds");
+        if (!ids.isArray() || ids.size() > 30) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+        var materialIds = new ArrayList<UUID>(ids.size());
+        for (JsonNode id : ids) {
+            materialIds.add(parseUuid(stringValue(id)));
+        }
+        if (new HashSet<>(materialIds).size() != materialIds.size()) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+        return new FinalizeWrite(version, summary, meeting, List.copyOf(materialIds));
     }
 
     private static int expectedVersion(JsonNode body) {
@@ -106,5 +133,8 @@ record MeetingWrite(String title, Instant startsAt, String callUrl, List<Prepara
     }
 
     record ScheduleWrite(Instant startsAt, String callUrl, int expectedVersion) {
+    }
+
+    record FinalizeWrite(int expectedVersion, String summary, MeetingWrite nextMeeting, List<UUID> materialIds) {
     }
 }

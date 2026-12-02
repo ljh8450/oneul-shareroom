@@ -13,8 +13,10 @@ import java.util.Objects;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.meeting.MaterialService.Material;
 import com.oneul.shareroom.meeting.MeetingWrite.DueKind;
+import com.oneul.shareroom.meeting.MeetingWrite.FinalizeWrite;
 import com.oneul.shareroom.meeting.MeetingWrite.PreparationWrite;
 import com.oneul.shareroom.meeting.MeetingWrite.ScheduleWrite;
 import com.oneul.shareroom.team.TeamService;
@@ -23,6 +25,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.ACTIVE_MEETING_EXISTS;
 import static com.oneul.shareroom.api.ApiFailure.Reason.INVALID_MEETING_STATE;
@@ -32,6 +35,7 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
 
 @Service
 class MeetingService {
+    private static final String FINALIZE_MEETING = "finalizeMeeting";
     private static final String SELECT_MEETING = """
             SELECT m.id, m.team_id, m.title, m.starts_at, m.call_url, m.status, m.summary, m.completed_at,
                    m.previous_meeting_id, m.version,
@@ -44,13 +48,18 @@ class MeetingService {
     private final JdbcClient queries;
     private final TeamService teams;
     private final MaterialService materials;
+    private final WriteRequests writes;
+    private final ObjectMapper json;
     private final Clock clock;
 
-    MeetingService(JdbcTemplate jdbc, TeamService teams, MaterialService materials, Clock clock) {
+    MeetingService(JdbcTemplate jdbc, TeamService teams, MaterialService materials, WriteRequests writes,
+            ObjectMapper json, Clock clock) {
         this.jdbc = jdbc;
         this.queries = JdbcClient.create(jdbc);
         this.teams = teams;
         this.materials = materials;
+        this.writes = writes;
+        this.json = json;
         this.clock = clock;
     }
 
@@ -62,28 +71,8 @@ class MeetingService {
         requireActiveAssignees(teamId, request.preparations());
 
         UUID id = UUID.randomUUID();
-        Status status = openStatus(request.startsAt());
-        int inserted = jdbc.update("""
-                INSERT INTO meetings (id, team_id, title, starts_at, call_url, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (team_id) WHERE status IN ('UNSCHEDULED', 'SCHEDULED') DO NOTHING
-                """, id, teamId, request.title(), sqlTime(request.startsAt()), request.callUrl(), status.name(),
-                Timestamp.from(now), Timestamp.from(now));
-        if (inserted == 0) {
-            throw new ApiFailure(ACTIVE_MEETING_EXISTS);
-        }
-
-        var preparations = new ArrayList<Object[]>(request.preparations().size());
-        for (var preparation : request.preparations()) {
-            preparations.add(new Object[]{UUID.randomUUID(), teamId, id, preparation.title(),
-                    preparation.assigneeMembershipId(), preparation.dueKind().name(),
-                    sqlTime(preparation.fixedDueAt()), preparations.size()});
-        }
-        jdbc.batchUpdate("""
-                INSERT INTO preparations (id, team_id, meeting_id, title, assignee_membership_id, due_kind,
-                                          fixed_due_at, position)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, preparations);
+        insertMeeting(teamId, id, null, request, now);
+        insertPreparations(teamId, id, request.preparations());
         return findMeeting(teamId, id);
     }
 
@@ -101,6 +90,43 @@ class MeetingService {
     public Meeting cancel(UUID teamId, UUID meetingId, UUID actor, int expectedVersion) {
         Meeting meeting = requireEditableMeeting(teamId, meetingId, actor, expectedVersion);
         return saveSchedule(meeting, meeting.startsAt(), meeting.callUrl(), Status.CANCELED, now());
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public FinalizedMeeting finalizeMeeting(UUID teamId, UUID meetingId, UUID actor, UUID key, FinalizeWrite request) {
+        teams.lockForLeader(teamId, actor);
+        Meeting current = findMeeting(teamId, meetingId);
+        UUID nextId = UUID.randomUUID();
+        String path = "/api/teams/" + teamId + "/meetings/" + meetingId + "/finalize";
+        String normalized = path + "\n" + json.writeValueAsString(request);
+        var previous = writes.claim(actor, FINALIZE_MEETING, key, normalized, List.of(meetingId, nextId));
+        if (previous.isPresent()) {
+            var ids = previous.get();
+            return new FinalizedMeeting(finalizationResult(teamId, ids.get(0), ids.get(1)), false);
+        }
+
+        requireOpenVersion(current, request.expectedVersion());
+        Instant now = now();
+        MeetingWrite next = request.nextMeeting();
+        requireFutureStart(next.startsAt(), now);
+        requireActiveAssignees(teamId, next.preparations());
+        materials.requirePublic(teamId, request.materialIds());
+
+        int updated = jdbc.update("""
+                UPDATE meetings
+                SET status = 'COMPLETED', summary = ?, completed_at = ?, completed_by = ?,
+                    version = version + 1, schedule_revision = schedule_revision + 1, updated_at = ?
+                WHERE team_id = ? AND id = ? AND version = ?
+                """, request.summary(), Timestamp.from(now), actor, Timestamp.from(now),
+                teamId, meetingId, request.expectedVersion());
+        if (updated != 1) {
+            throw new ApiFailure(VERSION_CONFLICT);
+        }
+
+        insertMeeting(teamId, nextId, meetingId, next, now);
+        materials.linkToNewMeeting(teamId, nextId, request.materialIds());
+        insertPreparations(teamId, nextId, next.preparations());
+        return new FinalizedMeeting(finalizationResult(teamId, meetingId, nextId), true);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -140,13 +166,48 @@ class MeetingService {
         // Team membership changes and meeting writes use this lock through commit.
         teams.lockForLeader(teamId, actor);
         Meeting meeting = findMeeting(teamId, meetingId);
+        requireOpenVersion(meeting, expectedVersion);
+        return meeting;
+    }
+
+    private static void requireOpenVersion(Meeting meeting, int expectedVersion) {
         if (meeting.version() != expectedVersion) {
             throw new ApiFailure(VERSION_CONFLICT);
         }
         if (!meeting.status().isOpen()) {
             throw new ApiFailure(INVALID_MEETING_STATE);
         }
-        return meeting;
+    }
+
+    private void insertMeeting(UUID teamId, UUID id, UUID previousId, MeetingWrite request, Instant now) {
+        int inserted = jdbc.update("""
+                INSERT INTO meetings (id, team_id, previous_meeting_id, title, starts_at, call_url,
+                                      status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (team_id) WHERE status IN ('UNSCHEDULED', 'SCHEDULED') DO NOTHING
+                """, id, teamId, previousId, request.title(), sqlTime(request.startsAt()), request.callUrl(),
+                openStatus(request.startsAt()).name(), Timestamp.from(now), Timestamp.from(now));
+        if (inserted == 0) {
+            throw new ApiFailure(ACTIVE_MEETING_EXISTS);
+        }
+    }
+
+    private void insertPreparations(UUID teamId, UUID meetingId, List<PreparationWrite> items) {
+        var preparations = new ArrayList<Object[]>(items.size());
+        for (var preparation : items) {
+            preparations.add(new Object[]{UUID.randomUUID(), teamId, meetingId, preparation.title(),
+                    preparation.assigneeMembershipId(), preparation.dueKind().name(),
+                    sqlTime(preparation.fixedDueAt()), preparations.size()});
+        }
+        jdbc.batchUpdate("""
+                INSERT INTO preparations (id, team_id, meeting_id, title, assignee_membership_id, due_kind,
+                                          fixed_due_at, position)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, preparations);
+    }
+
+    private FinalizeResult finalizationResult(UUID teamId, UUID completedId, UUID nextId) {
+        return new FinalizeResult(findMeeting(teamId, completedId), findMeeting(teamId, nextId));
     }
 
     private Meeting saveSchedule(Meeting meeting, Instant startsAt, String callUrl, Status status, Instant now) {
@@ -238,6 +299,12 @@ class MeetingService {
     }
 
     record MeetingList(Meeting current, List<Meeting> recent) {
+    }
+
+    record FinalizeResult(Meeting meeting, Meeting nextMeeting) {
+    }
+
+    record FinalizedMeeting(FinalizeResult result, boolean created) {
     }
 
     record MeetingDetail(Meeting meeting, List<Material> materials, List<Preparation> preparations) {
