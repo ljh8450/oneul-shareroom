@@ -9,15 +9,19 @@ import type { TeamDetail } from './teamApi';
 import { meetingPath, teamPath } from './teamEntry';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 
-type PageData = { team: TeamDetail; detail: MeetingDetail; catalog: Material[] };
+type PageData = { team: TeamDetail; detail: MeetingDetail; carryForwardMaterials: Material[] };
 
 export function MeetingPage({ teamId, meetingId, accountId, finalize, active, checkSession }: {
   teamId: string; meetingId: string; accountId: string; finalize: boolean; active: boolean; checkSession: () => void;
 }) {
   const read = useCallback(async (signal: AbortSignal): Promise<PageData> => {
     const [team, detail] = await Promise.all([getTeam(teamId, signal), getMeeting(teamId, meetingId, signal)]);
-    const catalog = finalize && team.team.role === 'LEADER' ? (await getMaterials(teamId, signal)).items : [];
-    return { team, detail, catalog };
+    if (!finalize || team.team.role !== 'LEADER') return { team, detail, carryForwardMaterials: [] };
+
+    const { items } = await getMaterials(teamId, signal);
+    const currentMaterialIds = new Set(detail.materials.map(material => material.id));
+    const carryForwardMaterials = [...detail.materials, ...items.filter(material => !currentMaterialIds.has(material.id))];
+    return { team, detail, carryForwardMaterials };
   }, [teamId, meetingId, finalize]);
   const { result, checking, update, reload } = useTeamQuery(read, active, checkSession, true);
   const [unavailable, setUnavailable] = useState(false);
@@ -51,7 +55,7 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, active, ch
     <button className="team-secondary" type="button" onClick={reload}>다시 시도</button>
   </section>;
 
-  const { data: { team, detail, catalog }, refreshFailure } = result;
+  const { data: { team, detail, carryForwardMaterials }, refreshFailure } = result;
   const leader = team.team.role === 'LEADER';
   return <>
     {checking ? <p role="status">회차를 확인하고 있어요.</p> : refreshFailure && <section className="team-card">
@@ -61,7 +65,7 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, active, ch
     </section>}
     <div hidden={checking || Boolean(refreshFailure)}>
       {finalize ? leader
-        ? <MeetingFinalization meeting={detail.meeting} materials={catalog} members={team.members} accountId={accountId}
+        ? <MeetingFinalization meeting={detail.meeting} materials={carryForwardMaterials} members={team.members} accountId={accountId}
           checkSession={checkSession} refresh={refresh} recheck={recheck} />
         : <section className="team-card">
           <MeetingHeading>팀장만 회차를 마무리할 수 있어요</MeetingHeading>

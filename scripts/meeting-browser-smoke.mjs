@@ -136,13 +136,34 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   console.log('PASS AT-05 source, selected-only copy, clipboard fallback and returning from external denial');
 
   await leader.goto(detail);
+  const csrf = (await (await leader.request.get(address + '/api/csrf')).json()).token;
+  for (let index = 1; index <= 49; index++) {
+    const registered = await leader.request.post(detailApi + '/materials', {
+      headers: { 'X-CSRF-TOKEN': csrf, 'Idempotency-Key': crypto.randomUUID() },
+      data: { title: '최근 자료 ' + index, kind: 'REFERENCE', url: 'https://study.example.test/recent-' + index },
+    });
+    assert.equal(registered.status(), 201);
+  }
+  const { materials: currentMaterials } = await (await leader.request.get(detailApi)).json();
+  assert.equal(currentMaterials.length, 51);
+  const originalMaterial = currentMaterials.find(material => material.title === '발표 양식');
+  assert.ok(originalMaterial);
+  const { items: recentMaterials } = await (await leader.request.get(api + '/materials')).json();
+  assert.equal(recentMaterials.length, 50);
+  assert.equal(recentMaterials.some(material => material.id === originalMaterial.id), false);
+
   await link(leader, '회차 마무리').click();
   await heading(leader, '회차 마무리').waitFor();
   const finalizeUrl = leader.url();
+  const carryChoices = leader.getByRole('group', { name: '다음 회차에 가져올 자료' }).getByRole('checkbox');
+  const originalChoice = carryChoices.and(leader.getByRole('checkbox', { name: /발표 양식/ }));
+  assert.equal(await carryChoices.count(), 51);
+  assert.equal(await originalChoice.count(), 1);
+  assert.equal(await originalChoice.and(carryChoices.first()).count(), 1);
   const summaryInput = field(leader, '이번 회차 요약');
   await summaryInput.fill(summary);
   await field(leader, '다음 회차 제목').fill('인덱스 실행 계획');
-  await leader.getByRole('checkbox', { name: /발표 양식/ }).check();
+  await originalChoice.check();
   await button(leader, '준비 추가').click();
   await field(leader, '준비 제목').fill('실습 문제 한 개 풀기');
   await field(leader, '담당자').selectOption({ label: '김가을' });
@@ -216,6 +237,9 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await text(member, '실습 문제 한 개 풀기').waitFor();
   await member.getByRole('checkbox', { name: '발표 양식', exact: true }).waitFor();
   assert.equal(await member.getByRole('checkbox', { name: '별도 참고 문서', exact: true }).count(), 0);
+  const nextApi = address + '/api' + new URL(next).pathname;
+  const { materials: nextMaterials } = await (await member.request.get(nextApi)).json();
+  assert.deepEqual(nextMaterials, [originalMaterial]);
   await assertViewport(member, 390);
   await shot(member, '09-next-meeting-mobile.png');
   await member.reload();
@@ -224,6 +248,14 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await text(member, summary).waitFor();
   assert.equal(member.url(), detail);
   console.log('PASS AT-07 and AT-08 successor, stable request keys and input after a lost response and refresh failures');
+
+  await leader.goto(next + '/finalize');
+  await heading(leader, '회차 마무리').waitFor();
+  assert.equal(await carryChoices.count(), 51);
+  assert.equal(await originalChoice.and(carryChoices.first()).count(), 1);
+  await originalChoice.check();
+  await leader.goto(detail);
+  console.log('PASS 51 public materials: current and inherited materials can be carried forward with their original source, with no duplicate choices');
 
   await button(leader, '발표 양식 공개 철회').click();
   const dialog = leader.getByRole('dialog');
@@ -239,7 +271,11 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
     await heading(member, url === team ? '팀 자료' : '회차 자료').waitFor();
     assert.equal(await member.getByRole('checkbox', { name: '발표 양식', exact: true }).count(), 0);
   }
-  console.log('PASS AT-06 revoked material is hidden in past, next and team views');
+  await leader.goto(next + '/finalize');
+  await heading(leader, '회차 마무리').waitFor();
+  assert.equal(await carryChoices.count(), 50);
+  assert.equal(await originalChoice.count(), 0);
+  console.log('PASS AT-06 revoked material is hidden in past, next and team views and carry-forward choices');
 
   await leader.setViewportSize({ width: 390, height: 844 });
   await leader.goto(next);
