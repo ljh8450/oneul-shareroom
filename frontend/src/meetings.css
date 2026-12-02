@@ -78,6 +78,10 @@
   margin: .25rem 0 0;
 }
 
+.meeting-capture {
+  margin-top: .55rem;
+}
+
 .meeting-summary {
   white-space: pre-wrap;
 }

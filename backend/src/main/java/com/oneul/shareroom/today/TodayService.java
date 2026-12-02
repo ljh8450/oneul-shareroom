@@ -118,13 +118,17 @@ class TodayService {
                 """, request.isCompleted(), Timestamp.from(clock.instant().truncatedTo(ChronoUnit.MICROS)),
                 request.hasMemo(), request.memo(), taskId, ownerId, request.expectedVersion());
 
-        var task = jdbc.query(SELECT_PERSONAL_TASK + "WHERE t.id = ? AND t.owner_id = ?",
-                TodayService::personalTask, taskId, ownerId).stream().findFirst()
-                .orElseThrow(() -> new ApiFailure(NOT_FOUND));
+        var task = getTask(taskId, ownerId);
         if (updated == 0) {
             throw new ApiFailure(VERSION_CONFLICT);
         }
         return task;
+    }
+
+    public PersonalTask getTask(UUID taskId, UUID ownerId) {
+        return jdbc.query(SELECT_PERSONAL_TASK + "WHERE t.id = ? AND t.owner_id = ?",
+                TodayService::personalTask, taskId, ownerId).stream().findFirst()
+                .orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }
 
     private static PersonalTask personalTask(ResultSet row, int index) throws SQLException {

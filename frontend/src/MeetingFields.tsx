@@ -42,16 +42,19 @@ export function MeetingError({ error }: { error: unknown }) {
   return error != null ? <p className="team-message team-error" role="alert">{meetingError(error)}</p> : null;
 }
 
-export function PreparationList({ items, members }: { items: Preparation[]; members: TeamMember[] }) {
+export function PreparationList({ items, members, renderAction }: {
+  items: Preparation[]; members: TeamMember[]; renderAction?: (item: Preparation) => ReactNode;
+}) {
   if (!items.length) return <p>등록된 준비가 없어요.</p>;
   return <ul className="meeting-preparations">
     {items.map(item => <li key={item.id}>
-      <strong>{item.title}</strong>
+      <strong id={'preparation-' + item.id}>{item.title}</strong>
       <p className="team-meta">
         {item.assigneeMembershipId
           ? members.find(member => member.membershipId === item.assigneeMembershipId)?.displayName ?? '이전 멤버'
           : '공통 준비'} · {item.dueAt ? <MeetingDate value={item.dueAt} /> : '기한 미정'}
       </p>
+      {renderAction?.(item)}
     </li>)}
   </ul>;
 }

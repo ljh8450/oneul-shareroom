@@ -958,6 +958,31 @@ paths:
       x-feature-ids: [TODAY-01, UX-01]
       x-design-status: "파일럿 계약"
   /api/today/tasks/{taskId}:
+    get:
+      tags: ["오늘"]
+      summary: "내가 담은 할 일 다시 열기"
+      operationId: getPersonalTask
+      parameters:
+        - $ref: "#/components/parameters/TaskId"
+      responses:
+        "200":
+          description: "소유자의 개인 할 일"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalTask"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      description: "완료 날짜와 관계없이 소유자가 지정한 할 일을 연다. 팀 접근을 잃으면 source와 dueAt은 null이다."
+      x-priority: "상"
+      x-feature-ids: [TODAY-01]
+      x-design-status: "파일럿 계약"
     patch:
       tags: ["오늘"]
       summary: "개인 할 일 완료와 메모 갱신"

@@ -4,7 +4,9 @@ const returnKey = 'shareroom:team-return';
 const routeId = '([\\da-f]{8}-(?:[\\da-f]{4}-){3}[\\da-f]{12})';
 const teamRoute = new RegExp('^/teams/' + routeId + '$', 'i');
 const meetingRoute = new RegExp('^/teams/' + routeId + '/meetings/' + routeId + '(/finalize)?$', 'i');
-const teamReturn = (path: string) => path === invitePath || teamRoute.test(path) || meetingRoute.test(path);
+const todayTask = new RegExp('^#task-' + routeId + '$', 'i');
+const todayReturn = new RegExp('^/today(?:#task-' + routeId + ')?$', 'i');
+const teamReturn = (path: string) => path === invitePath || todayReturn.test(path) || teamRoute.test(path) || meetingRoute.test(path);
 const tokenPattern = /^[A-Za-z0-9_-]{32,256}$/;
 let pageInvite: string | null = null;
 
@@ -41,7 +43,8 @@ export function clearInvite() {
 }
 
 export function rememberTeamReturn() {
-  const path = window.location.pathname;
+  const { pathname, hash } = window.location;
+  const path = pathname === '/today' && todayTask.test(hash) ? pathname + hash : pathname;
   writeTab(returnKey, teamReturn(path) ? path : null);
 }
 
@@ -54,7 +57,9 @@ export function restoreTeamReturn() {
   const path = readTab(returnKey);
   clearTeamReturn();
   if (url.pathname === '/' && path && teamReturn(path)) {
-    url.pathname = path;
+    const destination = new URL(path, url.origin);
+    url.pathname = destination.pathname;
+    url.hash = destination.hash;
     window.history.replaceState(window.history.state, '', url);
   }
   if (url.pathname !== invitePath) clearInvite();
@@ -70,6 +75,9 @@ export function meetingPath(teamId: string, meetingId: string) {
 
 export function readTeamEntry() {
   const path = window.location.pathname;
+  if (path === '/today') {
+    return { kind: 'today', taskId: todayTask.exec(window.location.hash)?.[1].toLowerCase() ?? null } as const;
+  }
   if (path === invitePath) {
     const saved = pageInvite ?? readTab(inviteKey);
     const token = saved && tokenPattern.test(saved) ? saved : null;

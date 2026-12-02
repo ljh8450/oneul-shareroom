@@ -1,0 +1,23 @@
+.today-date { display: block; margin-top: .45rem; color: var(--team-muted); }
+.today-columns { display: grid; grid-template-columns: minmax(12rem, .72fr) minmax(0, 1.55fr); gap: 1rem; align-items: start; }
+.today-schedule ul { list-style: none; padding: 0; margin: .8rem 0 0; }
+.today-schedule li { display: grid; justify-items: start; padding-block: .5rem; }
+.today-schedule li + li, .today-item + .today-item { border-top: 1px solid var(--team-line); }
+.today-schedule .team-text-link { text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.today-schedule time, .today-source { color: var(--team-muted); font-size: .88rem; }
+.today-task { padding-block: 1rem; overflow-wrap: anywhere; scroll-margin-block: 1rem 6rem; }
+.today-item:last-child .today-task { padding-bottom: 0; }
+.today-task h3 { margin: 0; font-size: 1.05rem; }
+.today-task-heading, .today-source { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem .8rem; }
+.today-check { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; cursor: pointer; }
+.team-main .today-check input { width: 1.15rem; min-height: 0; height: 1.15rem; margin: 0; accent-color: var(--team-primary); }
+.today-memo { display: grid; justify-items: start; gap: .4rem; margin-top: .75rem; }
+.today-memo label { font-size: .9rem; }
+.today-memo textarea { resize: vertical; min-height: 3.3rem; width: 100%; border: 1px solid #82978b; border-radius: .55rem; padding: .55rem .75rem; font: inherit; line-height: 1.45; color: inherit; background: white; }
+.today-conflict { margin-block: .75rem; padding: .65rem .85rem; border-inline-start: 3px solid #8a6332; background: #faf4e8; }
+.today-conflict strong { white-space: pre-wrap; }
+.today-task:focus-visible { outline: 2px solid var(--team-primary); outline-offset: 3px; }
+.today-selected { margin-top: 1.2rem; padding-top: 1rem; }
+@media (max-width: 48rem) {
+  .today-columns { grid-template-columns: minmax(0, 1fr); }
+}

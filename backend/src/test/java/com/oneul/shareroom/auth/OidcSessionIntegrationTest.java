@@ -1548,6 +1548,10 @@ class OidcSessionIntegrationTest {
             var expected = withTaskSource(original, ended, preps.get(0), null)
                     .put("completedAt", completedAt.toString()).put("memo", "개인 완료 메모").put("version", 2);
             assertThat(json.readTree(replay.body())).isEqualTo(expected);
+            var reopened = leader.get("/api/today/tasks/" + original.get("id").asString());
+            assertThat(reopened.statusCode()).isEqualTo(200);
+            assertPrivateNoStore(reopened);
+            assertThat(json.readTree(reopened.body())).isEqualTo(expected);
             assertError(leader.write(capturePath(path, preps.get(1)), "POST", csrf, null),
                     409, "INVALID_MEETING_STATE");
             assertThat(jdbc.queryForObject("SELECT count(*) FROM personal_tasks WHERE preparation_id = ?",
@@ -1696,6 +1700,8 @@ class OidcSessionIntegrationTest {
         assertThat(original.get("dueAt").asString()).isEqualTo("2030-01-03T09:00:00Z");
         assertThat(original.get("source").isObject()).isTrue();
         String path = "/api/today/tasks/" + original.get("id").asString();
+        assertError(new Browser().get(path), 401, "AUTH_REQUIRED");
+        assertError(leader.get(path), 404, "NOT_FOUND");
         for (int version : List.of(1, 5)) {
             var denied = leader.write(path, "PATCH", leaderCsrf,
                     json.createObjectNode().put("expectedVersion", version).put("memo", "팀장 시도").toString());
@@ -1711,6 +1717,7 @@ class OidcSessionIntegrationTest {
         assertThat(updated).isEqualTo(original.deepCopy().putNull("source").putNull("dueAt")
                 .put("completedAt", now.toString()).put("memo", "내 메모").put("version", 2));
         assertThat(readToday(member).get("tasks")).containsExactly(updated);
+        assertThat(json.readTree(member.get(path).body())).isEqualTo(updated);
         assertThat(readToday(leader).get("tasks")).isEmpty();
     }
 
@@ -1834,6 +1841,23 @@ class OidcSessionIntegrationTest {
             };
             MockOidcProvider.respond(request, changed == 1 ? 200 : 404, "{}");
         });
+        LocalDate fixtureDate = LocalDate.now(SEOUL);
+        var browserClock = provider.server.createContext("/browser-fixture/clock", request -> {
+            if (!request.getRequestMethod().equals("POST")) {
+                MockOidcProvider.respond(request, 405, "{}");
+                return;
+            }
+            switch (formValue(request.getRequestURI().getRawQuery(), "day")) {
+                case "today" -> when(clock.instant()).thenReturn(fixtureDate.atTime(9, 0).atZone(SEOUL).toInstant());
+                case "tomorrow" -> when(clock.instant()).thenReturn(fixtureDate.plusDays(1).atTime(9, 0).atZone(SEOUL).toInstant());
+                case "reset" -> when(clock.instant()).thenAnswer(invocation -> Instant.now());
+                default -> {
+                    MockOidcProvider.respond(request, 400, "{}");
+                    return;
+                }
+            }
+            MockOidcProvider.respond(request, 200, "{}");
+        });
         var command = new ProcessBuilder("node", System.getenv("SHAREROOM_TEAM_BROWSER_SMOKE"));
         command.environment().put("SHAREROOM_BROWSER_BACKEND", app("/").toString());
         command.environment().put("SHAREROOM_BROWSER_OIDC", provider.origin());
@@ -1841,11 +1865,13 @@ class OidcSessionIntegrationTest {
         try {
             browser = command.inheritIO().start();
             int timeout = "1".equals(System.getenv("SHAREROOM_MEETING_BROWSER_SMOKE")) ? 300 : 150;
+            if ("1".equals(System.getenv("SHAREROOM_TODAY_BROWSER_SMOKE"))) timeout += 150;
             assertThat(browser.waitFor(timeout, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
             assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
         } finally {
             if (browser != null && browser.isAlive()) browser.destroyForcibly();
             provider.server.removeContext(expiry);
+            provider.server.removeContext(browserClock);
         }
     }
 

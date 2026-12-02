@@ -31,6 +31,13 @@ class TodayController {
                 .body(today.get(accountId(user)));
     }
 
+    @GetMapping("/api/today/tasks/{taskId}")
+    ResponseEntity<TodayService.PersonalTask> getTask(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String taskId) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
+                .body(today.getTask(parseUuid(taskId), accountId(user)));
+    }
+
     @PatchMapping("/api/today/tasks/{taskId}")
     ResponseEntity<TodayService.PersonalTask> update(@AuthenticationPrincipal AccountOidcUser user,
             @PathVariable String taskId, @RequestBody JsonNode body) {
