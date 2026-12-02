@@ -59,7 +59,7 @@ class ShareroomApplicationTest {
     }
 
     @Test
-    void appliesFlywayV1ThroughV5ToAnEmptyDatabase() {
+    void appliesFlywayV1ThroughV6ToAnEmptyDatabase() {
         var versions = jdbc.queryForList("""
                 SELECT version
                 FROM flyway_schema_history
@@ -67,12 +67,12 @@ class ShareroomApplicationTest {
                 ORDER BY installed_rank
                 """, String.class);
 
-        assertThat(versions).containsSubsequence("1", "2", "3", "4", "5");
+        assertThat(versions).containsSubsequence("1", "2", "3", "4", "5", "6");
         assertThat(jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()
                 """, String.class)).contains("accounts", "spring_session", "spring_session_attributes",
                 "teams", "memberships", "invitations", "write_requests", "meetings", "preparations",
-                "materials", "meeting_materials");
+                "materials", "meeting_materials", "personal_tasks");
     }
 
     @Test
@@ -174,7 +174,7 @@ class ShareroomApplicationTest {
                 VALUES (?, ?, ?, '기존 준비', 'MEETING_START', 0)
                 """, preparation, team, meeting);
 
-        var upgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v4").load().migrate();
+        var upgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v4").target("5").load().migrate();
 
         assertThat(upgrade.migrationsExecuted).isEqualTo(1);
         assertThat(upgrade.targetSchemaVersion).isEqualTo("5");
@@ -184,6 +184,52 @@ class ShareroomApplicationTest {
                 WHERE m.id = ? AND p.id = ?
                 """, meeting, preparation)).containsEntry("meeting_title", "기존 회차")
                 .containsEntry("preparation_title", "기존 준비");
+    }
+
+    @Test
+    void upgradesFromV5AndAllowsEachOwnerToKeepOneTaskPerExistingPreparation() {
+        Flyway.configure().dataSource(dataSource).schemas("upgrade_v5").target("5").load().migrate();
+        UUID owner = UUID.randomUUID();
+        UUID otherOwner = UUID.randomUUID();
+        UUID team = UUID.randomUUID();
+        UUID meeting = UUID.randomUUID();
+        UUID preparation = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO upgrade_v5.accounts (id, oidc_issuer, oidc_subject, display_name)
+                VALUES (?, 'https://issuer.example', 'first', '첫 사용자'), (?, 'https://issuer.example', 'second', '둘째 사용자')
+                """, owner, otherOwner);
+        jdbc.update("INSERT INTO upgrade_v5.teams (id, name) VALUES (?, '기존 팀')", team);
+        jdbc.update("""
+                INSERT INTO upgrade_v5.meetings (id, team_id, title, status)
+                VALUES (?, ?, '기존 회차', 'UNSCHEDULED')
+                """, meeting, team);
+        jdbc.update("""
+                INSERT INTO upgrade_v5.preparations (id, team_id, meeting_id, title, due_kind, position)
+                VALUES (?, ?, ?, '기존 준비', 'MEETING_START', 0)
+                """, preparation, team, meeting);
+
+        var upgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v5").target("6").load().migrate();
+
+        assertThat(upgrade.migrationsExecuted).isEqualTo(1);
+        assertThat(upgrade.targetSchemaVersion).isEqualTo("6");
+        assertThat(jdbc.queryForMap("""
+                SELECT m.title AS meeting_title, p.title AS preparation_title
+                FROM upgrade_v5.meetings m JOIN upgrade_v5.preparations p ON p.meeting_id = m.id
+                WHERE m.id = ? AND p.id = ?
+                """, meeting, preparation)).containsEntry("meeting_title", "기존 회차")
+                .containsEntry("preparation_title", "기존 준비");
+        String insertTask = """
+                INSERT INTO upgrade_v5.personal_tasks (id, owner_id, preparation_id, title, planned_date)
+                VALUES (?, ?, ?, '담은 제목', DATE '2026-12-02')
+                """;
+        assertThat(jdbc.update(insertTask, UUID.randomUUID(), owner, preparation)).isEqualTo(1);
+        assertThat(jdbc.update(insertTask, UUID.randomUUID(), otherOwner, preparation)).isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update(insertTask, UUID.randomUUID(), owner, preparation))
+                .isInstanceOf(DuplicateKeyException.class);
+        assertThatThrownBy(() -> jdbc.update(insertTask, UUID.randomUUID(), UUID.randomUUID(), preparation))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update(insertTask, UUID.randomUUID(), owner, UUID.randomUUID()))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test

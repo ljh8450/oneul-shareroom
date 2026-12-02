@@ -65,6 +65,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -1343,6 +1344,153 @@ class OidcSessionIntegrationTest {
         var nextDetail = json.readTree(leader.get(team + "/meetings/" + nextId).body());
         assertThat(nextDetail.get("materials")).containsExactly(material);
         assertThat(nextDetail.get("preparations")).hasSize(2);
+    }
+
+    @Test
+    void todayRollsMeetingsAndCompletedTasksOverAtSeoulMidnight() throws Exception {
+        assertError(new Browser().get("/api/today"), 401, "AUTH_REQUIRED");
+        var owner = signIn("today-midnight", "자정 검증");
+        var csrf = csrfToken(owner);
+        var account = accountId(owner);
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T00:00:00Z"));
+        var empty = readToday(owner);
+        assertThat(empty.get("meetings")).isEmpty();
+        assertThat(empty.get("tasks")).isEmpty();
+
+        String before = "2030-01-01T14:59:00Z";
+        String midnight = "2030-01-01T15:00:00Z";
+        String first = createMeetingPath(owner, csrf, createTeamPath(owner, csrf), withPreparations("""
+                {"title":"준비 1","assigneeMembershipId":null,"dueKind":"MEETING_START","fixedDueAt":null},
+                {"title":"준비 2","assigneeMembershipId":null,"dueKind":"MEETING_START","fixedDueAt":null}
+                """));
+        String second = createMeetingPath(owner, csrf, createTeamPath(owner, csrf), withPreparations("""
+                {"title":"준비 3","assigneeMembershipId":null,"dueKind":"MEETING_START","fixedDueAt":null}
+                """));
+        var firstMeeting = updateSchedule(owner, csrf, first, scheduleWrite(before, null, 1));
+        var secondMeeting = updateSchedule(owner, csrf, second, scheduleWrite(midnight, null, 1));
+        var oldPreps = json.readTree(owner.get(first).body()).get("preparations");
+        var newPrep = json.readTree(owner.get(second).body()).get("preparations").get(0);
+        var pending = seedPersonalTask(account, oldPreps.get(0), "계속 준비", null, null);
+        var previous = seedPersonalTask(account, oldPreps.get(1), "자정 전 완료", before, null);
+        var atMidnight = seedPersonalTask(account, newPrep, "자정 완료", midnight, null);
+
+        when(clock.instant()).thenReturn(Instant.parse(before));
+        var yesterday = readToday(owner);
+        assertThat(yesterday.get("date").asString()).isEqualTo("2030-01-01");
+        assertThat(yesterday.get("meetings")).containsExactly(todayMeeting(firstMeeting));
+        assertThat(yesterday.get("tasks")).containsExactlyInAnyOrder(
+                withTaskSource(pending, firstMeeting, oldPreps.get(0), before),
+                withTaskSource(previous, firstMeeting, oldPreps.get(1), before));
+
+        when(clock.instant()).thenReturn(Instant.parse(midnight));
+        var today = readToday(owner);
+        assertThat(today.get("date").asString()).isEqualTo("2030-01-02");
+        assertThat(today.get("meetings")).containsExactly(todayMeeting(secondMeeting));
+        assertThat(today.get("tasks")).containsExactlyInAnyOrder(
+                withTaskSource(pending, firstMeeting, oldPreps.get(0), before),
+                withTaskSource(atMidnight, secondMeeting, newPrep, midnight));
+    }
+
+    @Test
+    void todayProjectsCurrentScheduleAndMembershipOntoEachOwnersSavedTasks() throws Exception {
+        var leader = signIn("today-access-leader", "준비 팀장");
+        var member = signIn("today-access-member", "준비 멤버");
+        var leaderCsrf = csrfToken(leader);
+        var memberCsrf = csrfToken(member);
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T00:00:00Z"));
+        var team = createTeamPath(leader, leaderCsrf);
+        String invitations = team + "/invitations";
+        var invite = issue(leader, invitations, leaderCsrf);
+        assertThat(member.acceptInvitation(invite.token(), memberCsrf).statusCode()).isEqualTo(200);
+        String membership = team + "/members/" + membershipId(member, team, 1);
+        String fixedDue = "2030-01-02T09:00:00Z";
+        String path = createMeetingPath(leader, leaderCsrf, team, withPreparations("""
+                {"title":"공통 준비","assigneeMembershipId":null,"dueKind":"MEETING_START","fixedDueAt":null},
+                {"title":"별도 기한","assigneeMembershipId":null,"dueKind":"FIXED","fixedDueAt":"%s"}
+                """.formatted(fixedDue)));
+        var detail = json.readTree(member.get(path).body());
+        var relative = detail.get("preparations").get(0);
+        var fixed = detail.get("preparations").get(1);
+        var memberId = accountId(member);
+        var relativeTask = seedPersonalTask(memberId, relative, "B가 담은 준비", "2029-12-31T23:00:00Z", "B 개인 메모");
+        var fixedTask = seedPersonalTask(memberId, fixed, "B의 고정 준비", null, "B 작업 중");
+        var leaderTask = seedPersonalTask(accountId(leader), relative, "A의 준비", null, "A 개인 메모");
+
+        var meeting = detail.get("meeting");
+        var initial = readToday(member);
+        assertThat(initial.get("meetings")).isEmpty();
+        assertThat(initial.get("tasks")).containsExactlyInAnyOrder(
+                withTaskSource(relativeTask, meeting, relative, null),
+                withTaskSource(fixedTask, meeting, fixed, fixedDue));
+        assertThat(readToday(leader).get("tasks")).containsExactly(withTaskSource(leaderTask, meeting, relative, null));
+
+        for (var start : List.of("2030-01-01T05:00:00Z", "2030-01-01T06:00:00Z")) {
+            meeting = updateSchedule(leader, leaderCsrf, path, scheduleWrite(start, null, meeting.get("version").asInt()));
+            var scheduled = readToday(member);
+            assertThat(scheduled.get("meetings")).containsExactly(todayMeeting(meeting));
+            assertThat(scheduled.get("tasks")).containsExactlyInAnyOrder(
+                    withTaskSource(relativeTask, meeting, relative, start),
+                    withTaskSource(fixedTask, meeting, fixed, fixedDue));
+        }
+
+        var beforeRevocation = readToday(member);
+        for (var actor : List.of(leader, member)) {
+            assertThat(actor.write(membership, "DELETE", actor == member ? memberCsrf : leaderCsrf, null).statusCode())
+                    .isEqualTo(204);
+            var inaccessible = readToday(member);
+            assertThat(inaccessible.get("meetings")).isEmpty();
+            assertThat(inaccessible.get("tasks")).containsExactlyInAnyOrder(relativeTask, fixedTask);
+            var rejoin = issue(leader, invitations, leaderCsrf);
+            assertThat(member.acceptInvitation(rejoin.token(), memberCsrf).statusCode()).isEqualTo(200);
+            assertThat(readToday(member)).isEqualTo(beforeRevocation);
+        }
+
+        var unscheduled = updateSchedule(leader, leaderCsrf, path, scheduleWrite(null, null, meeting.get("version").asInt()));
+        assertThat(readToday(member)).isEqualTo(initial);
+        meeting = updateSchedule(leader, leaderCsrf, path,
+                scheduleWrite("2030-01-01T06:00:00Z", null, unscheduled.get("version").asInt()));
+        var cancel = leader.write(path + "/cancel", "POST", leaderCsrf, versionWrite(meeting.get("version").asInt()));
+        assertThat(cancel.statusCode()).isEqualTo(200);
+        var canceledMeeting = json.readTree(cancel.body());
+        var canceled = readToday(member);
+        assertThat(canceled.get("meetings")).isEmpty();
+        assertThat(canceled.get("tasks")).containsExactlyInAnyOrder(
+                withTaskSource(relativeTask, canceledMeeting, relative, null),
+                withTaskSource(fixedTask, canceledMeeting, fixed, fixedDue));
+    }
+
+    private JsonNode readToday(Browser owner) throws Exception {
+        var response = owner.get("/api/today");
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(response);
+        var today = json.readTree(response.body());
+        assertThat(today.get("timeZone").asString()).isEqualTo("Asia/Seoul");
+        return today;
+    }
+
+    private ObjectNode seedPersonalTask(UUID owner, JsonNode preparation, String title, String completed, String memo) {
+        var id = UUID.randomUUID();
+        var planned = LocalDate.parse("2029-12-31");
+        jdbc.update("""
+                INSERT INTO personal_tasks (id, owner_id, preparation_id, title, planned_date, completed_at, memo, version)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 3)
+                """, id, owner, UUID.fromString(preparation.get("id").asString()), title, planned,
+                completed == null ? null : Timestamp.from(Instant.parse(completed)), memo);
+        return json.createObjectNode().put("id", id.toString()).put("title", title).put("plannedDate", planned.toString())
+                .put("completedAt", completed).put("memo", memo).put("version", 3).putNull("source").putNull("dueAt");
+    }
+
+    private ObjectNode withTaskSource(ObjectNode task, JsonNode meeting, JsonNode preparation, String dueAt) {
+        var expected = task.deepCopy().put("dueAt", dueAt);
+        expected.set("source", json.createObjectNode().set("teamId", meeting.get("teamId"))
+                .set("meetingId", meeting.get("id")).set("preparationId", preparation.get("id"))
+                .set("meetingStatus", meeting.get("status")));
+        return expected;
+    }
+
+    private ObjectNode todayMeeting(JsonNode meeting) {
+        return json.createObjectNode().set("id", meeting.get("id")).set("teamId", meeting.get("teamId"))
+                .set("title", meeting.get("title")).set("startsAt", meeting.get("startsAt"));
     }
 
     private JsonNode registerMaterial(Browser actor, String csrf, String meetingPath, String body) throws Exception {
