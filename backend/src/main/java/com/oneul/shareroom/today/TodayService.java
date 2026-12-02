@@ -7,6 +7,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import static com.oneul.shareroom.api.ApiFailure.Reason.FORBIDDEN;
 import static com.oneul.shareroom.api.ApiFailure.Reason.INVALID_MEETING_STATE;
 import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
+import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
 
 @Service
 class TodayService {
@@ -100,6 +102,29 @@ class TodayService {
                 TodayService::personalTask, ownerId, preparationId).stream().findFirst().orElseThrow(
                 () -> new ApiFailure(INVALID_MEETING_STATE, "마무리되거나 취소된 회차의 준비는 새로 담을 수 없어요."));
         return new CapturedTask(task, created);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public PersonalTask update(UUID taskId, UUID ownerId, PersonalTaskWrite request) {
+        int updated = jdbc.update("""
+                UPDATE personal_tasks
+                SET completed_at = CASE CAST(? AS boolean)
+                        WHEN true THEN COALESCE(completed_at, ?)
+                        WHEN false THEN NULL
+                        ELSE completed_at END,
+                    memo = CASE WHEN ? THEN ? ELSE memo END,
+                    version = version + 1
+                WHERE id = ? AND owner_id = ? AND version = ?
+                """, request.isCompleted(), Timestamp.from(clock.instant().truncatedTo(ChronoUnit.MICROS)),
+                request.hasMemo(), request.memo(), taskId, ownerId, request.expectedVersion());
+
+        var task = jdbc.query(SELECT_PERSONAL_TASK + "WHERE t.id = ? AND t.owner_id = ?",
+                TodayService::personalTask, taskId, ownerId).stream().findFirst()
+                .orElseThrow(() -> new ApiFailure(NOT_FOUND));
+        if (updated == 0) {
+            throw new ApiFailure(VERSION_CONFLICT);
+        }
+        return task;
     }
 
     private static PersonalTask personalTask(ResultSet row, int index) throws SQLException {

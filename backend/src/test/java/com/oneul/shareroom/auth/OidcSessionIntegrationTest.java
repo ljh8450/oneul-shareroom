@@ -1607,6 +1607,132 @@ class OidcSessionIntegrationTest {
         return meetingPath + "/preparations/" + preparation.get("id").asString() + "/capture";
     }
 
+    @Test
+    void patchesPersonalTaskCompletionTransitionsAndOnlyTheSuppliedFields() throws Exception {
+        var owner = signIn("patch-fields", "할 일 소유자");
+        var csrf = csrfToken(owner);
+        var original = captureFixedTask(createTeamPath(owner, csrf), owner, owner);
+        var first = Instant.parse("2030-01-01T01:00:00Z");
+        var later = first.plusSeconds(3600);
+        when(clock.instant()).thenReturn(first);
+        var completed = patchPersonalTask(owner, csrf, original,
+                json.createObjectNode().put("isCompleted", true).put("memo", "개인 메모"));
+        assertThat(completed).isEqualTo(original.deepCopy().put("completedAt", first.toString())
+                .put("memo", "개인 메모").put("version", 2));
+
+        when(clock.instant()).thenReturn(later);
+        var again = patchPersonalTask(owner, csrf, completed, json.createObjectNode().put("isCompleted", true));
+        assertThat(again.get("completedAt").asString()).isEqualTo(first.toString());
+        assertThat(again.get("memo").asString()).isEqualTo("개인 메모");
+        String limit = "🌱".repeat(1000);
+        var edited = patchPersonalTask(owner, csrf, again, json.createObjectNode().put("memo", limit));
+        assertThat(edited.get("memo").asString()).isEqualTo(limit);
+        assertThat(edited.get("completedAt").asString()).isEqualTo(first.toString());
+        var reopened = patchPersonalTask(owner, csrf, edited, json.createObjectNode().put("isCompleted", false));
+        assertThat(reopened.get("completedAt").isNull()).isTrue();
+        assertThat(reopened.get("memo").asString()).isEqualTo(limit);
+        var redone = patchPersonalTask(owner, csrf, reopened, json.createObjectNode().put("isCompleted", true));
+        assertThat(redone.get("completedAt").asString()).isEqualTo(later.toString());
+        var empty = patchPersonalTask(owner, csrf, redone, json.createObjectNode().put("memo", ""));
+        assertThat(empty.get("memo").asString()).isEmpty();
+        var cleared = patchPersonalTask(owner, csrf, empty, json.createObjectNode().putNull("memo"));
+        assertThat(cleared.get("memo").isNull()).isTrue();
+        assertThat(cleared.get("completedAt").asString()).isEqualTo(later.toString());
+        assertThat(readToday(owner).get("tasks")).containsExactly(cleared);
+    }
+
+    @Test
+    void rejectsInvalidPersonalTaskPatchesWithoutSavingPartialChanges() throws Exception {
+        var owner = signIn("patch-validation", "입력 검증");
+        var csrf = csrfToken(owner);
+        var original = captureFixedTask(createTeamPath(owner, csrf), owner, owner);
+        String path = "/api/today/tasks/" + original.get("id").asString();
+        String valid = "{\"expectedVersion\":1,\"isCompleted\":true}";
+        assertError(new Browser().write(path, "PATCH", null, valid), 401, "AUTH_REQUIRED");
+        assertError(owner.write(path, "PATCH", null, valid), 403, "CSRF_INVALID");
+        assertError(owner.write("/api/today/tasks/invalid", "PATCH", csrf, valid), 400, "VALIDATION_FAILED");
+        for (String invalid : List.of("{}", "[]", versionWrite(1), "{\"memo\":\"미저장\"}",
+                "{\"expectedVersion\":0,\"memo\":null}", "{\"expectedVersion\":1,\"memo\":17}",
+                "{\"expectedVersion\":1,\"isCompleted\":null}", "{\"expectedVersion\":1,\"isCompleted\":\"true\"}",
+                "{\"expectedVersion\":1,\"memo\":\"미저장\",\"title\":\"다른 제목\"}",
+                json.createObjectNode().put("expectedVersion", 1).put("isCompleted", true)
+                        .put("memo", "🌱".repeat(1001)).toString())) {
+            assertError(owner.write(path, "PATCH", csrf, invalid), 400, "VALIDATION_FAILED");
+        }
+        assertThat(readToday(owner).get("tasks")).containsExactly(original);
+    }
+
+    @Test
+    void acceptsOnlyOneConcurrentPersonalTaskPatchForTheSameVersion() throws Exception {
+        var first = signIn("patch-concurrent", "동시 수정자");
+        var second = signIn("patch-concurrent", "동시 수정자");
+        var firstCsrf = csrfToken(first);
+        var secondCsrf = csrfToken(second);
+        var original = captureFixedTask(createTeamPath(first, firstCsrf), first, first);
+        String path = "/api/today/tasks/" + original.get("id").asString();
+        var one = first.writeAsync(path, "PATCH", firstCsrf, "{\"expectedVersion\":1,\"memo\":\"첫째\"}");
+        var two = second.writeAsync(path, "PATCH", secondCsrf, "{\"expectedVersion\":1,\"memo\":\"둘째\"}");
+        var responseOne = one.join();
+        var responseTwo = two.join();
+        assertThat(List.of(responseOne.statusCode(), responseTwo.statusCode())).containsExactlyInAnyOrder(200, 409);
+        boolean firstWon = responseOne.statusCode() == 200;
+        assertError(firstWon ? responseTwo : responseOne, 409, "VERSION_CONFLICT");
+        var winner = json.readTree((firstWon ? responseOne : responseTwo).body());
+        assertThat(winner).isEqualTo(original.deepCopy().put("memo", firstWon ? "첫째" : "둘째").put("version", 2));
+        assertThat(readToday(first).get("tasks")).containsExactly(winner);
+        assertThat(readToday(second).get("tasks")).containsExactly(winner);
+    }
+
+    @Test
+    void restrictsPersonalTaskPatchesToTheOwnerAndHidesSourcesAfterRemoval() throws Exception {
+        var leader = signIn("patch-private-leader", "팀장");
+        var member = signIn("patch-private-member", "개인 할 일 소유자");
+        var leaderCsrf = csrfToken(leader);
+        var memberCsrf = csrfToken(member);
+        var team = createTeamPath(leader, leaderCsrf);
+        var invite = issue(leader, team + "/invitations", leaderCsrf);
+        assertThat(member.acceptInvitation(invite.token(), memberCsrf).statusCode()).isEqualTo(200);
+        var original = captureFixedTask(team, leader, member);
+        assertThat(original.get("dueAt").asString()).isEqualTo("2030-01-03T09:00:00Z");
+        assertThat(original.get("source").isObject()).isTrue();
+        String path = "/api/today/tasks/" + original.get("id").asString();
+        for (int version : List.of(1, 5)) {
+            var denied = leader.write(path, "PATCH", leaderCsrf,
+                    json.createObjectNode().put("expectedVersion", version).put("memo", "팀장 시도").toString());
+            assertError(denied, 404, "NOT_FOUND");
+        }
+        assertThat(readToday(member).get("tasks")).containsExactly(original);
+        assertThat(leader.write(team + "/members/" + membershipId(member, team, 1),
+                "DELETE", leaderCsrf, null).statusCode()).isEqualTo(204);
+        var now = Instant.parse("2030-01-01T02:00:00Z");
+        when(clock.instant()).thenReturn(now);
+        var updated = patchPersonalTask(member, memberCsrf, original,
+                json.createObjectNode().put("isCompleted", true).put("memo", "내 메모"));
+        assertThat(updated).isEqualTo(original.deepCopy().putNull("source").putNull("dueAt")
+                .put("completedAt", now.toString()).put("memo", "내 메모").put("version", 2));
+        assertThat(readToday(member).get("tasks")).containsExactly(updated);
+        assertThat(readToday(leader).get("tasks")).isEmpty();
+    }
+
+    private ObjectNode captureFixedTask(String team, Browser leader, Browser owner) throws Exception {
+        var meeting = createMeetingPath(leader, csrfToken(leader), team, withPreparations("""
+                {"title":"개인 준비","assigneeMembershipId":null,"dueKind":"FIXED","fixedDueAt":"2030-01-03T09:00:00Z"}
+                """));
+        var preparation = json.readTree(owner.get(meeting).body()).get("preparations").get(0);
+        var capture = owner.write(capturePath(meeting, preparation), "POST", csrfToken(owner), null);
+        assertThat(capture.statusCode()).isEqualTo(201);
+        return (ObjectNode) json.readTree(capture.body());
+    }
+
+    private ObjectNode patchPersonalTask(Browser owner, String csrf, ObjectNode current, ObjectNode changes)
+            throws Exception {
+        changes.put("expectedVersion", current.get("version").asInt());
+        var response = owner.write("/api/today/tasks/" + current.get("id").asString(), "PATCH", csrf, changes.toString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(response);
+        return (ObjectNode) json.readTree(response.body());
+    }
+
     private JsonNode readToday(Browser owner) throws Exception {
         var response = owner.get("/api/today");
         assertThat(response.statusCode()).isEqualTo(200);

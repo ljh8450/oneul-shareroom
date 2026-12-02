@@ -35,12 +35,27 @@ public final class ApiRequest {
 
     public static String requiredText(String value, int maxLength) {
         String text = value.strip();
-        if (text.isEmpty() || text.codePointCount(0, text.length()) > maxLength
+        if (text.isEmpty()) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+        return boundedText(text, maxLength);
+    }
+
+    public static String boundedText(String text, int maxLength) {
+        if (text.codePointCount(0, text.length()) > maxLength
                 || text.codePoints().anyMatch(codePoint -> codePoint == 0
                         || (codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE))) {
             throw new ApiFailure(VALIDATION_FAILED);
         }
         return text;
+    }
+
+    public static int expectedVersion(JsonNode body) {
+        JsonNode version = body.path("expectedVersion");
+        if (!version.isIntegralNumber() || !version.canConvertToInt() || version.asInt() < 1) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+        return version.asInt();
     }
 
     public static void requireObjectSize(JsonNode body, int fields) {
