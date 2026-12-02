@@ -9,6 +9,7 @@ const text = (tab, value) => tab.getByText(value, { exact: true });
 const summary = '격리 수준의 차이와 다음 실습을 정리했습니다.';
 const originalUrl = 'https://study.example.test/template';
 const focused = locator => locator.evaluate(element => element === document.activeElement);
+const refreshSession = tab => tab.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
 export async function exerciseMeetings({ leader, member, team, address, output, allowExternal }) {
   const api = address + '/api' + new URL(team).pathname;
@@ -28,12 +29,72 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
     release();
   }
   await button(leader, '회차 다시 불러오기').click();
+  await leader.bringToFront();
   await button(leader, '첫 회차 만들기').click();
   const meetingTitle = field(leader, '회차 제목');
+  const draftStart = field(leader, '시작 시각 (서울 기준)');
+  const draftLink = field(leader, '외부 회의 링크');
+  const preparation = field(leader, '준비 제목');
+  const day = new Date(Date.now() + 12 * 86_400_000).toISOString().slice(0, 10);
+
+  async function fillDraft() {
+    await meetingTitle.fill('트랜잭션 격리 수준');
+    await draftStart.fill(day + 'T20:00');
+    await draftLink.fill('https://study.example.test/meeting');
+    await button(leader, '준비 추가').click();
+    await preparation.fill('격리 수준 비교');
+  }
+
+  async function checkDraft() {
+    await meetingTitle.waitFor();
+    assert.equal(await meetingTitle.inputValue(), '트랜잭션 격리 수준');
+    assert.equal(await draftStart.inputValue(), day + 'T20:00');
+    assert.equal(await draftLink.inputValue(), 'https://study.example.test/meeting');
+    assert.equal(await preparation.inputValue(), '격리 수준 비교');
+  }
+
   assert.equal(await focused(meetingTitle), true);
+  await fillDraft();
+  const teamRechecked = leader.waitForResponse(response => response.url() === api && response.ok());
+  await refreshSession(leader);
+  await teamRechecked;
+  await checkDraft();
+
+  await leader.route(api, route => route.fulfill({ status: 503, json: { code: 'SERVER_ERROR' } }), { times: 1 });
+  await refreshSession(leader);
+  await heading(leader, '팀을 불러오지 못했어요').waitFor();
+  assert.equal(await meetingTitle.isVisible(), false);
+  await button(leader, '다시 시도').click();
+  await checkDraft();
+  console.log('PASS new meeting draft survives successful session refresh and recovery from a temporary team query failure');
+
+  await leader.route(api, async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({ response, json: { ...data, team: { ...data.team, role: 'MEMBER' } } });
+  }, { times: 1 });
+  await refreshSession(leader);
+  await button(leader, '팀 탈퇴').waitFor();
+  assert.equal(await meetingTitle.count(), 0);
+  await refreshSession(leader);
+  await button(leader, '첫 회차 만들기').click();
+  assert.equal(await meetingTitle.inputValue(), '');
+  await fillDraft();
+
+  await leader.route(api, route => route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } }), { times: 1 });
+  await refreshSession(leader);
+  await heading(leader, '팀을 열 수 없어요').waitFor();
+  assert.equal(await meetingTitle.count(), 0);
+  await refreshSession(leader);
+  await button(leader, '첫 회차 만들기').click();
+  assert.equal(await meetingTitle.inputValue(), '');
+  assert.equal(await draftStart.inputValue(), '');
+  assert.equal(await draftLink.inputValue(), '');
+  assert.equal(await preparation.count(), 0);
+  console.log('PASS new meeting form disappears after loss of leader role or team access and does not restore the old draft');
+
   await meetingTitle.fill('트랜잭션 격리 수준');
   await button(leader, '준비 추가').click();
-  const preparation = field(leader, '준비 제목');
   assert.equal(await focused(preparation), true);
   await preparation.fill('격리 수준 비교');
   await button(leader, '회차 생성').click();
@@ -55,7 +116,6 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await button(leader, '일정 확정').click();
   const start = field(leader, '시작 시각 (서울 기준)');
   assert.equal(await focused(start), true);
-  const day = new Date(Date.now() + 12 * 86_400_000).toISOString().slice(0, 10);
   await start.fill(day + 'T20:00');
   await field(leader, '외부 회의 링크').fill('https://study.example.test/meeting');
   await button(leader, '일정 저장').click();
@@ -170,7 +230,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await member.bringToFront();
   const sessionChecked = leader.waitForResponse(response => new URL(response.url()).pathname === '/api/me');
   await leader.bringToFront();
-  await leader.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await refreshSession(leader);
   await sessionChecked;
   await summaryInput.waitFor();
   assert.equal(await summaryInput.inputValue(), summary);
@@ -207,7 +267,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
     [api + '/materials', '회차를 다시 불러오지 못했어요'],
   ]) {
     await leader.route(url, route => route.fulfill({ status: 503, json: { code: 'SERVER_ERROR' } }), { times: 1 });
-    await leader.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await refreshSession(leader);
     await heading(leader, errorHeading).waitFor();
     assert.equal(await summaryInput.isVisible(), false);
     await button(leader, '다시 시도').click();
