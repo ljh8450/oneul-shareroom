@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.meeting.MaterialService.Material;
 import com.oneul.shareroom.meeting.MeetingWrite.DueKind;
 import com.oneul.shareroom.meeting.MeetingWrite.PreparationWrite;
 import com.oneul.shareroom.meeting.MeetingWrite.ScheduleWrite;
@@ -42,12 +43,14 @@ class MeetingService {
     private final JdbcTemplate jdbc;
     private final JdbcClient queries;
     private final TeamService teams;
+    private final MaterialService materials;
     private final Clock clock;
 
-    MeetingService(JdbcTemplate jdbc, TeamService teams, Clock clock) {
+    MeetingService(JdbcTemplate jdbc, TeamService teams, MaterialService materials, Clock clock) {
         this.jdbc = jdbc;
         this.queries = JdbcClient.create(jdbc);
         this.teams = teams;
+        this.materials = materials;
         this.clock = clock;
     }
 
@@ -130,7 +133,7 @@ class MeetingService {
                             row.getObject("assignee_membership_id", UUID.class), dueKind, fixedDueAt,
                             dueKind == DueKind.FIXED ? fixedDueAt : meetingDueAt);
                 }, teamId, meetingId);
-        return new MeetingDetail(meeting, List.of(), preparations);
+        return new MeetingDetail(meeting, materials.listForMeeting(teamId, meetingId), preparations);
     }
 
     private Meeting requireEditableMeeting(UUID teamId, UUID meetingId, UUID actor, int expectedVersion) {
@@ -140,7 +143,7 @@ class MeetingService {
         if (meeting.version() != expectedVersion) {
             throw new ApiFailure(VERSION_CONFLICT);
         }
-        if (meeting.status() == Status.COMPLETED || meeting.status() == Status.CANCELED) {
+        if (!meeting.status().isOpen()) {
             throw new ApiFailure(INVALID_MEETING_STATE);
         }
         return meeting;
@@ -218,7 +221,13 @@ class MeetingService {
         return instant == null ? null : Timestamp.from(instant);
     }
 
-    enum Status { UNSCHEDULED, SCHEDULED, COMPLETED, CANCELED }
+    enum Status {
+        UNSCHEDULED, SCHEDULED, COMPLETED, CANCELED;
+
+        boolean isOpen() {
+            return this == UNSCHEDULED || this == SCHEDULED;
+        }
+    }
 
     record Meeting(UUID id, UUID teamId, String title, Instant startsAt, String callUrl, Status status,
             String summary, Instant completedAt, UUID previousMeetingId, UUID nextMeetingId, int version) {
@@ -231,6 +240,6 @@ class MeetingService {
     record MeetingList(Meeting current, List<Meeting> recent) {
     }
 
-    record MeetingDetail(Meeting meeting, List<?> materials, List<Preparation> preparations) {
+    record MeetingDetail(Meeting meeting, List<Material> materials, List<Preparation> preparations) {
     }
 }

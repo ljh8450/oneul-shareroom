@@ -27,7 +27,7 @@ class ApiControllerAdvice {
     @ExceptionHandler(ApiFailure.class)
     void apiFailure(ApiFailure failure, HttpServletResponse response) throws IOException {
         var reason = failure.reason;
-        errors.write(response, reason.status, reason.name(), reason.message);
+        errors.write(response, reason.status, reason.name(), failure.getMessage());
     }
 
     @ExceptionHandler({HttpMessageNotReadableException.class, MissingRequestHeaderException.class})

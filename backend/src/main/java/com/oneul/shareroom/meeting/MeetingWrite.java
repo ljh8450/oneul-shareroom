@@ -1,6 +1,5 @@
 package com.oneul.shareroom.meeting;
 
-import java.net.URI;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
@@ -14,8 +13,11 @@ import com.oneul.shareroom.api.ApiFailure;
 import tools.jackson.databind.JsonNode;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
+import static com.oneul.shareroom.api.ApiRequest.httpsUrl;
 import static com.oneul.shareroom.api.ApiRequest.parseUuid;
+import static com.oneul.shareroom.api.ApiRequest.requireObjectSize;
 import static com.oneul.shareroom.api.ApiRequest.requiredText;
+import static com.oneul.shareroom.api.ApiRequest.stringValue;
 
 record MeetingWrite(String title, Instant startsAt, String callUrl, List<PreparationWrite> preparations) {
     private static final Pattern DATE_TIME = Pattern.compile(
@@ -25,7 +27,7 @@ record MeetingWrite(String title, Instant startsAt, String callUrl, List<Prepara
 
     static MeetingWrite parse(JsonNode body) {
         requireObjectSize(body, 4);
-        String title = requiredText(string(body.path("title")), 120);
+        String title = requiredText(stringValue(body.path("title")), 120);
         Instant startsAt = timestamp(body.path("startsAt"));
         String callUrl = callUrl(body.path("callUrl"));
         JsonNode items = body.path("preparations");
@@ -60,10 +62,10 @@ record MeetingWrite(String title, Instant startsAt, String callUrl, List<Prepara
 
     private static PreparationWrite preparation(JsonNode item) {
         requireObjectSize(item, 4);
-        String title = requiredText(string(item.path("title")), 120);
+        String title = requiredText(stringValue(item.path("title")), 120);
         JsonNode assignee = item.path("assigneeMembershipId");
-        UUID assigneeId = assignee.isNull() ? null : parseUuid(string(assignee));
-        DueKind dueKind = switch (string(item.path("dueKind"))) {
+        UUID assigneeId = assignee.isNull() ? null : parseUuid(stringValue(assignee));
+        DueKind dueKind = switch (stringValue(item.path("dueKind"))) {
             case "MEETING_START" -> DueKind.MEETING_START;
             case "FIXED" -> DueKind.FIXED;
             default -> throw new ApiFailure(VALIDATION_FAILED);
@@ -75,24 +77,11 @@ record MeetingWrite(String title, Instant startsAt, String callUrl, List<Prepara
         return new PreparationWrite(title, assigneeId, dueKind, fixedDueAt);
     }
 
-    private static void requireObjectSize(JsonNode body, int fields) {
-        if (body == null || !body.isObject() || body.size() != fields) {
-            throw new ApiFailure(VALIDATION_FAILED);
-        }
-    }
-
-    private static String string(JsonNode value) {
-        if (!value.isString()) {
-            throw new ApiFailure(VALIDATION_FAILED);
-        }
-        return value.asString();
-    }
-
     private static Instant timestamp(JsonNode value) {
         if (value.isNull()) {
             return null;
         }
-        String text = string(value);
+        String text = stringValue(value);
         if (!DATE_TIME.matcher(text).matches()) {
             throw new ApiFailure(VALIDATION_FAILED);
         }
@@ -108,24 +97,7 @@ record MeetingWrite(String title, Instant startsAt, String callUrl, List<Prepara
     }
 
     private static String callUrl(JsonNode value) {
-        if (value.isNull()) {
-            return null;
-        }
-        String text = string(value);
-        if (text.codePointCount(0, text.length()) > 2048 || !text.startsWith("https://")
-                || text.codePoints().anyMatch(c -> c >= Character.MIN_SURROGATE && c <= Character.MAX_SURROGATE)) {
-            throw new ApiFailure(VALIDATION_FAILED);
-        }
-        URI uri;
-        try {
-            uri = URI.create(text);
-        } catch (IllegalArgumentException invalid) {
-            throw new ApiFailure(VALIDATION_FAILED);
-        }
-        if (uri.getHost() == null || uri.getRawUserInfo() != null || uri.getPort() > 65535) {
-            throw new ApiFailure(VALIDATION_FAILED);
-        }
-        return text;
+        return value.isNull() ? null : httpsUrl(stringValue(value));
     }
 
     enum DueKind { MEETING_START, FIXED }

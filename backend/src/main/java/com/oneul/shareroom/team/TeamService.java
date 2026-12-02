@@ -1,8 +1,5 @@
 package com.oneul.shareroom.team;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -17,17 +14,18 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.WriteRequests;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.FORBIDDEN;
-import static com.oneul.shareroom.api.ApiFailure.Reason.IDEMPOTENCY_KEY_REUSED;
 import static com.oneul.shareroom.api.ApiFailure.Reason.INVITE_UNAVAILABLE;
 import static com.oneul.shareroom.api.ApiFailure.Reason.INVITE_USED;
 import static com.oneul.shareroom.api.ApiFailure.Reason.LEADER_REQUIRED;
 import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
+import static com.oneul.shareroom.api.ApiRequest.sha256;
 
 @Service
 public class TeamService {
@@ -35,11 +33,13 @@ public class TeamService {
     private static final Duration INVITE_LIFETIME = Duration.ofHours(24);
     private final JdbcTemplate jdbc;
     private final Clock clock;
+    private final WriteRequests writes;
     private final SecureRandom random = new SecureRandom();
 
-    TeamService(JdbcTemplate jdbc, Clock clock) {
+    TeamService(JdbcTemplate jdbc, Clock clock, WriteRequests writes) {
         this.jdbc = jdbc;
         this.clock = clock;
+        this.writes = writes;
     }
 
     @Transactional(readOnly = true)
@@ -55,23 +55,9 @@ public class TeamService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CreatedTeam create(UUID actor, UUID requestKey, String name) {
         UUID teamId = UUID.randomUUID();
-        byte[] requestHash = digest("/api/teams\n" + name);
-        int claimed = jdbc.update("""
-                INSERT INTO write_requests (actor_id, operation, request_key, request_hash, result_resource_ids)
-                VALUES (?, ?, ?, ?, jsonb_build_array(CAST(? AS uuid)))
-                ON CONFLICT (actor_id, operation, request_key) DO NOTHING
-                """, actor, CREATE_TEAM, requestKey, requestHash, teamId);
-        if (claimed == 0) {
-            // A conflicting insert waits for the first writer. The next statement sees its committed result.
-            var previous = jdbc.queryForObject("""
-                    SELECT request_hash, CAST(result_resource_ids ->> 0 AS uuid) AS team_id
-                    FROM write_requests WHERE actor_id = ? AND operation = ? AND request_key = ?
-                    """, (row, index) -> new TeamRequest(row.getBytes("request_hash"), row.getObject("team_id", UUID.class)),
-                    actor, CREATE_TEAM, requestKey);
-            if (!MessageDigest.isEqual(previous.hash(), requestHash)) {
-                throw new ApiFailure(IDEMPOTENCY_KEY_REUSED);
-            }
-            return new CreatedTeam(requireActiveMembership(previous.teamId(), actor).team(), false);
+        var previous = writes.claimSingle(actor, CREATE_TEAM, requestKey, "/api/teams\n" + name, teamId);
+        if (previous.isPresent()) {
+            return new CreatedTeam(requireActiveMembership(previous.get(), actor).team(), false);
         }
 
         jdbc.update("INSERT INTO teams (id, name) VALUES (?, ?)", teamId, name);
@@ -119,7 +105,7 @@ public class TeamService {
         jdbc.update("""
                 INSERT INTO invitations (id, team_id, created_by, token_digest, expires_at)
                 VALUES (?, ?, ?, ?, ?)
-                """, id, teamId, actor, digest(token), Timestamp.from(expiresAt));
+                """, id, teamId, actor, sha256(token), Timestamp.from(expiresAt));
         return new IssuedInvitation(id, token, expiresAt);
     }
 
@@ -140,7 +126,7 @@ public class TeamService {
         InvitationTarget target = jdbc.query("""
                 SELECT id, team_id FROM invitations WHERE token_digest = ?
                 """, (row, index) -> new InvitationTarget(row.getObject("id", UUID.class),
-                row.getObject("team_id", UUID.class)), digest(token))
+                row.getObject("team_id", UUID.class)), sha256(token))
                 .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
         lockTeam(target.teamId());
         Invitation invitation = lockInvitation(target.teamId(), target.id());
@@ -197,6 +183,11 @@ public class TeamService {
         requireActiveMembership(teamId, actor);
     }
 
+    public void lockForMember(UUID teamId, UUID actor) {
+        lockTeam(teamId);
+        requireMember(teamId, actor);
+    }
+
     public void lockForLeader(UUID teamId, UUID actor) {
         lockTeam(teamId);
         if (requireActiveMembership(teamId, actor).team().role() != Role.LEADER) {
@@ -242,14 +233,6 @@ public class TeamService {
         return new Team(row.getObject("id", UUID.class), row.getString("name"), Role.valueOf(row.getString("role")));
     }
 
-    private static byte[] digest(String value) {
-        try {
-            return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException(impossible);
-        }
-    }
-
     enum Role { LEADER, MEMBER }
 
     record Team(UUID id, String name, Role role) {
@@ -275,9 +258,6 @@ public class TeamService {
     }
 
     private record Invitation(Instant expiresAt, boolean revoked, UUID acceptedBy) {
-    }
-
-    private record TeamRequest(byte[] hash, UUID teamId) {
     }
 
     private record ActiveMembership(UUID id, Team team) {

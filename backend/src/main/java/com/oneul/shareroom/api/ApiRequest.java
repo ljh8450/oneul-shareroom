@@ -1,9 +1,14 @@
 package com.oneul.shareroom.api;
 
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
 import com.oneul.shareroom.auth.AccountOidcUser;
+import tools.jackson.databind.JsonNode;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.AUTH_REQUIRED;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
@@ -36,5 +41,43 @@ public final class ApiRequest {
             throw new ApiFailure(VALIDATION_FAILED);
         }
         return text;
+    }
+
+    public static void requireObjectSize(JsonNode body, int fields) {
+        if (body == null || !body.isObject() || body.size() != fields) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+    }
+
+    public static String stringValue(JsonNode value) {
+        if (!value.isString()) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+        return value.asString();
+    }
+
+    public static String httpsUrl(String value) {
+        if (value.codePointCount(0, value.length()) > 2048 || !value.startsWith("https://")
+                || value.codePoints().anyMatch(c -> c >= Character.MIN_SURROGATE && c <= Character.MAX_SURROGATE)) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+        URI uri;
+        try {
+            uri = URI.create(value);
+        } catch (IllegalArgumentException invalid) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+        if (uri.getHost() == null || uri.getRawUserInfo() != null || uri.getPort() > 65535) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+        return value;
+    }
+
+    public static byte[] sha256(String value) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 }

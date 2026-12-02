@@ -59,7 +59,7 @@ class ShareroomApplicationTest {
     }
 
     @Test
-    void appliesFlywayV1ThroughV4ToAnEmptyDatabase() {
+    void appliesFlywayV1ThroughV5ToAnEmptyDatabase() {
         var versions = jdbc.queryForList("""
                 SELECT version
                 FROM flyway_schema_history
@@ -67,11 +67,12 @@ class ShareroomApplicationTest {
                 ORDER BY installed_rank
                 """, String.class);
 
-        assertThat(versions).containsSubsequence("1", "2", "3", "4");
+        assertThat(versions).containsSubsequence("1", "2", "3", "4", "5");
         assertThat(jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()
                 """, String.class)).contains("accounts", "spring_session", "spring_session_attributes",
-                "teams", "memberships", "invitations", "write_requests", "meetings", "preparations");
+                "teams", "memberships", "invitations", "write_requests", "meetings", "preparations",
+                "materials", "meeting_materials");
     }
 
     @Test
@@ -134,7 +135,7 @@ class ShareroomApplicationTest {
                 VALUES (?, 'existing', ?)
                 """, session, attribute);
 
-        var upgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v3").load().migrate();
+        var upgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v3").target("4").load().migrate();
 
         assertThat(upgrade.migrationsExecuted).isEqualTo(1);
         assertThat(upgrade.targetSchemaVersion).isEqualTo("4");
@@ -155,6 +156,72 @@ class ShareroomApplicationTest {
                 INSERT INTO upgrade_v3.meetings (id, team_id, title, status)
                 VALUES (?, ?, '첫 회차', 'UNSCHEDULED')
                 """, UUID.randomUUID(), team)).isEqualTo(1);
+    }
+
+    @Test
+    void upgradesFromV4AndPreservesTheExistingMeetingAndPreparation() {
+        Flyway.configure().dataSource(dataSource).schemas("upgrade_v4").target("4").load().migrate();
+        UUID team = UUID.randomUUID();
+        UUID meeting = UUID.randomUUID();
+        UUID preparation = UUID.randomUUID();
+        jdbc.update("INSERT INTO upgrade_v4.teams (id, name) VALUES (?, '기존 팀')", team);
+        jdbc.update("""
+                INSERT INTO upgrade_v4.meetings (id, team_id, title, status)
+                VALUES (?, ?, '기존 회차', 'UNSCHEDULED')
+                """, meeting, team);
+        jdbc.update("""
+                INSERT INTO upgrade_v4.preparations (id, team_id, meeting_id, title, due_kind, position)
+                VALUES (?, ?, ?, '기존 준비', 'MEETING_START', 0)
+                """, preparation, team, meeting);
+
+        var upgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v4").load().migrate();
+
+        assertThat(upgrade.migrationsExecuted).isEqualTo(1);
+        assertThat(upgrade.targetSchemaVersion).isEqualTo("5");
+        assertThat(jdbc.queryForMap("""
+                SELECT m.title AS meeting_title, p.title AS preparation_title
+                FROM upgrade_v4.meetings m JOIN upgrade_v4.preparations p ON p.meeting_id = m.id
+                WHERE m.id = ? AND p.id = ?
+                """, meeting, preparation)).containsEntry("meeting_title", "기존 회차")
+                .containsEntry("preparation_title", "기존 준비");
+    }
+
+    @Test
+    void enforcesSameTeamMaterialReferencesAndUniqueMeetingLinks() {
+        UUID team = UUID.randomUUID();
+        UUID otherTeam = UUID.randomUUID();
+        UUID meeting = UUID.randomUUID();
+        UUID otherMeeting = UUID.randomUUID();
+        UUID material = UUID.randomUUID();
+        UUID author = insertAccount("https://issuer.example", "material-constraint-author");
+        jdbc.update("INSERT INTO teams (id, name) VALUES (?, '자료 팀'), (?, '다른 팀')", team, otherTeam);
+        jdbc.update("""
+                INSERT INTO memberships (id, team_id, account_id, role, joined_at)
+                VALUES (?, ?, ?, 'LEADER', CURRENT_TIMESTAMP), (?, ?, ?, 'LEADER', CURRENT_TIMESTAMP)
+                """, UUID.randomUUID(), team, author, UUID.randomUUID(), otherTeam, author);
+        jdbc.update("""
+                INSERT INTO meetings (id, team_id, title, status)
+                VALUES (?, ?, '첫 회차', 'UNSCHEDULED'), (?, ?, '다른 회차', 'UNSCHEDULED')
+                """, meeting, team, otherMeeting, otherTeam);
+        String insertMaterial = """
+                INSERT INTO materials (id, team_id, source_meeting_id, kind, title, url, created_by)
+                VALUES (?, ?, ?, 'TEMPLATE', '자료', 'https://example.test/template', ?)
+                """;
+        assertThat(jdbc.update(insertMaterial, material, team, meeting, author)).isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update(insertMaterial, UUID.randomUUID(), team, otherMeeting, author))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        String link = """
+                INSERT INTO meeting_materials (team_id, meeting_id, material_id, position)
+                VALUES (?, ?, ?, ?)
+                """;
+        assertThat(jdbc.update(link, team, meeting, material, 0)).isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update(link, team, meeting, material, 1))
+                .isInstanceOf(DuplicateKeyException.class);
+        assertThatThrownBy(() -> jdbc.update(link, team, otherMeeting, material, 0))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update(link, otherTeam, otherMeeting, material, 0))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
