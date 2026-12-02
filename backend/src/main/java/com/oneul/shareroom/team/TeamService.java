@@ -183,9 +183,9 @@ public class TeamService {
         requireActiveMembership(teamId, actor);
     }
 
-    public void lockForMember(UUID teamId, UUID actor) {
+    public UUID lockForMember(UUID teamId, UUID actor) {
         lockTeam(teamId);
-        requireMember(teamId, actor);
+        return requireActiveMembership(teamId, actor).id();
     }
 
     public void lockForLeader(UUID teamId, UUID actor) {

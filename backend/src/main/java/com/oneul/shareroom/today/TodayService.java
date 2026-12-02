@@ -10,20 +10,41 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
+import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.team.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import static com.oneul.shareroom.api.ApiFailure.Reason.FORBIDDEN;
+import static com.oneul.shareroom.api.ApiFailure.Reason.INVALID_MEETING_STATE;
+import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
+
 @Service
 class TodayService {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    private static final String SELECT_PERSONAL_TASK = """
+            SELECT t.id, t.title, t.planned_date, t.completed_at, t.memo, t.version,
+                   source.team_id, source.meeting_id, source.preparation_id, source.status, source.due_at
+            FROM personal_tasks t
+            LEFT JOIN (
+                SELECT member.account_id, p.team_id, p.meeting_id, p.id AS preparation_id, m.status,
+                       CASE WHEN p.due_kind = 'FIXED' THEN p.fixed_due_at
+                            WHEN m.status <> 'CANCELED' THEN m.starts_at END AS due_at
+                FROM preparations p
+                JOIN meetings m ON m.team_id = p.team_id AND m.id = p.meeting_id
+                JOIN memberships member ON member.team_id = p.team_id AND member.revoked_at IS NULL
+            ) source ON source.preparation_id = t.preparation_id AND source.account_id = t.owner_id
+            """;
 
     private final JdbcTemplate jdbc;
+    private final TeamService teams;
     private final Clock clock;
 
-    TodayService(JdbcTemplate jdbc, Clock clock) {
+    TodayService(JdbcTemplate jdbc, TeamService teams, Clock clock) {
         this.jdbc = jdbc;
+        this.teams = teams;
         this.clock = clock;
     }
 
@@ -44,22 +65,41 @@ class TodayService {
                 row.getObject("team_id", UUID.class), row.getString("title"), row.getTimestamp("starts_at").toInstant()),
                 ownerId, start, end);
 
-        var tasks = jdbc.query("""
-                SELECT t.id, t.title, t.planned_date, t.completed_at, t.memo, t.version,
-                       source.team_id, source.meeting_id, source.preparation_id, source.status, source.due_at
-                FROM personal_tasks t
-                LEFT JOIN (
-                    SELECT member.account_id, p.team_id, p.meeting_id, p.id AS preparation_id, m.status,
-                           CASE WHEN p.due_kind = 'FIXED' THEN p.fixed_due_at
-                                WHEN m.status <> 'CANCELED' THEN m.starts_at END AS due_at
-                    FROM preparations p
-                    JOIN meetings m ON m.team_id = p.team_id AND m.id = p.meeting_id
-                    JOIN memberships member ON member.team_id = p.team_id AND member.revoked_at IS NULL
-                ) source ON source.preparation_id = t.preparation_id AND source.account_id = t.owner_id
+        var tasks = jdbc.query(SELECT_PERSONAL_TASK + """
                 WHERE t.owner_id = ? AND (t.completed_at IS NULL OR (t.completed_at >= ? AND t.completed_at < ?))
                 ORDER BY (t.completed_at IS NOT NULL), t.created_at, t.id
                 """, TodayService::personalTask, ownerId, start, end);
         return new Today(date, SEOUL.getId(), meetings, tasks);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public CapturedTask capture(UUID teamId, UUID meetingId, UUID preparationId, UUID ownerId) {
+        UUID membershipId = teams.lockForMember(teamId, ownerId);
+        var preparation = jdbc.query("""
+                SELECT p.title, p.assignee_membership_id, m.status IN ('UNSCHEDULED', 'SCHEDULED') AS meeting_open
+                FROM preparations p JOIN meetings m ON m.team_id = p.team_id AND m.id = p.meeting_id
+                WHERE p.team_id = ? AND p.meeting_id = ? AND p.id = ?
+                """, (row, index) -> new Preparation(row.getString("title"),
+                row.getObject("assignee_membership_id", UUID.class), row.getBoolean("meeting_open")),
+                teamId, meetingId, preparationId).stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+        if (preparation.assigneeMembershipId() != null && !membershipId.equals(preparation.assigneeMembershipId())) {
+            throw new ApiFailure(FORBIDDEN);
+        }
+
+        boolean created = false;
+        if (preparation.meetingOpen()) {
+            Instant now = clock.instant();
+            created = jdbc.update("""
+                    INSERT INTO personal_tasks (id, owner_id, preparation_id, title, planned_date, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (owner_id, preparation_id) DO NOTHING
+                    """, UUID.randomUUID(), ownerId, preparationId, preparation.title(),
+                    LocalDate.ofInstant(now, SEOUL), Timestamp.from(now)) == 1;
+        }
+        var task = jdbc.query(SELECT_PERSONAL_TASK + "WHERE t.owner_id = ? AND t.preparation_id = ?",
+                TodayService::personalTask, ownerId, preparationId).stream().findFirst().orElseThrow(
+                () -> new ApiFailure(INVALID_MEETING_STATE, "마무리되거나 취소된 회차의 준비는 새로 담을 수 없어요."));
+        return new CapturedTask(task, created);
     }
 
     private static PersonalTask personalTask(ResultSet row, int index) throws SQLException {
@@ -87,5 +127,11 @@ class TodayService {
     }
 
     record TaskSource(UUID teamId, UUID meetingId, UUID preparationId, String meetingStatus) {
+    }
+
+    private record Preparation(String title, UUID assigneeMembershipId, boolean meetingOpen) {
+    }
+
+    record CapturedTask(PersonalTask task, boolean created) {
     }
 }

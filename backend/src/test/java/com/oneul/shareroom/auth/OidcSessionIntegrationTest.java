@@ -1459,6 +1459,154 @@ class OidcSessionIntegrationTest {
                 withTaskSource(fixedTask, canceledMeeting, fixed, fixedDue));
     }
 
+    @Test
+    void capturesOneTaskPerOwnerAcrossConcurrentSessionsAndLostResponses() throws Exception {
+        var leader = signIn("capture-leader", "담기 팀장");
+        var secondSession = signIn("capture-leader", "담기 팀장");
+        var member = signIn("capture-member", "담기 멤버");
+        var csrf = csrfToken(leader);
+        var secondCsrf = csrfToken(secondSession);
+        var memberCsrf = csrfToken(member);
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T15:01:00Z"));
+        var team = createTeamPath(leader, csrf);
+        var invite = issue(leader, team + "/invitations", csrf);
+        assertThat(member.acceptInvitation(invite.token(), memberCsrf).statusCode()).isEqualTo(200);
+        var path = createMeetingPath(leader, csrf, team, withPreparations("""
+                {"title":"공통 준비","assigneeMembershipId":null,"dueKind":"MEETING_START","fixedDueAt":null}
+                """));
+        var meeting = updateSchedule(leader, csrf, path, scheduleWrite("2030-01-03T12:00:00Z", null, 1));
+        var prep = json.readTree(leader.get(path).body()).get("preparations").get(0);
+        var capture = capturePath(path, prep);
+
+        var first = leader.writeAsync(capture, "POST", csrf, null);
+        var second = secondSession.writeAsync(capture, "POST", secondCsrf, null);
+        var one = first.join();
+        var two = second.join();
+        assertThat(List.of(one.statusCode(), two.statusCode())).containsExactlyInAnyOrder(201, 200);
+        assertPrivateNoStore(one);
+        assertPrivateNoStore(two);
+        var task = json.readTree(one.body());
+        assertThat(json.readTree(two.body())).isEqualTo(task);
+        var expected = json.createObjectNode().put("id", UUID.fromString(task.get("id").asString()).toString())
+                .put("title", "공통 준비").put("plannedDate", "2030-01-02")
+                .putNull("completedAt").putNull("memo").put("version", 1);
+        assertThat(task).isEqualTo(withTaskSource(expected, meeting, prep, "2030-01-03T12:00:00Z"));
+        assertThat(readToday(leader).get("tasks")).containsExactly(task);
+
+        var discarded = member.postWithKeyDiscardingBody(capture, null, memberCsrf, null);
+        assertThat(discarded.statusCode()).isEqualTo(201);
+        var memberToday = readToday(member).get("tasks");
+        assertThat(memberToday).hasSize(1);
+        var memberTask = memberToday.get(0);
+        assertThat(memberTask.get("id")).isNotEqualTo(task.get("id"));
+        assertThat(memberTask.get("plannedDate").asString()).isEqualTo("2030-01-02");
+        var prepId = UUID.fromString(prep.get("id").asString());
+        jdbc.update("UPDATE preparations SET title = '원본의 새 제목' WHERE id = ?", prepId);
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-02T15:01:00Z"));
+        var replay = member.write(capture, "POST", memberCsrf, null);
+        assertThat(replay.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(replay.body())).isEqualTo(memberTask);
+        assertThat(memberTask.get("title").asString()).isEqualTo("공통 준비");
+        assertThat(readToday(leader).get("tasks")).containsExactly(task);
+        assertThat(jdbc.queryForList("SELECT owner_id FROM personal_tasks WHERE preparation_id = ?", UUID.class, prepId))
+                .containsExactlyInAnyOrder(accountId(leader), accountId(member));
+    }
+
+    @Test
+    void endedMeetingsReopenOnlyPreviouslyCapturedTasksIncludingOlderCompletions() throws Exception {
+        var leader = signIn("capture-ended", "종료 회차 팀장");
+        var csrf = csrfToken(leader);
+        for (String status : List.of("COMPLETED", "CANCELED")) {
+            when(clock.instant()).thenReturn(Instant.parse("2030-01-01T15:00:00Z"));
+            var team = createTeamPath(leader, csrf);
+            var path = createMeetingPath(leader, csrf, team, withPreparations("""
+                    {"title":"먼저 담은 준비","assigneeMembershipId":null,"dueKind":"MEETING_START","fixedDueAt":null},
+                    {"title":"남은 준비","assigneeMembershipId":null,"dueKind":"MEETING_START","fixedDueAt":null}
+                    """));
+            var preps = json.readTree(leader.get(path).body()).get("preparations");
+            var capture = capturePath(path, preps.get(0));
+            var created = leader.write(capture, "POST", csrf, null);
+            assertThat(created.statusCode()).isEqualTo(201);
+            var original = (ObjectNode) json.readTree(created.body());
+            var completedAt = Instant.parse("2030-01-01T16:00:00Z");
+            jdbc.update("UPDATE personal_tasks SET completed_at = ?, memo = '개인 완료 메모', version = 2 WHERE id = ?",
+                    Timestamp.from(completedAt), UUID.fromString(original.get("id").asString()));
+            when(clock.instant()).thenReturn(Instant.parse("2030-01-02T15:00:00Z"));
+            if (status.equals("COMPLETED")) {
+                var finalized = leader.postWithKey(path + "/finalize", UUID.randomUUID().toString(), csrf,
+                        finalizationWrite(1, "마무리", List.of(), ""));
+                assertThat(finalized.statusCode()).isEqualTo(201);
+            } else {
+                assertThat(leader.write(path + "/cancel", "POST", csrf, versionWrite(1)).statusCode()).isEqualTo(200);
+            }
+            var ended = json.readTree(leader.get(path).body()).get("meeting");
+            assertThat(ended.get("status").asString()).isEqualTo(status);
+            assertThat(readToday(leader).get("tasks")).isEmpty();
+
+            var replay = leader.write(capture, "POST", csrf, null);
+            assertThat(replay.statusCode()).isEqualTo(200);
+            var expected = withTaskSource(original, ended, preps.get(0), null)
+                    .put("completedAt", completedAt.toString()).put("memo", "개인 완료 메모").put("version", 2);
+            assertThat(json.readTree(replay.body())).isEqualTo(expected);
+            assertError(leader.write(capturePath(path, preps.get(1)), "POST", csrf, null),
+                    409, "INVALID_MEETING_STATE");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM personal_tasks WHERE preparation_id = ?",
+                    Integer.class, UUID.fromString(preps.get(1).get("id").asString()))).isZero();
+        }
+    }
+
+    @Test
+    void capturesOnlyAssignedPreparationsWithinAnActiveMembersExactMeetingPath() throws Exception {
+        var leader = signIn("capture-access-leader", "담기 권한 팀장");
+        var member = signIn("capture-access-member", "준비 담당자");
+        var outsider = signIn("capture-access-outsider", "외부인");
+        var csrf = csrfToken(leader);
+        var memberCsrf = csrfToken(member);
+        var outsiderCsrf = csrfToken(outsider);
+        var team = createTeamPath(leader, csrf);
+        var invite = issue(leader, team + "/invitations", csrf);
+        assertThat(member.acceptInvitation(invite.token(), memberCsrf).statusCode()).isEqualTo(200);
+        var assignee = membershipId(member, team, 1);
+        var path = createMeetingPath(leader, csrf, team, withPreparations("""
+                {"title":"담당자 준비","assigneeMembershipId":"%s","dueKind":"MEETING_START","fixedDueAt":null},
+                {"title":"공통 준비","assigneeMembershipId":null,"dueKind":"MEETING_START","fixedDueAt":null}
+                """.formatted(assignee)));
+        var preps = json.readTree(member.get(path).body()).get("preparations");
+        var assigned = capturePath(path, preps.get(0));
+        var common = capturePath(path, preps.get(1));
+        assertError(new Browser().write(assigned, "POST", null, null), 401, "AUTH_REQUIRED");
+        assertError(member.write(assigned, "POST", null, null), 403, "CSRF_INVALID");
+        assertError(leader.write(assigned, "POST", csrf, null), 403, "FORBIDDEN");
+        assertError(outsider.write(common, "POST", outsiderCsrf, null), 404, "NOT_FOUND");
+        var captured = member.write(assigned, "POST", memberCsrf, null);
+        assertThat(captured.statusCode()).isEqualTo(201);
+        var task = json.readTree(captured.body());
+        assertThat(readToday(member).get("tasks")).containsExactly(task);
+
+        var otherTeam = createTeamPath(leader, csrf);
+        var otherMeeting = createMeetingPath(leader, csrf, otherTeam, UNSCHEDULED_MEETING);
+        assertError(leader.write(common.replace(team, otherTeam), "POST", csrf, null), 404, "NOT_FOUND");
+        var wrongMeeting = otherMeeting.replace(otherTeam, team);
+        var wrongReplay = member.write(capturePath(wrongMeeting, preps.get(0)), "POST", memberCsrf, null);
+        assertError(wrongReplay, 404, "NOT_FOUND");
+        assertThat(wrongReplay.body()).doesNotContain(task.get("id").asString(), "담당자 준비");
+        assertError(leader.write(capturePath(otherMeeting, preps.get(1)), "POST", csrf, null), 404, "NOT_FOUND");
+        assertError(leader.write(common.replace(preps.get(1).get("id").asString(), "invalid"), "POST", csrf, null),
+                400, "VALIDATION_FAILED");
+        assertThat(leader.write(team + "/members/" + assignee, "DELETE", csrf, null).statusCode()).isEqualTo(204);
+        var replay = member.write(assigned, "POST", memberCsrf, null);
+        assertError(replay, 404, "NOT_FOUND");
+        assertThat(replay.body()).doesNotContain(task.get("id").asString(), "담당자 준비");
+        assertError(member.write(common, "POST", memberCsrf, null), 404, "NOT_FOUND");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM personal_tasks WHERE preparation_id IN (?, ?)",
+                Integer.class, UUID.fromString(preps.get(0).get("id").asString()),
+                UUID.fromString(preps.get(1).get("id").asString()))).isEqualTo(1);
+    }
+
+    private static String capturePath(String meetingPath, JsonNode preparation) {
+        return meetingPath + "/preparations/" + preparation.get("id").asString() + "/capture";
+    }
+
     private JsonNode readToday(Browser owner) throws Exception {
         var response = owner.get("/api/today");
         assertThat(response.statusCode()).isEqualTo(200);
