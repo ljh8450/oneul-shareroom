@@ -1,7 +1,10 @@
 const invitePath = '/invite';
 const inviteKey = 'shareroom:pending-invite';
 const returnKey = 'shareroom:team-return';
-const teamRoute = /^\/teams\/([\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;
+const routeId = '([\\da-f]{8}-(?:[\\da-f]{4}-){3}[\\da-f]{12})';
+const teamRoute = new RegExp('^/teams/' + routeId + '$', 'i');
+const meetingRoute = new RegExp('^/teams/' + routeId + '/meetings/' + routeId + '(/finalize)?$', 'i');
+const teamReturn = (path: string) => path === invitePath || teamRoute.test(path) || meetingRoute.test(path);
 const tokenPattern = /^[A-Za-z0-9_-]{32,256}$/;
 let pageInvite: string | null = null;
 
@@ -39,7 +42,7 @@ export function clearInvite() {
 
 export function rememberTeamReturn() {
   const path = window.location.pathname;
-  writeTab(returnKey, path === invitePath || teamRoute.test(path) ? path : null);
+  writeTab(returnKey, teamReturn(path) ? path : null);
 }
 
 export function clearTeamReturn() {
@@ -50,7 +53,7 @@ export function restoreTeamReturn() {
   const url = new URL(window.location.href);
   const path = readTab(returnKey);
   clearTeamReturn();
-  if (url.pathname === '/' && path && (path === invitePath || teamRoute.test(path))) {
+  if (url.pathname === '/' && path && teamReturn(path)) {
     url.pathname = path;
     window.history.replaceState(window.history.state, '', url);
   }
@@ -59,6 +62,10 @@ export function restoreTeamReturn() {
 
 export function teamPath(id: string) {
   return '/teams/' + encodeURIComponent(id);
+}
+
+export function meetingPath(teamId: string, meetingId: string) {
+  return teamPath(teamId) + '/meetings/' + encodeURIComponent(meetingId);
 }
 
 export function readTeamEntry() {
@@ -70,6 +77,10 @@ export function readTeamEntry() {
   }
   const directTeam = teamRoute.exec(path);
   if (directTeam) return { kind: 'detail', id: directTeam[1] } as const;
+  const directMeeting = meetingRoute.exec(path);
+  if (directMeeting) return {
+    kind: 'meeting', id: directMeeting[1], meetingId: directMeeting[2], finalize: Boolean(directMeeting[3]),
+  } as const;
   if (path.startsWith('/teams/')) return { kind: 'not-found' } as const;
   return { kind: 'list' } as const;
 }

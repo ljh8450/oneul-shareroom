@@ -1,11 +1,13 @@
 import type { Account } from './session';
 import { TeamHome, TeamUnavailable } from './TeamHome';
 import { TeamList } from './TeamList';
+import { MeetingPage } from './MeetingPage';
 import { acceptInvite, TeamApiError, teamErrorMessage } from './teamApi';
 import { clearInvite, clearTeamReturn, teamPath } from './teamEntry';
 import type { readTeamEntry } from './teamEntry';
 import { useTeamAction } from './useTeamRequests';
 import './teams.css';
+import './meetings.css';
 
 const seoulDate = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
@@ -90,6 +92,9 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
         {logoutFailed && <p className="team-message team-error" role="alert">로그아웃을 완료하지 못했어요. 다시 시도해 주세요.</p>}
         {entry.kind === 'invite' && <Invite key={entry.token} token={entry.token} account={account} checkSession={checkSession} />}
         {entry.kind === 'detail' && <TeamHome key={entry.id} teamId={entry.id} accountId={account.id}
+          active={active} checkSession={checkSession} />}
+        {entry.kind === 'meeting' && <MeetingPage key={entry.id + ':' + entry.meetingId + ':' + entry.finalize}
+          teamId={entry.id} meetingId={entry.meetingId} finalize={entry.finalize} accountId={account.id}
           active={active} checkSession={checkSession} />}
         {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
         {entry.kind === 'not-found' && <TeamUnavailable />}

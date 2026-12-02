@@ -1418,7 +1418,8 @@ class OidcSessionIntegrationTest {
         Process browser = null;
         try {
             browser = command.inheritIO().start();
-            assertThat(browser.waitFor(150, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
+            int timeout = "1".equals(System.getenv("SHAREROOM_MEETING_BROWSER_SMOKE")) ? 300 : 150;
+            assertThat(browser.waitFor(timeout, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
             assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
         } finally {
             if (browser != null && browser.isAlive()) browser.destroyForcibly();

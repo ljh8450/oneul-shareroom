@@ -1,0 +1,265 @@
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+
+const heading = (tab, name) => tab.getByRole('heading', { name, exact: true });
+const button = (tab, name) => tab.getByRole('button', { name, exact: true });
+const link = (tab, name) => tab.getByRole('link', { name, exact: true });
+const field = (tab, name) => tab.getByLabel(name, { exact: true });
+const text = (tab, value) => tab.getByText(value, { exact: true });
+const summary = '격리 수준의 차이와 다음 실습을 정리했습니다.';
+const originalUrl = 'https://study.example.test/template';
+const focused = locator => locator.evaluate(element => element === document.activeElement);
+
+export async function exerciseMeetings({ leader, member, team, address, output, allowExternal }) {
+  const api = address + '/api' + new URL(team).pathname;
+  const shot = (tab, file) => tab.screenshot({ path: resolve(output, file), fullPage: true });
+  const active = tab => tab.getByRole('region', { name: '현재 회차' });
+
+  let release;
+  const loading = new Promise(resolve => { release = resolve; });
+  await leader.route(api + '/meetings', async route => {
+    await loading;
+    await route.fulfill({ status: 503, json: { code: 'SERVER_ERROR' } });
+  }, { times: 1 });
+  await leader.goto(team);
+  try {
+    await text(leader, '회차와 자료를 불러오고 있어요.').waitFor();
+  } finally {
+    release();
+  }
+  await button(leader, '회차 다시 불러오기').click();
+  await button(leader, '첫 회차 만들기').click();
+  const meetingTitle = field(leader, '회차 제목');
+  assert.equal(await focused(meetingTitle), true);
+  await meetingTitle.fill('트랜잭션 격리 수준');
+  await button(leader, '준비 추가').click();
+  const preparation = field(leader, '준비 제목');
+  assert.equal(await focused(preparation), true);
+  await preparation.fill('격리 수준 비교');
+  await button(leader, '회차 생성').click();
+  await heading(leader, '트랜잭션 격리 수준').waitFor();
+  const detail = leader.url();
+  const detailApi = address + '/api' + new URL(detail).pathname;
+  assert.equal(await focused(heading(leader, '트랜잭션 격리 수준')), true);
+  await link(leader, '‹ 데이터베이스 스터디').click();
+  await active(leader).getByText('격리 수준 비교').waitFor();
+  await shot(leader, '06-meeting-team-home-desktop.png');
+  await link(leader, '회차 상세').click();
+  await heading(leader, '트랜잭션 격리 수준').waitFor();
+  await leader.goBack();
+  await active(leader).getByText('격리 수준 비교').waitFor();
+  await leader.goForward();
+  await heading(leader, '트랜잭션 격리 수준').waitFor();
+  assert.equal(leader.url(), detail);
+
+  await button(leader, '일정 확정').click();
+  const start = field(leader, '시작 시각 (서울 기준)');
+  assert.equal(await focused(start), true);
+  const day = new Date(Date.now() + 12 * 86_400_000).toISOString().slice(0, 10);
+  await start.fill(day + 'T20:00');
+  await field(leader, '외부 회의 링크').fill('https://study.example.test/meeting');
+  await button(leader, '일정 저장').click();
+  await text(leader, '회차 일정을 저장했어요.').waitFor();
+  await member.goto(detail);
+  await heading(member, '트랜잭션 격리 수준').waitFor();
+  assert.equal(await button(member, '일정 편집').count(), 0);
+  assert.equal(await link(member, '회차 마무리').count(), 0);
+  assert.equal(await link(member, '외부 회의 열기 ↗').getAttribute('href'), 'https://study.example.test/meeting');
+  await member.locator('time[datetime="' + day + 'T11:00:00Z"]').first().waitFor();
+
+  async function updateOutsideEditor(hour) {
+    const snapshot = (await (await leader.request.get(detailApi)).json()).meeting;
+    const csrf = (await (await leader.request.get(address + '/api/csrf')).json()).token;
+    const response = await leader.request.put(detailApi + '/schedule', {
+      headers: { 'X-CSRF-TOKEN': csrf },
+      data: { expectedVersion: snapshot.version, startsAt: day + 'T' + hour + ':00:00+09:00', callUrl: snapshot.callUrl },
+    });
+    assert.equal(response.status(), 200);
+  }
+  await button(leader, '일정 편집').click();
+  await start.fill(day + 'T22:00');
+  await updateOutsideEditor('21');
+  await button(leader, '일정 저장').click();
+  await leader.getByRole('alert').filter({ hasText: '최신 상태를 확인' }).waitFor();
+  assert.equal(await start.inputValue(), day + 'T22:00');
+  await button(leader, '최신 일정 확인').click();
+  await leader.getByText('최신 일정을 불러왔어요.', { exact: false }).waitFor();
+  assert.equal(await start.inputValue(), day + 'T22:00');
+  await button(leader, '일정 저장').click();
+  await text(leader, '회차 일정을 저장했어요.').waitFor();
+  await member.reload();
+  await member.locator('time[datetime="' + day + 'T13:00:00Z"]').first().waitFor();
+  console.log('PASS AT-09 current schedule across sessions and stale edits retaining input');
+
+  async function addMaterial(name, url) {
+    await button(member, '원문 링크 추가').click();
+    await field(member, '자료 제목').fill(name);
+    await field(member, '자료 유형').selectOption('TEMPLATE');
+    await field(member, 'HTTPS 원문 주소').fill(url);
+    await button(member, '자료 등록').click();
+    await member.getByRole('checkbox', { name, exact: true }).waitFor();
+  }
+  await addMaterial('발표 양식', originalUrl);
+  await addMaterial('별도 참고 문서', 'https://study.example.test/other');
+  await member.bringToFront();
+  await member.getByRole('checkbox', { name: '발표 양식', exact: true }).check();
+  await member.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true, value: { writeText: () => Promise.reject(new Error('Clipboard denied')) },
+  }));
+  await button(member, '선택한 링크 복사 · 1건').click();
+  await text(member, '링크를 선택했어요. 직접 복사해 주세요.').waitFor();
+  const copy = field(member, '직접 복사할 링크');
+  assert.equal(await copy.inputValue(), originalUrl);
+  assert.equal(await copy.evaluate(input => input === document.activeElement && input.selectionEnd === input.value.length), true);
+  await shot(member, '07-meeting-copy-mobile.png');
+  await member.evaluate(() => Reflect.deleteProperty(navigator, 'clipboard'));
+  await member.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: address });
+  await button(member, '선택한 링크 복사 · 1건').click();
+  await text(member, '선택한 링크를 복사했어요.').waitFor();
+  assert.equal(await member.evaluate(() => navigator.clipboard.readText()), originalUrl);
+  await member.context().route(originalUrl, route => route.fulfill({ status: 403, contentType: 'text/html; charset=utf-8',
+    body: '<!doctype html><html lang="ko"><meta charset="utf-8"><h1>원문 접근 권한이 필요합니다</h1></html>' }));
+  allowExternal(member);
+  const popup = member.context().waitForEvent('page');
+  const denied = member.context().waitForEvent('response', { predicate: response => response.url() === originalUrl });
+  await link(member, '발표 양식 원문 열기 (새 탭)').click();
+  const original = await popup;
+  assert.equal((await denied).status(), 403);
+  original.setDefaultTimeout(12_000);
+  await heading(original, '원문 접근 권한이 필요합니다').waitFor();
+  await original.close();
+  await member.bringToFront();
+  await heading(member, '트랜잭션 격리 수준').waitFor();
+  await text(member, '원문에 접근할 수 없나요?').click();
+  await member.getByText('원문 서비스에서 권한을 요청하거나', { exact: false }).waitFor();
+  assert.equal(member.url(), detail);
+  console.log('PASS AT-05 source, selected-only copy, clipboard fallback and returning from external denial');
+
+  await leader.goto(detail);
+  await link(leader, '회차 마무리').click();
+  await heading(leader, '회차 마무리').waitFor();
+  const finalizeUrl = leader.url();
+  const summaryInput = field(leader, '이번 회차 요약');
+  await summaryInput.fill(summary);
+  await field(leader, '다음 회차 제목').fill('인덱스 실행 계획');
+  await leader.getByRole('checkbox', { name: /발표 양식/ }).check();
+  await button(leader, '준비 추가').click();
+  await field(leader, '준비 제목').fill('실습 문제 한 개 풀기');
+  await field(leader, '담당자').selectOption({ label: '김가을' });
+  await member.bringToFront();
+  const sessionChecked = leader.waitForResponse(response => new URL(response.url()).pathname === '/api/me');
+  await leader.bringToFront();
+  await leader.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await sessionChecked;
+  await summaryInput.waitFor();
+  assert.equal(await summaryInput.inputValue(), summary);
+  assert.equal(await field(leader, '준비 제목').inputValue(), '실습 문제 한 개 풀기');
+  await updateOutsideEditor('23');
+  await button(leader, '마무리 저장').click();
+  await leader.getByRole('alert').filter({ hasText: '최신 상태를 확인' }).waitFor();
+  assert.equal(await summaryInput.inputValue(), summary);
+  await button(leader, '저장 결과 확인').click();
+  await leader.getByText('최신 상태를 불러왔어요.', { exact: false }).waitFor();
+  assert.equal(await summaryInput.inputValue(), summary);
+
+  const keys = [];
+  const requestBodies = [];
+  const statuses = [];
+  await leader.route(detailApi + '/finalize', async route => {
+    keys.push(route.request().headers()['idempotency-key']);
+    requestBodies.push(route.request().postData());
+    const upstream = await route.fetch();
+    statuses.push(upstream.status());
+    if (statuses.length === 1) await route.fulfill({ status: 502, json: { code: 'SERVER_ERROR' } });
+    else await route.fulfill({ response: upstream });
+  });
+  await button(leader, '다시 저장').click();
+  await leader.getByRole('button', { name: '저장 결과 확인', exact: true }).and(leader.locator(':enabled')).waitFor();
+  assert.equal(await summaryInput.inputValue(), summary);
+  assert.equal(await focused(button(leader, '저장 결과 확인')), true);
+  await shot(leader, '08-meeting-finalization-recovery-desktop.png');
+  await button(leader, '저장 결과 확인').click();
+  await button(leader, '같은 요청으로 확인').click();
+  await leader.waitForURL(detail);
+  await text(leader, summary).waitFor();
+  assert.equal(leader.url(), detail);
+  assert.deepEqual(statuses, [201, 200]);
+  assert.equal(Boolean(keys[0] && keys[0] === keys[1]), true);
+  assert.equal(requestBodies[0], requestBodies[1]);
+  await leader.unroute(detailApi + '/finalize');
+
+  await member.goto(detail);
+  await text(member, summary).waitFor();
+  await link(member, '다음 회차 보기').click();
+  await heading(member, '인덱스 실행 계획').waitFor();
+  const next = member.url();
+  await text(member, '일정 미정').waitFor();
+  await text(member, '실습 문제 한 개 풀기').waitFor();
+  await member.getByRole('checkbox', { name: '발표 양식', exact: true }).waitFor();
+  assert.equal(await member.getByRole('checkbox', { name: '별도 참고 문서', exact: true }).count(), 0);
+  await assertViewport(member, 390);
+  await shot(member, '09-next-meeting-mobile.png');
+  await member.reload();
+  await heading(member, '인덱스 실행 계획').waitFor();
+  await link(member, '트랜잭션 격리 수준').click();
+  await text(member, summary).waitFor();
+  assert.equal(member.url(), detail);
+  console.log('PASS AT-07 and AT-08 successor, stable request keys and input after a lost response');
+
+  await button(leader, '발표 양식 공개 철회').click();
+  const dialog = leader.getByRole('dialog');
+  await dialog.waitFor();
+  assert.equal(await focused(dialog.getByRole('button', { name: '돌아가기' })), true);
+  await leader.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await button(leader, '발표 양식 공개 철회').click();
+  await dialog.getByRole('button', { name: '공개 철회' }).click();
+  await text(leader, '자료의 공개를 철회했어요.').waitFor();
+  for (const url of [detail, next, team]) {
+    await member.goto(url);
+    await heading(member, url === team ? '팀 자료' : '회차 자료').waitFor();
+    assert.equal(await member.getByRole('checkbox', { name: '발표 양식', exact: true }).count(), 0);
+  }
+  console.log('PASS AT-06 revoked material is hidden in past, next and team views');
+
+  await leader.setViewportSize({ width: 390, height: 844 });
+  await leader.goto(next);
+  await button(leader, '회차 취소').click();
+  await dialog.getByRole('button', { name: '회차 취소' }).click();
+  await text(leader, '회차를 취소했어요.').waitFor();
+  await assertViewport(leader, 390);
+  await leader.setViewportSize({ width: 1440, height: 900 });
+  await member.goto(next);
+  await text(member, '취소').waitFor();
+  await member.goto(team);
+  await active(member).getByText('열린 회차가 없어요.').waitFor();
+  await heading(member, '지난 회차').waitFor();
+  console.log('PASS AT-09 mobile cancellation, canceled direct URL and history');
+  await member.goto(detail);
+  await text(member, summary).waitFor();
+  await leader.goto(team);
+  await heading(leader, '데이터베이스 스터디').waitFor();
+
+  return {
+    async checkRevokedView(tab) {
+      await button(tab, '회차 새로고침').click();
+      await heading(tab, '회차를 열 수 없어요').waitFor();
+      assert.equal(await text(tab, summary).count(), 0);
+      console.log('PASS existing meeting view clears after the member loses access');
+    },
+    async checkDenied(tab) {
+      await tab.goto(detail);
+      await heading(tab, '회차를 열 수 없어요').waitFor();
+      assert.equal(await text(tab, summary).count(), 0);
+      assert.equal(await focused(heading(tab, '회차를 열 수 없어요')), true);
+      await tab.goto(finalizeUrl);
+      await heading(tab, '회차를 열 수 없어요').waitFor();
+      assert.equal(await field(tab, '이번 회차 요약').count(), 0);
+      console.log('PASS removed/switched account cannot see meeting records or finalization drafts');
+    },
+  };
+}
+
+async function assertViewport(tab, width) {
+  assert.equal(await tab.evaluate(() => document.documentElement.scrollWidth), width);
+}

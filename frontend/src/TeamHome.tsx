@@ -4,6 +4,7 @@ import {
 } from './teamApi';
 import type { IssuedInvite, TeamMember } from './teamApi';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { MeetingOverview } from './MeetingOverview';
 
 type Confirmation =
   | { kind: 'replace' }
@@ -169,12 +170,12 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
       <div className="team-page-heading">
         <div>
           <h1>{team.name}</h1>
-          {team.role === 'LEADER' && <p>팀원과 초대 링크를 관리하세요.</p>}
         </div>
         <span className="team-role">{team.role === 'LEADER' ? '팀장' : '멤버'}</span>
       </div>
       {status && <p className="team-message" role="status">{status}</p>}
       {action.error != null && !confirmation && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
+      <MeetingOverview data={result.data} accountId={accountId} active={active} checkSession={checkSession} reloadTeam={reload} />
       <div className="team-detail-grid">
         <section className="team-card" aria-labelledby="team-members">
           <h2 id="team-members" ref={membersHeading} tabIndex={-1}>팀 멤버</h2>

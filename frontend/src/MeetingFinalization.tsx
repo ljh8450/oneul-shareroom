@@ -1,0 +1,145 @@
+import { useEffect, useRef, useState } from 'react';
+import { finalizeMeeting, hasErrorStatus, isOpenMeeting, isUncertainWrite } from './meetingApi';
+import type { FinalizeWrite, Material, Meeting } from './meetingApi';
+import { emptyMeeting, MeetingBadge, MeetingDate, MeetingError, MeetingFields, MeetingHeading, meetingWrite } from './MeetingFields';
+import type { TeamMember } from './teamApi';
+import { meetingPath } from './teamEntry';
+import { useTeamAction } from './useTeamRequests';
+
+type Recovery = 'check' | 'retry' | 'completed';
+type Pending = { key: string; body: FinalizeWrite; serialized: string };
+
+export function MeetingFinalization({ meeting, materials, members, accountId, checkSession, refresh, recheck }: {
+  meeting: Meeting; materials: Material[]; members: TeamMember[]; accountId: string; checkSession: () => void;
+  refresh: (signal: AbortSignal) => Promise<Meeting>;
+  recheck: (error: unknown, signal: AbortSignal) => Promise<void>;
+}) {
+  const [version, setVersion] = useState(meeting.version);
+  const [summary, setSummary] = useState('');
+  const [next, setNext] = useState(emptyMeeting);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [recovery, setRecovery] = useState<Recovery | null>(null);
+  const [notice, setNotice] = useState('');
+  const [posted, setPosted] = useState(false);
+  const pending = useRef<Pending | null>(null);
+  const recoveryButton = useRef<HTMLButtonElement>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  const action = useTeamAction(checkSession);
+  const open = isOpenMeeting(meeting);
+  const currentPath = meetingPath(meeting.teamId, meeting.id);
+  const missing = selected.filter(id => !materials.some(material => material.id === id));
+
+  useEffect(() => {
+    if (!action.busy && (recovery === 'check' || recovery === 'completed')) recoveryButton.current?.focus();
+    if (!action.busy && recovery === 'retry') noticeRef.current?.focus();
+  }, [recovery, action.busy]);
+
+  function save(request: Pending) {
+    setPosted(true);
+    void action.run(async signal => {
+      try {
+        const saved = await finalizeMeeting(meeting.teamId, meeting.id, accountId, request.body, request.key, signal);
+        if (!signal.aborted) window.location.replace(meetingPath(meeting.teamId, saved.meeting.id));
+      } catch (error) {
+        if (!signal.aborted && (isUncertainWrite(error) || hasErrorStatus(error, 409))) setRecovery('check');
+        await recheck(error, signal);
+        throw error;
+      }
+    });
+  }
+
+  function inspect() {
+    void action.run(async signal => {
+      const current = await refresh(signal);
+      if (signal.aborted) return;
+      if (!isOpenMeeting(current)) {
+        setRecovery('completed');
+        setNotice(current.nextMeetingId
+          ? '마무리 기록과 다음 회차가 있어요. 기록을 열거나 같은 요청 키로 확인할 수 있어요.'
+          : '회차가 취소됐어요. 회차 상세에서 최신 상태를 확인하세요.');
+        return;
+      }
+      setVersion(current.version);
+      setRecovery('retry');
+      setNotice(current.version === version
+        ? '아직 열린 회차예요. 보관한 입력으로 다시 저장할 수 있어요.'
+        : '최신 상태를 불러왔어요. 아래 입력을 확인한 뒤 다시 저장하세요.');
+    });
+  }
+
+  return <>
+    <a className="team-text-link team-back" href={currentPath}>‹ 회차 상세</a>
+    <div className="team-page-heading">
+      <div><MeetingHeading>회차 마무리</MeetingHeading><p>{meeting.title}</p></div>
+      <MeetingBadge meeting={meeting} />
+    </div>
+    <div className="meeting-finalization-grid">
+      <form className="team-card meeting-fields" aria-label="회차 마무리" onSubmit={event => {
+        event.preventDefault();
+        if (action.busy || !open || recovery === 'check' || missing.length) return;
+        const body: FinalizeWrite = {
+          expectedVersion: version, summary: summary.trim(),
+          nextMeeting: { ...meetingWrite(next), materialIds: selected },
+        };
+        const serialized = JSON.stringify(body);
+        if (pending.current?.serialized !== serialized) pending.current = { key: crypto.randomUUID(), body, serialized };
+        setNotice('');
+        save(pending.current);
+      }}>
+        <MeetingError error={action.error} />
+        {recovery === 'check' && <div className="meeting-recovery">
+          <p>입력을 보관했어요. 다시 저장하기 전에 결과를 확인하세요.</p>
+          <button className="team-secondary" type="button" ref={recoveryButton} disabled={action.busy} onClick={inspect}>
+            저장 결과 확인
+          </button>
+        </div>}
+        {notice && <p ref={noticeRef} tabIndex={-1} className="team-message" role="status">{notice}</p>}
+        {!open && <div className="team-actions">
+          <a className="team-secondary" href={currentPath}>이번 기록 보기</a>
+          {meeting.nextMeetingId && <a className="team-primary" href={meetingPath(meeting.teamId, meeting.nextMeetingId)}>
+            다음 회차 보기
+          </a>}
+          {recovery === 'completed' && meeting.nextMeetingId && pending.current &&
+            <button className="team-secondary" type="button" ref={recoveryButton} disabled={action.busy}
+              onClick={() => { if (pending.current) save(pending.current); }}>같은 요청으로 확인</button>}
+        </div>}
+        {(open || posted) && <fieldset className="meeting-plain" disabled={action.busy || recovery === 'check' || !open}>
+          <div className="meeting-field">
+            <label htmlFor="meeting-summary">이번 회차 요약</label>
+            <textarea id="meeting-summary" required rows={4} value={summary} onChange={event => setSummary(event.target.value)} />
+          </div>
+          <div className="meeting-form-section">
+            <h2>다음 회차</h2>
+            <MeetingFields draft={next} onChange={setNext} members={members} titleLabel="다음 회차 제목" />
+          </div>
+          <fieldset className="meeting-group">
+            <legend>다음 회차에 가져올 자료</legend>
+            {materials.length ? <ul className="meeting-material-options">
+              {materials.map(item => <li key={item.id}><label className="meeting-check">
+                <input type="checkbox" checked={selected.includes(item.id)} onChange={event => {
+                  setSelected(event.target.checked ? [...selected, item.id] : selected.filter(id => id !== item.id));
+                }} disabled={selected.length >= 30 && !selected.includes(item.id)} />
+                <span><strong>{item.title}</strong><small>{item.sourceMeetingTitle}</small></span>
+              </label></li>)}
+            </ul> : <p>가져올 팀 자료가 없어요.</p>}
+            {missing.length > 0 && <div>
+              <p className="team-error">선택한 자료 중 {missing.length}건을 열 수 없어요.</p>
+              <button className="team-secondary" type="button" onClick={() => setSelected(selected.filter(id => !missing.includes(id)))}>
+                열 수 없는 자료 선택 해제
+              </button>
+            </div>}
+          </fieldset>
+          <button className="team-primary" disabled={Boolean(missing.length)}>
+            {action.busy ? '저장 중' : recovery === 'retry' ? '다시 저장' : '마무리 저장'}
+          </button>
+        </fieldset>}
+      </form>
+      <aside className="team-card meeting-current-context">
+        <h2>현재 저장된 회차</h2>
+        <p><strong>{meeting.title}</strong></p>
+        <p>{meeting.startsAt ? <MeetingDate value={meeting.startsAt} /> : '일정 미정'}</p>
+        {meeting.summary && <p className="meeting-summary">{meeting.summary}</p>}
+      </aside>
+    </div>
+  </>;
+}

@@ -71,12 +71,15 @@ const browser = await chromium.launch(process.env.SHAREROOM_CHROME_PATH
   ? { executablePath: process.env.SHAREROOM_CHROME_PATH } : { channel: 'chrome' });
 const errors = [];
 const unexpectedTabs = [];
+const externalPopups = new WeakSet();
 
 async function page(viewport) {
   const tab = await browser.newPage({ viewport });
   tab.setDefaultTimeout(12_000);
   tab.on('pageerror', error => errors.push(error.message));
-  tab.context().on('page', () => unexpectedTabs.push(`${viewport.width}×${viewport.height}`));
+  tab.context().on('page', () => {
+    if (!externalPopups.delete(tab.context())) unexpectedTabs.push(`${viewport.width}×${viewport.height}`);
+  });
   await tab.route(url => url.origin === oidc.origin && url.pathname === '/authorize', async route => {
     const url = new URL(route.request().url());
     assert.equal(url.searchParams.get('prompt'), 'select_account');
@@ -178,6 +181,11 @@ try {
   await heading(member, '데이터베이스 스터디').waitFor();
   console.log('PASS mobile OIDC return, fragment removed, explicit acceptance and same-account retry');
 
+  const meeting = process.env.SHAREROOM_MEETING_BROWSER_SMOKE === '1'
+    ? await (await import('./meeting-browser-smoke.mjs')).exerciseMeetings({
+      leader, member, team, address, output, allowExternal: tab => externalPopups.add(tab.context()),
+    }) : null;
+
   const outsider = await page({ width: 390, height: 844 });
   await outsider.goto(team);
   await signIn(outsider, 'c');
@@ -200,7 +208,10 @@ try {
   await remove.click();
   await leader.getByRole('dialog').getByRole('button', { name: '멤버 제외' }).click();
   await leader.getByRole('status').filter({ hasText: '멤버를 제외했어요' }).waitFor();
-  await member.reload();
+  if (meeting) {
+    await meeting.checkRevokedView(member);
+    await member.goto(team);
+  } else await member.reload();
   await heading(member, '팀을 열 수 없어요').waitFor();
   assert.equal(await heading(member, '팀을 열 수 없어요').evaluate(element => element === document.activeElement), true);
   await member.screenshot({ path: resolve(output, '05-access-denied-mobile.png') });
@@ -285,6 +296,7 @@ try {
   await heading(leader, '팀을 열 수 없어요').waitFor();
   assert.equal(await heading(leader, '박여름님, 안녕하세요.').count(), 0);
   assert.equal(await heading(leader, '데이터베이스 스터디').count(), 0);
+  if (meeting) await meeting.checkDenied(leader);
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpectedTabs, [], 'Team navigation must stay in each existing browser tab.');
   console.log('PASS rejoin, self-leave, session expiry and OIDC account switch denying the prior team address');

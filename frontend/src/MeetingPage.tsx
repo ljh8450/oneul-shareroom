@@ -1,0 +1,236 @@
+import { useCallback, useRef, useState } from 'react';
+import { cancelMeeting, getMaterials, getMeeting, hasErrorStatus, isOpenMeeting, isUncertainWrite, revokeMaterial, updateSchedule } from './meetingApi';
+import type { Material, Meeting, MeetingDetail } from './meetingApi';
+import { ConfirmationDialog, fromInputTime, MeetingBadge, MeetingDate, MeetingError, MeetingHeading, PreparationList, ScheduleFields, toInputTime } from './MeetingFields';
+import { MaterialEditor, MaterialsPanel } from './MeetingMaterials';
+import { MeetingFinalization } from './MeetingFinalization';
+import { getTeam } from './teamApi';
+import type { TeamDetail } from './teamApi';
+import { meetingPath, teamPath } from './teamEntry';
+import { useTeamAction, useTeamQuery } from './useTeamRequests';
+
+type PageData = { team: TeamDetail; detail: MeetingDetail; catalog: Material[] };
+
+export function MeetingPage({ teamId, meetingId, accountId, finalize, active, checkSession }: {
+  teamId: string; meetingId: string; accountId: string; finalize: boolean; active: boolean; checkSession: () => void;
+}) {
+  const read = useCallback(async (signal: AbortSignal): Promise<PageData> => {
+    const [team, detail] = await Promise.all([getTeam(teamId, signal), getMeeting(teamId, meetingId, signal)]);
+    const catalog = finalize && team.team.role === 'LEADER' ? (await getMaterials(teamId, signal)).items : [];
+    return { team, detail, catalog };
+  }, [teamId, meetingId, finalize]);
+  const { result, checking, update, reload } = useTeamQuery(read, active, checkSession, true);
+  const [unavailable, setUnavailable] = useState(false);
+
+  async function refresh(signal: AbortSignal) {
+    try {
+      const data = await read(signal);
+      if (!signal.aborted) update(() => data);
+      return data.detail.meeting;
+    } catch (error) {
+      if (!signal.aborted && hasErrorStatus(error, 403, 404)) setUnavailable(true);
+      throw error;
+    }
+  }
+
+  async function recheck(error: unknown, signal: AbortSignal) {
+    if (!signal.aborted && hasErrorStatus(error, 403, 404)) await refresh(signal).catch(() => {});
+  }
+
+  if (unavailable || (result.kind === 'error' && hasErrorStatus(result.error, 404))) {
+    return <section className="team-card">
+      <MeetingHeading>회차를 열 수 없어요</MeetingHeading>
+      <p>현재 계정의 팀과 회차를 확인해 주세요.</p>
+      <a className="team-secondary" href="/">팀 목록으로</a>
+    </section>;
+  }
+  if (result.kind === 'loading' || (checking && result.kind === 'error')) return <p role="status">회차를 불러오고 있어요.</p>;
+  if (result.kind === 'error') return <section className="team-card">
+    <MeetingHeading>회차를 불러오지 못했어요</MeetingHeading>
+    <MeetingError error={result.error} />
+    <button className="team-secondary" type="button" onClick={reload}>다시 시도</button>
+  </section>;
+
+  const { team, detail, catalog } = result.data;
+  const leader = team.team.role === 'LEADER';
+  return <>
+    {checking && <p role="status">회차를 확인하고 있어요.</p>}
+    <div hidden={checking}>
+      {finalize ? leader
+        ? <MeetingFinalization meeting={detail.meeting} materials={catalog} members={team.members} accountId={accountId}
+          checkSession={checkSession} refresh={refresh} recheck={recheck} />
+        : <section className="team-card">
+          <MeetingHeading>팀장만 회차를 마무리할 수 있어요</MeetingHeading>
+          <a className="team-secondary" href={meetingPath(teamId, meetingId)}>회차 상세로</a>
+        </section>
+        : <MeetingRecord data={result.data} accountId={accountId} checkSession={checkSession} refresh={refresh}
+          recheck={recheck} updateDetail={change => update(previous => ({ ...previous, detail: change(previous.detail) }))} />}
+    </div>
+  </>;
+}
+
+function MeetingRecord({ data, accountId, checkSession, refresh, recheck, updateDetail }: {
+  data: PageData; accountId: string; checkSession: () => void; refresh: (signal: AbortSignal) => Promise<Meeting>;
+  recheck: (error: unknown, signal: AbortSignal) => Promise<void>;
+  updateDetail: (change: (detail: MeetingDetail) => MeetingDetail) => void;
+}) {
+  const { team, detail } = data;
+  const { meeting, materials, preparations } = detail;
+  const { id, teamId } = meeting;
+  const leader = team.team.role === 'LEADER';
+  const open = isOpenMeeting(meeting);
+  const [editing, setEditing] = useState(false);
+  const [cancelVersion, setCancelVersion] = useState<number | null>(null);
+  const [notice, setNotice] = useState('');
+  const trigger = useRef<HTMLButtonElement>(null);
+  const action = useTeamAction(checkSession);
+  const currentPath = meetingPath(teamId, id);
+
+  function apply(updated: Meeting) {
+    updateDetail(previous => ({ ...previous, meeting: updated, preparations: previous.preparations.map(item => ({
+      ...item, dueAt: item.dueKind === 'FIXED' ? item.dueAt : updated.status === 'CANCELED' ? null : updated.startsAt,
+    })) }));
+  }
+
+  function closeEditor() {
+    setEditing(false);
+    requestAnimationFrame(() => trigger.current?.focus());
+  }
+
+  return <>
+    <a className="team-text-link team-back" href={teamPath(teamId)}>‹ {team.team.name}</a>
+    <div className="team-page-heading">
+      <MeetingHeading>{meeting.title}</MeetingHeading>
+      <MeetingBadge meeting={meeting} />
+    </div>
+    {notice && <p className="team-message" role="status">{notice}</p>}
+    <div className="meeting-home-grid">
+      <section className="team-card meeting-hero" aria-label="회차 일정">
+        <h2>회차 일정</h2>
+        {meeting.startsAt ? <p><MeetingDate value={meeting.startsAt} /></p>
+          : meeting.status !== 'UNSCHEDULED' && <p>확정된 시작 시각이 없어요.</p>}
+        {open && meeting.callUrl ? <a className="team-primary" href={meeting.callUrl} target="_blank" rel="noopener noreferrer">
+          외부 회의 열기 ↗
+        </a> : open && <p>외부 회의 링크가 아직 없어요.</p>}
+        {leader && open && <div className="team-actions">
+          {!editing && <button className="team-secondary" type="button" ref={trigger} onClick={() => setEditing(true)}>
+            {meeting.status === 'UNSCHEDULED' ? '일정 확정' : '일정 편집'}
+          </button>}
+          <a className="team-primary" href={currentPath + '/finalize'}>회차 마무리</a>
+          <button className="team-text-button team-danger-text" type="button" onClick={() => {
+            action.setError(null);
+            setCancelVersion(meeting.version);
+          }}>회차 취소</button>
+        </div>}
+        {editing && leader && open && <ScheduleEditor meeting={meeting} accountId={accountId} checkSession={checkSession}
+          refresh={refresh} recheck={recheck} close={closeEditor} onSaved={updated => {
+            apply(updated);
+            setNotice(updated.startsAt ? '회차 일정을 저장했어요.' : '회차를 일정 미정으로 저장했어요.');
+            closeEditor();
+          }} />}
+        {meeting.summary && <div className="meeting-summary-block">
+          <h2>마무리 기록</h2><p className="meeting-summary">{meeting.summary}</p>
+          {meeting.completedAt && <p className="team-meta"><MeetingDate value={meeting.completedAt} /></p>}
+        </div>}
+        {(meeting.previousMeetingId || meeting.nextMeetingId) && <div className="team-actions">
+          {meeting.previousMeetingId && <a className="team-text-link" href={meetingPath(teamId, meeting.previousMeetingId)}>이전 회차 보기</a>}
+          {meeting.nextMeetingId && <a className="team-primary" href={meetingPath(teamId, meeting.nextMeetingId)}>다음 회차 보기</a>}
+        </div>}
+      </section>
+      <section className="team-card" aria-label="회차 준비">
+        <h2>회차 준비</h2><PreparationList items={preparations} members={team.members} />
+      </section>
+    </div>
+    <div className="meeting-command-row">
+      {open && <MaterialEditor teamId={teamId} meetingId={id} accountId={accountId} checkSession={checkSession}
+        recheck={recheck} onSaved={material => {
+          updateDetail(previous => ({ ...previous, materials: previous.materials.some(item => item.id === material.id)
+            ? previous.materials : [...previous.materials, material] }));
+          setNotice('원문 링크를 등록했어요.');
+        }} />}
+      <button className="team-secondary" disabled={action.busy} type="button"
+        onClick={() => void action.run(async signal => { await refresh(signal); })}>회차 새로고침</button>
+    </div>
+    {cancelVersion === null && <MeetingError error={action.error} />}
+    <MaterialsPanel title="회차 자료" teamId={teamId} items={materials} checkSession={checkSession}
+      revoke={leader ? async (materialId, signal) => {
+        try {
+          await revokeMaterial(teamId, materialId, accountId, signal);
+          if (!signal.aborted) {
+            updateDetail(previous => ({ ...previous, materials: previous.materials.filter(item => item.id !== materialId) }));
+            setNotice('자료의 공개를 철회했어요.');
+          }
+        } catch (error) {
+          await recheck(error, signal);
+          throw error;
+        }
+      } : undefined} />
+    {cancelVersion !== null && leader && open && <ConfirmationDialog title="이 회차를 취소할까요?"
+      description="현재 회차 목록에서 빠지고 지난 회차에서 취소 상태로 볼 수 있어요."
+      button="회차 취소" busy={action.busy} error={action.error} close={() => setCancelVersion(null)} confirm={event => {
+        event.preventDefault();
+        void action.run(async signal => {
+          try {
+            const updated = await cancelMeeting(teamId, id, accountId, cancelVersion, signal);
+            if (signal.aborted) return;
+            apply(updated);
+            setCancelVersion(null);
+            setEditing(false);
+            setNotice('회차를 취소했어요.');
+          } catch (error) {
+            await recheck(error, signal);
+            if (!signal.aborted && (hasErrorStatus(error, 409) || isUncertainWrite(error))) setCancelVersion(null);
+            throw error;
+          }
+        });
+      }} />}
+  </>;
+}
+
+function ScheduleEditor({ meeting, accountId, checkSession, onSaved, refresh, recheck, close }: {
+  meeting: Meeting; accountId: string; checkSession: () => void; close: () => void;
+  onSaved: (meeting: Meeting) => void; refresh: (signal: AbortSignal) => Promise<Meeting>;
+  recheck: (error: unknown, signal: AbortSignal) => Promise<void>;
+}) {
+  const [start, setStart] = useState(toInputTime(meeting.startsAt));
+  const [url, setUrl] = useState(meeting.callUrl ?? '');
+  const [basis, setBasis] = useState(meeting);
+  const [needsCheck, setNeedsCheck] = useState(false);
+  const [notice, setNotice] = useState('');
+  const action = useTeamAction(checkSession);
+  return <form className="meeting-editor" aria-label="일정 편집" onSubmit={event => {
+    event.preventDefault();
+    if (needsCheck) return;
+    void action.run(async signal => {
+      try {
+        const updated = await updateSchedule(meeting.teamId, meeting.id, accountId, {
+          startsAt: start === toInputTime(basis.startsAt) ? basis.startsAt : fromInputTime(start),
+          callUrl: url.trim() || null, expectedVersion: basis.version,
+        }, signal);
+        if (!signal.aborted) onSaved(updated);
+      } catch (error) {
+        if (!signal.aborted && (hasErrorStatus(error, 409) || isUncertainWrite(error))) setNeedsCheck(true);
+        await recheck(error, signal);
+        throw error;
+      }
+    });
+  }}>
+    <fieldset className="meeting-plain" disabled={action.busy}>
+      <ScheduleFields start={start} url={url} focusStart onChange={(nextStart, nextUrl) => { setStart(nextStart); setUrl(nextUrl); }} />
+      <div className="team-actions">
+        <button className="team-primary" disabled={needsCheck}>{action.busy ? '저장 중' : '일정 저장'}</button>
+        <button className="team-secondary" type="button" onClick={close}>편집 닫기</button>
+      </div>
+    </fieldset>
+    <MeetingError error={action.error} />
+    {notice && <p className="team-message" role="status">{notice}</p>}
+    {needsCheck && <button className="team-secondary" type="button" disabled={action.busy}
+      onClick={() => void action.run(async signal => {
+        const latest = await refresh(signal);
+        if (signal.aborted) return;
+        setBasis(latest);
+        setNeedsCheck(false);
+        setNotice('최신 일정을 불러왔어요. 입력한 내용을 확인한 뒤 저장하세요.');
+      })}>최신 일정 확인</button>}
+  </form>;
+}
