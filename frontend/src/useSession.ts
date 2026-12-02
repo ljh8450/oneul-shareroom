@@ -5,8 +5,8 @@ import type { Account } from './session';
 type SignedOutReason = 'signed-out' | 'expired' | 'login-failed';
 
 type SessionState =
-  | { kind: 'checking'; account?: Account }
-  | { kind: 'signing-out' | 'unavailable' }
+  | { kind: 'checking' | 'unavailable'; account?: Account }
+  | { kind: 'signing-out' }
   | { kind: 'signed-in'; account: Account; logoutFailed: boolean }
   | { kind: 'signed-out'; reason?: SignedOutReason };
 
@@ -50,7 +50,7 @@ export function useSession() {
     request.current = controller;
     setState(previous => ({
       kind: 'checking',
-      account: previous.kind === 'signed-in' || previous.kind === 'checking' ? previous.account : undefined,
+      account: 'account' in previous ? previous.account : undefined,
     }));
     try {
       const account = await readAccount(controller.signal);
@@ -67,7 +67,12 @@ export function useSession() {
         setState({ kind: 'signed-out', reason });
       }
     } catch {
-      if (!controller.signal.aborted) setState({ kind: 'unavailable' });
+      if (!controller.signal.aborted) {
+        setState(previous => ({
+          kind: 'unavailable',
+          account: previous.kind === 'checking' ? previous.account : undefined,
+        }));
+      }
     }
   }, []);
 

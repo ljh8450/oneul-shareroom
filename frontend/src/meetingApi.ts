@@ -1,0 +1,80 @@
+import { readTeamJson, TeamApiError, teamApiPath, teamErrorMessage, write } from './teamApi';
+
+export type MeetingStatus = 'UNSCHEDULED' | 'SCHEDULED' | 'COMPLETED' | 'CANCELED';
+export type Meeting = {
+  id: string; teamId: string; title: string; startsAt: string | null; callUrl: string | null;
+  status: MeetingStatus; summary: string | null; completedAt: string | null;
+  previousMeetingId: string | null; nextMeetingId: string | null; version: number;
+};
+export type MaterialKind = 'TEMPLATE' | 'DECISION' | 'REFERENCE';
+export type MaterialWrite = { title: string; kind: MaterialKind; url: string };
+export type Material = MaterialWrite & { id: string; sourceMeetingId: string; sourceMeetingTitle: string };
+export type PreparationWrite = {
+  title: string; assigneeMembershipId: string | null; dueKind: 'MEETING_START' | 'FIXED'; fixedDueAt: string | null;
+};
+export type Preparation = PreparationWrite & { id: string; dueAt: string | null };
+export type MeetingDetail = { meeting: Meeting; materials: Material[]; preparations: Preparation[] };
+export type MeetingWrite = {
+  title: string; startsAt: string | null; callUrl: string | null; preparations: PreparationWrite[];
+};
+export type ScheduleWrite = Pick<MeetingWrite, 'startsAt' | 'callUrl'> & { expectedVersion: number };
+export type FinalizeWrite = {
+  expectedVersion: number; summary: string; nextMeeting: MeetingWrite & { materialIds: string[] };
+};
+type FinalizeResult = { meeting: Meeting; nextMeeting: Meeting };
+
+const meetingsPath = (teamId: string) => teamApiPath(teamId) + '/meetings';
+const detailPath = (teamId: string, meetingId: string) => meetingsPath(teamId) + '/' + encodeURIComponent(meetingId);
+const materialsPath = (teamId: string) => teamApiPath(teamId) + '/materials';
+
+export const meetingStatus = {
+  UNSCHEDULED: '일정 미정', SCHEDULED: '예정', COMPLETED: '마무리 완료', CANCELED: '취소',
+} satisfies Record<MeetingStatus, string>;
+export const materialKinds = { TEMPLATE: '양식', DECISION: '결정', REFERENCE: '참고' } satisfies Record<MaterialKind, string>;
+export const isOpenMeeting = (meeting: Meeting) => meeting.status === 'UNSCHEDULED' || meeting.status === 'SCHEDULED';
+export const hasErrorStatus = (error: unknown, ...codes: number[]) => error instanceof TeamApiError && codes.includes(error.status);
+export const isUncertainWrite = (error: unknown) => !(error instanceof TeamApiError) || error.status >= 500;
+
+export function meetingError(error: unknown) {
+  if (error instanceof TeamApiError) {
+    switch (error.code) {
+      case 'VERSION_CONFLICT': return '다른 화면에서 회차가 변경됐어요. 최신 상태를 확인해 주세요.';
+      case 'IDEMPOTENCY_KEY_REUSED': return '이 요청으로 저장한 내용이 달라요. 먼저 저장 결과를 확인해 주세요.';
+      case 'ACTIVE_MEETING_EXISTS': return '이미 열린 회차가 있어요. 저장 결과를 확인해 주세요.';
+      case 'INVALID_MEETING_STATE': return '회차가 마무리됐거나 취소됐어요. 최신 상태를 확인해 주세요.';
+    }
+  }
+  return teamErrorMessage(error);
+}
+
+export function getMeetings(teamId: string, signal: AbortSignal) {
+  return readTeamJson<{ current: Meeting | null; recent: Meeting[] }>(meetingsPath(teamId), signal);
+}
+
+export function getMeeting(teamId: string, meetingId: string, signal: AbortSignal) {
+  return readTeamJson<MeetingDetail>(detailPath(teamId, meetingId), signal);
+}
+
+export function getMaterials(teamId: string, signal: AbortSignal) {
+  return readTeamJson<{ items: Material[] }>(materialsPath(teamId), signal);
+}
+
+async function send<T>(path: string, accountId: string, signal: AbortSignal, method: 'POST' | 'PUT',
+    body: unknown, key?: string): Promise<T> {
+  return (await write(path, accountId, signal, {
+    method, body: JSON.stringify(body), headers: key ? { 'Idempotency-Key': key } : undefined,
+  })).json();
+}
+
+export const createMeeting = (teamId: string, actor: string, body: MeetingWrite, signal: AbortSignal) =>
+  send<Meeting>(meetingsPath(teamId), actor, signal, 'POST', body);
+export const updateSchedule = (teamId: string, meetingId: string, actor: string, body: ScheduleWrite, signal: AbortSignal) =>
+  send<Meeting>(detailPath(teamId, meetingId) + '/schedule', actor, signal, 'PUT', body);
+export const cancelMeeting = (teamId: string, meetingId: string, actor: string, version: number, signal: AbortSignal) =>
+  send<Meeting>(detailPath(teamId, meetingId) + '/cancel', actor, signal, 'POST', { expectedVersion: version });
+export const addMaterial = (teamId: string, meetingId: string, actor: string, body: MaterialWrite, key: string, signal: AbortSignal) =>
+  send<Material>(detailPath(teamId, meetingId) + '/materials', actor, signal, 'POST', body, key);
+export const finalizeMeeting = (teamId: string, meetingId: string, actor: string, body: FinalizeWrite, key: string, signal: AbortSignal) =>
+  send<FinalizeResult>(detailPath(teamId, meetingId) + '/finalize', actor, signal, 'POST', body, key);
+export const revokeMaterial = (teamId: string, materialId: string, actor: string, signal: AbortSignal) =>
+  write(materialsPath(teamId) + '/' + encodeURIComponent(materialId), actor, signal, { method: 'DELETE' });

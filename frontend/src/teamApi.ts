@@ -34,7 +34,7 @@ async function checked(response: Response): Promise<Response> {
   throw new TeamApiError(response.status, typeof error?.code === 'string' ? error.code : '');
 }
 
-async function write(path: string, accountId: string, signal: AbortSignal, options: RequestInit) {
+export async function write(path: string, accountId: string, signal: AbortSignal, options: RequestInit) {
   const token = await readCsrfToken(signal);
   if (!token || (await readAccount(signal))?.id !== accountId) {
     throw new TeamApiError(401, 'AUTH_REQUIRED');
@@ -47,8 +47,12 @@ async function write(path: string, accountId: string, signal: AbortSignal, optio
   return checked(await sessionRequest(path, signal, { ...options, headers }));
 }
 
-function teamApiPath(teamId: string) {
+export function teamApiPath(teamId: string) {
   return '/api/teams/' + encodeURIComponent(teamId);
+}
+
+export async function readTeamJson<T>(path: string, signal: AbortSignal): Promise<T> {
+  return (await checked(await sessionRequest(path, signal))).json();
 }
 
 export async function listTeams(signal: AbortSignal): Promise<{ items: Team[] }> {

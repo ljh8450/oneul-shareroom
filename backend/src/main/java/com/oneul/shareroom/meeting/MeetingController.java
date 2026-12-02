@@ -1,0 +1,78 @@
+package com.oneul.shareroom.meeting;
+
+import com.oneul.shareroom.auth.AccountOidcUser;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
+
+import static com.oneul.shareroom.api.ApiRequest.accountId;
+import static com.oneul.shareroom.api.ApiRequest.parseUuid;
+import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
+
+@RestController
+@RequestMapping("/api/teams/{teamId}/meetings")
+class MeetingController {
+    private final MeetingService meetings;
+
+    MeetingController(MeetingService meetings) {
+        this.meetings = meetings;
+    }
+
+    @PostMapping
+    ResponseEntity<MeetingService.Meeting> create(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @RequestBody JsonNode body) {
+        var meeting = meetings.create(parseUuid(teamId), accountId(user), MeetingWrite.parse(body));
+        return ResponseEntity.status(HttpStatus.CREATED).header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).body(meeting);
+    }
+
+    @GetMapping
+    ResponseEntity<MeetingService.MeetingList> list(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
+                .body(meetings.list(parseUuid(teamId), accountId(user)));
+    }
+
+    @GetMapping("/{meetingId}")
+    ResponseEntity<MeetingService.MeetingDetail> detail(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String meetingId) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
+                .body(meetings.detail(parseUuid(teamId), parseUuid(meetingId), accountId(user)));
+    }
+
+    @PutMapping("/{meetingId}/schedule")
+    ResponseEntity<MeetingService.Meeting> updateSchedule(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String meetingId, @RequestBody JsonNode body) {
+        var meeting = meetings.updateSchedule(parseUuid(teamId), parseUuid(meetingId), accountId(user),
+                MeetingWrite.parseSchedule(body));
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).body(meeting);
+    }
+
+    @PostMapping("/{meetingId}/cancel")
+    ResponseEntity<MeetingService.Meeting> cancel(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String meetingId, @RequestBody JsonNode body) {
+        var meeting = meetings.cancel(parseUuid(teamId), parseUuid(meetingId), accountId(user),
+                MeetingWrite.parseCancelVersion(body));
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).body(meeting);
+    }
+
+    @PostMapping("/{meetingId}/finalize")
+    ResponseEntity<MeetingService.FinalizeResult> finalizeMeeting(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String meetingId,
+            @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
+        var finalized = meetings.finalizeMeeting(parseUuid(teamId), parseUuid(meetingId), accountId(user),
+                parseUuid(key), MeetingWrite.parseFinalize(body));
+        var status = finalized.created() ? HttpStatus.CREATED : HttpStatus.OK;
+        return ResponseEntity.status(status).header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
+                .body(finalized.result());
+    }
+}

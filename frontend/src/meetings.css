@@ -1,0 +1,218 @@
+.meeting-overview, .meeting-fields, .meeting-plain {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+}
+
+.meeting-overview {
+  margin-bottom: 1.4rem;
+}
+
+.meeting-home-grid, .meeting-finalization-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.meeting-hero {
+  background: #edf3eb;
+  border-color: #c6d8c9;
+}
+
+.meeting-section-heading, .meeting-material-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .55rem;
+}
+
+.meeting-hero-title {
+  font-size: clamp(1.35rem, 3vw, 1.9rem);
+  margin: .6rem 0 .3rem;
+  line-height: 1.35;
+  letter-spacing: -.035em;
+  overflow-wrap: anywhere;
+}
+
+.meeting-hero-preparations, .meeting-summary-block, .meeting-form-section {
+  border-top: 1px solid #ccd9ce;
+  padding-top: .9rem;
+  margin-top: 1rem;
+}
+
+.meeting-hero-preparations h3 {
+  font-size: 1rem;
+  margin: 0;
+}
+
+.meeting-badge-canceled {
+  color: #71332d;
+  background: #f6e5e2;
+}
+
+.meeting-badge-scheduled {
+  color: #fff;
+  background: var(--team-primary);
+}
+
+.meeting-preparations, .meeting-material-list, .meeting-material-options {
+  min-width: 0;
+  list-style: none;
+  padding: 0;
+  margin: .75rem 0;
+  overflow-wrap: anywhere;
+}
+
+.meeting-preparations li, .meeting-material-list li, .meeting-material-options li {
+  border-bottom: 1px solid var(--team-line);
+  padding-block: .65rem;
+}
+
+.meeting-preparations li:last-child {
+  border: 0;
+}
+
+.meeting-preparations p, .meeting-material-list p {
+  margin: .25rem 0 0;
+}
+
+.meeting-summary {
+  white-space: pre-wrap;
+}
+
+.meeting-editor, .meeting-command-row, .meeting-form-section .meeting-fields {
+  margin-top: 1rem;
+}
+
+.meeting-command-row, .meeting-inline-actions {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: .65rem;
+}
+
+.meeting-command-row {
+  margin-bottom: .85rem;
+}
+
+.meeting-command-row form {
+  width: 100%;
+  margin: 0;
+  padding: 1rem;
+  border-radius: .7rem;
+  border: 1px solid var(--team-line);
+  background: var(--team-surface);
+}
+
+.meeting-inline-actions a, .meeting-material-list p a {
+  color: var(--team-primary);
+}
+
+.meeting-material-list .meeting-inline-actions {
+  margin-top: .15rem;
+}
+
+.meeting-plain {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.meeting-fields label, .meeting-field, .meeting-copy-field {
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+}
+
+.meeting-fields select, .meeting-fields textarea, .meeting-copy-field textarea {
+  width: 100%;
+  min-height: 44px;
+  min-width: 0;
+  border: 1px solid #82978b;
+  border-radius: .55rem;
+  background: #fff;
+  padding: .55rem .75rem;
+  font: inherit;
+  color: inherit;
+}
+
+.meeting-copy-field, .meeting-help {
+  margin-top: .9rem;
+}
+
+.meeting-help summary {
+  width: fit-content;
+  min-height: 44px;
+  padding-block: .65rem;
+  color: var(--team-primary);
+  cursor: pointer;
+}
+
+.meeting-fields textarea, .meeting-copy-field textarea {
+  resize: vertical;
+}
+
+.meeting-group {
+  min-width: 0;
+  border: 1px solid var(--team-line);
+  border-radius: .7rem;
+  padding: .75rem;
+  margin: 0;
+}
+
+.meeting-group legend {
+  font-weight: 700;
+  padding-inline: .3rem;
+}
+
+.meeting-preparation-edit {
+  display: grid;
+  gap: .65rem;
+  margin: 0 0 .8rem;
+  padding: .6rem 0;
+  border-bottom: 1px solid var(--team-line);
+}
+
+.meeting-fields .meeting-check, .meeting-check {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  min-width: 0;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.team-main .meeting-check input {
+  width: 1.15rem;
+  height: 1.15rem;
+  min-height: 0;
+  padding: 0;
+  flex: none;
+  accent-color: var(--team-primary);
+}
+
+.meeting-check small {
+  display: block;
+  font-weight: 500;
+  color: var(--team-muted);
+}
+
+.meeting-finalization-grid .meeting-plain > button {
+  justify-self: start;
+}
+
+.meeting-current-context {
+  position: sticky;
+  top: 1rem;
+}
+
+@media (max-width: 700px) {
+  .meeting-home-grid, .meeting-finalization-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .meeting-current-context {
+    position: static;
+  }
+}

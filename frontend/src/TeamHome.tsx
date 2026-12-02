@@ -4,6 +4,7 @@ import {
 } from './teamApi';
 import type { IssuedInvite, TeamMember } from './teamApi';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { MeetingOverview } from './MeetingOverview';
 
 type Confirmation =
   | { kind: 'replace' }
@@ -34,6 +35,19 @@ export function TeamUnavailable() {
   );
 }
 
+function TeamLoadError({ error, retry }: { error: unknown; retry: () => void }) {
+  return (
+    <section className="team-card">
+      <h1>팀을 불러오지 못했어요</h1>
+      <p role="alert">{teamErrorMessage(error)}</p>
+      <div className="team-actions">
+        <button className="team-secondary" type="button" onClick={retry}>다시 시도</button>
+        <a className="team-text-link" href="/">팀 목록으로</a>
+      </div>
+    </section>
+  );
+}
+
 export function TeamHome({ teamId, accountId, active, checkSession }: {
   teamId: string;
   accountId: string;
@@ -41,7 +55,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   checkSession: () => void;
 }) {
   const read = useCallback((signal: AbortSignal) => getTeam(teamId, signal), [teamId]);
-  const { result, update, reload } = useTeamQuery(read, active, checkSession);
+  const { result, checking, update, reload } = useTeamQuery(read, active, checkSession, true);
   const action = useTeamAction(checkSession);
   const [issued, setIssued] = useState<IssuedInvite | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
@@ -50,7 +64,10 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   const confirmTrigger = useRef<HTMLElement | null>(null);
   const linkField = useRef<HTMLInputElement>(null);
   const membersHeading = useRef<HTMLHeadingElement>(null);
-  const dialogAvailable = active && result.kind === 'ready' && confirmation !== null;
+  const teamVerified = active && !checking && result.kind === 'ready' && !result.refreshFailure;
+  const mayConfirm = confirmation !== null && result.kind === 'ready'
+    && result.data.team.role === (confirmation.kind === 'leave' ? 'MEMBER' : 'LEADER');
+  const dialogAvailable = teamVerified && mayConfirm;
 
   useEffect(() => {
     if (!dialogAvailable) return;
@@ -146,35 +163,27 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   if (result.kind === 'loading') return <p role="status">팀을 불러오고 있어요.</p>;
   if (result.kind === 'error') {
     if (result.error instanceof TeamApiError && result.error.status === 404) return <TeamUnavailable />;
-    return (
-      <section className="team-card">
-        <h1>팀을 불러오지 못했어요</h1>
-        <p role="alert">{teamErrorMessage(result.error)}</p>
-        <div className="team-actions">
-          <button className="team-secondary" type="button" onClick={reload}>다시 시도</button>
-          <a className="team-text-link" href="/">팀 목록으로</a>
-        </div>
-      </section>
-    );
+    return <TeamLoadError error={result.error} retry={reload} />;
   }
 
   const { team, members, activeInvitationId } = result.data;
   const invite = issued && issued.id === activeInvitationId ? issued : null;
   const self = members.find(member => member.accountId === accountId);
-  const dialog = confirmation ? confirmationCopy[confirmation.kind] : null;
+  const dialog = confirmation && mayConfirm ? confirmationCopy[confirmation.kind] : null;
 
-  return (
+  const content = (
     <>
       <a className="team-text-link team-back" href="/">‹ 내 팀</a>
       <div className="team-page-heading">
         <div>
           <h1>{team.name}</h1>
-          {team.role === 'LEADER' && <p>팀원과 초대 링크를 관리하세요.</p>}
         </div>
         <span className="team-role">{team.role === 'LEADER' ? '팀장' : '멤버'}</span>
       </div>
       {status && <p className="team-message" role="status">{status}</p>}
       {action.error != null && !confirmation && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
+      <MeetingOverview key={team.role} data={result.data} accountId={accountId} active={teamVerified}
+        checkSession={checkSession} reloadTeam={reload} />
       <div className="team-detail-grid">
         <section className="team-card" aria-labelledby="team-members">
           <h2 id="team-members" ref={membersHeading} tabIndex={-1}>팀 멤버</h2>
@@ -247,4 +256,10 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
       )}
     </>
   );
+
+  return <>
+    {checking ? <p role="status">팀을 불러오고 있어요.</p>
+      : result.refreshFailure && <TeamLoadError error={result.refreshFailure.error} retry={reload} />}
+    <div hidden={!teamVerified}>{content}</div>
+  </>;
 }
