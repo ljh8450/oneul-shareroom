@@ -5,8 +5,8 @@ import { ConfirmationDialog, MeetingError } from './MeetingFields';
 import { meetingPath } from './teamEntry';
 import { useTeamAction } from './useTeamRequests';
 
-export function MaterialsPanel({ title, teamId, items, revoke, checkSession }: {
-  title: string; teamId: string; items: Material[]; checkSession: () => void;
+export function MaterialsPanel({ title, teamId, items, revoke, canConfirm, checkSession }: {
+  title: string; teamId: string; items: Material[]; canConfirm: boolean; checkSession: () => void;
   revoke?: (id: string, signal: AbortSignal) => Promise<void>;
 }) {
   const heading = useId();
@@ -14,7 +14,7 @@ export function MaterialsPanel({ title, teamId, items, revoke, checkSession }: {
   const [selected, setSelected] = useState<string[]>([]);
   const [manualIds, setManualIds] = useState<string[]>([]);
   const [notice, setNotice] = useState('');
-  const [asking, setAsking] = useState<Material | null>(null);
+  const [askingId, setAskingId] = useState<string | null>(null);
   const manual = useRef<HTMLTextAreaElement>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
   const action = useTeamAction(checkSession);
@@ -62,7 +62,7 @@ export function MaterialsPanel({ title, teamId, items, revoke, checkSession }: {
             <a className="team-text-link" href={item.url} target="_blank" rel="noopener noreferrer"
               aria-label={item.title + ' 원문 열기 (새 탭)'}>원문 열기 ↗</a>
             {revoke && <button type="button" className="team-text-button team-danger-text"
-              aria-label={item.title + ' 공개 철회'} onClick={() => { action.setError(null); setAsking(item); }}>
+              aria-label={item.title + ' 공개 철회'} onClick={() => { action.setError(null); setAskingId(item.id); }}>
               공개 철회
             </button>}
           </div>
@@ -81,16 +81,17 @@ export function MaterialsPanel({ title, teamId, items, revoke, checkSession }: {
         <p>원문 서비스에서 권한을 요청하거나, 최초 출처 회차를 확인한 뒤 자료를 올린 팀원에게 요청하세요.</p>
       </details>
     </> : <p>공개된 원문 링크가 없어요.</p>}
-    {asking && revoke && <ConfirmationDialog title="이 자료의 공개를 철회할까요?"
+    {canConfirm && askingId && revoke && items.some(item => item.id === askingId)
+      && <ConfirmationDialog title="이 자료의 공개를 철회할까요?"
       description="이 자료를 연결한 모든 회차와 팀 자료 목록에서 링크가 숨겨져요."
-      button="공개 철회" close={() => setAsking(null)} busy={action.busy} error={action.error} confirm={event => {
+      button="공개 철회" close={() => setAskingId(null)} busy={action.busy} error={action.error} confirm={event => {
         event.preventDefault();
         void action.run(async signal => {
-          await revoke(asking.id, signal);
+          await revoke(askingId, signal);
           if (signal.aborted) return;
-          setAsking(null);
+          setAskingId(null);
           setNotice('');
-          setSelected(previous => previous.filter(id => id !== asking.id));
+          setSelected(previous => previous.filter(id => id !== askingId));
           requestAnimationFrame(() => listHeading.current?.focus());
         });
       }} />}

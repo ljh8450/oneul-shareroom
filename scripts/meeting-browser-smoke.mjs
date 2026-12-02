@@ -317,13 +317,46 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await leader.goto(detail);
   console.log('PASS 51 public materials: current and inherited materials can be carried forward with their original source, with no duplicate choices');
 
-  await button(leader, '발표 양식 공개 철회').click();
   const dialog = leader.getByRole('dialog');
+  const modal = leader.locator('dialog:modal');
+  async function checkDialogRefresh(url, errorHeading) {
+    let releaseResponse;
+    const responseBlocked = new Promise(resolve => { releaseResponse = resolve; });
+    await leader.route(url, async route => {
+      await responseBlocked;
+      await route.fulfill({ status: 503, json: { code: 'SERVER_ERROR' } });
+    }, { times: 1 });
+    const request = leader.waitForRequest(request => request.url() === url && request.method() === 'GET');
+    try {
+      await dialog.waitFor();
+      await refreshSession(leader);
+      await request;
+      await modal.waitFor({ state: 'detached' });
+    } finally {
+      releaseResponse();
+    }
+    await heading(leader, errorHeading).waitFor();
+    assert.equal(await modal.count(), 0);
+    await button(leader, '다시 시도').click();
+    await modal.waitFor();
+  }
+
+  const openRevoke = button(leader, '발표 양식 공개 철회');
+  await openRevoke.click();
   await dialog.waitFor();
   assert.equal(await focused(dialog.getByRole('button', { name: '돌아가기' })), true);
   await leader.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
-  await button(leader, '발표 양식 공개 철회').click();
+  await openRevoke.click();
+  await checkDialogRefresh(detailApi, '회차를 다시 불러오지 못했어요');
+  await leader.route(detailApi, route => route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } }), { times: 1 });
+  await refreshSession(leader);
+  await heading(leader, '회차를 열 수 없어요').waitFor();
+  assert.equal(await modal.count(), 0);
+  await leader.reload();
+  await openRevoke.waitFor();
+  assert.equal(await modal.count(), 0);
+  await openRevoke.click();
   await dialog.getByRole('button', { name: '공개 철회' }).click();
   await text(leader, '자료의 공개를 철회했어요.').waitFor();
   for (const url of [detail, next, team]) {
@@ -340,6 +373,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await leader.setViewportSize({ width: 390, height: 844 });
   await leader.goto(next);
   await button(leader, '회차 취소').click();
+  await checkDialogRefresh(address + '/api/me', '연결을 확인해 주세요');
   await dialog.getByRole('button', { name: '회차 취소' }).click();
   await text(leader, '회차를 취소했어요.').waitFor();
   await assertViewport(leader, 390);
@@ -349,6 +383,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await member.goto(team);
   await active(member).getByText('열린 회차가 없어요.').waitFor();
   await heading(member, '지난 회차').waitFor();
+  console.log('PASS meeting confirmation dialogs close during refresh and on error, reopen after retry, and clear on access denial');
   console.log('PASS AT-09 mobile cancellation, canceled direct URL and history');
   await member.goto(detail);
   await text(member, summary).waitFor();

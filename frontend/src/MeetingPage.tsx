@@ -57,13 +57,14 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, active, ch
 
   const { data: { team, detail, carryForwardMaterials }, refreshFailure } = result;
   const leader = team.team.role === 'LEADER';
+  const verified = active && !checking && !refreshFailure;
   return <>
     {checking ? <p role="status">회차를 확인하고 있어요.</p> : refreshFailure && <section className="team-card">
       <MeetingHeading>회차를 다시 불러오지 못했어요</MeetingHeading>
       <MeetingError error={refreshFailure.error} />
       <button className="team-secondary" type="button" onClick={reload}>다시 시도</button>
     </section>}
-    <div hidden={checking || Boolean(refreshFailure)}>
+    <div hidden={!verified}>
       {finalize ? leader
         ? <MeetingFinalization meeting={detail.meeting} materials={carryForwardMaterials} members={team.members} accountId={accountId}
           checkSession={checkSession} refresh={refresh} recheck={recheck} />
@@ -71,14 +72,15 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, active, ch
           <MeetingHeading>팀장만 회차를 마무리할 수 있어요</MeetingHeading>
           <a className="team-secondary" href={meetingPath(teamId, meetingId)}>회차 상세로</a>
         </section>
-        : <MeetingRecord data={result.data} accountId={accountId} checkSession={checkSession} refresh={refresh}
+        : <MeetingRecord data={result.data} accountId={accountId} verified={verified} checkSession={checkSession} refresh={refresh}
           recheck={recheck} updateDetail={change => update(previous => ({ ...previous, detail: change(previous.detail) }))} />}
     </div>
   </>;
 }
 
-function MeetingRecord({ data, accountId, checkSession, refresh, recheck, updateDetail }: {
-  data: PageData; accountId: string; checkSession: () => void; refresh: (signal: AbortSignal) => Promise<Meeting>;
+function MeetingRecord({ data, accountId, verified, checkSession, refresh, recheck, updateDetail }: {
+  data: PageData; accountId: string; verified: boolean; checkSession: () => void;
+  refresh: (signal: AbortSignal) => Promise<Meeting>;
   recheck: (error: unknown, signal: AbortSignal) => Promise<void>;
   updateDetail: (change: (detail: MeetingDetail) => MeetingDetail) => void;
 }) {
@@ -160,7 +162,7 @@ function MeetingRecord({ data, accountId, checkSession, refresh, recheck, update
         onClick={() => void action.run(async signal => { await refresh(signal); })}>회차 새로고침</button>
     </div>
     {cancelVersion === null && <MeetingError error={action.error} />}
-    <MaterialsPanel title="회차 자료" teamId={teamId} items={materials} checkSession={checkSession}
+    <MaterialsPanel title="회차 자료" teamId={teamId} items={materials} canConfirm={verified} checkSession={checkSession}
       revoke={leader ? async (materialId, signal) => {
         try {
           await revokeMaterial(teamId, materialId, accountId, signal);
@@ -173,7 +175,7 @@ function MeetingRecord({ data, accountId, checkSession, refresh, recheck, update
           throw error;
         }
       } : undefined} />
-    {cancelVersion !== null && leader && open && <ConfirmationDialog title="이 회차를 취소할까요?"
+    {verified && cancelVersion !== null && leader && open && <ConfirmationDialog title="이 회차를 취소할까요?"
       description="현재 회차 목록에서 빠지고 지난 회차에서 취소 상태로 볼 수 있어요."
       button="회차 취소" busy={action.busy} error={action.error} close={() => setCancelVersion(null)} confirm={event => {
         event.preventDefault();
