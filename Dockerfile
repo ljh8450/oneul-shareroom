@@ -4,6 +4,7 @@ COPY frontend/package*.json ./
 RUN npm ci
 COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
 COPY frontend/src/ ./src/
+COPY frontend/public/ ./public/
 RUN npm run build
 
 FROM eclipse-temurin:25.0.5.1_2-jdk-noble AS build
