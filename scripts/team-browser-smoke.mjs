@@ -141,10 +141,25 @@ try {
   assert.deepEqual(teamCreateStatuses, [201, 200]);
   assert.equal(createKeys[0] === createKeys[1] && Boolean(createKeys[0]), true);
   const team = leader.url();
-  await leader.getByRole('link', { name: '‹ 내 팀' }).click();
+  const workspaceDocument = await leader.evaluate(() => performance.timeOrigin);
+  const releaseAccount = Promise.withResolvers();
+  await leader.route('**/api/me', async route => {
+    await releaseAccount.promise;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await leader.getByRole('link', { name: '‹ 내 팀' }).click();
+    await leader.getByRole('status').filter({ hasText: '화면을 준비하고 있어요.' }).waitFor();
+    assert.equal(await leader.getByRole('region', { name: '계정과 로그인' }).count(), 0);
+    assert.equal(await leader.getByRole('navigation', { name: '주요 탐색' }).isVisible(), true);
+    assert.equal(await leader.evaluate(() => performance.timeOrigin), workspaceDocument);
+  } finally {
+    releaseAccount.resolve();
+  }
   await heading(leader, '내 팀').waitFor();
   await leader.getByRole('link', { name: /데이터베이스 스터디/ }).click();
   await heading(leader, '데이터베이스 스터디').waitFor();
+  assert.equal(await leader.evaluate(() => performance.timeOrigin), workspaceDocument);
   console.log('PASS desktop create, keyboard focus, empty input, lost response and idempotent retry');
 
   await leader.getByRole('button', { name: '초대 링크 발급' }).click();
@@ -196,6 +211,9 @@ try {
   await heading(outsider, '팀을 열 수 없어요').waitFor();
   assert.equal(outsider.url(), team);
   assert.equal(await heading(outsider, '데이터베이스 스터디').count(), 0);
+  await outsider.goto(address + '/invite');
+  await outsider.getByRole('alert').filter({ hasText: '링크 전체를 복사해' }).waitFor();
+  assert.equal(await outsider.getByRole('button', { name: '초대 수락' }).count(), 0);
   await openLink(outsider, invite);
   await outsider.getByRole('button', { name: '초대 수락' }).click();
   await outsider.getByRole('alert').filter({ hasText: '이미 사용한 초대' }).waitFor();

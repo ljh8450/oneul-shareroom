@@ -6,7 +6,7 @@ import { MaterialEditor, MaterialsPanel } from './MeetingMaterials';
 import { MeetingFinalization } from './MeetingFinalization';
 import { getTeam } from './teamApi';
 import type { TeamDetail } from './teamApi';
-import { meetingPath, teamPath } from './teamEntry';
+import { meetingPath, navigateTo, teamPath } from './teamEntry';
 import { capturePreparation } from './todayApi';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 
@@ -112,7 +112,7 @@ function MeetingRecord({ data, accountId, verified, checkSession, refresh, reche
   async function captureItem(preparationId: string, signal: AbortSignal) {
     try {
       const task = await capturePreparation(teamId, id, preparationId, accountId, signal);
-      if (!signal.aborted) window.location.assign('/today#task-' + encodeURIComponent(task.id));
+      if (!signal.aborted) navigateTo('/today#task-' + encodeURIComponent(task.id));
     } catch (error) {
       if (!signal.aborted && hasErrorStatus(error, 409)) {
         setNotice('회차가 종료되어 준비를 새로 담을 수 없어요.');

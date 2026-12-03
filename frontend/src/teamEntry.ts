@@ -10,6 +10,22 @@ const teamReturn = (path: string) => path === invitePath || todayReturn.test(pat
 const tokenPattern = /^[A-Za-z0-9_-]{32,256}$/;
 let pageInvite: string | null = null;
 
+export const teamNavigation = 'shareroom:navigate';
+
+export function workspaceLink(url: URL) {
+  return url.origin === window.location.origin && !url.search
+    && (url.pathname === '/' || todayReturn.test(url.pathname + url.hash)
+      || teamRoute.test(url.pathname) || meetingRoute.test(url.pathname));
+}
+
+export function navigateTo(path: string, { replace = false } = {}) {
+  if (path === window.location.pathname + window.location.search + window.location.hash) return;
+  if (replace) window.history.replaceState(null, '', path);
+  else window.history.pushState(null, '', path);
+  window.scrollTo(0, 0);
+  window.dispatchEvent(new Event(teamNavigation));
+}
+
 function readTab(key: string): string | null {
   try {
     return window.sessionStorage.getItem(key);

@@ -4,6 +4,7 @@ import {
 } from './teamApi';
 import type { IssuedInvite, TeamMember } from './teamApi';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { navigateTo } from './teamEntry';
 import { MeetingOverview } from './MeetingOverview';
 
 type Confirmation =
@@ -124,7 +125,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
           await revokeMember(accountId, teamId, confirmation.member.membershipId, signal);
           if (signal.aborted) return;
           if (confirmation.kind === 'leave') {
-            window.location.assign('/');
+            navigateTo('/');
             return;
           }
           update(team => ({ ...team, members: team.members.filter(
