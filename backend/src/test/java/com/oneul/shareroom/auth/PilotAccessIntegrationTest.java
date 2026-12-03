@@ -47,7 +47,7 @@ class PilotAccessIntegrationTest {
         assertThat(get("/api/operator/tickets", null).statusCode()).isEqualTo(401);
 
         var permitted = signIn("pilot-member");
-        assertThat(URI.create(location(permitted)).getPath()).isEqualTo("/");
+        assertThat(location(permitted)).isEqualTo("/");
         var cookie = sessionCookie(permitted).split(";", 2)[0];
         assertThat(get("/api/me", cookie).statusCode()).isEqualTo(200);
         assertThat(get("/api/today", cookie).statusCode()).isEqualTo(200);
@@ -57,7 +57,7 @@ class PilotAccessIntegrationTest {
                 Integer.class)).isEqualTo(1);
 
         var denied = signIn("pilot-outsider");
-        assertThat(URI.create(location(denied)).getQuery()).isEqualTo("login=failed");
+        assertThat(location(denied)).isEqualTo("/?login=failed");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM accounts", Integer.class)).isEqualTo(1);
     }
 
