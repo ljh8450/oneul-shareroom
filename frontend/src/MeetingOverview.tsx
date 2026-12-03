@@ -16,7 +16,7 @@ export function MeetingOverview({ data, accountId, active, checkSession, reloadT
     const loaded = meetings.current ? await getMeeting(teamId, meetings.current.id, signal) : null;
     return { current: loaded && isOpenMeeting(loaded.meeting) ? loaded : null, recent: meetings.recent, catalog: catalog.items };
   }, [teamId]);
-  const { result, update, reload } = useTeamQuery(read, active, checkSession);
+  const { result, checking, update, reload } = useTeamQuery(read, active, checkSession);
   const action = useTeamAction(checkSession);
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState(emptyMeeting);
@@ -104,7 +104,7 @@ export function MeetingOverview({ data, accountId, active, checkSession, reloadT
         </ul> : <p>마무리되거나 취소된 회차가 여기에 표시돼요.</p>}
       </section>
     </div>
-    <MaterialsPanel title="팀 자료" teamId={teamId} items={catalog} canConfirm={active} checkSession={checkSession}
+    <MaterialsPanel title="팀 자료" teamId={teamId} items={catalog} canConfirm={active && !checking} checkSession={checkSession}
       revoke={leader ? async (id, signal) => {
         try {
           await revokeMaterial(teamId, id, accountId, signal);

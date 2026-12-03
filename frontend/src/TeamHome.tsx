@@ -56,7 +56,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   checkSession: () => void;
 }) {
   const read = useCallback((signal: AbortSignal) => getTeam(teamId, signal), [teamId]);
-  const { result, checking, update, reload } = useTeamQuery(read, active, checkSession, true);
+  const { result, checking, loading, update, reload } = useTeamQuery(read, active, checkSession, true);
   const action = useTeamAction(checkSession);
   const [issued, setIssued] = useState<IssuedInvite | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
@@ -65,10 +65,10 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   const confirmTrigger = useRef<HTMLElement | null>(null);
   const linkField = useRef<HTMLInputElement>(null);
   const membersHeading = useRef<HTMLHeadingElement>(null);
-  const teamVerified = active && !checking && result.kind === 'ready' && !result.refreshFailure;
+  const teamVisible = active && !loading && result.kind === 'ready' && !result.refreshFailure;
   const mayConfirm = confirmation !== null && result.kind === 'ready'
     && result.data.team.role === (confirmation.kind === 'leave' ? 'MEMBER' : 'LEADER');
-  const dialogAvailable = teamVerified && mayConfirm;
+  const dialogAvailable = teamVisible && !checking && mayConfirm;
 
   useEffect(() => {
     if (!dialogAvailable) return;
@@ -183,7 +183,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
       </div>
       {status && <p className="team-message" role="status">{status}</p>}
       {action.error != null && !confirmation && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
-      <MeetingOverview key={team.role} data={result.data} accountId={accountId} active={teamVerified}
+      <MeetingOverview key={team.role} data={result.data} accountId={accountId} active={teamVisible}
         checkSession={checkSession} reloadTeam={reload} />
       <div className="team-detail-grid">
         <section className="team-card" aria-labelledby="team-members">
@@ -259,8 +259,8 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   );
 
   return <>
-    {checking ? <p role="status">팀을 불러오고 있어요.</p>
-      : result.refreshFailure && <TeamLoadError error={result.refreshFailure.error} retry={reload} />}
-    <div hidden={!teamVerified}>{content}</div>
+    {loading ? <p role="status">팀을 불러오고 있어요.</p>
+      : !checking && result.refreshFailure && <TeamLoadError error={result.refreshFailure.error} retry={reload} />}
+    <div hidden={!teamVisible}>{content}</div>
   </>;
 }

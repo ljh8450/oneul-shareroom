@@ -3,7 +3,8 @@ import googleLogo from './assets/google-g.png';
 import { googleLoginPath } from './session';
 import { captureInvite, clearInvite, clearTeamReturn, readTeamEntry, rememberTeamReturn, teamNavigation } from './teamEntry';
 import { TeamWorkspace } from './TeamWorkspace';
-import { useSession } from './useSession';
+import { rememberLoginAttempt, useSession } from './useSession';
+import { WorkspaceRefresh } from './useTeamRequests';
 
 const signedOutMessages = {
   'signed-out': '로그아웃했어요.',
@@ -12,7 +13,7 @@ const signedOutMessages = {
 };
 
 export function App() {
-  const { state, refresh, signOut } = useSession();
+  const { state, refresh, signOut, workspaceRevision, checkingSession } = useSession();
   const isBusy = state.kind === 'checking' || state.kind === 'signing-out';
   const active = state.kind === 'signed-in';
   const account = 'account' in state ? state.account : undefined;
@@ -87,7 +88,10 @@ export function App() {
                     {signedOutMessages[state.reason]}
                   </p>
                 )}
-                <a className="google-sign-in" href={googleLoginPath} onClick={rememberTeamReturn}>
+                <a className="google-sign-in" href={googleLoginPath} onClick={() => {
+                  rememberTeamReturn();
+                  rememberLoginAttempt();
+                }}>
                   <img src={googleLogo} alt="" width="18" height="18" />
                   <span>Google로 로그인</span>
                 </a>
@@ -107,8 +111,10 @@ export function App() {
       </div>}
       {account && (
         <div hidden={!active && !checkingWorkspace}>
-          <TeamWorkspace key={account.id} account={account} active={active} entry={entry} checkSession={checkSession}
-            logoutFailed={state.kind === 'signed-in' && state.logoutFailed} signOut={() => void leaveAccount()} />
+          <WorkspaceRefresh.Provider value={{ workspaceRevision, checkingSession }}>
+            <TeamWorkspace key={account.id} account={account} active={active} entry={entry} checkSession={checkSession}
+              logoutFailed={state.kind === 'signed-in' && state.logoutFailed} signOut={() => void leaveAccount()} />
+          </WorkspaceRefresh.Provider>
         </div>
       )}
     </>

@@ -11,6 +11,34 @@ type SessionState =
   | { kind: 'signed-out'; reason?: SignedOutReason };
 
 const signedInMarker = 'shareroom:has-session';
+const loginAttemptMarker = 'shareroom:login-attempt';
+const sessionChangeMarker = 'shareroom:session-changed';
+
+export function rememberLoginAttempt() {
+  try {
+    sessionStorage.setItem(loginAttemptMarker, '1');
+  } catch {
+    // Session verification still works when browser storage is unavailable.
+  }
+}
+
+function consumeLoginAttempt() {
+  try {
+    const attempted = sessionStorage.getItem(loginAttemptMarker) === '1';
+    sessionStorage.removeItem(loginAttemptMarker);
+    return attempted;
+  } catch {
+    return false;
+  }
+}
+
+function notifySessionChange() {
+  try {
+    localStorage.setItem(sessionChangeMarker, crypto.randomUUID());
+  } catch {
+    // Only a change signal is shared. Account data stays in memory.
+  }
+}
 
 function hadSession() {
   try {
@@ -39,39 +67,55 @@ function consumeLoginError() {
 
 export function useSession() {
   const [state, setState] = useState<SessionState>({ kind: 'checking' });
+  const [workspaceRevision, setWorkspaceRevision] = useState(0);
+  const [checkingSession, setCheckingSession] = useState(false);
   const request = useRef<AbortController | null>(null);
   const signedIn = useRef(hadSession());
   const endingSession = useRef(false);
 
-  const refresh = useCallback(async (logoutFailed = false) => {
-    if (endingSession.current) return;
+  const refresh = useCallback(async ({ background = false, logoutFailed = false } = {}) => {
+    if (endingSession.current || (background && request.current)) return;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    setState(previous => ({
-      kind: 'checking',
-      account: 'account' in previous ? previous.account : undefined,
-    }));
+    setCheckingSession(background);
+    if (!background) {
+      setState(previous => ({
+        kind: 'checking',
+        account: 'account' in previous ? previous.account : undefined,
+      }));
+    }
     try {
       const account = await readAccount(controller.signal);
       if (controller.signal.aborted) return;
       const loginFailed = consumeLoginError();
+      const loginAttempt = consumeLoginAttempt();
       if (account) {
         signedIn.current = true;
         rememberSession(true);
-        setState({ kind: 'signed-in', account, logoutFailed });
+        setState(previous => ({
+          kind: 'signed-in', account,
+          logoutFailed: logoutFailed || (background && previous.kind === 'signed-in' && previous.logoutFailed),
+        }));
+        if (background) setWorkspaceRevision(value => value + 1);
+        if (loginAttempt) notifySessionChange();
       } else {
         const reason = loginFailed ? 'login-failed' : signedIn.current ? 'expired' : undefined;
         signedIn.current = false;
         rememberSession(false);
-        setState({ kind: 'signed-out', reason });
+        setState(previous => background && previous.kind === 'signed-out' && !reason
+          ? previous : { kind: 'signed-out', reason });
       }
     } catch {
       if (!controller.signal.aborted) {
         setState(previous => ({
-          kind: 'unavailable',
-          account: previous.kind === 'checking' ? previous.account : undefined,
+          kind: 'unavailable', account: 'account' in previous ? previous.account : undefined,
         }));
+      }
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setCheckingSession(false);
       }
     }
   }, []);
@@ -79,17 +123,22 @@ export function useSession() {
   useEffect(() => {
     void refresh();
     function onVisibilityChange() {
-      if (document.visibilityState === 'visible') void refresh();
+      if (document.visibilityState === 'visible') void refresh({ background: true });
     }
     function onPageShow(event: PageTransitionEvent) {
       if (event.persisted) void refresh();
     }
+    function onSessionChange(event: StorageEvent) {
+      if (event.key === sessionChangeMarker) void refresh();
+    }
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('storage', onSessionChange);
     return () => {
       request.current?.abort();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('storage', onSessionChange);
     };
   }, [refresh]);
 
@@ -99,6 +148,7 @@ export function useSession() {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
+    setCheckingSession(false);
     setState({ kind: 'signing-out' });
     try {
       const reason = await endSession(controller.signal);
@@ -106,15 +156,17 @@ export function useSession() {
       signedIn.current = false;
       rememberSession(false);
       setState({ kind: 'signed-out', reason });
+      notifySessionChange();
       return true;
     } catch {
       endingSession.current = false;
-      if (!controller.signal.aborted) void refresh(true);
+      if (!controller.signal.aborted) void refresh({ logoutFailed: true });
       return false;
     } finally {
       endingSession.current = false;
+      if (request.current === controller) request.current = null;
     }
   }
 
-  return { state, refresh, signOut };
+  return { state, refresh, signOut, workspaceRevision, checkingSession };
 }
