@@ -70,6 +70,12 @@ class PushController {
         return ResponseEntity.noContent().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).build();
     }
 
+    @GetMapping("/subscriptions/{subscriptionId}")
+    ResponseEntity<Void> status(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String subscriptionId) {
+        subscriptions.requireActive(ApiRequest.accountId(user), ApiRequest.parseUuid(subscriptionId));
+        return ResponseEntity.noContent().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).build();
+    }
+
     private PushWrite readRegistration(HttpServletRequest request) {
         // Read directly so MVC request-body tracing never renders subscription credentials.
         try {

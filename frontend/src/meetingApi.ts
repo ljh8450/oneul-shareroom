@@ -60,6 +60,16 @@ export function getMeeting(teamId: string, meetingId: string, signal: AbortSigna
   return readTeamJson<MeetingDetail>(detailPath(teamId, meetingId), signal);
 }
 
+export async function setMeetingReminder(teamId: string, meetingId: string, accountId: string,
+    enabled: boolean, signal: AbortSignal) {
+  const response = await write(detailPath(teamId, meetingId) + '/reminder', accountId, signal, {
+    method: 'PUT', body: JSON.stringify({ enabled }),
+  });
+  const saved = await response.json();
+  if (typeof saved?.enabled !== 'boolean') throw new Error('Invalid reminder response.');
+  return saved.enabled as boolean;
+}
+
 export function getMaterials(teamId: string, signal: AbortSignal) {
   return readTeamJson<{ items: Material[] }>(materialsPath(teamId), signal);
 }

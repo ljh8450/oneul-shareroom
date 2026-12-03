@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.UUID;
 
+import com.oneul.shareroom.api.ApiRequest;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.auth.ApiSecurityErrors;
 import com.oneul.shareroom.push.PushSubscriptions;
@@ -20,6 +21,7 @@ import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
@@ -64,10 +66,12 @@ class SessionController {
 
     @PostMapping("/logout")
     void logout(HttpServletRequest request, HttpServletResponse response, Authentication authentication,
-            @AuthenticationPrincipal AccountOidcUser user) {
+            @AuthenticationPrincipal AccountOidcUser user,
+            @RequestHeader(value = "X-Push-Subscription-Id", required = false) String subscriptionId) {
         var session = request.getSession(false);
         if (user != null && session != null) {
-            pushSubscriptions.revokeForLogout(user.getAccountId(), session.getId());
+            UUID device = subscriptionId == null ? null : ApiRequest.parseUuid(subscriptionId);
+            pushSubscriptions.revokeForLogout(user.getAccountId(), session.getId(), device);
         }
         logoutHandler.logout(request, response, authentication);
         response.setStatus(HttpStatus.NO_CONTENT.value());

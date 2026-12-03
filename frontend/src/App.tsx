@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import googleLogo from './assets/google-g.png';
+import { clearDeviceAfterLogout, receiptFor } from './devicePush';
 import { googleLoginPath } from './session';
 import { captureInvite, clearInvite, clearTeamReturn, readTeamEntry, rememberTeamReturn, teamNavigation } from './teamEntry';
 import { TeamWorkspace } from './TeamWorkspace';
@@ -43,7 +44,10 @@ export function App() {
   }, [checkSession]);
 
   async function leaveAccount() {
-    if (!await signOut()) return;
+    if (!account) return;
+    const device = receiptFor(account.id);
+    if (!await signOut(account.id, device?.id)) return;
+    if (device) void clearDeviceAfterLogout(device).catch(() => {});
     clearInvite();
     clearTeamReturn();
     window.history.replaceState(window.history.state, '', '/');
@@ -83,6 +87,7 @@ export function App() {
               <div className="session-content">
                 <h2>{entry.kind === 'invite' ? '팀 초대' : '로그인'}</h2>
                 {entry.kind === 'invite' && <p>로그인한 뒤 팀 초대를 수락하세요.</p>}
+                {entry.kind === 'meeting' && <p>로그인한 뒤 회차를 볼 수 있어요.</p>}
                 {state.reason && (
                   <p className="notice" role={state.reason === 'signed-out' ? 'status' : 'alert'}>
                     {signedOutMessages[state.reason]}

@@ -314,6 +314,30 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void checksOnlyOwnedActiveDevicesAndRevokesAStoredDeviceAfterSigningInAgain() throws Exception {
+        var original = signIn("push-device-status", "기기 사용자");
+        var otherDevice = signIn("push-device-status", "기기 사용자");
+        var outsider = signIn("push-device-status-other", "다른 계정");
+        UUID originalId = registerPush(original, csrfToken(original),
+                pushBody("https://push.example.test/device-status-original"));
+        UUID otherId = registerPush(otherDevice, csrfToken(otherDevice),
+                pushBody("https://push.example.test/device-status-other"));
+        String path = PUSH_SUBSCRIPTIONS + "/" + originalId;
+        var active = original.get(path);
+        assertThat(active.statusCode()).isEqualTo(204);
+        assertThat(active.body()).isEmpty();
+        assertPrivateNoStore(active);
+        assertError(outsider.get(path), 404, "NOT_FOUND");
+        assertThat(outsider.postLogout(csrfToken(outsider), originalId).statusCode()).isEqualTo(204);
+        assertThat(pushRevokedAt(originalId)).isNull();
+
+        var signedInAgain = signIn("push-device-status", "기기 사용자");
+        assertThat(signedInAgain.postLogout(csrfToken(signedInAgain), originalId).statusCode()).isEqualTo(204);
+        assertError(otherDevice.get(path), 404, "NOT_FOUND");
+        assertThat(otherDevice.get(PUSH_SUBSCRIPTIONS + "/" + otherId).statusCode()).isEqualTo(204);
+    }
+
+    @Test
     void keepsTheSessionAndSubscriptionWhenLogoutRevocationFailsAndAllowsARetry() throws Exception {
         var browser = signIn("push-logout-retry", "로그아웃 재시도");
         String csrf = csrfToken(browser);
@@ -2351,6 +2375,27 @@ class OidcSessionIntegrationTest {
             }
             MockOidcProvider.respond(request, 200, "{}");
         });
+        var pushState = provider.server.createContext("/browser-fixture/push", request -> {
+            if (!request.getRequestMethod().equals("GET")) {
+                MockOidcProvider.respond(request, 405, "{}");
+                return;
+            }
+            var query = request.getRequestURI().getRawQuery();
+            UUID id = UUID.fromString(formValue(query, "id"));
+            String result = switch (formValue(query, "kind")) {
+                case "jobs" -> json.writeValueAsString(jdbc.query("""
+                        SELECT schedule_revision, due_at, status FROM reminder_jobs WHERE meeting_id = ?
+                        ORDER BY schedule_revision, id
+                        """, (row, index) -> Map.of("revision", row.getInt("schedule_revision"),
+                                "dueAt", row.getTimestamp("due_at").toInstant().toString(), "status",
+                                row.getString("status")), id));
+                case "subscription" -> json.writeValueAsString(jdbc.queryForObject("""
+                        SELECT revoked_at IS NULL FROM push_subscriptions WHERE id = ?
+                        """, Boolean.class, id));
+                default -> "{}";
+            };
+            MockOidcProvider.respond(request, 200, result);
+        });
         var command = new ProcessBuilder("node", System.getenv("SHAREROOM_TEAM_BROWSER_SMOKE"));
         command.environment().put("SHAREROOM_BROWSER_BACKEND", app("/").toString());
         command.environment().put("SHAREROOM_BROWSER_OIDC", provider.origin());
@@ -2359,12 +2404,14 @@ class OidcSessionIntegrationTest {
             browser = command.inheritIO().start();
             int timeout = "1".equals(System.getenv("SHAREROOM_MEETING_BROWSER_SMOKE")) ? 300 : 150;
             if ("1".equals(System.getenv("SHAREROOM_TODAY_BROWSER_SMOKE"))) timeout += 150;
+            if ("1".equals(System.getenv("SHAREROOM_PUSH_BROWSER_SMOKE"))) timeout += 180;
             assertThat(browser.waitFor(timeout, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
             assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
         } finally {
             if (browser != null && browser.isAlive()) browser.destroyForcibly();
             provider.server.removeContext(expiry);
             provider.server.removeContext(browserClock);
+            provider.server.removeContext(pushState);
         }
     }
 
@@ -2526,10 +2573,17 @@ class OidcSessionIntegrationTest {
         }
 
         HttpResponse<String> postLogout(String csrfToken) throws Exception {
+            return postLogout(csrfToken, null);
+        }
+
+        HttpResponse<String> postLogout(String csrfToken, UUID subscriptionId) throws Exception {
             var request = HttpRequest.newBuilder(app("/api/logout"))
                     .POST(HttpRequest.BodyPublishers.noBody());
             if (csrfToken != null) {
                 request.header("X-CSRF-TOKEN", csrfToken);
+            }
+            if (subscriptionId != null) {
+                request.header("X-Push-Subscription-Id", subscriptionId.toString());
             }
             return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
         }
@@ -2597,6 +2651,9 @@ class OidcSessionIntegrationTest {
                 case "a" -> "박여름";
                 case "b" -> "김가을";
                 case "c" -> "정겨울";
+                case "push-a" -> "알림 팀장";
+                case "push-b" -> "알림 멤버";
+                case "push-c" -> "전환 계정";
                 default -> throw new IllegalArgumentException("Unknown browser fixture account");
             };
             URI callback = URI.create(formValue(query, "redirect_uri"));

@@ -81,8 +81,18 @@ public class PushSubscriptions {
         reminders.cancelForSubscriptions(List.of(subscriptionId));
     }
 
+    void requireActive(UUID accountId, UUID subscriptionId) {
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM push_subscriptions WHERE id = ? AND account_id = ? AND revoked_at IS NULL
+                )
+                """, Boolean.class, subscriptionId, accountId))) {
+            throw new ApiFailure(NOT_FOUND);
+        }
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void revokeForLogout(UUID accountId, String sessionId) {
+    public void revokeForLogout(UUID accountId, String sessionId, UUID subscriptionId) {
         var sessions = jdbc.queryForList("""
                 UPDATE spring_session SET push_logout_started = TRUE
                 WHERE session_id = ? AND principal_name = ?
@@ -92,9 +102,9 @@ public class PushSubscriptions {
             reminders.lockAccount(accountId);
             var revoked = jdbc.queryForList("""
                     UPDATE push_subscriptions SET revoked_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-                    WHERE account_id = ? AND registered_session_id = ? AND revoked_at IS NULL
+                    WHERE account_id = ? AND (registered_session_id = ? OR id = ?) AND revoked_at IS NULL
                     RETURNING id
-                    """, UUID.class, accountId, sessions.getFirst());
+                    """, UUID.class, accountId, sessions.getFirst(), subscriptionId);
             reminders.cancelForSubscriptions(revoked);
         }
     }

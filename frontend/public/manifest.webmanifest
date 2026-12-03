@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "오늘, 공유함",
+  "short_name": "오늘, 공유함",
+  "lang": "ko",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#205140",
+  "background_color": "#edf3ef",
+  "icons": [
+    { "src": "/icons/icon-192.png", "type": "image/png", "sizes": "192x192", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "type": "image/png", "sizes": "512x512", "purpose": "any maskable" }
+  ]
+}

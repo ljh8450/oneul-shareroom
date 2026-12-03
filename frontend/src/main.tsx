@@ -2,10 +2,12 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { captureInvite, restoreTeamReturn } from './teamEntry';
+import { canRegisterWorker, registerPushWorker } from './pwa';
 import './styles.css';
 
 restoreTeamReturn();
 captureInvite();
+if (canRegisterWorker()) void registerPushWorker().catch(() => {});
 
 const root = document.getElementById('root');
 if (!root) {

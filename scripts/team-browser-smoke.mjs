@@ -13,7 +13,10 @@ assert.equal(oidc.hostname, '127.0.0.1');
 
 const dist = fileURLToPath(new URL('../frontend/dist', import.meta.url));
 const output = resolve(process.env.SHAREROOM_BROWSER_OUTPUT ?? 'build/team-browser');
-const contentTypes = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
+const contentTypes = {
+  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json',
+};
 const createKeys = [];
 const teamCreateStatuses = [];
 const nextAccount = new WeakMap();
@@ -51,7 +54,8 @@ const server = createServer(async (request, response) => {
   if (pathname.startsWith('/api/') || pathname.startsWith('/oauth2/') || pathname.startsWith('/login/oauth2/')) {
     return relay(request, response);
   }
-  const path = resolve(dist, pathname === '/' || pathname === '/today' || pathname === '/invite' || pathname.startsWith('/teams/')
+  const path = resolve(dist, pathname === '/' || pathname === '/today' || pathname === '/invite'
+    || pathname === '/notifications' || pathname.startsWith('/teams/')
     ? 'index.html' : '.' + pathname);
   try {
     if (!path.startsWith(dist + sep)) throw new Error('Invalid path.');
@@ -365,6 +369,9 @@ try {
   assert.equal(await heading(leader, '박여름님, 안녕하세요.').count(), 0);
   assert.equal(await heading(leader, '데이터베이스 스터디').count(), 0);
   if (meeting) await meeting.checkDenied(leader);
+  if (process.env.SHAREROOM_PUSH_BROWSER_SMOKE === '1') {
+    await (await import('./push-browser-smoke.mjs')).exercisePush({ page, signIn, expire, address, oidc, output });
+  }
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpectedTabs, [], 'Team navigation must stay in each existing browser tab.');
   console.log('PASS rejoin, self-leave, session expiry and OIDC account switch denying the prior team address');

@@ -252,16 +252,25 @@ paths:
       security:
         - sessionCookie: []
           csrfHeader: []
+      parameters:
+        - name: X-Push-Subscription-Id
+          in: header
+          description: "브라우저에 저장된 현재 계정의 기기 구독 ID"
+          schema:
+            type: string
+            format: uuid
       responses:
         "204":
           description: "로그아웃 완료"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "CSRF를 확인하고 현재 계정이 이 브라우저 세션에서 등록한 구독을 해제한 뒤 세션을 종료한다."
+      description: "CSRF를 확인하고 현재 계정이 이 브라우저 세션에서 등록한 구독과, 해당 계정 소유인 기기 구독 헤더의 대상을 해제한 뒤 세션을 종료한다."
       x-priority: "상"
       x-feature-ids: [ACC-01, PUSH-01]
       x-design-status: "파일럿 계약"
@@ -1087,6 +1096,27 @@ paths:
       x-feature-ids: [PUSH-01, PUSH-02]
       x-design-status: "파일럿 계약"
   /api/push/subscriptions/{subscriptionId}:
+    get:
+      tags: ["푸시"]
+      summary: "이 기기 구독 상태 확인"
+      operationId: getPushSubscriptionStatus
+      parameters:
+        - $ref: "#/components/parameters/SubscriptionId"
+      responses:
+        "204":
+          description: "현재 계정이 소유한 활성 구독"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      description: "브라우저가 보관한 구독 ID의 활성 상태를 확인한다. 해제됐거나 소유자가 다르면 404다."
+      x-priority: "상"
+      x-feature-ids: [PUSH-01]
+      x-design-status: "파일럿 계약"
     delete:
       tags: ["푸시"]
       summary: "기기 푸시 구독 해제"

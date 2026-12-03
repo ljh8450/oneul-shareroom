@@ -142,7 +142,7 @@ export function useSession() {
     };
   }, [refresh]);
 
-  async function signOut() {
+  async function signOut(accountId: string, subscriptionId?: string) {
     if (endingSession.current) return false;
     endingSession.current = true;
     request.current?.abort();
@@ -151,7 +151,7 @@ export function useSession() {
     setCheckingSession(false);
     setState({ kind: 'signing-out' });
     try {
-      const reason = await endSession(controller.signal);
+      const reason = await endSession(controller.signal, accountId, subscriptionId);
       if (controller.signal.aborted) return false;
       signedIn.current = false;
       rememberSession(false);
