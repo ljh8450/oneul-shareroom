@@ -44,7 +44,8 @@ public class PushSubscriptions {
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (endpoint_digest) DO UPDATE
                     SET p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, revoked_at = NULL,
-                        registered_session_id = EXCLUDED.registered_session_id, updated_at = CURRENT_TIMESTAMP
+                        registered_session_id = EXCLUDED.registered_session_id,
+                        updated_at = GREATEST(clock_timestamp(), push_subscriptions.updated_at + INTERVAL '1 microsecond')
                     WHERE push_subscriptions.account_id = EXCLUDED.account_id
                     RETURNING id
                     """);

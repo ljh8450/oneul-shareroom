@@ -2,6 +2,7 @@ package com.oneul.shareroom.push;
 
 import java.math.BigInteger;
 import java.net.URI;
+import java.security.spec.ECPoint;
 import java.util.Base64;
 import java.util.regex.Pattern;
 
@@ -35,19 +36,23 @@ record PushWrite(String endpoint, String p256dh, String auth) {
     }
 
     static boolean validPublicKey(String encoded) {
-        byte[] key = decode(encoded);
+        return publicPoint(decode(encoded)) != null;
+    }
+
+    static ECPoint publicPoint(byte[] key) {
         if (key.length != 65 || key[0] != 4) {
-            return false;
+            return null;
         }
         BigInteger x = new BigInteger(1, key, 1, 32);
         BigInteger y = new BigInteger(1, key, 33, 32);
         // NIST P-256 has equation y² = x³ - 3x + b over its prime field.
-        return x.compareTo(P256_PRIME) < 0 && y.compareTo(P256_PRIME) < 0
+        boolean onCurve = x.compareTo(P256_PRIME) < 0 && y.compareTo(P256_PRIME) < 0
                 && y.pow(2).mod(P256_PRIME)
                         .equals(x.pow(3).subtract(x.multiply(BigInteger.valueOf(3))).add(P256_B).mod(P256_PRIME));
+        return onCurve ? new ECPoint(x, y) : null;
     }
 
-    private static byte[] decode(String encoded) {
+    static byte[] decode(String encoded) {
         if (BASE64_URL.matcher(encoded).matches()) {
             try {
                 return Base64.getUrlDecoder().decode(encoded);

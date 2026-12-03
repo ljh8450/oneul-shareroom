@@ -1,0 +1,302 @@
+package com.oneul.shareroom.push;
+
+import java.io.IOException;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import com.oneul.shareroom.ShareroomApplication;
+import com.oneul.shareroom.api.ApiRequest;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.ObjectMapper;
+
+import static com.oneul.shareroom.push.WebPushSenderTest.AUTH;
+import static com.oneul.shareroom.push.WebPushSenderTest.PRIVATE_KEY;
+import static com.oneul.shareroom.push.WebPushSenderTest.PUBLIC_KEY;
+import static com.oneul.shareroom.push.WebPushSenderTest.RECEIVER_KEY;
+import static com.oneul.shareroom.push.WebPushSenderTest.SUBJECT;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
+
+@Testcontainers
+@SpringBootTest(classes = ShareroomApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"google.client.id=false", "shareroom.push.worker.enabled=false"})
+class ReminderWorkerIntegrationTest {
+    private static final Instant NOW = Instant.parse("2030-01-01T10:00:00Z");
+    private static final String ENDPOINT = "https://fcm.googleapis.com/fcm/send/opaque-test-subscription";
+    private static final AtomicInteger RESTART_REQUESTS = new AtomicInteger();
+
+    @Container
+    @ServiceConnection
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17.12");
+
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired private ReminderJobs jobs;
+    @Autowired private ObjectMapper json;
+    @MockitoBean private Clock clock;
+
+    @BeforeEach
+    void resetQueue() {
+        jdbc.update("DELETE FROM reminder_jobs");
+        when(clock.instant()).thenReturn(NOW);
+    }
+
+    @Test
+    void claimsOnceAcrossWorkersAndFencesTheOldTokenAfterTheLeaseExpires() throws Exception {
+        var fixture = fixture(NOW.plusSeconds(120));
+        ReminderJobs.Claim old;
+        try (ExecutorService workers = Executors.newFixedThreadPool(2)) {
+            var first = workers.submit(jobs::claimNext);
+            var second = workers.submit(jobs::claimNext);
+            var firstResult = first.get(10, TimeUnit.SECONDS);
+            var secondResult = second.get(10, TimeUnit.SECONDS);
+            assertThat(firstResult.isPresent()).isNotEqualTo(secondResult.isPresent());
+            old = firstResult.orElseGet(secondResult::orElseThrow);
+        }
+        assertThat(old.id()).isEqualTo(fixture.job());
+        assertThat(jobs.beginAttempt(old)).isPresent();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(29));
+        assertThat(jobs.claimNext()).isEmpty();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(30));
+        var replacement = jobs.claimNext().orElseThrow();
+        assertThat(replacement.id()).isEqualTo(old.id());
+        assertThat(replacement.token()).isNotEqualTo(old.token());
+        assertThat(jobs.finish(old, ReminderJobs.Status.ACCEPTED, null, null, clock.instant())).isFalse();
+        assertThat(jobs.beginAttempt(old)).isEmpty();
+        worker(request -> new WebPushSender.Response(201, null)).process(replacement);
+        assertThat(job(fixture)).isEqualTo(new JobState("ACCEPTED", 2, null, clock.instant(), null));
+    }
+
+    @Test
+    void aNewApplicationRecoversPendingAndExpiredLeaseJobsUsingTheSamePostgres() throws Exception {
+        var interrupted = fixture(NOW.plusSeconds(90));
+        var old = jobs.claimNext().orElseThrow();
+        assertThat(jobs.beginAttempt(old)).isPresent();
+        var pending = fixture(NOW.plusSeconds(90));
+        RESTART_REQUESTS.set(0);
+        // The second server starts with its own scheduler and the same committed PostgreSQL queue.
+        try (var restarted = new SpringApplicationBuilder(ShareroomApplication.class, RestartProvider.class)
+                .run("--server.port=0", "--google.client.id=false", "--spring.main.banner-mode=off",
+                        "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                        "--spring.datasource.username=" + POSTGRES.getUsername(),
+                        "--spring.datasource.password=" + POSTGRES.getPassword(),
+                        "--shareroom.push.worker.enabled=true", "--SHAREROOM_VAPID_PUBLIC_KEY=" + PUBLIC_KEY,
+                        "--SHAREROOM_VAPID_PRIVATE_KEY=" + PRIVATE_KEY, "--SHAREROOM_PUSH_SUBJECT=" + SUBJECT)) {
+            assertThat(restarted.getBean(ReminderWorker.class)).isNotNull();
+            Instant deadline = Instant.now().plusSeconds(8);
+            while ((!job(interrupted).status().equals("ACCEPTED") || !job(pending).status().equals("ACCEPTED"))
+                    && Instant.now().isBefore(deadline)) {
+                Thread.sleep(20);
+            }
+            assertThat(job(interrupted)).isEqualTo(new JobState("ACCEPTED", 2, null, NOW.plusSeconds(30), null));
+            assertThat(job(pending)).isEqualTo(new JobState("ACCEPTED", 1, null, NOW.plusSeconds(30), null));
+            assertThat(RESTART_REQUESTS.get()).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void rechecksScheduleTimeMembershipPreferenceAndSubscriptionAfterClaiming() throws Exception {
+        var senderCalls = new AtomicInteger();
+        var worker = worker(request -> {
+            senderCalls.incrementAndGet();
+            return new WebPushSender.Response(201, null);
+        });
+        var changes = new String[]{
+                "UPDATE meetings SET schedule_revision = 2 WHERE id = ?",
+                "UPDATE memberships SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?",
+                "UPDATE reminder_preferences SET enabled = FALSE WHERE id = ?",
+                "UPDATE push_subscriptions SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?"
+        };
+        for (int i = 0; i < changes.length; i++) {
+            var fixture = fixture(NOW.plusSeconds(90));
+            var claim = jobs.claimNext().orElseThrow();
+            UUID id = switch (i) {
+                case 0 -> fixture.meeting();
+                case 1 -> fixture.membership();
+                case 2 -> fixture.preference();
+                default -> fixture.subscription();
+            };
+            jdbc.update(changes[i], id);
+            worker.process(claim);
+            assertThat(job(fixture)).isEqualTo(new JobState("CANCELED", 0, null, null, "NO_LONGER_ELIGIBLE"));
+        }
+        var started = fixture(NOW.plusSeconds(10));
+        var earlierClaim = jobs.claimNext().orElseThrow();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(10));
+        worker.process(earlierClaim);
+        assertThat(job(started)).isEqualTo(new JobState("EXPIRED", 0, null, null, "MEETING_STARTED"));
+        assertThat(senderCalls.get()).isZero();
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void retriesTemporaryErrorsUntilStartAndKeepsProviderDetailsOutOfLogs(CapturedOutput output) {
+        var fixture = fixture(NOW.plusSeconds(40));
+        var times = new AtomicInteger();
+        var worker = worker(request -> {
+            return switch (times.incrementAndGet()) {
+                case 1 -> throw new IOException(ENDPOINT + " " + RECEIVER_KEY + " " + AUTH + " " + PRIVATE_KEY);
+                case 2 -> new WebPushSender.Response(503, "12");
+                default -> new WebPushSender.Response(429, "30");
+            };
+        });
+        worker.poll();
+        assertThat(job(fixture)).isEqualTo(new JobState("PENDING", 1, NOW.plusSeconds(5), null, "NETWORK_ERROR"));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(4));
+        worker.poll();
+        assertThat(times.get()).isEqualTo(1);
+        when(clock.instant()).thenReturn(NOW.plusSeconds(5));
+        worker.poll();
+        assertThat(job(fixture)).isEqualTo(new JobState("PENDING", 2, NOW.plusSeconds(17), null, "HTTP_503"));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(17));
+        worker.poll();
+        assertThat(job(fixture)).isEqualTo(new JobState("EXPIRED", 3, null, null, "HTTP_429"));
+        assertThat(output.getAll()).doesNotContain(ENDPOINT, RECEIVER_KEY, AUTH, PRIVATE_KEY, "vapid t=");
+    }
+
+    @Test
+    void expiresAnUnchangedSubscriptionAndCancelsOnlyItsOtherPendingJobs() {
+        var expired = fixture(NOW.plusSeconds(90));
+        var sibling = meetingFor(expired.account(), expired.subscription(), NOW.plusSeconds(180), NOW.plusSeconds(30));
+        var other = fixture(NOW.plusSeconds(90));
+        jdbc.update("UPDATE reminder_jobs SET due_at = ? WHERE id = ?", Timestamp.from(NOW.plusSeconds(30)), other.job());
+        worker(request -> new WebPushSender.Response(410, null)).poll();
+        assertThat(job(expired)).isEqualTo(new JobState("FAILED", 1, null, null, "HTTP_410"));
+        assertThat(job(sibling).status()).isEqualTo("CANCELED");
+        assertThat(job(other).status()).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT revoked_at FROM push_subscriptions WHERE id = ?",
+                Timestamp.class, expired.subscription())).isEqualTo(Timestamp.from(NOW));
+        assertThat(jdbc.queryForObject("SELECT revoked_at FROM push_subscriptions WHERE id = ?",
+                Timestamp.class, other.subscription())).isNull();
+    }
+
+    @Test
+    void anOldExpiryResponseCannotRevokeARefreshOrAnotherWorkersClaim() throws Exception {
+        var refreshed = fixture(NOW.plusSeconds(90));
+        var worker = worker(request -> {
+            jdbc.update("UPDATE push_subscriptions SET updated_at = ? WHERE id = ?",
+                    Timestamp.from(NOW.plusMillis(1)), refreshed.subscription());
+            return new WebPushSender.Response(404, null);
+        });
+        worker.process(jobs.claimNext().orElseThrow());
+        assertThat(job(refreshed)).isEqualTo(new JobState("PENDING", 1, NOW, null, "SUBSCRIPTION_REFRESHED"));
+        assertThat(jdbc.queryForObject("SELECT revoked_at FROM push_subscriptions WHERE id = ?",
+                Timestamp.class, refreshed.subscription())).isNull();
+
+        var earlier = jobs.claimNext().orElseThrow();
+        worker(request -> {
+            when(clock.instant()).thenReturn(NOW.plusSeconds(30));
+            var replacement = jobs.claimNext().orElseThrow();
+            try {
+                worker(retried -> new WebPushSender.Response(201, null)).process(replacement);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Mock replacement worker interrupted");
+            }
+            return new WebPushSender.Response(410, null);
+        }).process(earlier);
+        assertThat(job(refreshed)).isEqualTo(new JobState("ACCEPTED", 3, null, NOW.plusSeconds(30), null));
+        assertThat(jdbc.queryForObject("SELECT revoked_at FROM push_subscriptions WHERE id = ?",
+                Timestamp.class, refreshed.subscription())).isNull();
+    }
+
+    private ReminderWorker worker(WebPushSender.Transport transport) {
+        return new ReminderWorker(jobs, new WebPushSender(PUBLIC_KEY, PRIVATE_KEY, SUBJECT, json, clock, transport),
+                clock);
+    }
+
+    private Fixture fixture(Instant startsAt) {
+        UUID account = UUID.randomUUID();
+        UUID subscription = UUID.randomUUID();
+        String endpoint = ENDPOINT + "/" + subscription;
+        jdbc.update("""
+                INSERT INTO accounts (id, oidc_issuer, oidc_subject, display_name) VALUES (?, 'fixture', ?, '테스트')
+                """, account, account.toString());
+        jdbc.update("""
+                INSERT INTO push_subscriptions (id, account_id, endpoint, endpoint_digest, p256dh, auth,
+                                                registered_session_id, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, subscription, account, endpoint, ApiRequest.sha256(endpoint), RECEIVER_KEY,
+                AUTH, UUID.randomUUID(), Timestamp.from(NOW.minusSeconds(1)));
+        return meetingFor(account, subscription, startsAt, NOW);
+    }
+
+    private Fixture meetingFor(UUID account, UUID subscription, Instant startsAt, Instant dueAt) {
+        UUID team = UUID.randomUUID();
+        UUID meeting = UUID.randomUUID();
+        UUID membership = UUID.randomUUID();
+        UUID preference = UUID.randomUUID();
+        UUID job = UUID.randomUUID();
+        jdbc.update("INSERT INTO teams (id, name) VALUES (?, '테스트 팀')", team);
+        jdbc.update("""
+                INSERT INTO meetings (id, team_id, title, status, starts_at) VALUES (?, ?, '비공개 회차', 'SCHEDULED', ?)
+                """, meeting, team, Timestamp.from(startsAt));
+        jdbc.update("""
+                INSERT INTO memberships (id, team_id, account_id, role, joined_at) VALUES (?, ?, ?, 'MEMBER', ?)
+                """, membership, team, account, Timestamp.from(NOW));
+        jdbc.update("""
+                INSERT INTO reminder_preferences (id, team_id, meeting_id, membership_id, account_id, enabled, updated_at)
+                VALUES (?, ?, ?, ?, ?, TRUE, ?)
+                """, preference, team, meeting, membership, account, Timestamp.from(NOW));
+        jdbc.update("""
+                INSERT INTO reminder_jobs (id, preference_id, meeting_id, account_id, schedule_revision, subscription_id,
+                                           due_at) VALUES (?, ?, ?, ?, 1, ?, ?)
+                """, job, preference, meeting, account, subscription, Timestamp.from(dueAt));
+        return new Fixture(account, meeting, membership, preference, subscription, job);
+    }
+
+    private JobState job(Fixture fixture) {
+        return jdbc.queryForObject("""
+                SELECT status, attempt_count, retry_after, provider_accepted_at, last_error_code
+                FROM reminder_jobs WHERE id = ?
+                """, (row, index) -> new JobState(row.getString("status"), row.getInt("attempt_count"),
+                instant(row.getTimestamp("retry_after")), instant(row.getTimestamp("provider_accepted_at")),
+                row.getString("last_error_code")), fixture.job());
+    }
+
+    private static Instant instant(Timestamp value) {
+        return value == null ? null : value.toInstant();
+    }
+
+    private record Fixture(UUID account, UUID meeting, UUID membership, UUID preference, UUID subscription, UUID job) {
+    }
+
+    private record JobState(String status, int attempts, Instant retryAt, Instant acceptedAt, String error) {
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class RestartProvider {
+        @Bean @Primary Clock restartedClock() {
+            return Clock.fixed(NOW.plusSeconds(30), ZoneOffset.UTC);
+        }
+
+        @Bean @Primary WebPushSender.Transport provider() {
+            return request -> {
+                RESTART_REQUESTS.incrementAndGet();
+                return new WebPushSender.Response(201, null);
+            };
+        }
+    }
+}
