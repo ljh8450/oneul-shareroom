@@ -39,3 +39,12 @@ dependencies {
 tasks.named('test') {
     useJUnitPlatform()
 }
+
+def frontendDist = providers.gradleProperty('frontendDist')
+if (frontendDist.isPresent()) {
+    tasks.named('processResources') {
+        from(frontendDist.get()) {
+            into 'static'
+        }
+    }
+}

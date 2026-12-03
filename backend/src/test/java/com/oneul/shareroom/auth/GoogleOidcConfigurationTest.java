@@ -27,4 +27,19 @@ class GoogleOidcConfigurationTest {
         context.run(application -> assertThat(application)
                 .doesNotHaveBean(ClientRegistrationRepository.class));
     }
+
+    @Test
+    void usesTheConfiguredHttpsOriginAndRequestsEmailInThePilot() {
+        context.withUserConfiguration(PilotAccounts.class)
+                .withPropertyValues("spring.profiles.active=pilot", "google.client.id=test-client",
+                        "google.client.secret=test-secret", "SHAREROOM_PILOT_ALLOWED_EMAILS=owner@example.org",
+                        "SHAREROOM_PUBLIC_ORIGIN=https://pilot.example.org")
+                .run(application -> {
+                    var google = application.getBean(ClientRegistrationRepository.class)
+                            .findByRegistrationId("google");
+                    assertThat(google.getRedirectUri())
+                            .isEqualTo("https://pilot.example.org/login/oauth2/code/google");
+                    assertThat(google.getScopes()).containsExactlyInAnyOrder("openid", "profile", "email");
+                });
+    }
 }

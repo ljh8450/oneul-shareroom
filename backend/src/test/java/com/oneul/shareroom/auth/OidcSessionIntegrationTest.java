@@ -1954,7 +1954,7 @@ class OidcSessionIntegrationTest {
         assertThat(response.headers().firstValue("cache-control")).contains("private, no-store");
     }
 
-    private static String formValue(String encoded, String key) {
+    static String formValue(String encoded, String key) {
         for (String item : encoded.split("&")) {
             var pair = item.split("=", 2);
             if (pair[0].equals(key)) {
@@ -2130,7 +2130,8 @@ class OidcSessionIntegrationTest {
             var now = Instant.now();
             var claims = new JWTClaimsSet.Builder().issuer(origin()).subject(subject).audience(CLIENT_ID)
                     .issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(300)))
-                    .claim("nonce", nonce).claim("name", name).build();
+                    .claim("nonce", nonce).claim("name", name)
+                    .claim("email", subject + "@example.org").claim("email_verified", true).build();
             var token = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(), claims);
             token.sign(new RSASSASigner(key));
             String code = UUID.randomUUID().toString();
