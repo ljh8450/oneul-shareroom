@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 
-@RestControllerAdvice(basePackages = {"com.oneul.shareroom.team", "com.oneul.shareroom.meeting"})
+@RestControllerAdvice(basePackages = {"com.oneul.shareroom.team", "com.oneul.shareroom.meeting", "com.oneul.shareroom.today"})
 class ApiControllerAdvice {
     private static final Logger LOG = LoggerFactory.getLogger(ApiControllerAdvice.class);
     private final ApiSecurityErrors errors;

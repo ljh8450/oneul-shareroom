@@ -7,6 +7,7 @@ import { MeetingFinalization } from './MeetingFinalization';
 import { getTeam } from './teamApi';
 import type { TeamDetail } from './teamApi';
 import { meetingPath, teamPath } from './teamEntry';
+import { capturePreparation } from './todayApi';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 
 type PageData = { team: TeamDetail; detail: MeetingDetail; carryForwardMaterials: Material[] };
@@ -89,6 +90,7 @@ function MeetingRecord({ data, accountId, verified, checkSession, refresh, reche
   const { id, teamId } = meeting;
   const leader = team.team.role === 'LEADER';
   const open = isOpenMeeting(meeting);
+  const myMembership = team.members.find(member => member.accountId === accountId);
   const [editing, setEditing] = useState(false);
   const [cancelVersion, setCancelVersion] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
@@ -105,6 +107,21 @@ function MeetingRecord({ data, accountId, verified, checkSession, refresh, reche
   function closeEditor() {
     setEditing(false);
     requestAnimationFrame(() => trigger.current?.focus());
+  }
+
+  async function captureItem(preparationId: string, signal: AbortSignal) {
+    try {
+      const task = await capturePreparation(teamId, id, preparationId, accountId, signal);
+      if (!signal.aborted) window.location.assign('/today#task-' + encodeURIComponent(task.id));
+    } catch (error) {
+      if (!signal.aborted && hasErrorStatus(error, 409)) {
+        setNotice('회차가 종료되어 준비를 새로 담을 수 없어요.');
+        await refresh(signal).catch(() => {});
+      } else {
+        await recheck(error, signal);
+      }
+      throw error;
+    }
   }
 
   return <>
@@ -148,7 +165,11 @@ function MeetingRecord({ data, accountId, verified, checkSession, refresh, reche
         </div>}
       </section>
       <section className="team-card" aria-label="회차 준비">
-        <h2>회차 준비</h2><PreparationList items={preparations} members={team.members} />
+        <h2>회차 준비</h2>
+        <PreparationList items={preparations} members={team.members} renderAction={item =>
+          open && myMembership && (item.assigneeMembershipId === null || item.assigneeMembershipId === myMembership.membershipId)
+            ? <CaptureButton preparationId={item.id} checkSession={checkSession}
+              capture={signal => captureItem(item.id, signal)} /> : null} />
       </section>
     </div>
     <div className="meeting-command-row">
@@ -195,6 +216,21 @@ function MeetingRecord({ data, accountId, verified, checkSession, refresh, reche
         });
       }} />}
   </>;
+}
+
+function CaptureButton({ preparationId, checkSession, capture }: {
+  preparationId: string; checkSession: () => void; capture: (signal: AbortSignal) => Promise<void>;
+}) {
+  const action = useTeamAction(checkSession);
+  return <div className="meeting-capture">
+    <button className="team-secondary" type="button" aria-describedby={'preparation-' + preparationId}
+      aria-disabled={action.busy} onClick={() => void action.run(capture)}>
+      {action.busy ? '담는 중' : action.error ? '다시 담기' : '내 오늘에 담기'}
+    </button>
+    {action.error != null && (isUncertainWrite(action.error)
+      ? <p className="team-message team-error" role="alert">저장 결과를 확인하지 못했어요. 다시 담으면 저장된 할 일을 열 수 있어요.</p>
+      : <MeetingError error={action.error} />)}
+  </div>;
 }
 
 function ScheduleEditor({ meeting, accountId, checkSession, onSaved, refresh, recheck, close }: {

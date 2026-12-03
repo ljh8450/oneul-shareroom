@@ -14,6 +14,7 @@ import com.oneul.shareroom.api.ApiFailure;
 import tools.jackson.databind.JsonNode;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
+import static com.oneul.shareroom.api.ApiRequest.expectedVersion;
 import static com.oneul.shareroom.api.ApiRequest.httpsUrl;
 import static com.oneul.shareroom.api.ApiRequest.parseUuid;
 import static com.oneul.shareroom.api.ApiRequest.requireObjectSize;
@@ -77,14 +78,6 @@ record MeetingWrite(String title, Instant startsAt, String callUrl, List<Prepara
             throw new ApiFailure(VALIDATION_FAILED);
         }
         return new FinalizeWrite(version, summary, meeting, List.copyOf(materialIds));
-    }
-
-    private static int expectedVersion(JsonNode body) {
-        JsonNode version = body.path("expectedVersion");
-        if (!version.isIntegralNumber() || !version.canConvertToInt() || version.asInt() < 1) {
-            throw new ApiFailure(VALIDATION_FAILED);
-        }
-        return version.asInt();
     }
 
     private static PreparationWrite preparation(JsonNode item) {

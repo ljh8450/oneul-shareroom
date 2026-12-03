@@ -51,7 +51,7 @@ const server = createServer(async (request, response) => {
   if (pathname.startsWith('/api/') || pathname.startsWith('/oauth2/') || pathname.startsWith('/login/oauth2/')) {
     return relay(request, response);
   }
-  const path = resolve(dist, pathname === '/' || pathname === '/invite' || pathname.startsWith('/teams/')
+  const path = resolve(dist, pathname === '/' || pathname === '/today' || pathname === '/invite' || pathname.startsWith('/teams/')
     ? 'index.html' : '.' + pathname);
   try {
     if (!path.startsWith(dist + sep)) throw new Error('Invalid path.');
@@ -186,6 +186,10 @@ try {
       leader, member, team, address, output, allowExternal: tab => externalPopups.add(tab.context()),
     }) : null;
 
+  const today = process.env.SHAREROOM_TODAY_BROWSER_SMOKE === '1'
+    ? await (await import('./today-browser-smoke.mjs')).exerciseToday({ leader, member, team, address, oidc, output, page, signIn })
+    : null;
+
   const outsider = await page({ width: 390, height: 844 });
   await outsider.goto(team);
   await signIn(outsider, 'c');
@@ -217,6 +221,7 @@ try {
   await member.screenshot({ path: resolve(output, '05-access-denied-mobile.png') });
   await member.getByRole('link', { name: '팀 목록으로' }).click();
   await member.getByText(/아직 참여 중인 팀이 없어요/).waitFor();
+  if (today) await today.checkRemoved(member);
 
   await leader.getByRole('button', { name: '초대 링크 발급' }).click();
   const revoked = await link.inputValue();
@@ -247,6 +252,7 @@ try {
   await member.getByRole('button', { name: '팀 탈퇴' }).click();
   await member.getByRole('dialog').getByRole('button', { name: '팀 탈퇴' }).click();
   await member.getByText(/아직 참여 중인 팀이 없어요/).waitFor();
+  if (today) await today.checkRemoved(member);
 
   await leader.reload();
   const issueUrl = address + detailApi + '/invitations';
@@ -284,9 +290,14 @@ try {
   await member.bringToFront();
   await member.goto(team);
   await heading(member, winner === member ? '데이터베이스 스터디' : '팀을 열 수 없어요').waitFor();
+  if (today) await today.leaveDraft(member);
   await expire('session', 'b');
   await member.reload();
   await member.getByRole('alert').filter({ hasText: '로그인 시간이 만료됐어요' }).waitFor();
+  if (today) {
+    await signIn(member, 'c');
+    await today.checkAccountSwitch(member);
+  }
 
   await leader.getByRole('button', { name: '로그아웃' }).click();
   await leader.getByText('로그아웃했어요.').waitFor();

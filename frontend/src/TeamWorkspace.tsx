@@ -2,6 +2,7 @@ import type { Account } from './session';
 import { TeamHome, TeamUnavailable } from './TeamHome';
 import { TeamList } from './TeamList';
 import { MeetingPage } from './MeetingPage';
+import { TodayPage } from './TodayPage';
 import { acceptInvite, TeamApiError, teamErrorMessage } from './teamApi';
 import { clearInvite, clearTeamReturn, teamPath } from './teamEntry';
 import type { readTeamEntry } from './teamEntry';
@@ -82,23 +83,32 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
           <div className="team-account">
             <div>
               <h2>{account.displayName}님, 안녕하세요.</h2>
-              <time dateTime={account.today} title="오늘 · 서울 기준">{seoulDate.format(new Date(account.today))}</time>
+              {entry.kind !== 'today' &&
+                <time dateTime={account.today} title="오늘 · 서울 기준">{seoulDate.format(new Date(account.today))}</time>}
             </div>
             <button className="team-secondary" type="button" onClick={signOut}>로그아웃</button>
           </div>
         </div>
       </header>
-      <main className="team-main">
-        {logoutFailed && <p className="team-message team-error" role="alert">로그아웃을 완료하지 못했어요. 다시 시도해 주세요.</p>}
-        {entry.kind === 'invite' && <Invite key={entry.token} token={entry.token} account={account} checkSession={checkSession} />}
-        {entry.kind === 'detail' && <TeamHome key={entry.id} teamId={entry.id} accountId={account.id}
-          active={active} checkSession={checkSession} />}
-        {entry.kind === 'meeting' && <MeetingPage key={entry.id + ':' + entry.meetingId + ':' + entry.finalize}
-          teamId={entry.id} meetingId={entry.meetingId} finalize={entry.finalize} accountId={account.id}
-          active={active} checkSession={checkSession} />}
-        {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
-        {entry.kind === 'not-found' && <TeamUnavailable />}
-      </main>
+      <div className="workspace-layout">
+        <nav className="workspace-nav" aria-label="주요 탐색">
+          <a href="/today" aria-current={entry.kind === 'today' ? 'page' : undefined}>오늘</a>
+          <a href="/" aria-current={entry.kind === 'list' ? 'page' : entry.kind === 'today' ? undefined : 'location'}>팀</a>
+        </nav>
+        <main className="team-main">
+          {logoutFailed && <p className="team-message team-error" role="alert">로그아웃을 완료하지 못했어요. 다시 시도해 주세요.</p>}
+          {entry.kind === 'invite' && <Invite key={entry.token} token={entry.token} account={account} checkSession={checkSession} />}
+          {entry.kind === 'detail' && <TeamHome key={entry.id} teamId={entry.id} accountId={account.id}
+            active={active} checkSession={checkSession} />}
+          {entry.kind === 'meeting' && <MeetingPage key={entry.id + ':' + entry.meetingId + ':' + entry.finalize}
+            teamId={entry.id} meetingId={entry.meetingId} finalize={entry.finalize} accountId={account.id}
+            active={active} checkSession={checkSession} />}
+          {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
+          {entry.kind === 'today' && <TodayPage accountId={account.id} active={active} checkSession={checkSession}
+            taskId={entry.taskId} />}
+          {entry.kind === 'not-found' && <TeamUnavailable />}
+        </main>
+      </div>
     </div>
   );
 }
