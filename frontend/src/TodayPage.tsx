@@ -37,27 +37,17 @@ export function TodayPage({ accountId, active, checkSession, taskId }: {
   accountId: string; active: boolean; checkSession: () => void; taskId: string | null;
 }) {
   const editingIds = useRef(new Set<string>());
-  const writeRevision = useRef(0);
-  const read = useCallback(async (signal: AbortSignal) => {
-    // A tab refresh can start before an in-flight save returns. Read its committed version.
-    let revision;
-    let page;
-    do {
-      revision = writeRevision.current;
-      page = await readTodayPage(taskId, editingIds.current, signal);
-    } while (!signal.aborted && revision !== writeRevision.current);
-    return page;
-  }, [taskId]);
+  const read = useCallback((signal: AbortSignal) => readTodayPage(taskId, editingIds.current, signal), [taskId]);
   const query = useTeamQuery(read, active, checkSession, true);
   const data = query.result.kind === 'ready' ? query.result.data : null;
   const error = query.result.kind === 'error' ? query.result.error :
     query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
-  const verified = active && !query.checking && data?.taskId === taskId && !error;
+  const visible = active && !query.loading && data?.taskId === taskId && !error;
   const heading = useRef<HTMLHeadingElement>(null);
   const focused = useRef<string | null>(null);
   const restoreFocus = useRef(false);
   useEffect(() => {
-    if (!verified) return;
+    if (!visible) return;
     if (taskId && focused.current !== taskId) {
       (document.getElementById('task-' + taskId) ?? heading.current)?.focus();
     } else if (restoreFocus.current) {
@@ -65,7 +55,7 @@ export function TodayPage({ accountId, active, checkSession, taskId }: {
     }
     focused.current = taskId;
     restoreFocus.current = false;
-  }, [taskId, verified]);
+  }, [taskId, visible]);
 
   const trackEditing = useCallback((id: string, editing: boolean) => {
     if (editing) editingIds.current.add(id);
@@ -73,7 +63,6 @@ export function TodayPage({ accountId, active, checkSession, taskId }: {
   }, []);
 
   function replaceTask(updated: PersonalTask) {
-    writeRevision.current++;
     query.update(previous => {
       const belongsToday = !updated.completedAt || seoulDay.format(new Date(updated.completedAt)) === previous.date;
       function replace(items: PersonalTask[], include: boolean) {
@@ -89,12 +78,12 @@ export function TodayPage({ accountId, active, checkSession, taskId }: {
     <div className="team-page-heading">
       <div>
         <h1 ref={heading} tabIndex={-1}>오늘</h1>
-        {verified && data && <time className="today-date" dateTime={data.date}>
+        {visible && data && <time className="today-date" dateTime={data.date}>
           {dateFormat.format(new Date(data.date + 'T00:00:00+09:00'))} · 서울 기준
         </time>}
       </div>
     </div>
-    {(query.checking || (!error && !verified)) && <p role="status">오늘 목록을 불러오고 있어요.</p>}
+    {(query.loading || (!error && !visible)) && <p role="status">오늘 목록을 불러오고 있어요.</p>}
     {!!error && !query.checking && <section className="team-card">
       <p role="alert">오늘 목록을 불러오지 못했어요. {teamErrorMessage(error)}</p>
       <button className="team-secondary" type="button" onClick={() => {
@@ -102,7 +91,7 @@ export function TodayPage({ accountId, active, checkSession, taskId }: {
         query.reload();
       }}>오늘 다시 불러오기</button>
     </section>}
-    {data && <div hidden={!verified}>
+    {data && <div hidden={!visible}>
       {taskId && ![...data.tasks, ...data.extra].some(task => task.id === taskId) &&
         <p role="alert" className="team-message">이 준비를 열 수 없어요.</p>}
       <div className="today-columns">

@@ -73,7 +73,9 @@
 </details>
 
 ## 개발 현황
-첫 멀티계정 파일럿을 준비하는 단계입니다. 브라우저 체험판에서 오늘 루틴 체크, 선택 공유, 예시 친구의 응원과 주간 기록 흐름을 확인했습니다. 다음 개발 목표는 초대받은 두 사람이 서로 다른 브라우저에서 같은 게시물을 확인하고 응원하는 것입니다.
+비공개 2인 스터디 파일럿을 Render와 Supabase의 싱가포르 리전에 배포했습니다. 배포 기준 커밋 `4f7147b`에서 HTTPS와 실제 Google 로그인, Windows 팀장의 팀 생성과 Android 멤버의 초대 수락, 팀 외부 계정의 접근 차단을 확인했습니다. [배포 및 인수 결과](https://github.com/ljh8450/oneul-shareroom/issues/28)
+
+다음으로 실제 스터디 두 회차에서 지난 원문과 바뀐 모임 시각을 다시 찾고, 오늘 목록에 담은 준비를 이어서 할 수 있는지 확인합니다. [두 회차 파일럿](https://github.com/ljh8450/oneul-shareroom/issues/29)
 
 Windows 로컬 개발에는 Eclipse Temurin `25.0.5.1+2`, Node.js `24.22.3`, Docker Desktop의 Linux 엔진을 사용합니다. 휴대용 ZIP을 사용하는 경우 저장소와 같은 높이의 `.dev-tools` 폴더에 `jdk-25.0.5.1+2`와 `node-v24.22.3-win-x64` 디렉터리를 풀고, 저장소 루트에서 `& .\scripts\Enter-Development.ps1`을 실행합니다. 런타임을 다른 위치에 뒀다면 `-ToolsPath`로 경로를 지정할 수 있습니다. Docker Desktop을 시작한 뒤 `git status`, `java -version`, `node --version`, `docker info`, `docker compose version`으로 확인합니다.
 

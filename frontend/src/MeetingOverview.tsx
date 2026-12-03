@@ -3,7 +3,7 @@ import { createMeeting, getMeeting, getMeetings, getMaterials, hasErrorStatus, i
 import type { TeamDetail } from './teamApi';
 import { emptyMeeting, MeetingBadge, MeetingDate, MeetingError, MeetingFields, meetingWrite, PreparationList } from './MeetingFields';
 import { MaterialsPanel } from './MeetingMaterials';
-import { meetingPath } from './teamEntry';
+import { meetingPath, navigateTo } from './teamEntry';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 
 export function MeetingOverview({ data, accountId, active, checkSession, reloadTeam }: {
@@ -16,7 +16,7 @@ export function MeetingOverview({ data, accountId, active, checkSession, reloadT
     const loaded = meetings.current ? await getMeeting(teamId, meetings.current.id, signal) : null;
     return { current: loaded && isOpenMeeting(loaded.meeting) ? loaded : null, recent: meetings.recent, catalog: catalog.items };
   }, [teamId]);
-  const { result, update, reload } = useTeamQuery(read, active, checkSession);
+  const { result, checking, update, reload } = useTeamQuery(read, active, checkSession);
   const action = useTeamAction(checkSession);
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState(emptyMeeting);
@@ -69,7 +69,7 @@ export function MeetingOverview({ data, accountId, active, checkSession, reloadT
           void action.run(async signal => {
             try {
               const meeting = await createMeeting(teamId, accountId, meetingWrite(draft), signal);
-              if (!signal.aborted) window.location.assign(meetingPath(teamId, meeting.id));
+              if (!signal.aborted) navigateTo(meetingPath(teamId, meeting.id));
             } catch (error) {
               if (!signal.aborted && hasErrorStatus(error, 403, 404)) reloadTeam();
               throw error;
@@ -88,7 +88,7 @@ export function MeetingOverview({ data, accountId, active, checkSession, reloadT
             onClick={() => void action.run(async signal => {
               const fresh = await read(signal);
               if (signal.aborted) return;
-              if (fresh.current) window.location.assign(meetingPath(teamId, fresh.current.meeting.id));
+              if (fresh.current) navigateTo(meetingPath(teamId, fresh.current.meeting.id));
               else update(() => fresh);
             })}>저장 결과 확인</button>}
         </form>}
@@ -104,7 +104,7 @@ export function MeetingOverview({ data, accountId, active, checkSession, reloadT
         </ul> : <p>마무리되거나 취소된 회차가 여기에 표시돼요.</p>}
       </section>
     </div>
-    <MaterialsPanel title="팀 자료" teamId={teamId} items={catalog} canConfirm={active} checkSession={checkSession}
+    <MaterialsPanel title="팀 자료" teamId={teamId} items={catalog} canConfirm={active && !checking} checkSession={checkSession}
       revoke={leader ? async (id, signal) => {
         try {
           await revokeMaterial(teamId, id, accountId, signal);

@@ -2,6 +2,7 @@ package com.oneul.shareroom.auth;
 
 import java.net.URI;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -22,7 +23,7 @@ class GoogleOidcConfiguration {
     ClientRegistrationRepository googleClientRegistration(
             @Value("${google.client.id}") String clientId,
             @Value("${google.client.secret}") String clientSecret,
-            @Value(PUBLIC_ORIGIN) URI origin) {
+            @Value(PUBLIC_ORIGIN) URI origin, ObjectProvider<PilotAccounts> pilotAccounts) {
         Assert.hasText(clientId, "GOOGLE_CLIENT_ID must be set");
         Assert.hasText(clientSecret, "GOOGLE_CLIENT_SECRET must be set");
         Assert.isTrue(origin.getHost() != null && origin.getUserInfo() == null
@@ -31,10 +32,13 @@ class GoogleOidcConfiguration {
                         && ("https".equalsIgnoreCase(origin.getScheme())
                             || ("http".equalsIgnoreCase(origin.getScheme()) && "localhost".equals(origin.getHost()))),
                 "SHAREROOM_PUBLIC_ORIGIN must be an HTTPS origin or http://localhost for development");
+        var pilot = pilotAccounts.getIfAvailable();
+        Assert.isTrue(pilot == null || "https".equalsIgnoreCase(origin.getScheme()),
+                "The pilot requires an HTTPS SHAREROOM_PUBLIC_ORIGIN");
         var registration = CommonOAuth2Provider.GOOGLE.getBuilder("google")
                 .clientId(clientId)
                 .clientSecret(clientSecret)
-                .scope("openid", "profile")
+                .scope(pilot == null ? new String[] {"openid", "profile"} : new String[] {"openid", "profile", "email"})
                 .redirectUri(origin.resolve("/login/oauth2/code/google").toString())
                 .build();
         return new InMemoryClientRegistrationRepository(registration);

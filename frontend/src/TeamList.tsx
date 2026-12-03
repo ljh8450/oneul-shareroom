@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createTeam, listTeams, teamErrorMessage } from './teamApi';
-import { teamPath } from './teamEntry';
+import { navigateTo, teamPath } from './teamEntry';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 
 export function TeamList({ accountId, active, checkSession }: {
@@ -29,7 +29,7 @@ export function TeamList({ accountId, active, checkSession }: {
     const { key } = request.current;
     void action.run(async signal => {
       const team = await createTeam(accountId, trimmed, key, signal);
-      if (!signal.aborted) window.location.assign(teamPath(team.id));
+      if (!signal.aborted) navigateTo(teamPath(team.id));
     });
   }
 

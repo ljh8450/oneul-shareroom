@@ -1,0 +1,21 @@
+FROM node:24.22.3-bookworm-slim AS frontend
+WORKDIR /app
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
+COPY frontend/src/ ./src/
+RUN npm run build
+
+FROM eclipse-temurin:25.0.5.1_2-jdk-noble AS build
+WORKDIR /app
+COPY backend/gradlew backend/build.gradle backend/settings.gradle ./
+COPY backend/gradle/wrapper/ ./gradle/wrapper/
+COPY backend/src/main/ ./src/main/
+COPY --from=frontend /app/dist /frontend-dist
+RUN ./gradlew --no-daemon -PfrontendDist=/frontend-dist bootJar
+
+FROM eclipse-temurin:25.0.5.1_2-jre-noble
+WORKDIR /app
+COPY --from=build /app/build/libs/*.jar /app/shareroom.jar
+USER 10001:1000
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=45", "-jar", "/app/shareroom.jar"]

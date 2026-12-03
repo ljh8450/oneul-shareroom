@@ -74,7 +74,8 @@ const unexpectedTabs = [];
 const externalPopups = new WeakSet();
 
 async function page(viewport) {
-  const tab = await browser.newPage({ viewport });
+  const context = await browser.newContext({ viewport });
+  const tab = await context.newPage();
   tab.setDefaultTimeout(12_000);
   tab.on('pageerror', error => errors.push(error.message));
   tab.context().on('page', () => {
@@ -141,10 +142,55 @@ try {
   assert.deepEqual(teamCreateStatuses, [201, 200]);
   assert.equal(createKeys[0] === createKeys[1] && Boolean(createKeys[0]), true);
   const team = leader.url();
-  await leader.getByRole('link', { name: '‹ 내 팀' }).click();
+  const workspaceDocument = await leader.evaluate(() => performance.timeOrigin);
+  const releaseAccount = Promise.withResolvers();
+  await leader.route('**/api/me', async route => {
+    await releaseAccount.promise;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await leader.getByRole('link', { name: '‹ 내 팀' }).click();
+    await leader.getByRole('status').filter({ hasText: '화면을 준비하고 있어요.' }).waitFor();
+    assert.equal(await leader.getByRole('region', { name: '계정과 로그인' }).count(), 0);
+    assert.equal(await leader.getByRole('navigation', { name: '주요 탐색' }).isVisible(), true);
+    assert.equal(await leader.evaluate(() => performance.timeOrigin), workspaceDocument);
+  } finally {
+    releaseAccount.resolve();
+  }
   await heading(leader, '내 팀').waitFor();
   await leader.getByRole('link', { name: /데이터베이스 스터디/ }).click();
   await heading(leader, '데이터베이스 스터디').waitFor();
+  assert.equal(await leader.evaluate(() => performance.timeOrigin), workspaceDocument);
+
+  const startedSession = Promise.withResolvers();
+  const allowSession = Promise.withResolvers();
+  const startedTeam = Promise.withResolvers();
+  const allowTeam = Promise.withResolvers();
+  await leader.route('**/api/me', async route => {
+    startedSession.resolve();
+    await allowSession.promise;
+    await route.continue();
+  }, { times: 1 });
+  const readTeamUrl = address + '/api' + new URL(team).pathname;
+  await leader.route(readTeamUrl, async route => {
+    startedTeam.resolve();
+    await allowTeam.promise;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await leader.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await startedSession.promise;
+    assert.equal(await heading(leader, '데이터베이스 스터디').isVisible(), true);
+    assert.equal(await leader.getByText('화면을 준비하고 있어요.', { exact: true }).isVisible(), false);
+    allowSession.resolve();
+    await startedTeam.promise;
+    assert.equal(await heading(leader, '데이터베이스 스터디').isVisible(), true);
+    assert.equal(await leader.getByText('팀을 불러오고 있어요.', { exact: true }).isVisible(), false);
+  } finally {
+    allowSession.resolve();
+    allowTeam.resolve();
+  }
+  console.log('PASS returning to a visible tab preserves the loaded team during slow session and team checks');
   console.log('PASS desktop create, keyboard focus, empty input, lost response and idempotent retry');
 
   await leader.getByRole('button', { name: '초대 링크 발급' }).click();
@@ -196,6 +242,9 @@ try {
   await heading(outsider, '팀을 열 수 없어요').waitFor();
   assert.equal(outsider.url(), team);
   assert.equal(await heading(outsider, '데이터베이스 스터디').count(), 0);
+  await outsider.goto(address + '/invite');
+  await outsider.getByRole('alert').filter({ hasText: '링크 전체를 복사해' }).waitFor();
+  assert.equal(await outsider.getByRole('button', { name: '초대 수락' }).count(), 0);
   await openLink(outsider, invite);
   await outsider.getByRole('button', { name: '초대 수락' }).click();
   await outsider.getByRole('alert').filter({ hasText: '이미 사용한 초대' }).waitFor();
@@ -299,8 +348,16 @@ try {
     await today.checkAccountSwitch(member);
   }
 
+  externalPopups.add(leader.context());
+  const otherLeaderTab = await leader.context().newPage();
+  otherLeaderTab.setDefaultTimeout(12_000);
+  await otherLeaderTab.goto(team);
+  await heading(otherLeaderTab, '데이터베이스 스터디').waitFor();
   await leader.getByRole('button', { name: '로그아웃' }).click();
   await leader.getByText('로그아웃했어요.').waitFor();
+  await otherLeaderTab.getByRole('link', { name: 'Google로 로그인' }).waitFor();
+  assert.equal(await heading(otherLeaderTab, '데이터베이스 스터디').count(), 0);
+  await otherLeaderTab.close();
   await signIn(leader, 'c');
   await heading(leader, '정겨울님, 안녕하세요.').waitFor();
   await leader.goto(team);

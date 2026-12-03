@@ -262,6 +262,13 @@ button, a {
   gap: 0.7rem;
 }
 
+.session-loading {
+  display: grid;
+  min-height: 100dvh;
+  place-content: center;
+  padding: 1rem;
+}
+
 .spinner {
   flex: 0 0 auto;
   width: 1rem;

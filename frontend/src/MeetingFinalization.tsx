@@ -3,7 +3,7 @@ import { finalizeMeeting, hasErrorStatus, isOpenMeeting, isUncertainWrite } from
 import type { FinalizeWrite, Material, Meeting } from './meetingApi';
 import { emptyMeeting, MeetingBadge, MeetingDate, MeetingError, MeetingFields, MeetingHeading, meetingWrite } from './MeetingFields';
 import type { TeamMember } from './teamApi';
-import { meetingPath } from './teamEntry';
+import { meetingPath, navigateTo } from './teamEntry';
 import { useTeamAction } from './useTeamRequests';
 
 type Recovery = 'check' | 'retry' | 'completed';
@@ -39,7 +39,7 @@ export function MeetingFinalization({ meeting, materials, members, accountId, ch
     void action.run(async signal => {
       try {
         const saved = await finalizeMeeting(meeting.teamId, meeting.id, accountId, request.body, request.key, signal);
-        if (!signal.aborted) window.location.replace(meetingPath(meeting.teamId, saved.meeting.id));
+        if (!signal.aborted) navigateTo(meetingPath(meeting.teamId, saved.meeting.id), { replace: true });
       } catch (error) {
         if (!signal.aborted && (isUncertainWrite(error) || hasErrorStatus(error, 409))) setRecovery('check');
         await recheck(error, signal);

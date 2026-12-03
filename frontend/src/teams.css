@@ -49,6 +49,10 @@
   overflow-wrap: anywhere;
 }
 
+.team-account[inert] {
+  visibility: hidden;
+}
+
 .team-account time {
   display: block;
   color: var(--team-muted);

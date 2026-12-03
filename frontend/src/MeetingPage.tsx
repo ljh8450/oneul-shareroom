@@ -6,7 +6,7 @@ import { MaterialEditor, MaterialsPanel } from './MeetingMaterials';
 import { MeetingFinalization } from './MeetingFinalization';
 import { getTeam } from './teamApi';
 import type { TeamDetail } from './teamApi';
-import { meetingPath, teamPath } from './teamEntry';
+import { meetingPath, navigateTo, teamPath } from './teamEntry';
 import { capturePreparation } from './todayApi';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 
@@ -24,7 +24,7 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, active, ch
     const carryForwardMaterials = [...detail.materials, ...items.filter(material => !currentMaterialIds.has(material.id))];
     return { team, detail, carryForwardMaterials };
   }, [teamId, meetingId, finalize]);
-  const { result, checking, update, reload } = useTeamQuery(read, active, checkSession, true);
+  const { result, checking, loading, update, reload } = useTeamQuery(read, active, checkSession, true);
   const [unavailable, setUnavailable] = useState(false);
 
   async function refresh(signal: AbortSignal) {
@@ -58,14 +58,15 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, active, ch
 
   const { data: { team, detail, carryForwardMaterials }, refreshFailure } = result;
   const leader = team.team.role === 'LEADER';
-  const verified = active && !checking && !refreshFailure;
+  const visible = active && !loading && !refreshFailure;
+  const verified = visible && !checking;
   return <>
-    {checking ? <p role="status">회차를 확인하고 있어요.</p> : refreshFailure && <section className="team-card">
+    {loading ? <p role="status">회차를 확인하고 있어요.</p> : !checking && refreshFailure && <section className="team-card">
       <MeetingHeading>회차를 다시 불러오지 못했어요</MeetingHeading>
       <MeetingError error={refreshFailure.error} />
       <button className="team-secondary" type="button" onClick={reload}>다시 시도</button>
     </section>}
-    <div hidden={!verified}>
+    <div hidden={!visible}>
       {finalize ? leader
         ? <MeetingFinalization meeting={detail.meeting} materials={carryForwardMaterials} members={team.members} accountId={accountId}
           checkSession={checkSession} refresh={refresh} recheck={recheck} />
@@ -112,7 +113,7 @@ function MeetingRecord({ data, accountId, verified, checkSession, refresh, reche
   async function captureItem(preparationId: string, signal: AbortSignal) {
     try {
       const task = await capturePreparation(teamId, id, preparationId, accountId, signal);
-      if (!signal.aborted) window.location.assign('/today#task-' + encodeURIComponent(task.id));
+      if (!signal.aborted) navigateTo('/today#task-' + encodeURIComponent(task.id));
     } catch (error) {
       if (!signal.aborted && hasErrorStatus(error, 409)) {
         setNotice('회차가 종료되어 준비를 새로 담을 수 없어요.');

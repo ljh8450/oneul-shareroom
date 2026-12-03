@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import googleLogo from './assets/google-g.png';
 import { googleLoginPath } from './session';
-import { captureInvite, clearInvite, clearTeamReturn, readTeamEntry, rememberTeamReturn } from './teamEntry';
+import { captureInvite, clearInvite, clearTeamReturn, readTeamEntry, rememberTeamReturn, teamNavigation } from './teamEntry';
 import { TeamWorkspace } from './TeamWorkspace';
-import { useSession } from './useSession';
+import { rememberLoginAttempt, useSession } from './useSession';
+import { WorkspaceRefresh } from './useTeamRequests';
 
 const signedOutMessages = {
   'signed-out': '로그아웃했어요.',
@@ -12,25 +13,34 @@ const signedOutMessages = {
 };
 
 export function App() {
-  const { state, refresh, signOut } = useSession();
+  const { state, refresh, signOut, workspaceRevision, checkingSession } = useSession();
   const isBusy = state.kind === 'checking' || state.kind === 'signing-out';
   const active = state.kind === 'signed-in';
   const account = 'account' in state ? state.account : undefined;
+  const checkingWorkspace = state.kind === 'checking' && Boolean(account);
   const checkSession = useCallback(() => { void refresh(); }, [refresh]);
   const [entry, setEntry] = useState(readTeamEntry);
 
   useEffect(() => {
+    let path = window.location.pathname;
     function updateEntry() {
+      if (path === '/invite' && window.location.pathname !== path) clearInvite();
       captureInvite();
       setEntry(readTeamEntry());
+      if (path !== window.location.pathname) {
+        path = window.location.pathname;
+        checkSession();
+      }
     }
     window.addEventListener('hashchange', updateEntry);
     window.addEventListener('popstate', updateEntry);
+    window.addEventListener(teamNavigation, updateEntry);
     return () => {
       window.removeEventListener('hashchange', updateEntry);
       window.removeEventListener('popstate', updateEntry);
+      window.removeEventListener(teamNavigation, updateEntry);
     };
-  }, []);
+  }, [checkSession]);
 
   async function leaveAccount() {
     if (!await signOut()) return;
@@ -42,7 +52,15 @@ export function App() {
 
   return (
     <>
-      <div className={active ? undefined : 'site'} hidden={active}>
+      {isBusy && !checkingWorkspace && (
+        <main className="session-loading" aria-label="계정 확인">
+          <p className="loading" role="status">
+            <span className="spinner" aria-hidden="true" />
+            <span>{state.kind === 'checking' ? '화면을 준비하고 있어요.' : '로그아웃하고 있어요.'}</span>
+          </p>
+        </main>
+      )}
+      {!isBusy && !active && <div className="site">
         <header className="site-header">
           <span className="brand-mark" aria-hidden="true" />
           <span>오늘, 공유함</span>
@@ -60,13 +78,7 @@ export function App() {
               </div>
             </div>
           </section>
-          <section className="session-panel" aria-label="계정과 로그인" aria-busy={isBusy}>
-            {isBusy && (
-              <div className="loading" role="status">
-                <span className="spinner" aria-hidden="true" />
-                <span>{state.kind === 'checking' ? '로그인 상태를 확인하고 있어요.' : '로그아웃하고 있어요.'}</span>
-              </div>
-            )}
+          <section className="session-panel" aria-label="계정과 로그인">
             {state.kind === 'signed-out' && (
               <div className="session-content">
                 <h2>{entry.kind === 'invite' ? '팀 초대' : '로그인'}</h2>
@@ -76,7 +88,10 @@ export function App() {
                     {signedOutMessages[state.reason]}
                   </p>
                 )}
-                <a className="google-sign-in" href={googleLoginPath} onClick={rememberTeamReturn}>
+                <a className="google-sign-in" href={googleLoginPath} onClick={() => {
+                  rememberTeamReturn();
+                  rememberLoginAttempt();
+                }}>
                   <img src={googleLogo} alt="" width="18" height="18" />
                   <span>Google로 로그인</span>
                 </a>
@@ -93,11 +108,13 @@ export function App() {
             )}
           </section>
         </main>
-      </div>
+      </div>}
       {account && (
-        <div hidden={!active}>
-          <TeamWorkspace key={account.id} account={account} active={active} entry={entry} checkSession={checkSession}
-            logoutFailed={state.kind === 'signed-in' && state.logoutFailed} signOut={() => void leaveAccount()} />
+        <div hidden={!active && !checkingWorkspace}>
+          <WorkspaceRefresh.Provider value={{ workspaceRevision, checkingSession }}>
+            <TeamWorkspace key={account.id} account={account} active={active} entry={entry} checkSession={checkSession}
+              logoutFailed={state.kind === 'signed-in' && state.logoutFailed} signOut={() => void leaveAccount()} />
+          </WorkspaceRefresh.Provider>
         </div>
       )}
     </>

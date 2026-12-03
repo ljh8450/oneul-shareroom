@@ -1,10 +1,11 @@
+import type { MouseEvent } from 'react';
 import type { Account } from './session';
 import { TeamHome, TeamUnavailable } from './TeamHome';
 import { TeamList } from './TeamList';
 import { MeetingPage } from './MeetingPage';
 import { TodayPage } from './TodayPage';
 import { acceptInvite, TeamApiError, teamErrorMessage } from './teamApi';
-import { clearInvite, clearTeamReturn, teamPath } from './teamEntry';
+import { clearInvite, clearTeamReturn, navigateTo, teamPath, workspaceLink } from './teamEntry';
 import type { readTeamEntry } from './teamEntry';
 import { useTeamAction } from './useTeamRequests';
 import './teams.css';
@@ -30,7 +31,7 @@ function Invite({ token, account, checkSession }: {
         if (signal.aborted) return;
         clearInvite();
         clearTeamReturn();
-        window.location.replace(teamPath(team.id));
+        navigateTo(teamPath(team.id), { replace: true });
       } catch (error) {
         if (!signal.aborted && error instanceof TeamApiError && [400, 404, 409, 410].includes(error.status)) clearInvite();
         throw error;
@@ -50,7 +51,7 @@ function Invite({ token, account, checkSession }: {
         </p>
       )}
       {!token && action.error == null && (
-        <p className="team-message team-error" role="alert">초대 링크를 확인할 수 없어요. 팀장에게 새 초대를 요청해 주세요.</p>
+        <p className="team-message team-error" role="alert">초대 코드가 없거나 링크가 잘렸어요. 팀장이 보낸 링크 전체를 복사해 브라우저 주소창에서 다시 열어 주세요.</p>
       )}
       <div className="team-actions">
         {token && !terminal && (
@@ -72,15 +73,25 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
   checkSession: () => void;
   signOut: () => void;
 }) {
+  function followWorkspaceLink(event: MouseEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    if (!(link instanceof HTMLAnchorElement) || (link.target && link.target !== '_self') || link.hasAttribute('download')) return;
+    const url = new URL(link.href);
+    if (!workspaceLink(url)) return;
+    event.preventDefault();
+    navigateTo(url.pathname + url.hash);
+  }
+
   return (
-    <div className="team-site">
+    <div className="team-site" onClick={followWorkspaceLink}>
       <header className="team-header">
         <div className="team-header-inner">
           <a className="team-brand" href="/" onClick={() => {
             clearInvite();
             clearTeamReturn();
           }}><span className="brand-mark" aria-hidden="true" />오늘, 공유함</a>
-          <div className="team-account">
+          <div className="team-account" inert={!active} aria-hidden={!active}>
             <div>
               <h2>{account.displayName}님, 안녕하세요.</h2>
               {entry.kind !== 'today' &&
@@ -96,17 +107,22 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
           <a href="/" aria-current={entry.kind === 'list' ? 'page' : entry.kind === 'today' ? undefined : 'location'}>팀</a>
         </nav>
         <main className="team-main">
-          {logoutFailed && <p className="team-message team-error" role="alert">로그아웃을 완료하지 못했어요. 다시 시도해 주세요.</p>}
-          {entry.kind === 'invite' && <Invite key={entry.token} token={entry.token} account={account} checkSession={checkSession} />}
-          {entry.kind === 'detail' && <TeamHome key={entry.id} teamId={entry.id} accountId={account.id}
-            active={active} checkSession={checkSession} />}
-          {entry.kind === 'meeting' && <MeetingPage key={entry.id + ':' + entry.meetingId + ':' + entry.finalize}
-            teamId={entry.id} meetingId={entry.meetingId} finalize={entry.finalize} accountId={account.id}
-            active={active} checkSession={checkSession} />}
-          {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
-          {entry.kind === 'today' && <TodayPage accountId={account.id} active={active} checkSession={checkSession}
-            taskId={entry.taskId} />}
-          {entry.kind === 'not-found' && <TeamUnavailable />}
+          {!active && <p className="loading" role="status">
+            <span className="spinner" aria-hidden="true" />화면을 준비하고 있어요.
+          </p>}
+          <div hidden={!active}>
+            {logoutFailed && <p className="team-message team-error" role="alert">로그아웃을 완료하지 못했어요. 다시 시도해 주세요.</p>}
+            {entry.kind === 'invite' && <Invite key={entry.token} token={entry.token} account={account} checkSession={checkSession} />}
+            {entry.kind === 'detail' && <TeamHome key={entry.id} teamId={entry.id} accountId={account.id}
+              active={active} checkSession={checkSession} />}
+            {entry.kind === 'meeting' && <MeetingPage key={entry.id + ':' + entry.meetingId + ':' + entry.finalize}
+              teamId={entry.id} meetingId={entry.meetingId} finalize={entry.finalize} accountId={account.id}
+              active={active} checkSession={checkSession} />}
+            {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
+            {entry.kind === 'today' && <TodayPage accountId={account.id} active={active} checkSession={checkSession}
+              taskId={entry.taskId} />}
+            {entry.kind === 'not-found' && <TeamUnavailable />}
+          </div>
         </main>
       </div>
     </div>

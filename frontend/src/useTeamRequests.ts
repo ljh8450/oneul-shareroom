@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { TeamApiError } from './teamApi';
 
 type Result<T> =
@@ -6,19 +6,38 @@ type Result<T> =
   | { kind: 'ready'; data: T; refreshFailure?: { error: unknown } }
   | { kind: 'error'; error: unknown };
 
+export const WorkspaceRefresh = createContext({ workspaceRevision: 0, checkingSession: false });
+
 export function useTeamQuery<T>(read: (signal: AbortSignal) => Promise<T>, active: boolean, checkSession: () => void,
     keepReadyOnRefresh = false) {
   const [result, setResult] = useState<Result<T>>({ kind: 'loading' });
   const [checking, setChecking] = useState(true);
+  const [blocking, setBlocking] = useState(true);
   const [revision, setRevision] = useState(0);
+  const { workspaceRevision, checkingSession } = useContext(WorkspaceRefresh);
+  const writeRevision = useRef(0);
+  const previous = useRef<{ read: typeof read; active: boolean; revision: number; workspaceRevision: number }>(null);
   useEffect(() => {
+    const background = previous.current?.read === read && previous.current.active === active
+      && previous.current.revision === revision && previous.current.workspaceRevision !== workspaceRevision;
+    previous.current = { read, active, revision, workspaceRevision };
     setChecking(true);
-    if (!keepReadyOnRefresh) setResult({ kind: 'loading' });
+    setBlocking(!background);
+    if (!background && !keepReadyOnRefresh) setResult({ kind: 'loading' });
     if (!active) {
       return;
     }
     const controller = new AbortController();
-    void read(controller.signal).then(data => {
+    async function readLatest() {
+      let version;
+      let data;
+      do {
+        version = writeRevision.current;
+        data = await read(controller.signal);
+      } while (!controller.signal.aborted && version !== writeRevision.current);
+      return data;
+    }
+    void readLatest().then(data => {
       if (controller.signal.aborted) return;
       setResult({ kind: 'ready', data });
       setChecking(false);
@@ -32,17 +51,19 @@ export function useTeamQuery<T>(read: (signal: AbortSignal) => Promise<T>, activ
       if (error instanceof TeamApiError && error.status === 401) checkSession();
     });
     return () => controller.abort();
-  }, [read, active, revision, checkSession, keepReadyOnRefresh]);
+  }, [read, active, revision, checkSession, keepReadyOnRefresh, workspaceRevision]);
 
   function reload() {
     setRevision(value => value + 1);
   }
 
   function update(change: (data: T) => T) {
+    writeRevision.current++;
     setResult(previous => previous.kind === 'ready' ? { ...previous, data: change(previous.data) } : previous);
   }
 
-  return { result, checking, reload, update };
+  const pendingRefresh = previous.current !== null && previous.current.workspaceRevision !== workspaceRevision;
+  return { result, checking: checking || checkingSession || pendingRefresh, loading: checking && blocking, reload, update };
 }
 
 export function useTeamAction(checkSession: () => void) {
