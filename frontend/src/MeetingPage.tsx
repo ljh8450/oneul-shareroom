@@ -1,9 +1,11 @@
 import { useCallback, useRef, useState } from 'react';
+import type { DeviceKind } from './devicePush';
 import { cancelMeeting, getMaterials, getMeeting, hasErrorStatus, isOpenMeeting, isUncertainWrite, revokeMaterial, updateSchedule } from './meetingApi';
 import type { Material, Meeting, MeetingDetail } from './meetingApi';
 import { ConfirmationDialog, fromInputTime, MeetingBadge, MeetingDate, MeetingError, MeetingHeading, PreparationList, ScheduleFields, toInputTime } from './MeetingFields';
 import { MaterialEditor, MaterialsPanel } from './MeetingMaterials';
 import { MeetingFinalization } from './MeetingFinalization';
+import { MeetingReminder } from './MeetingReminder';
 import { getTeam } from './teamApi';
 import type { TeamDetail } from './teamApi';
 import { meetingPath, navigateTo, teamPath } from './teamEntry';
@@ -12,8 +14,9 @@ import { useTeamAction, useTeamQuery } from './useTeamRequests';
 
 type PageData = { team: TeamDetail; detail: MeetingDetail; carryForwardMaterials: Material[] };
 
-export function MeetingPage({ teamId, meetingId, accountId, finalize, active, checkSession }: {
+export function MeetingPage({ teamId, meetingId, accountId, finalize, device, active, checkSession }: {
   teamId: string; meetingId: string; accountId: string; finalize: boolean; active: boolean; checkSession: () => void;
+  device: DeviceKind;
 }) {
   const read = useCallback(async (signal: AbortSignal): Promise<PageData> => {
     const [team, detail] = await Promise.all([getTeam(teamId, signal), getMeeting(teamId, meetingId, signal)]);
@@ -74,14 +77,14 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, active, ch
           <MeetingHeading>팀장만 회차를 마무리할 수 있어요</MeetingHeading>
           <a className="team-secondary" href={meetingPath(teamId, meetingId)}>회차 상세로</a>
         </section>
-        : <MeetingRecord data={result.data} accountId={accountId} verified={verified} checkSession={checkSession} refresh={refresh}
+        : <MeetingRecord data={result.data} accountId={accountId} device={device} verified={verified} checkSession={checkSession} refresh={refresh}
           recheck={recheck} updateDetail={change => update(previous => ({ ...previous, detail: change(previous.detail) }))} />}
     </div>
   </>;
 }
 
-function MeetingRecord({ data, accountId, verified, checkSession, refresh, recheck, updateDetail }: {
-  data: PageData; accountId: string; verified: boolean; checkSession: () => void;
+function MeetingRecord({ data, accountId, device, verified, checkSession, refresh, recheck, updateDetail }: {
+  data: PageData; accountId: string; device: DeviceKind; verified: boolean; checkSession: () => void;
   refresh: (signal: AbortSignal) => Promise<Meeting>;
   recheck: (error: unknown, signal: AbortSignal) => Promise<void>;
   updateDetail: (change: (detail: MeetingDetail) => MeetingDetail) => void;
@@ -156,6 +159,9 @@ function MeetingRecord({ data, accountId, verified, checkSession, refresh, reche
             setNotice(updated.startsAt ? '회차 일정을 저장했어요.' : '회차를 일정 미정으로 저장했어요.');
             closeEditor();
           }} />}
+        <MeetingReminder meeting={meeting} accountId={accountId} enabled={detail.reminderEnabled}
+          device={device} verified={verified} checkSession={checkSession} recheck={recheck}
+          onSaved={reminderEnabled => updateDetail(previous => ({ ...previous, reminderEnabled }))} />
         {meeting.summary && <div className="meeting-summary-block">
           <h2>마무리 기록</h2><p className="meeting-summary">{meeting.summary}</p>
           {meeting.completedAt && <p className="team-meta"><MeetingDate value={meeting.completedAt} /></p>}

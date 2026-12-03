@@ -5,8 +5,10 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.UUID;
 
+import com.oneul.shareroom.api.ApiRequest;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.auth.ApiSecurityErrors;
+import com.oneul.shareroom.push.PushSubscriptions;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
@@ -19,6 +21,7 @@ import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
@@ -29,11 +32,13 @@ class SessionController {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private final AccountRepository accounts;
     private final ApiSecurityErrors errors;
+    private final PushSubscriptions pushSubscriptions;
     private final SecurityContextLogoutHandler logoutHandler = new SecurityContextLogoutHandler();
 
-    SessionController(AccountRepository accounts, ApiSecurityErrors errors) {
+    SessionController(AccountRepository accounts, ApiSecurityErrors errors, PushSubscriptions pushSubscriptions) {
         this.accounts = accounts;
         this.errors = errors;
+        this.pushSubscriptions = pushSubscriptions;
     }
 
     @GetMapping("/me")
@@ -60,7 +65,14 @@ class SessionController {
     }
 
     @PostMapping("/logout")
-    void logout(HttpServletRequest request, HttpServletResponse response, Authentication authentication) {
+    void logout(HttpServletRequest request, HttpServletResponse response, Authentication authentication,
+            @AuthenticationPrincipal AccountOidcUser user,
+            @RequestHeader(value = "X-Push-Subscription-Id", required = false) String subscriptionId) {
+        var session = request.getSession(false);
+        if (user != null && session != null) {
+            UUID device = subscriptionId == null ? null : ApiRequest.parseUuid(subscriptionId);
+            pushSubscriptions.revokeForLogout(user.getAccountId(), session.getId(), device);
+        }
         logoutHandler.logout(request, response, authentication);
         response.setStatus(HttpStatus.NO_CONTENT.value());
         response.setHeader(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE);

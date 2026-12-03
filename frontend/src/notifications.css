@@ -1,0 +1,21 @@
+.notification-settings {
+  display: grid;
+  gap: 1rem;
+}
+
+.notification-settings .team-card > p:not(.team-message),
+.meeting-reminder > p:not(.team-message) {
+  color: var(--team-muted);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.meeting-reminder {
+  border-top: 1px solid var(--team-line);
+  padding-top: 1rem;
+  margin-top: 1.15rem;
+}
+
+.meeting-reminder p {
+  margin-block: 0.55rem;
+}

@@ -1,11 +1,13 @@
 import type { MouseEvent } from 'react';
 import type { Account } from './session';
+import { useDevicePush } from './devicePush';
 import { TeamHome, TeamUnavailable } from './TeamHome';
 import { TeamList } from './TeamList';
 import { MeetingPage } from './MeetingPage';
 import { TodayPage } from './TodayPage';
+import { NotificationSettings } from './NotificationSettings';
 import { acceptInvite, TeamApiError, teamErrorMessage } from './teamApi';
-import { clearInvite, clearTeamReturn, navigateTo, teamPath, workspaceLink } from './teamEntry';
+import { clearInvite, clearTeamReturn, navigateTo, notificationsPath, teamPath, workspaceLink } from './teamEntry';
 import type { readTeamEntry } from './teamEntry';
 import { useTeamAction } from './useTeamRequests';
 import './teams.css';
@@ -73,6 +75,8 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
   checkSession: () => void;
   signOut: () => void;
 }) {
+  const device = useDevicePush(account.id, active, checkSession);
+
   function followWorkspaceLink(event: MouseEvent<HTMLDivElement>) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
@@ -104,7 +108,9 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
       <div className="workspace-layout">
         <nav className="workspace-nav" aria-label="주요 탐색">
           <a href="/today" aria-current={entry.kind === 'today' ? 'page' : undefined}>오늘</a>
-          <a href="/" aria-current={entry.kind === 'list' ? 'page' : entry.kind === 'today' ? undefined : 'location'}>팀</a>
+          <a href="/" aria-current={entry.kind === 'list' ? 'page'
+            : entry.kind === 'today' || entry.kind === 'notifications' ? undefined : 'location'}>팀</a>
+          <a href={notificationsPath} aria-current={entry.kind === 'notifications' ? 'page' : undefined}>알림 설정</a>
         </nav>
         <main className="team-main">
           {!active && <p className="loading" role="status">
@@ -117,7 +123,8 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
               active={active} checkSession={checkSession} />}
             {entry.kind === 'meeting' && <MeetingPage key={entry.id + ':' + entry.meetingId + ':' + entry.finalize}
               teamId={entry.id} meetingId={entry.meetingId} finalize={entry.finalize} accountId={account.id}
-              active={active} checkSession={checkSession} />}
+              device={device.state} active={active} checkSession={checkSession} />}
+            {entry.kind === 'notifications' && <NotificationSettings device={device} active={active} />}
             {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'today' && <TodayPage accountId={account.id} active={active} checkSession={checkSession}
               taskId={entry.taskId} />}

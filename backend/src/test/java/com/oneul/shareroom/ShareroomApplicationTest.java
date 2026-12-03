@@ -59,7 +59,7 @@ class ShareroomApplicationTest {
     }
 
     @Test
-    void appliesFlywayV1ThroughV6ToAnEmptyDatabase() {
+    void appliesFlywayV1ThroughV8ToAnEmptyDatabase() {
         var versions = jdbc.queryForList("""
                 SELECT version
                 FROM flyway_schema_history
@@ -67,12 +67,13 @@ class ShareroomApplicationTest {
                 ORDER BY installed_rank
                 """, String.class);
 
-        assertThat(versions).containsSubsequence("1", "2", "3", "4", "5", "6");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
         assertThat(jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()
                 """, String.class)).contains("accounts", "spring_session", "spring_session_attributes",
                 "teams", "memberships", "invitations", "write_requests", "meetings", "preparations",
-                "materials", "meeting_materials", "personal_tasks");
+                "materials", "meeting_materials", "personal_tasks", "push_subscriptions", "reminder_preferences",
+                "reminder_jobs");
     }
 
     @Test
@@ -230,6 +231,118 @@ class ShareroomApplicationTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update(insertTask, UUID.randomUUID(), owner, UUID.randomUUID()))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void upgradesFromV6AndPreservesAccountMeetingTaskAndSessionReads() {
+        Flyway.configure().dataSource(dataSource).schemas("upgrade_v6").target("6").load().migrate();
+        UUID account = UUID.randomUUID();
+        UUID team = UUID.randomUUID();
+        UUID meeting = UUID.randomUUID();
+        UUID preparation = UUID.randomUUID();
+        String session = UUID.randomUUID().toString();
+        jdbc.update("""
+                INSERT INTO upgrade_v6.accounts (id, oidc_issuer, oidc_subject, display_name)
+                VALUES (?, 'https://issuer.example', 'push-owner', '기존 계정')
+                """, account);
+        jdbc.update("INSERT INTO upgrade_v6.teams (id, name) VALUES (?, '기존 팀')", team);
+        jdbc.update("""
+                INSERT INTO upgrade_v6.meetings (id, team_id, title, status)
+                VALUES (?, ?, '기존 회차', 'UNSCHEDULED')
+                """, meeting, team);
+        jdbc.update("""
+                INSERT INTO upgrade_v6.preparations (id, team_id, meeting_id, title, due_kind, position)
+                VALUES (?, ?, ?, '기존 준비', 'MEETING_START', 0)
+                """, preparation, team, meeting);
+        jdbc.update("""
+                INSERT INTO upgrade_v6.personal_tasks (id, owner_id, preparation_id, title, planned_date)
+                VALUES (?, ?, ?, '기존 할 일', DATE '2026-12-04')
+                """, UUID.randomUUID(), account, preparation);
+        jdbc.update("""
+                INSERT INTO upgrade_v6.spring_session (primary_id, session_id, creation_time, last_access_time,
+                        max_inactive_interval, expiry_time, principal_name)
+                VALUES (?, ?, 1000, 2000, 1800, 1802000, ?)
+                """, session, session, account.toString());
+
+        var upgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v6").target("7").load().migrate();
+
+        assertThat(upgrade.migrationsExecuted).isEqualTo(1);
+        assertThat(upgrade.targetSchemaVersion).isEqualTo("7");
+        assertThat(jdbc.queryForMap("""
+                SELECT a.display_name, t.title AS task_title, m.title AS meeting_title, s.push_logout_started
+                FROM upgrade_v6.personal_tasks t
+                JOIN upgrade_v6.accounts a ON a.id = t.owner_id
+                JOIN upgrade_v6.preparations p ON p.id = t.preparation_id
+                JOIN upgrade_v6.meetings m ON m.id = p.meeting_id
+                JOIN upgrade_v6.spring_session s ON s.principal_name = a.id::text
+                WHERE s.session_id = ?
+                """, session)).containsEntry("display_name", "기존 계정")
+                .containsEntry("task_title", "기존 할 일").containsEntry("meeting_title", "기존 회차")
+                .containsEntry("push_logout_started", false);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM upgrade_v6.push_subscriptions", Long.class)).isZero();
+    }
+
+    @Test
+    void upgradesFromV7AndEnforcesOnePreferenceAndOneJobForTheSameAccount() {
+        Flyway.configure().dataSource(dataSource).schemas("upgrade_v7").target("7").load().migrate();
+        UUID account = UUID.randomUUID();
+        UUID otherAccount = UUID.randomUUID();
+        UUID team = UUID.randomUUID();
+        UUID membership = UUID.randomUUID();
+        UUID meeting = UUID.randomUUID();
+        UUID subscription = UUID.randomUUID();
+        UUID otherSubscription = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO upgrade_v7.accounts (id, oidc_issuer, oidc_subject, display_name)
+                VALUES (?, 'https://issuer.example', 'first', '첫 계정'),
+                       (?, 'https://issuer.example', 'second', '둘째 계정')
+                """, account, otherAccount);
+        jdbc.update("INSERT INTO upgrade_v7.teams (id, name) VALUES (?, '기존 팀')", team);
+        jdbc.update("""
+                INSERT INTO upgrade_v7.memberships (id, team_id, account_id, role, joined_at)
+                VALUES (?, ?, ?, 'LEADER', CURRENT_TIMESTAMP)
+                """, membership, team, account);
+        jdbc.update("""
+                INSERT INTO upgrade_v7.meetings (id, team_id, title, status, starts_at)
+                VALUES (?, ?, '기존 회차', 'SCHEDULED', '2030-01-01T11:00:00Z')
+                """, meeting, team);
+        jdbc.update("""
+                INSERT INTO upgrade_v7.push_subscriptions
+                    (id, account_id, endpoint, endpoint_digest, p256dh, auth, registered_session_id)
+                VALUES (?, ?, 'https://push.example/first', sha256('first'::bytea), 'key', 'auth', ?),
+                       (?, ?, 'https://push.example/second', sha256('second'::bytea), 'key', 'auth', ?)
+                """, subscription, account, UUID.randomUUID(), otherSubscription, otherAccount, UUID.randomUUID());
+
+        var upgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v7").load().migrate();
+        assertThat(upgrade.migrationsExecuted).isEqualTo(1);
+        assertThat(upgrade.targetSchemaVersion).isEqualTo("8");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM upgrade_v7.push_subscriptions", Long.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM upgrade_v7.reminder_jobs", Long.class)).isZero();
+
+        UUID preference = UUID.randomUUID();
+        String insertPreference = """
+                INSERT INTO upgrade_v7.reminder_preferences
+                    (id, team_id, meeting_id, membership_id, account_id, enabled, updated_at)
+                VALUES (?, ?, ?, ?, ?, TRUE, CURRENT_TIMESTAMP)
+                """;
+        assertThatThrownBy(() -> jdbc.update(insertPreference, preference, team, meeting, membership, otherAccount))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.update(insertPreference, preference, team, meeting, membership, account)).isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update(insertPreference, UUID.randomUUID(), team, meeting, membership, account))
+                .isInstanceOf(DuplicateKeyException.class);
+
+        String insertJob = """
+                INSERT INTO upgrade_v7.reminder_jobs
+                    (id, preference_id, meeting_id, account_id, schedule_revision, subscription_id, due_at)
+                VALUES (?, ?, ?, ?, 1, ?, '2030-01-01T10:50:00Z')
+                """;
+        assertThatThrownBy(() -> jdbc.update(insertJob, UUID.randomUUID(), preference, meeting, account, otherSubscription))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update(insertJob, UUID.randomUUID(), preference, meeting, otherAccount,
+                otherSubscription)).isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.update(insertJob, UUID.randomUUID(), preference, meeting, account, subscription)).isEqualTo(1);
+        assertThatThrownBy(() -> jdbc.update(insertJob, UUID.randomUUID(), preference, meeting, account, subscription))
+                .isInstanceOf(DuplicateKeyException.class);
     }
 
     @Test

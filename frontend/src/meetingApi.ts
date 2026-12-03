@@ -13,7 +13,12 @@ export type PreparationWrite = {
   title: string; assigneeMembershipId: string | null; dueKind: 'MEETING_START' | 'FIXED'; fixedDueAt: string | null;
 };
 export type Preparation = PreparationWrite & { id: string; dueAt: string | null };
-export type MeetingDetail = { meeting: Meeting; materials: Material[]; preparations: Preparation[] };
+export type MeetingDetail = {
+  meeting: Meeting;
+  materials: Material[];
+  preparations: Preparation[];
+  reminderEnabled: boolean;
+};
 export type MeetingWrite = {
   title: string; startsAt: string | null; callUrl: string | null; preparations: PreparationWrite[];
 };
@@ -53,6 +58,16 @@ export function getMeetings(teamId: string, signal: AbortSignal) {
 
 export function getMeeting(teamId: string, meetingId: string, signal: AbortSignal) {
   return readTeamJson<MeetingDetail>(detailPath(teamId, meetingId), signal);
+}
+
+export async function setMeetingReminder(teamId: string, meetingId: string, accountId: string,
+    enabled: boolean, signal: AbortSignal) {
+  const response = await write(detailPath(teamId, meetingId) + '/reminder', accountId, signal, {
+    method: 'PUT', body: JSON.stringify({ enabled }),
+  });
+  const saved = await response.json();
+  if (typeof saved?.enabled !== 'boolean') throw new Error('Invalid reminder response.');
+  return saved.enabled as boolean;
 }
 
 export function getMaterials(teamId: string, signal: AbortSignal) {

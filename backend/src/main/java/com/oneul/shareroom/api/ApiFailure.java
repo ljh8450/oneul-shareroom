@@ -8,6 +8,8 @@ public final class ApiFailure extends RuntimeException {
         VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요."),
         FORBIDDEN(HttpStatus.FORBIDDEN, "이 작업을 할 권한이 없어요."),
         NOT_FOUND(HttpStatus.NOT_FOUND, "항목을 찾을 수 없어요."),
+        SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요."),
+        PUSH_ENDPOINT_CONFLICT(HttpStatus.CONFLICT, "이 기기에서 새 알림 구독을 만든 뒤 다시 시도해 주세요."),
         ACTIVE_MEETING_EXISTS(HttpStatus.CONFLICT, "진행 중인 회차가 있어요. 회차 목록을 확인해 주세요."),
         VERSION_CONFLICT(HttpStatus.CONFLICT, "다른 화면의 변경 사항을 확인해 주세요."),
         INVALID_MEETING_STATE(HttpStatus.CONFLICT, "마무리되거나 취소된 회차의 일정은 바꿀 수 없어요."),

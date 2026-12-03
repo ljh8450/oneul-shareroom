@@ -73,11 +73,20 @@ import static org.mockito.Mockito.when;
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"google.client.id=false", "spring.session.jdbc.cleanup-cron=-",
-                "SHAREROOM_PUBLIC_ORIGIN=http://localhost:5174"})
+                "SHAREROOM_PUBLIC_ORIGIN=http://localhost:5174",
+                "SHAREROOM_VAPID_PUBLIC_KEY=" + OidcSessionIntegrationTest.VAPID_PUBLIC_KEY})
 @Import(OidcSessionIntegrationTest.ProviderConfiguration.class)
 class OidcSessionIntegrationTest {
     private static final String CLIENT_ID = "test-client";
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    static final String VAPID_PUBLIC_KEY =
+            "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8";
+    private static final String PUSH_PUBLIC_KEY =
+            "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+    private static final String PUSH_AUTH = "BTBZMqHH6r4Tts7J_aSIgg";
+    private static final String PUSH_SUBSCRIPTIONS = "/api/push/subscriptions";
+    private static final String REMINDER_ON = "{\"enabled\":true}";
+    private static final String REMINDER_OFF = "{\"enabled\":false}";
     private static final String UNSCHEDULED_MEETING = """
             {"title":"첫 회차","startsAt":null,"callUrl":null,"preparations":[]}
             """;
@@ -177,6 +186,514 @@ class OidcSessionIntegrationTest {
         try (HttpClient client = HttpClient.newHttpClient()) {
             assertError(client.send(replay, HttpResponse.BodyHandlers.ofString()), 401, "AUTH_REQUIRED");
         }
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void validatesPushRegistrationAndKeepsCredentialsOutOfResponsesAndTraceLogs(CapturedOutput output) throws Exception {
+        var browser = signIn("push-input", "푸시 등록");
+        String csrf = csrfToken(browser);
+        String endpoint = "https://push.example.test/opaque-input-secret?token=private-endpoint";
+        String body = pushBody(endpoint);
+        var anonymous = new Browser();
+        assertError(anonymous.get("/api/push/config"), 401, "AUTH_REQUIRED");
+        assertError(anonymous.write(PUSH_SUBSCRIPTIONS, "POST", null, body), 401, "AUTH_REQUIRED");
+        var config = browser.get("/api/push/config");
+        assertThat(config.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(config);
+        assertThat(json.readTree(config.body()).asObject())
+                .isEqualTo(json.createObjectNode().put("publicKey", VAPID_PUBLIC_KEY));
+        assertError(browser.write(PUSH_SUBSCRIPTIONS, "POST", null, body), 403, "CSRF_INVALID");
+
+        var mvcLog = (Logger) LoggerFactory.getLogger("org.springframework.web.servlet.mvc.method.annotation");
+        var jdbcLog = (Logger) LoggerFactory.getLogger("org.springframework.jdbc.core");
+        Level previousMvc = mvcLog.getLevel();
+        Level previousJdbc = jdbcLog.getLevel();
+        mvcLog.setLevel(Level.TRACE);
+        jdbcLog.setLevel(Level.TRACE);
+        UUID id;
+        try {
+            for (String invalid : List.of(
+                    pushBody("http://push.example.test/path"), pushBody("https:///no-host"),
+                    pushBody("https://user:password@push.example.test/path"),
+                    pushBody("https://push.example.test/path#fragment"),
+                    body.replace(PUSH_AUTH, "invalid+base64"),
+                    body.replace(PUSH_AUTH, "eA"),
+                    body.replace(PUSH_PUBLIC_KEY, "BA" + "A".repeat(85)),
+                    body.substring(0, body.length() - 1))) {
+                var response = browser.write(PUSH_SUBSCRIPTIONS, "POST", csrf, invalid);
+                assertError(response, 400, "VALIDATION_FAILED");
+                assertThat(response.body()).doesNotContain(endpoint, PUSH_PUBLIC_KEY, PUSH_AUTH, invalid);
+            }
+            var registered = browser.write(PUSH_SUBSCRIPTIONS, "POST", csrf, body);
+            assertThat(registered.statusCode()).isEqualTo(201);
+            assertPrivateNoStore(registered);
+            id = UUID.fromString(json.readTree(registered.body()).get("id").asString());
+            assertThat(json.readTree(registered.body()).asObject())
+                    .isEqualTo(json.createObjectNode().put("id", id.toString()));
+            var retry = browser.write(PUSH_SUBSCRIPTIONS, "POST", csrf, body.replace(PUSH_AUTH, PUSH_AUTH + "=="));
+            assertThat(retry.statusCode()).isEqualTo(200);
+            assertThat(retry.body()).isEqualTo(registered.body());
+        } finally {
+            mvcLog.setLevel(previousMvc);
+            jdbcLog.setLevel(previousJdbc);
+        }
+        assertThat(output.getAll()).doesNotContain(endpoint, PUSH_PUBLIC_KEY, PUSH_AUTH);
+        var stored = jdbc.queryForMap("""
+                SELECT endpoint, p256dh, auth, endpoint_digest, revoked_at, updated_at
+                FROM push_subscriptions WHERE id = ?
+                """, id);
+        assertThat(stored).containsEntry("endpoint", endpoint).containsEntry("p256dh", PUSH_PUBLIC_KEY)
+                .containsEntry("auth", PUSH_AUTH + "==").containsEntry("revoked_at", null);
+        assertThat((byte[]) stored.get("endpoint_digest"))
+                .isEqualTo(MessageDigest.getInstance("SHA-256").digest(endpoint.getBytes(StandardCharsets.UTF_8)));
+        assertThat(stored.get("updated_at")).isNotNull();
+    }
+
+    @Test
+    void concurrentlyRegistersOneEndpointAcrossSessionsAndKeepsItsOwner() throws Exception {
+        var first = signIn("push-retry-owner", "푸시 소유자");
+        var second = signIn("push-retry-owner", "푸시 소유자");
+        var outsider = signIn("push-retry-outsider", "다른 계정");
+        String endpoint = "https://push.example.test/concurrent-retry";
+        String body = pushBody(endpoint);
+        String firstCsrf = csrfToken(first);
+        String secondCsrf = csrfToken(second);
+        var pendingFirst = first.writeAsync(PUSH_SUBSCRIPTIONS, "POST", firstCsrf, body);
+        var pendingSecond = second.writeAsync(PUSH_SUBSCRIPTIONS, "POST", secondCsrf, body);
+        var resultFirst = pendingFirst.get(10, TimeUnit.SECONDS);
+        var resultSecond = pendingSecond.get(10, TimeUnit.SECONDS);
+        assertThat(List.of(resultFirst.statusCode(), resultSecond.statusCode())).containsExactlyInAnyOrder(200, 201);
+        assertThat(resultFirst.body()).isEqualTo(resultSecond.body());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM push_subscriptions WHERE endpoint = ?",
+                Long.class, endpoint)).isEqualTo(1);
+
+        String outsiderCsrf = csrfToken(outsider);
+        var conflict = outsider.write(PUSH_SUBSCRIPTIONS, "POST", outsiderCsrf, body);
+        assertError(conflict, 409, "PUSH_ENDPOINT_CONFLICT");
+        assertThat(conflict.body()).doesNotContain(endpoint, PUSH_PUBLIC_KEY, PUSH_AUTH, resultFirst.body());
+        String path = PUSH_SUBSCRIPTIONS + "/" + json.readTree(resultFirst.body()).get("id").asString();
+        assertError(outsider.write(path, "DELETE", outsiderCsrf, null), 404, "NOT_FOUND");
+        assertError(first.write(path, "DELETE", null, null), 403, "CSRF_INVALID");
+        assertError(first.write(PUSH_SUBSCRIPTIONS + "/bad-id", "DELETE", firstCsrf, null), 400, "VALIDATION_FAILED");
+    }
+
+    @Test
+    void logsOutOnlyTheCurrentDeviceAndRequiresANewEndpointAfterAccountSwitch() throws Exception {
+        var switching = signIn("push-two-devices", "첫 계정");
+        var otherDevice = signIn("push-two-devices", "첫 계정");
+        String firstCsrf = csrfToken(switching);
+        String otherCsrf = csrfToken(otherDevice);
+        String originalBody = pushBody("https://push.example.test/switching-device");
+        UUID firstId = registerPush(switching, firstCsrf, originalBody);
+        UUID otherId = registerPush(otherDevice, otherCsrf, pushBody("https://push.example.test/other-device"));
+        assertError(switching.postLogout("wrong-token"), 403, "CSRF_INVALID");
+        assertThat(pushRevokedAt(firstId)).isNull();
+        assertThat(switching.postLogout(firstCsrf).statusCode()).isEqualTo(204);
+        assertThat(pushRevokedAt(firstId)).isNotNull();
+        assertThat(pushRevokedAt(otherId)).isNull();
+        assertThat(otherDevice.get("/api/me").statusCode()).isEqualTo(200);
+
+        signIn(switching, "push-switched-account", "둘째 계정");
+        String switchedCsrf = csrfToken(switching);
+        assertError(switching.write(PUSH_SUBSCRIPTIONS, "POST", switchedCsrf, originalBody),
+                409, "PUSH_ENDPOINT_CONFLICT");
+        UUID replacementId = registerPush(switching, switchedCsrf,
+                pushBody("https://push.example.test/replacement-device"));
+        String replacementPath = PUSH_SUBSCRIPTIONS + "/" + replacementId;
+        assertThat(switching.write(replacementPath, "DELETE", switchedCsrf, null).statusCode()).isEqualTo(204);
+        Timestamp revokedAt = pushRevokedAt(replacementId);
+        assertThat(revokedAt).isNotNull();
+        assertThat(switching.write(replacementPath, "DELETE", switchedCsrf, null).statusCode()).isEqualTo(204);
+        assertThat(pushRevokedAt(replacementId)).isEqualTo(revokedAt);
+        assertThat(pushRevokedAt(otherId)).isNull();
+        var restored = otherDevice.write(PUSH_SUBSCRIPTIONS, "POST", otherCsrf, originalBody);
+        assertThat(restored.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(restored.body()).get("id").asString()).isEqualTo(firstId.toString());
+        assertThat(pushRevokedAt(firstId)).isNull();
+    }
+
+    @Test
+    void checksOnlyOwnedActiveDevicesAndRevokesAStoredDeviceAfterSigningInAgain() throws Exception {
+        var original = signIn("push-device-status", "기기 사용자");
+        var otherDevice = signIn("push-device-status", "기기 사용자");
+        var outsider = signIn("push-device-status-other", "다른 계정");
+        UUID originalId = registerPush(original, csrfToken(original),
+                pushBody("https://push.example.test/device-status-original"));
+        UUID otherId = registerPush(otherDevice, csrfToken(otherDevice),
+                pushBody("https://push.example.test/device-status-other"));
+        String path = PUSH_SUBSCRIPTIONS + "/" + originalId;
+        var active = original.get(path);
+        assertThat(active.statusCode()).isEqualTo(204);
+        assertThat(active.body()).isEmpty();
+        assertPrivateNoStore(active);
+        assertError(outsider.get(path), 404, "NOT_FOUND");
+        assertThat(outsider.postLogout(csrfToken(outsider), originalId).statusCode()).isEqualTo(204);
+        assertThat(pushRevokedAt(originalId)).isNull();
+
+        var signedInAgain = signIn("push-device-status", "기기 사용자");
+        assertThat(signedInAgain.postLogout(csrfToken(signedInAgain), originalId).statusCode()).isEqualTo(204);
+        assertError(otherDevice.get(path), 404, "NOT_FOUND");
+        assertThat(otherDevice.get(PUSH_SUBSCRIPTIONS + "/" + otherId).statusCode()).isEqualTo(204);
+    }
+
+    @Test
+    void keepsTheSessionAndSubscriptionWhenLogoutRevocationFailsAndAllowsARetry() throws Exception {
+        var browser = signIn("push-logout-retry", "로그아웃 재시도");
+        String csrf = csrfToken(browser);
+        String body = pushBody("https://push.example.test/logout-retry");
+        UUID id = registerPush(browser, csrf, body);
+        jdbc.execute("""
+                ALTER TABLE push_subscriptions ADD CONSTRAINT test_reject_push_revocation
+                CHECK (id <> '%s' OR revoked_at IS NULL)
+                """.formatted(id));
+        try {
+            assertError(browser.postLogout(csrf), 500, "SERVER_ERROR");
+            assertThat(browser.get("/api/me").statusCode()).isEqualTo(200);
+            assertThat(pushRevokedAt(id)).isNull();
+            assertThat(browser.write(PUSH_SUBSCRIPTIONS, "POST", csrf, body).statusCode()).isEqualTo(200);
+        } finally {
+            jdbc.execute("ALTER TABLE push_subscriptions DROP CONSTRAINT test_reject_push_revocation");
+        }
+        assertThat(browser.postLogout(csrf).statusCode()).isEqualTo(204);
+        assertThat(pushRevokedAt(id)).isNotNull();
+    }
+
+    private String pushBody(String endpoint) {
+        return json.writeValueAsString(Map.of("endpoint", endpoint,
+                "keys", Map.of("p256dh", PUSH_PUBLIC_KEY, "auth", PUSH_AUTH)));
+    }
+
+    private UUID registerPush(Browser browser, String csrf, String body) throws Exception {
+        var response = browser.write(PUSH_SUBSCRIPTIONS, "POST", csrf, body);
+        assertThat(response.statusCode()).isEqualTo(201);
+        return UUID.fromString(json.readTree(response.body()).get("id").asString());
+    }
+
+    private Timestamp pushRevokedAt(UUID id) {
+        return jdbc.queryForObject("SELECT revoked_at FROM push_subscriptions WHERE id = ?", Timestamp.class, id);
+    }
+
+    @Test
+    void schedulesOnlyTheOptedInMembersDevicesAndUsesTheLatestFutureStart() throws Exception {
+        var leader = signIn("reminder-schedule-leader", "팀장");
+        var member = signIn("reminder-schedule-member", "멤버");
+        var secondDevice = signIn("reminder-schedule-member", "멤버");
+        var outsider = signIn("reminder-schedule-outsider", "외부인");
+        String leaderCsrf = csrfToken(leader);
+        String csrf = csrfToken(member);
+        String secondCsrf = csrfToken(secondDevice);
+        var now = Instant.parse("2030-01-01T10:00:00Z");
+        when(clock.instant()).thenReturn(now);
+        String team = createTeamPath(leader, leaderCsrf);
+        String meeting = createMeetingPath(leader, leaderCsrf, team, UNSCHEDULED_MEETING);
+        var invitation = issue(leader, team + "/invitations", leaderCsrf);
+        assertThat(member.acceptInvitation(invitation.token(), csrf).statusCode()).isEqualTo(200);
+        assertThat(reminderEnabled(member, meeting)).isFalse();
+        assertError(outsider.write(meeting + "/reminder", "PUT", csrfToken(outsider), REMINDER_ON), 404, "NOT_FOUND");
+        assertError(new Browser().write(meeting + "/reminder", "PUT", null, REMINDER_ON), 401, "AUTH_REQUIRED");
+        assertError(member.write(meeting + "/reminder", "PUT", null, REMINDER_ON), 403, "CSRF_INVALID");
+        assertError(member.write(meeting + "/reminder", "PUT", csrf, "{\"enabled\":\"true\"}"), 400,
+                "VALIDATION_FAILED");
+        assertError(member.write(team + "/meetings/" + UUID.randomUUID() + "/reminder", "PUT", csrf, REMINDER_ON),
+                404, "NOT_FOUND");
+
+        var first = registerPush(member, csrf, pushBody("https://push.example.test/reminder-scheduled-first"));
+        registerPush(leader, leaderCsrf, pushBody("https://push.example.test/reminder-scheduled-leader"));
+        setReminder(member, csrf, meeting, true);
+        assertThat(reminderEnabled(secondDevice, meeting)).isTrue();
+        assertThat(reminderEnabled(leader, meeting)).isFalse();
+        assertThat(reminderJobs(meeting)).isEmpty();
+
+        String start = "2030-01-01T11:00:00Z";
+        updateSchedule(leader, leaderCsrf, meeting, scheduleWrite(start, null, 1));
+        var firstJob = reminderJobs(meeting).getFirst();
+        assertThat(firstJob.subscriptionId()).isEqualTo(first);
+        assertThat(firstJob.revision()).isEqualTo(2);
+        assertThat(firstJob.readyAt()).isEqualTo(Instant.parse("2030-01-01T10:50:00Z"));
+        assertThat(firstJob.readyAt()).isAfter(now);
+        updateSchedule(leader, leaderCsrf, meeting, scheduleWrite(start, "https://meet.example.test/new", 2));
+        assertThat(reminderJobs(meeting)).containsExactly(firstJob);
+
+        var insideWindow = Instant.parse("2030-01-01T12:55:00Z");
+        when(clock.instant()).thenReturn(insideWindow);
+        String movedStart = "2030-01-01T13:00:00Z";
+        updateSchedule(leader, leaderCsrf, meeting, scheduleWrite(movedStart, null, 3));
+        var second = registerPush(secondDevice, secondCsrf, pushBody("https://push.example.test/reminder-scheduled-second"));
+        setReminder(member, csrf, meeting, true);
+        var jobs = reminderJobs(meeting);
+        assertThat(jobs).filteredOn(job -> job.revision() == 2).singleElement()
+                .satisfies(job -> {
+                    assertThat(job.id()).isEqualTo(firstJob.id());
+                    assertThat(job.status()).isEqualTo("CANCELED");
+                });
+        assertThat(jobs).filteredOn(job -> job.revision() == 3 && job.status().equals("PENDING"))
+                .extracting(ReminderJob::subscriptionId).containsExactlyInAnyOrder(first, second);
+        assertThat(jobs).filteredOn(job -> job.revision() == 3).allSatisfy(job -> {
+            assertThat(job.dueAt()).isEqualTo(Instant.parse("2030-01-01T12:50:00Z"));
+            assertThat(job.readyAt()).isBefore(insideWindow);
+        });
+
+        when(clock.instant()).thenReturn(Instant.parse(movedStart));
+        assertError(member.write(meeting + "/reminder", "PUT", csrf, REMINDER_ON), 409, "INVALID_MEETING_STATE");
+        var lateDevice = signIn("reminder-schedule-member", "멤버");
+        registerPush(lateDevice, csrfToken(lateDevice), pushBody("https://push.example.test/reminder-scheduled-late"));
+        assertThat(reminderJobs(meeting)).isEqualTo(jobs);
+        assertThat(leader.write(meeting + "/cancel", "POST", leaderCsrf, versionWrite(4)).statusCode()).isEqualTo(200);
+        assertThat(reminderJobs(meeting)).extracting(ReminderJob::status).containsOnly("CANCELED");
+        assertError(member.write(meeting + "/reminder", "PUT", csrf, REMINDER_ON), 409, "INVALID_MEETING_STATE");
+        setReminder(member, csrf, meeting, false);
+        assertThat(reminderEnabled(member, meeting)).isFalse();
+    }
+
+    @Test
+    void revivesCanceledJobsWithoutResendingAcceptedJobsAndCancelsForDevicesAndFinalization() throws Exception {
+        var owner = signIn("reminder-revive", "팀장");
+        var secondDevice = signIn("reminder-revive", "팀장");
+        var thirdDevice = signIn("reminder-revive", "팀장");
+        String csrf = csrfToken(owner);
+        String csrfSecond = csrfToken(secondDevice);
+        String csrfThird = csrfToken(thirdDevice);
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T10:00:00Z"));
+        String team = createTeamPath(owner, csrf);
+        String meeting = createMeetingPath(owner, csrf, team, UNSCHEDULED_MEETING);
+        updateSchedule(owner, csrf, meeting, scheduleWrite("2030-01-01T10:05:00Z", null, 1));
+        setReminder(owner, csrf, meeting, true);
+        var first = registerPush(owner, csrf, pushBody("https://push.example.test/reminder-revive-first"));
+        String secondBody = pushBody("https://push.example.test/reminder-revive-second");
+        var second = registerPush(secondDevice, csrfSecond, secondBody);
+        var third = registerPush(thirdDevice, csrfThird, pushBody("https://push.example.test/reminder-revive-third"));
+        var acceptedAt = Timestamp.from(Instant.parse("2030-01-01T10:01:00Z"));
+        jdbc.update("""
+                UPDATE reminder_jobs SET status = 'ACCEPTED', provider_accepted_at = ? WHERE subscription_id = ?
+                """, acceptedAt, first);
+        jdbc.update("""
+                UPDATE reminder_jobs SET status = 'SENDING', lease_until = ?, claim_token = ?
+                WHERE subscription_id = ?
+                """, acceptedAt, UUID.randomUUID(), third);
+        var secondJob = reminderJob(meeting, second);
+        setReminder(owner, csrf, meeting, false);
+        assertThat(reminderJob(meeting, second).status()).isEqualTo("CANCELED");
+        var canceledClaim = jdbc.queryForMap("""
+                SELECT status, lease_until, claim_token FROM reminder_jobs WHERE subscription_id = ?
+                """, third);
+        assertThat(canceledClaim).containsEntry("status", "CANCELED")
+                .containsEntry("lease_until", null).containsEntry("claim_token", null);
+        setReminder(owner, csrf, meeting, true);
+        assertThat(reminderJob(meeting, second)).isEqualTo(secondJob);
+        assertThat(reminderJob(meeting, first).status()).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForObject("SELECT provider_accepted_at FROM reminder_jobs WHERE subscription_id = ?",
+                Timestamp.class, first)).isEqualTo(acceptedAt);
+
+        assertThat(secondDevice.write(PUSH_SUBSCRIPTIONS + "/" + second, "DELETE", csrfSecond, null).statusCode())
+                .isEqualTo(204);
+        assertThat(reminderJob(meeting, second).status()).isEqualTo("CANCELED");
+        assertThat(reminderJob(meeting, third).status()).isEqualTo("PENDING");
+        assertThat(secondDevice.write(PUSH_SUBSCRIPTIONS, "POST", csrfSecond, secondBody).statusCode()).isEqualTo(200);
+        assertThat(reminderJob(meeting, second)).isEqualTo(secondJob);
+        assertThat(thirdDevice.postLogout(csrfThird).statusCode()).isEqualTo(204);
+        assertThat(reminderJob(meeting, third).status()).isEqualTo("CANCELED");
+        assertThat(reminderJob(meeting, second).status()).isEqualTo("PENDING");
+
+        var finalized = owner.postWithKey(meeting + "/finalize", UUID.randomUUID().toString(), csrf,
+                finalizationWrite(2, "예약이 있던 회차 마무리", List.of(), ""));
+        assertThat(finalized.statusCode()).isEqualTo(201);
+        assertThat(reminderJob(meeting, second).status()).isEqualTo("CANCELED");
+        assertThat(reminderJob(meeting, first).status()).isEqualTo("ACCEPTED");
+        String next = team + "/meetings/" + json.readTree(finalized.body()).get("nextMeeting").get("id").asString();
+        assertThat(reminderEnabled(owner, next)).isFalse();
+        assertThat(reminderJobs(next)).isEmpty();
+        assertError(owner.write(meeting + "/reminder", "PUT", csrf, REMINDER_ON), 409, "INVALID_MEETING_STATE");
+    }
+
+    @Test
+    void cancelsOnlyTheRemovedOrLeavingMembersJobsAndRequiresNewOptInAfterRejoining() throws Exception {
+        var leader = signIn("reminder-removal-leader", "팀장");
+        var member = signIn("reminder-removal-member", "멤버");
+        String leaderCsrf = csrfToken(leader);
+        String memberCsrf = csrfToken(member);
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T10:00:00Z"));
+        String team = createTeamPath(leader, leaderCsrf);
+        var invitation = issue(leader, team + "/invitations", leaderCsrf);
+        assertThat(member.acceptInvitation(invitation.token(), memberCsrf).statusCode()).isEqualTo(200);
+        String membership = team + "/members/" + membershipId(member, team, 1);
+        String meeting = createMeetingPath(leader, leaderCsrf, team, UNSCHEDULED_MEETING);
+        updateSchedule(leader, leaderCsrf, meeting, scheduleWrite("2030-01-01T11:00:00Z", null, 1));
+        var leaderDevice = registerPush(leader, leaderCsrf, pushBody("https://push.example.test/reminder-removal-leader"));
+        var memberDevice = registerPush(member, memberCsrf, pushBody("https://push.example.test/reminder-removal-member"));
+        setReminder(leader, leaderCsrf, meeting, true);
+        setReminder(member, memberCsrf, meeting, true);
+        assertThat(leader.write(membership, "DELETE", leaderCsrf, null).statusCode()).isEqualTo(204);
+        assertThat(reminderJob(meeting, memberDevice).status()).isEqualTo("CANCELED");
+        assertThat(reminderJob(meeting, leaderDevice).status()).isEqualTo("PENDING");
+        assertError(member.write(meeting + "/reminder", "PUT", memberCsrf, REMINDER_ON), 404, "NOT_FOUND");
+        assertError(member.get(meeting), 404, "NOT_FOUND");
+        var rejoin = issue(leader, team + "/invitations", leaderCsrf);
+        assertThat(member.acceptInvitation(rejoin.token(), memberCsrf).statusCode()).isEqualTo(200);
+        assertThat(reminderEnabled(member, meeting)).isFalse();
+        setReminder(member, memberCsrf, meeting, true);
+        assertThat(reminderJob(meeting, memberDevice).status()).isEqualTo("PENDING");
+        assertThat(member.write(membership, "DELETE", memberCsrf, null).statusCode()).isEqualTo(204);
+        assertThat(reminderJob(meeting, memberDevice).status()).isEqualTo("CANCELED");
+        assertThat(reminderJob(meeting, leaderDevice).status()).isEqualTo("PENDING");
+    }
+
+    @Test
+    void concurrentReminderWritesAndDeviceRegistrationUseOnlyTheLatestSchedule() throws Exception {
+        var first = signIn("reminder-race", "팀장");
+        var second = signIn("reminder-race", "팀장");
+        String firstCsrf = csrfToken(first);
+        String secondCsrf = csrfToken(second);
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T10:00:00Z"));
+        String team = createTeamPath(first, firstCsrf);
+        String meeting = createMeetingPath(first, firstCsrf, team, UNSCHEDULED_MEETING);
+        updateSchedule(first, firstCsrf, meeting, scheduleWrite("2030-01-01T11:00:00Z", null, 1));
+        var optIn = first.writeAsync(meeting + "/reminder", "PUT", firstCsrf, REMINDER_ON);
+        var retry = second.writeAsync(meeting + "/reminder", "PUT", secondCsrf, REMINDER_ON);
+        var move = first.writeAsync(meeting + "/schedule", "PUT", firstCsrf,
+                scheduleWrite("2030-01-01T12:00:00Z", null, 2));
+        var subscribe = second.writeAsync(PUSH_SUBSCRIPTIONS, "POST", secondCsrf,
+                pushBody("https://push.example.test/reminder-concurrent-subscription"));
+        for (var pending : List.of(optIn, retry, move)) {
+            assertThat(pending.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        }
+        var registered = subscribe.get(10, TimeUnit.SECONDS);
+        assertThat(registered.statusCode()).isEqualTo(201);
+        var id = UUID.fromString(json.readTree(registered.body()).get("id").asString());
+        assertThat(reminderEnabled(first, meeting)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM reminder_preferences WHERE meeting_id = ?",
+                Long.class, meetingId(meeting))).isEqualTo(1);
+        assertThat(reminderJobs(meeting)).filteredOn(job -> job.status().equals("PENDING")).singleElement()
+                .satisfies(job -> {
+                    assertThat(job.subscriptionId()).isEqualTo(id);
+                    assertThat(job.revision()).isEqualTo(3);
+                    assertThat(job.dueAt()).isEqualTo(Instant.parse("2030-01-01T11:50:00Z"));
+                });
+        assertThat(reminderJobs(meeting)).filteredOn(job -> job.revision() != 3)
+                .allSatisfy(job -> assertThat(job.status()).isEqualTo("CANCELED"));
+    }
+
+    @Test
+    void rejectsAnOptInThatWaitsForADeviceWriteUntilTheMeetingStarts() throws Exception {
+        var owner = signIn("reminder-start-boundary", "팀장");
+        var account = accountId(owner);
+        String csrf = csrfToken(owner);
+        var startsAt = Instant.parse("2030-01-01T11:00:00Z");
+        when(clock.instant()).thenReturn(startsAt.minusSeconds(1));
+        String team = createTeamPath(owner, csrf);
+        String meeting = createMeetingPath(owner, csrf, team, UNSCHEDULED_MEETING);
+        updateSchedule(owner, csrf, meeting, scheduleWrite(startsAt.toString(), null, 1));
+
+        CompletableFuture<HttpResponse<String>> pending;
+        try (var connection = jdbc.getDataSource().getConnection()) {
+            connection.setAutoCommit(false);
+            try (var lock = connection.prepareStatement("SELECT id FROM accounts WHERE id = ? FOR NO KEY UPDATE")) {
+                lock.setObject(1, account);
+                lock.executeQuery().close();
+            }
+            pending = owner.writeAsync(meeting + "/reminder", "PUT", csrf, REMINDER_ON);
+            Instant deadline = Instant.now().plusSeconds(5);
+            boolean waiting;
+            do {
+                waiting = Boolean.TRUE.equals(jdbc.queryForObject("""
+                        SELECT EXISTS (
+                            SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock'
+                                AND query LIKE 'SELECT id FROM accounts WHERE id = % FOR NO KEY UPDATE'
+                        )
+                        """, Boolean.class));
+                if (!waiting) {
+                    Thread.sleep(10);
+                }
+            } while (!waiting && Instant.now().isBefore(deadline));
+            assertThat(waiting).as("preference write waiting on the account lock").isTrue();
+            when(clock.instant()).thenReturn(startsAt);
+            connection.commit();
+        }
+        assertError(pending.get(10, TimeUnit.SECONDS), 409, "INVALID_MEETING_STATE");
+        assertThat(reminderEnabled(owner, meeting)).isFalse();
+        assertThat(reminderJobs(meeting)).isEmpty();
+    }
+
+    @Test
+    void rollsBackPreferenceScheduleAndDeviceChangesWhenWritingJobsFails() throws Exception {
+        var owner = signIn("reminder-rollback", "팀장");
+        String csrf = csrfToken(owner);
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T10:00:00Z"));
+        String team = createTeamPath(owner, csrf);
+        String meeting = createMeetingPath(owner, csrf, team, UNSCHEDULED_MEETING);
+        updateSchedule(owner, csrf, meeting, scheduleWrite("2030-01-01T11:00:00Z", null, 1));
+        var device = registerPush(owner, csrf, pushBody("https://push.example.test/reminder-rollback-device"));
+
+        jdbc.execute("""
+                ALTER TABLE reminder_jobs ADD CONSTRAINT test_reject_reminder_job CHECK (meeting_id <> '%s')
+                """.formatted(meetingId(meeting)));
+        try {
+            assertError(owner.write(meeting + "/reminder", "PUT", csrf, REMINDER_ON), 500, "SERVER_ERROR");
+            assertThat(reminderEnabled(owner, meeting)).isFalse();
+            assertThat(reminderJobs(meeting)).isEmpty();
+        } finally {
+            jdbc.execute("ALTER TABLE reminder_jobs DROP CONSTRAINT test_reject_reminder_job");
+        }
+        setReminder(owner, csrf, meeting, true);
+        var initial = reminderJob(meeting, device);
+        jdbc.execute("""
+                ALTER TABLE reminder_jobs ADD CONSTRAINT test_reject_reminder_change
+                CHECK (meeting_id <> '%s' OR (status = 'PENDING' AND schedule_revision = 2 AND subscription_id = '%s'))
+                """.formatted(meetingId(meeting), device));
+        String newDevice = "https://push.example.test/reminder-rollback-second";
+        try {
+            assertError(owner.write(meeting + "/schedule", "PUT", csrf,
+                    scheduleWrite("2030-01-01T12:00:00Z", null, 2)), 500, "SERVER_ERROR");
+            assertError(owner.write(meeting + "/reminder", "PUT", csrf, REMINDER_OFF), 500, "SERVER_ERROR");
+            assertError(owner.write(PUSH_SUBSCRIPTIONS + "/" + device, "DELETE", csrf, null), 500, "SERVER_ERROR");
+            assertError(owner.postLogout(csrf), 500, "SERVER_ERROR");
+            assertError(owner.write(PUSH_SUBSCRIPTIONS, "POST", csrf, pushBody(newDevice)), 500, "SERVER_ERROR");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM push_subscriptions WHERE endpoint = ?",
+                    Long.class, newDevice)).isZero();
+            assertThat(pushRevokedAt(device)).isNull();
+            assertThat(reminderEnabled(owner, meeting)).isTrue();
+            assertThat(scheduleRevision(meetingId(meeting).toString())).isEqualTo(2);
+            assertThat(reminderJobs(meeting)).containsExactly(initial);
+        } finally {
+            jdbc.execute("ALTER TABLE reminder_jobs DROP CONSTRAINT test_reject_reminder_change");
+        }
+        updateSchedule(owner, csrf, meeting, scheduleWrite("2030-01-01T12:00:00Z", null, 2));
+        assertThat(reminderJobs(meeting)).extracting(ReminderJob::status).containsExactly("CANCELED", "PENDING");
+    }
+
+    private void setReminder(Browser browser, String csrf, String meeting, boolean enabled) throws Exception {
+        var response = browser.write(meeting + "/reminder", "PUT", csrf, enabled ? REMINDER_ON : REMINDER_OFF);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(response);
+        assertThat(json.readTree(response.body())).isEqualTo(json.createObjectNode().put("enabled", enabled));
+    }
+
+    private boolean reminderEnabled(Browser browser, String meeting) throws Exception {
+        var response = browser.get(meeting);
+        assertThat(response.statusCode()).isEqualTo(200);
+        return json.readTree(response.body()).get("reminderEnabled").asBoolean();
+    }
+
+    private UUID meetingId(String path) {
+        return UUID.fromString(path.substring(path.lastIndexOf('/') + 1));
+    }
+
+    private List<ReminderJob> reminderJobs(String meeting) {
+        return jdbc.query("""
+                SELECT id, subscription_id, schedule_revision, status, due_at, ready_at
+                FROM reminder_jobs WHERE meeting_id = ? ORDER BY schedule_revision, subscription_id
+                """, (row, index) -> new ReminderJob(row.getObject("id", UUID.class),
+                row.getObject("subscription_id", UUID.class), row.getInt("schedule_revision"), row.getString("status"),
+                row.getTimestamp("due_at").toInstant(), row.getTimestamp("ready_at").toInstant()), meetingId(meeting));
+    }
+
+    private ReminderJob reminderJob(String meeting, UUID subscription) {
+        return reminderJobs(meeting).stream().filter(job -> job.subscriptionId().equals(subscription))
+                .findFirst().orElseThrow();
+    }
+
+    private record ReminderJob(UUID id, UUID subscriptionId, int revision, String status, Instant dueAt,
+            Instant readyAt) {
     }
 
     @Test
@@ -1858,6 +2375,27 @@ class OidcSessionIntegrationTest {
             }
             MockOidcProvider.respond(request, 200, "{}");
         });
+        var pushState = provider.server.createContext("/browser-fixture/push", request -> {
+            if (!request.getRequestMethod().equals("GET")) {
+                MockOidcProvider.respond(request, 405, "{}");
+                return;
+            }
+            var query = request.getRequestURI().getRawQuery();
+            UUID id = UUID.fromString(formValue(query, "id"));
+            String result = switch (formValue(query, "kind")) {
+                case "jobs" -> json.writeValueAsString(jdbc.query("""
+                        SELECT schedule_revision, due_at, status FROM reminder_jobs WHERE meeting_id = ?
+                        ORDER BY schedule_revision, id
+                        """, (row, index) -> Map.of("revision", row.getInt("schedule_revision"),
+                                "dueAt", row.getTimestamp("due_at").toInstant().toString(), "status",
+                                row.getString("status")), id));
+                case "subscription" -> json.writeValueAsString(jdbc.queryForObject("""
+                        SELECT revoked_at IS NULL FROM push_subscriptions WHERE id = ?
+                        """, Boolean.class, id));
+                default -> "{}";
+            };
+            MockOidcProvider.respond(request, 200, result);
+        });
         var command = new ProcessBuilder("node", System.getenv("SHAREROOM_TEAM_BROWSER_SMOKE"));
         command.environment().put("SHAREROOM_BROWSER_BACKEND", app("/").toString());
         command.environment().put("SHAREROOM_BROWSER_OIDC", provider.origin());
@@ -1866,12 +2404,14 @@ class OidcSessionIntegrationTest {
             browser = command.inheritIO().start();
             int timeout = "1".equals(System.getenv("SHAREROOM_MEETING_BROWSER_SMOKE")) ? 300 : 150;
             if ("1".equals(System.getenv("SHAREROOM_TODAY_BROWSER_SMOKE"))) timeout += 150;
+            if ("1".equals(System.getenv("SHAREROOM_PUSH_BROWSER_SMOKE"))) timeout += 180;
             assertThat(browser.waitFor(timeout, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
             assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
         } finally {
             if (browser != null && browser.isAlive()) browser.destroyForcibly();
             provider.server.removeContext(expiry);
             provider.server.removeContext(browserClock);
+            provider.server.removeContext(pushState);
         }
     }
 
@@ -2033,10 +2573,17 @@ class OidcSessionIntegrationTest {
         }
 
         HttpResponse<String> postLogout(String csrfToken) throws Exception {
+            return postLogout(csrfToken, null);
+        }
+
+        HttpResponse<String> postLogout(String csrfToken, UUID subscriptionId) throws Exception {
             var request = HttpRequest.newBuilder(app("/api/logout"))
                     .POST(HttpRequest.BodyPublishers.noBody());
             if (csrfToken != null) {
                 request.header("X-CSRF-TOKEN", csrfToken);
+            }
+            if (subscriptionId != null) {
+                request.header("X-Push-Subscription-Id", subscriptionId.toString());
             }
             return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
         }
@@ -2104,6 +2651,9 @@ class OidcSessionIntegrationTest {
                 case "a" -> "박여름";
                 case "b" -> "김가을";
                 case "c" -> "정겨울";
+                case "push-a" -> "알림 팀장";
+                case "push-b" -> "알림 멤버";
+                case "push-c" -> "전환 계정";
                 default -> throw new IllegalArgumentException("Unknown browser fixture account");
             };
             URI callback = URI.create(formValue(query, "redirect_uri"));

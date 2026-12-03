@@ -15,6 +15,7 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
+import com.oneul.shareroom.push.MeetingReminders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -34,12 +35,14 @@ public class TeamService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final WriteRequests writes;
+    private final MeetingReminders reminders;
     private final SecureRandom random = new SecureRandom();
 
-    TeamService(JdbcTemplate jdbc, Clock clock, WriteRequests writes) {
+    TeamService(JdbcTemplate jdbc, Clock clock, WriteRequests writes, MeetingReminders reminders) {
         this.jdbc = jdbc;
         this.clock = clock;
         this.writes = writes;
+        this.reminders = reminders;
     }
 
     @Transactional(readOnly = true)
@@ -173,14 +176,19 @@ public class TeamService {
             throw new ApiFailure(LEADER_REQUIRED);
         }
 
-        jdbc.update("""
+        Instant now = now();
+        var revoked = jdbc.queryForList("""
                 UPDATE memberships SET revoked_at = ?
                 WHERE team_id = ? AND id = ? AND revoked_at IS NULL
-                """, Timestamp.from(now()), teamId, membershipId);
+                RETURNING account_id
+                """, UUID.class, Timestamp.from(now), teamId, membershipId);
+        if (!revoked.isEmpty()) {
+            reminders.revokeForMembership(membershipId, revoked.getFirst(), now);
+        }
     }
 
-    public void requireMember(UUID teamId, UUID actor) {
-        requireActiveMembership(teamId, actor);
+    public UUID requireMember(UUID teamId, UUID actor) {
+        return requireActiveMembership(teamId, actor).id();
     }
 
     public UUID lockForMember(UUID teamId, UUID actor) {

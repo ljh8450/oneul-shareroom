@@ -252,16 +252,25 @@ paths:
       security:
         - sessionCookie: []
           csrfHeader: []
+      parameters:
+        - name: X-Push-Subscription-Id
+          in: header
+          description: "브라우저에 저장된 현재 계정의 기기 구독 ID"
+          schema:
+            type: string
+            format: uuid
       responses:
         "204":
           description: "로그아웃 완료"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "CSRF를 확인하고 현재 세션을 종료한다. 4단계부터 해당 세션에서 등록한 이 브라우저의 구독이 있으면 해제한다."
+      description: "CSRF를 확인하고 현재 계정이 이 브라우저 세션에서 등록한 구독과, 해당 계정 소유인 기기 구독 헤더의 대상을 해제한 뒤 세션을 종료한다."
       x-priority: "상"
       x-feature-ids: [ACC-01, PUSH-01]
       x-design-status: "파일럿 계약"
@@ -1041,7 +1050,7 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "4단계 API. 현재 환경에서 기기 구독을 생성할 때 사용하는 VAPID 공개키를 반환한다."
+      description: "현재 환경에서 기기 구독을 생성할 때 사용하는 VAPID 공개키를 반환한다. 공개키 설정이 없거나 유효하지 않으면 500을 반환한다."
       x-priority: "상"
       x-feature-ids: [PUSH-01]
       x-design-status: "파일럿 계약"
@@ -1082,11 +1091,32 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "4단계 API. 이 기기의 HTTPS 푸시 엔드포인트와 키를 등록 또는 갱신한다. 같은 계정·엔드포인트의 재등록은 기존 ID를 반환한다. 다른 계정에 등록된 엔드포인트라면 409다. 브라우저에서 새 엔드포인트를 발급받아 다시 등록한다."
+      description: "이 기기의 HTTPS 푸시 엔드포인트와 키를 등록 또는 갱신한다. 같은 계정·엔드포인트의 재등록은 구독을 활성화하고 기존 ID를 반환한다. 다른 계정에 등록된 엔드포인트는 해제된 경우에도 409(PUSH_ENDPOINT_CONFLICT)다. 브라우저에서 새 엔드포인트를 발급받아 다시 등록한다."
       x-priority: "상"
       x-feature-ids: [PUSH-01, PUSH-02]
       x-design-status: "파일럿 계약"
   /api/push/subscriptions/{subscriptionId}:
+    get:
+      tags: ["푸시"]
+      summary: "이 기기 구독 상태 확인"
+      operationId: getPushSubscriptionStatus
+      parameters:
+        - $ref: "#/components/parameters/SubscriptionId"
+      responses:
+        "204":
+          description: "현재 계정이 소유한 활성 구독"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      description: "브라우저가 보관한 구독 ID의 활성 상태를 확인한다. 해제됐거나 소유자가 다르면 404다."
+      x-priority: "상"
+      x-feature-ids: [PUSH-01]
+      x-design-status: "파일럿 계약"
     delete:
       tags: ["푸시"]
       summary: "기기 푸시 구독 해제"
@@ -1109,7 +1139,7 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "4단계 API. 소유한 구독을 비활성화하고 미발송 예약을 취소한다. 같은 소유자가 해제 요청을 반복해도 204다."
+      description: "소유한 구독을 비활성화하고 해당 구독의 미발송 예약을 취소한다. 같은 소유자가 해제 요청을 반복해도 204다."
       x-priority: "상"
       x-feature-ids: [PUSH-01, PUSH-02]
       x-design-status: "파일럿 계약"
@@ -1151,7 +1181,7 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "4단계 API. 호출자의 수신 설정을 갱신한다. 수신을 켤 수 있는 회차는 날짜 미정이거나 아직 시작하지 않은 예정 회차다. 회차 선택과 기기 구독이 모두 있을 때만 발송이 예약된다."
+      description: "활성 멤버인 호출자의 수신 설정을 갱신한다. 수신을 켤 수 있는 회차는 날짜 미정이거나 아직 시작하지 않은 예정 회차다. 미래 확정 일정, 수신 설정, 유효한 기기 구독이 모두 있으면 시작 10분 전에 예약한다. 이미 10분 이내라면 시작 전 즉시 처리할 수 있다."
       x-priority: "상"
       x-feature-ids: [PUSH-01, PUSH-02]
       x-design-status: "파일럿 계약"
@@ -5913,7 +5943,7 @@ components:
     MeetingDetail:
       type: object
       additionalProperties: false
-      required: [meeting, materials, preparations]
+      required: [meeting, materials, preparations, reminderEnabled]
       properties:
         meeting:
           $ref: "#/components/schemas/Meeting"
@@ -5927,6 +5957,7 @@ components:
             $ref: "#/components/schemas/Preparation"
         reminderEnabled:
           type: boolean
+          description: "호출자 자신의 회차 수신 선택. 설정이 없으면 false다."
     PreparationWrite:
       type: object
       additionalProperties: false
@@ -6237,7 +6268,7 @@ components:
           format: uri
           maxLength: 2048
           pattern: "^https://"
-          description: "호스트가 있는 HTTPS 주소. 사용자 이름·비밀번호가 내장된 주소는 거절한다."
+          description: "호스트가 있는 HTTPS 주소. 사용자 정보나 프래그먼트가 포함된 주소는 거절한다."
         keys:
           type: object
           additionalProperties: false
@@ -6245,14 +6276,16 @@ components:
           properties:
             p256dh:
               type: string
-              minLength: 1
-              maxLength: 128
-              pattern: "^[A-Za-z0-9_-]+={0,2}$"
+              minLength: 87
+              maxLength: 88
+              pattern: "^[A-Za-z0-9_-]{87}=?$"
+              description: "65바이트 비압축 P-256 공개키의 Base64URL 표현"
             auth:
               type: string
-              minLength: 1
-              maxLength: 128
-              pattern: "^[A-Za-z0-9_-]+={0,2}$"
+              minLength: 22
+              maxLength: 24
+              pattern: "^[A-Za-z0-9_-]{22}(==)?$"
+              description: "16바이트 인증 비밀의 Base64URL 표현"
     PushRegistered:
       type: object
       additionalProperties: false

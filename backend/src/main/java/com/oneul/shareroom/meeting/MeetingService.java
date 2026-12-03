@@ -19,6 +19,7 @@ import com.oneul.shareroom.meeting.MeetingWrite.DueKind;
 import com.oneul.shareroom.meeting.MeetingWrite.FinalizeWrite;
 import com.oneul.shareroom.meeting.MeetingWrite.PreparationWrite;
 import com.oneul.shareroom.meeting.MeetingWrite.ScheduleWrite;
+import com.oneul.shareroom.push.MeetingReminders;
 import com.oneul.shareroom.team.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -51,9 +52,10 @@ class MeetingService {
     private final WriteRequests writes;
     private final ObjectMapper json;
     private final Clock clock;
+    private final MeetingReminders reminders;
 
     MeetingService(JdbcTemplate jdbc, TeamService teams, MaterialService materials, WriteRequests writes,
-            ObjectMapper json, Clock clock) {
+            ObjectMapper json, Clock clock, MeetingReminders reminders) {
         this.jdbc = jdbc;
         this.queries = JdbcClient.create(jdbc);
         this.teams = teams;
@@ -61,6 +63,7 @@ class MeetingService {
         this.writes = writes;
         this.json = json;
         this.clock = clock;
+        this.reminders = reminders;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -122,6 +125,7 @@ class MeetingService {
         if (updated != 1) {
             throw new ApiFailure(VERSION_CONFLICT);
         }
+        reminders.replaceForMeeting(meetingId);
 
         insertMeeting(teamId, nextId, meetingId, next, now);
         materials.linkToNewMeeting(teamId, nextId, request.materialIds());
@@ -145,7 +149,7 @@ class MeetingService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public MeetingDetail detail(UUID teamId, UUID meetingId, UUID actor) {
-        teams.requireMember(teamId, actor);
+        UUID membershipId = teams.requireMember(teamId, actor);
         Meeting meeting = findMeeting(teamId, meetingId);
         Instant meetingDueAt = meeting.status() == Status.CANCELED ? null : meeting.startsAt();
         var preparations = jdbc.query("""
@@ -159,7 +163,22 @@ class MeetingService {
                             row.getObject("assignee_membership_id", UUID.class), dueKind, fixedDueAt,
                             dueKind == DueKind.FIXED ? fixedDueAt : meetingDueAt);
                 }, teamId, meetingId);
-        return new MeetingDetail(meeting, materials.listForMeeting(teamId, meetingId), preparations);
+        return new MeetingDetail(meeting, materials.listForMeeting(teamId, meetingId), preparations,
+                reminders.enabled(meetingId, membershipId));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ReminderSetting setReminder(UUID teamId, UUID meetingId, UUID actor, boolean enabled) {
+        UUID membershipId = teams.lockForMember(teamId, actor);
+        Meeting meeting = findMeeting(teamId, meetingId);
+        reminders.lockAccount(actor);
+        Instant now = now();
+        if (enabled && (!meeting.status().isOpen()
+                || (meeting.startsAt() != null && !meeting.startsAt().isAfter(now)))) {
+            throw new ApiFailure(INVALID_MEETING_STATE);
+        }
+        reminders.setPreference(teamId, meetingId, membershipId, actor, enabled, now);
+        return new ReminderSetting(enabled);
     }
 
     private Meeting requireEditableMeeting(UUID teamId, UUID meetingId, UUID actor, int expectedVersion) {
@@ -224,6 +243,9 @@ class MeetingService {
                 meeting.teamId(), meeting.id(), meeting.version());
         if (updated != 1) {
             throw new ApiFailure(VERSION_CONFLICT);
+        }
+        if (scheduleChanged) {
+            reminders.replaceForMeeting(meeting.id());
         }
         return findMeeting(meeting.teamId(), meeting.id());
     }
@@ -307,6 +329,10 @@ class MeetingService {
     record FinalizedMeeting(FinalizeResult result, boolean created) {
     }
 
-    record MeetingDetail(Meeting meeting, List<Material> materials, List<Preparation> preparations) {
+    record MeetingDetail(Meeting meeting, List<Material> materials, List<Preparation> preparations,
+            boolean reminderEnabled) {
+    }
+
+    record ReminderSetting(boolean enabled) {
     }
 }
