@@ -13,7 +13,12 @@ export type PreparationWrite = {
   title: string; assigneeMembershipId: string | null; dueKind: 'MEETING_START' | 'FIXED'; fixedDueAt: string | null;
 };
 export type Preparation = PreparationWrite & { id: string; dueAt: string | null };
-export type MeetingDetail = { meeting: Meeting; materials: Material[]; preparations: Preparation[] };
+export type MeetingDetail = {
+  meeting: Meeting;
+  materials: Material[];
+  preparations: Preparation[];
+  reminderEnabled: boolean;
+};
 export type MeetingWrite = {
   title: string; startsAt: string | null; callUrl: string | null; preparations: PreparationWrite[];
 };

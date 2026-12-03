@@ -85,6 +85,8 @@ class OidcSessionIntegrationTest {
             "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
     private static final String PUSH_AUTH = "BTBZMqHH6r4Tts7J_aSIgg";
     private static final String PUSH_SUBSCRIPTIONS = "/api/push/subscriptions";
+    private static final String REMINDER_ON = "{\"enabled\":true}";
+    private static final String REMINDER_OFF = "{\"enabled\":false}";
     private static final String UNSCHEDULED_MEETING = """
             {"title":"첫 회차","startsAt":null,"callUrl":null,"preparations":[]}
             """;
@@ -346,6 +348,328 @@ class OidcSessionIntegrationTest {
 
     private Timestamp pushRevokedAt(UUID id) {
         return jdbc.queryForObject("SELECT revoked_at FROM push_subscriptions WHERE id = ?", Timestamp.class, id);
+    }
+
+    @Test
+    void schedulesOnlyTheOptedInMembersDevicesAndUsesTheLatestFutureStart() throws Exception {
+        var leader = signIn("reminder-schedule-leader", "팀장");
+        var member = signIn("reminder-schedule-member", "멤버");
+        var secondDevice = signIn("reminder-schedule-member", "멤버");
+        var outsider = signIn("reminder-schedule-outsider", "외부인");
+        String leaderCsrf = csrfToken(leader);
+        String csrf = csrfToken(member);
+        String secondCsrf = csrfToken(secondDevice);
+        var now = Instant.parse("2030-01-01T10:00:00Z");
+        when(clock.instant()).thenReturn(now);
+        String team = createTeamPath(leader, leaderCsrf);
+        String meeting = createMeetingPath(leader, leaderCsrf, team, UNSCHEDULED_MEETING);
+        var invitation = issue(leader, team + "/invitations", leaderCsrf);
+        assertThat(member.acceptInvitation(invitation.token(), csrf).statusCode()).isEqualTo(200);
+        assertThat(reminderEnabled(member, meeting)).isFalse();
+        assertError(outsider.write(meeting + "/reminder", "PUT", csrfToken(outsider), REMINDER_ON), 404, "NOT_FOUND");
+        assertError(new Browser().write(meeting + "/reminder", "PUT", null, REMINDER_ON), 401, "AUTH_REQUIRED");
+        assertError(member.write(meeting + "/reminder", "PUT", null, REMINDER_ON), 403, "CSRF_INVALID");
+        assertError(member.write(meeting + "/reminder", "PUT", csrf, "{\"enabled\":\"true\"}"), 400,
+                "VALIDATION_FAILED");
+        assertError(member.write(team + "/meetings/" + UUID.randomUUID() + "/reminder", "PUT", csrf, REMINDER_ON),
+                404, "NOT_FOUND");
+
+        var first = registerPush(member, csrf, pushBody("https://push.example.test/reminder-scheduled-first"));
+        registerPush(leader, leaderCsrf, pushBody("https://push.example.test/reminder-scheduled-leader"));
+        setReminder(member, csrf, meeting, true);
+        assertThat(reminderEnabled(secondDevice, meeting)).isTrue();
+        assertThat(reminderEnabled(leader, meeting)).isFalse();
+        assertThat(reminderJobs(meeting)).isEmpty();
+
+        String start = "2030-01-01T11:00:00Z";
+        updateSchedule(leader, leaderCsrf, meeting, scheduleWrite(start, null, 1));
+        var firstJob = reminderJobs(meeting).getFirst();
+        assertThat(firstJob.subscriptionId()).isEqualTo(first);
+        assertThat(firstJob.revision()).isEqualTo(2);
+        assertThat(firstJob.readyAt()).isEqualTo(Instant.parse("2030-01-01T10:50:00Z"));
+        assertThat(firstJob.readyAt()).isAfter(now);
+        updateSchedule(leader, leaderCsrf, meeting, scheduleWrite(start, "https://meet.example.test/new", 2));
+        assertThat(reminderJobs(meeting)).containsExactly(firstJob);
+
+        var insideWindow = Instant.parse("2030-01-01T12:55:00Z");
+        when(clock.instant()).thenReturn(insideWindow);
+        String movedStart = "2030-01-01T13:00:00Z";
+        updateSchedule(leader, leaderCsrf, meeting, scheduleWrite(movedStart, null, 3));
+        var second = registerPush(secondDevice, secondCsrf, pushBody("https://push.example.test/reminder-scheduled-second"));
+        setReminder(member, csrf, meeting, true);
+        var jobs = reminderJobs(meeting);
+        assertThat(jobs).filteredOn(job -> job.revision() == 2).singleElement()
+                .satisfies(job -> {
+                    assertThat(job.id()).isEqualTo(firstJob.id());
+                    assertThat(job.status()).isEqualTo("CANCELED");
+                });
+        assertThat(jobs).filteredOn(job -> job.revision() == 3 && job.status().equals("PENDING"))
+                .extracting(ReminderJob::subscriptionId).containsExactlyInAnyOrder(first, second);
+        assertThat(jobs).filteredOn(job -> job.revision() == 3).allSatisfy(job -> {
+            assertThat(job.dueAt()).isEqualTo(Instant.parse("2030-01-01T12:50:00Z"));
+            assertThat(job.readyAt()).isBefore(insideWindow);
+        });
+
+        when(clock.instant()).thenReturn(Instant.parse(movedStart));
+        assertError(member.write(meeting + "/reminder", "PUT", csrf, REMINDER_ON), 409, "INVALID_MEETING_STATE");
+        var lateDevice = signIn("reminder-schedule-member", "멤버");
+        registerPush(lateDevice, csrfToken(lateDevice), pushBody("https://push.example.test/reminder-scheduled-late"));
+        assertThat(reminderJobs(meeting)).isEqualTo(jobs);
+        assertThat(leader.write(meeting + "/cancel", "POST", leaderCsrf, versionWrite(4)).statusCode()).isEqualTo(200);
+        assertThat(reminderJobs(meeting)).extracting(ReminderJob::status).containsOnly("CANCELED");
+        assertError(member.write(meeting + "/reminder", "PUT", csrf, REMINDER_ON), 409, "INVALID_MEETING_STATE");
+        setReminder(member, csrf, meeting, false);
+        assertThat(reminderEnabled(member, meeting)).isFalse();
+    }
+
+    @Test
+    void revivesCanceledJobsWithoutResendingAcceptedJobsAndCancelsForDevicesAndFinalization() throws Exception {
+        var owner = signIn("reminder-revive", "팀장");
+        var secondDevice = signIn("reminder-revive", "팀장");
+        var thirdDevice = signIn("reminder-revive", "팀장");
+        String csrf = csrfToken(owner);
+        String csrfSecond = csrfToken(secondDevice);
+        String csrfThird = csrfToken(thirdDevice);
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T10:00:00Z"));
+        String team = createTeamPath(owner, csrf);
+        String meeting = createMeetingPath(owner, csrf, team, UNSCHEDULED_MEETING);
+        updateSchedule(owner, csrf, meeting, scheduleWrite("2030-01-01T10:05:00Z", null, 1));
+        setReminder(owner, csrf, meeting, true);
+        var first = registerPush(owner, csrf, pushBody("https://push.example.test/reminder-revive-first"));
+        String secondBody = pushBody("https://push.example.test/reminder-revive-second");
+        var second = registerPush(secondDevice, csrfSecond, secondBody);
+        var third = registerPush(thirdDevice, csrfThird, pushBody("https://push.example.test/reminder-revive-third"));
+        var acceptedAt = Timestamp.from(Instant.parse("2030-01-01T10:01:00Z"));
+        jdbc.update("""
+                UPDATE reminder_jobs SET status = 'ACCEPTED', provider_accepted_at = ? WHERE subscription_id = ?
+                """, acceptedAt, first);
+        jdbc.update("""
+                UPDATE reminder_jobs SET status = 'SENDING', lease_until = ?, claim_token = ?
+                WHERE subscription_id = ?
+                """, acceptedAt, UUID.randomUUID(), third);
+        var secondJob = reminderJob(meeting, second);
+        setReminder(owner, csrf, meeting, false);
+        assertThat(reminderJob(meeting, second).status()).isEqualTo("CANCELED");
+        var canceledClaim = jdbc.queryForMap("""
+                SELECT status, lease_until, claim_token FROM reminder_jobs WHERE subscription_id = ?
+                """, third);
+        assertThat(canceledClaim).containsEntry("status", "CANCELED")
+                .containsEntry("lease_until", null).containsEntry("claim_token", null);
+        setReminder(owner, csrf, meeting, true);
+        assertThat(reminderJob(meeting, second)).isEqualTo(secondJob);
+        assertThat(reminderJob(meeting, first).status()).isEqualTo("ACCEPTED");
+        assertThat(jdbc.queryForObject("SELECT provider_accepted_at FROM reminder_jobs WHERE subscription_id = ?",
+                Timestamp.class, first)).isEqualTo(acceptedAt);
+
+        assertThat(secondDevice.write(PUSH_SUBSCRIPTIONS + "/" + second, "DELETE", csrfSecond, null).statusCode())
+                .isEqualTo(204);
+        assertThat(reminderJob(meeting, second).status()).isEqualTo("CANCELED");
+        assertThat(reminderJob(meeting, third).status()).isEqualTo("PENDING");
+        assertThat(secondDevice.write(PUSH_SUBSCRIPTIONS, "POST", csrfSecond, secondBody).statusCode()).isEqualTo(200);
+        assertThat(reminderJob(meeting, second)).isEqualTo(secondJob);
+        assertThat(thirdDevice.postLogout(csrfThird).statusCode()).isEqualTo(204);
+        assertThat(reminderJob(meeting, third).status()).isEqualTo("CANCELED");
+        assertThat(reminderJob(meeting, second).status()).isEqualTo("PENDING");
+
+        var finalized = owner.postWithKey(meeting + "/finalize", UUID.randomUUID().toString(), csrf,
+                finalizationWrite(2, "예약이 있던 회차 마무리", List.of(), ""));
+        assertThat(finalized.statusCode()).isEqualTo(201);
+        assertThat(reminderJob(meeting, second).status()).isEqualTo("CANCELED");
+        assertThat(reminderJob(meeting, first).status()).isEqualTo("ACCEPTED");
+        String next = team + "/meetings/" + json.readTree(finalized.body()).get("nextMeeting").get("id").asString();
+        assertThat(reminderEnabled(owner, next)).isFalse();
+        assertThat(reminderJobs(next)).isEmpty();
+        assertError(owner.write(meeting + "/reminder", "PUT", csrf, REMINDER_ON), 409, "INVALID_MEETING_STATE");
+    }
+
+    @Test
+    void cancelsOnlyTheRemovedOrLeavingMembersJobsAndRequiresNewOptInAfterRejoining() throws Exception {
+        var leader = signIn("reminder-removal-leader", "팀장");
+        var member = signIn("reminder-removal-member", "멤버");
+        String leaderCsrf = csrfToken(leader);
+        String memberCsrf = csrfToken(member);
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T10:00:00Z"));
+        String team = createTeamPath(leader, leaderCsrf);
+        var invitation = issue(leader, team + "/invitations", leaderCsrf);
+        assertThat(member.acceptInvitation(invitation.token(), memberCsrf).statusCode()).isEqualTo(200);
+        String membership = team + "/members/" + membershipId(member, team, 1);
+        String meeting = createMeetingPath(leader, leaderCsrf, team, UNSCHEDULED_MEETING);
+        updateSchedule(leader, leaderCsrf, meeting, scheduleWrite("2030-01-01T11:00:00Z", null, 1));
+        var leaderDevice = registerPush(leader, leaderCsrf, pushBody("https://push.example.test/reminder-removal-leader"));
+        var memberDevice = registerPush(member, memberCsrf, pushBody("https://push.example.test/reminder-removal-member"));
+        setReminder(leader, leaderCsrf, meeting, true);
+        setReminder(member, memberCsrf, meeting, true);
+        assertThat(leader.write(membership, "DELETE", leaderCsrf, null).statusCode()).isEqualTo(204);
+        assertThat(reminderJob(meeting, memberDevice).status()).isEqualTo("CANCELED");
+        assertThat(reminderJob(meeting, leaderDevice).status()).isEqualTo("PENDING");
+        assertError(member.write(meeting + "/reminder", "PUT", memberCsrf, REMINDER_ON), 404, "NOT_FOUND");
+        assertError(member.get(meeting), 404, "NOT_FOUND");
+        var rejoin = issue(leader, team + "/invitations", leaderCsrf);
+        assertThat(member.acceptInvitation(rejoin.token(), memberCsrf).statusCode()).isEqualTo(200);
+        assertThat(reminderEnabled(member, meeting)).isFalse();
+        setReminder(member, memberCsrf, meeting, true);
+        assertThat(reminderJob(meeting, memberDevice).status()).isEqualTo("PENDING");
+        assertThat(member.write(membership, "DELETE", memberCsrf, null).statusCode()).isEqualTo(204);
+        assertThat(reminderJob(meeting, memberDevice).status()).isEqualTo("CANCELED");
+        assertThat(reminderJob(meeting, leaderDevice).status()).isEqualTo("PENDING");
+    }
+
+    @Test
+    void concurrentReminderWritesAndDeviceRegistrationUseOnlyTheLatestSchedule() throws Exception {
+        var first = signIn("reminder-race", "팀장");
+        var second = signIn("reminder-race", "팀장");
+        String firstCsrf = csrfToken(first);
+        String secondCsrf = csrfToken(second);
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T10:00:00Z"));
+        String team = createTeamPath(first, firstCsrf);
+        String meeting = createMeetingPath(first, firstCsrf, team, UNSCHEDULED_MEETING);
+        updateSchedule(first, firstCsrf, meeting, scheduleWrite("2030-01-01T11:00:00Z", null, 1));
+        var optIn = first.writeAsync(meeting + "/reminder", "PUT", firstCsrf, REMINDER_ON);
+        var retry = second.writeAsync(meeting + "/reminder", "PUT", secondCsrf, REMINDER_ON);
+        var move = first.writeAsync(meeting + "/schedule", "PUT", firstCsrf,
+                scheduleWrite("2030-01-01T12:00:00Z", null, 2));
+        var subscribe = second.writeAsync(PUSH_SUBSCRIPTIONS, "POST", secondCsrf,
+                pushBody("https://push.example.test/reminder-concurrent-subscription"));
+        for (var pending : List.of(optIn, retry, move)) {
+            assertThat(pending.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        }
+        var registered = subscribe.get(10, TimeUnit.SECONDS);
+        assertThat(registered.statusCode()).isEqualTo(201);
+        var id = UUID.fromString(json.readTree(registered.body()).get("id").asString());
+        assertThat(reminderEnabled(first, meeting)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM reminder_preferences WHERE meeting_id = ?",
+                Long.class, meetingId(meeting))).isEqualTo(1);
+        assertThat(reminderJobs(meeting)).filteredOn(job -> job.status().equals("PENDING")).singleElement()
+                .satisfies(job -> {
+                    assertThat(job.subscriptionId()).isEqualTo(id);
+                    assertThat(job.revision()).isEqualTo(3);
+                    assertThat(job.dueAt()).isEqualTo(Instant.parse("2030-01-01T11:50:00Z"));
+                });
+        assertThat(reminderJobs(meeting)).filteredOn(job -> job.revision() != 3)
+                .allSatisfy(job -> assertThat(job.status()).isEqualTo("CANCELED"));
+    }
+
+    @Test
+    void rejectsAnOptInThatWaitsForADeviceWriteUntilTheMeetingStarts() throws Exception {
+        var owner = signIn("reminder-start-boundary", "팀장");
+        var account = accountId(owner);
+        String csrf = csrfToken(owner);
+        var startsAt = Instant.parse("2030-01-01T11:00:00Z");
+        when(clock.instant()).thenReturn(startsAt.minusSeconds(1));
+        String team = createTeamPath(owner, csrf);
+        String meeting = createMeetingPath(owner, csrf, team, UNSCHEDULED_MEETING);
+        updateSchedule(owner, csrf, meeting, scheduleWrite(startsAt.toString(), null, 1));
+
+        CompletableFuture<HttpResponse<String>> pending;
+        try (var connection = jdbc.getDataSource().getConnection()) {
+            connection.setAutoCommit(false);
+            try (var lock = connection.prepareStatement("SELECT id FROM accounts WHERE id = ? FOR NO KEY UPDATE")) {
+                lock.setObject(1, account);
+                lock.executeQuery().close();
+            }
+            pending = owner.writeAsync(meeting + "/reminder", "PUT", csrf, REMINDER_ON);
+            Instant deadline = Instant.now().plusSeconds(5);
+            boolean waiting;
+            do {
+                waiting = Boolean.TRUE.equals(jdbc.queryForObject("""
+                        SELECT EXISTS (
+                            SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock'
+                                AND query LIKE 'SELECT id FROM accounts WHERE id = % FOR NO KEY UPDATE'
+                        )
+                        """, Boolean.class));
+                if (!waiting) {
+                    Thread.sleep(10);
+                }
+            } while (!waiting && Instant.now().isBefore(deadline));
+            assertThat(waiting).as("preference write waiting on the account lock").isTrue();
+            when(clock.instant()).thenReturn(startsAt);
+            connection.commit();
+        }
+        assertError(pending.get(10, TimeUnit.SECONDS), 409, "INVALID_MEETING_STATE");
+        assertThat(reminderEnabled(owner, meeting)).isFalse();
+        assertThat(reminderJobs(meeting)).isEmpty();
+    }
+
+    @Test
+    void rollsBackPreferenceScheduleAndDeviceChangesWhenWritingJobsFails() throws Exception {
+        var owner = signIn("reminder-rollback", "팀장");
+        String csrf = csrfToken(owner);
+        when(clock.instant()).thenReturn(Instant.parse("2030-01-01T10:00:00Z"));
+        String team = createTeamPath(owner, csrf);
+        String meeting = createMeetingPath(owner, csrf, team, UNSCHEDULED_MEETING);
+        updateSchedule(owner, csrf, meeting, scheduleWrite("2030-01-01T11:00:00Z", null, 1));
+        var device = registerPush(owner, csrf, pushBody("https://push.example.test/reminder-rollback-device"));
+
+        jdbc.execute("""
+                ALTER TABLE reminder_jobs ADD CONSTRAINT test_reject_reminder_job CHECK (meeting_id <> '%s')
+                """.formatted(meetingId(meeting)));
+        try {
+            assertError(owner.write(meeting + "/reminder", "PUT", csrf, REMINDER_ON), 500, "SERVER_ERROR");
+            assertThat(reminderEnabled(owner, meeting)).isFalse();
+            assertThat(reminderJobs(meeting)).isEmpty();
+        } finally {
+            jdbc.execute("ALTER TABLE reminder_jobs DROP CONSTRAINT test_reject_reminder_job");
+        }
+        setReminder(owner, csrf, meeting, true);
+        var initial = reminderJob(meeting, device);
+        jdbc.execute("""
+                ALTER TABLE reminder_jobs ADD CONSTRAINT test_reject_reminder_change
+                CHECK (meeting_id <> '%s' OR (status = 'PENDING' AND schedule_revision = 2 AND subscription_id = '%s'))
+                """.formatted(meetingId(meeting), device));
+        String newDevice = "https://push.example.test/reminder-rollback-second";
+        try {
+            assertError(owner.write(meeting + "/schedule", "PUT", csrf,
+                    scheduleWrite("2030-01-01T12:00:00Z", null, 2)), 500, "SERVER_ERROR");
+            assertError(owner.write(meeting + "/reminder", "PUT", csrf, REMINDER_OFF), 500, "SERVER_ERROR");
+            assertError(owner.write(PUSH_SUBSCRIPTIONS + "/" + device, "DELETE", csrf, null), 500, "SERVER_ERROR");
+            assertError(owner.postLogout(csrf), 500, "SERVER_ERROR");
+            assertError(owner.write(PUSH_SUBSCRIPTIONS, "POST", csrf, pushBody(newDevice)), 500, "SERVER_ERROR");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM push_subscriptions WHERE endpoint = ?",
+                    Long.class, newDevice)).isZero();
+            assertThat(pushRevokedAt(device)).isNull();
+            assertThat(reminderEnabled(owner, meeting)).isTrue();
+            assertThat(scheduleRevision(meetingId(meeting).toString())).isEqualTo(2);
+            assertThat(reminderJobs(meeting)).containsExactly(initial);
+        } finally {
+            jdbc.execute("ALTER TABLE reminder_jobs DROP CONSTRAINT test_reject_reminder_change");
+        }
+        updateSchedule(owner, csrf, meeting, scheduleWrite("2030-01-01T12:00:00Z", null, 2));
+        assertThat(reminderJobs(meeting)).extracting(ReminderJob::status).containsExactly("CANCELED", "PENDING");
+    }
+
+    private void setReminder(Browser browser, String csrf, String meeting, boolean enabled) throws Exception {
+        var response = browser.write(meeting + "/reminder", "PUT", csrf, enabled ? REMINDER_ON : REMINDER_OFF);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(response);
+        assertThat(json.readTree(response.body())).isEqualTo(json.createObjectNode().put("enabled", enabled));
+    }
+
+    private boolean reminderEnabled(Browser browser, String meeting) throws Exception {
+        var response = browser.get(meeting);
+        assertThat(response.statusCode()).isEqualTo(200);
+        return json.readTree(response.body()).get("reminderEnabled").asBoolean();
+    }
+
+    private UUID meetingId(String path) {
+        return UUID.fromString(path.substring(path.lastIndexOf('/') + 1));
+    }
+
+    private List<ReminderJob> reminderJobs(String meeting) {
+        return jdbc.query("""
+                SELECT id, subscription_id, schedule_revision, status, due_at, ready_at
+                FROM reminder_jobs WHERE meeting_id = ? ORDER BY schedule_revision, subscription_id
+                """, (row, index) -> new ReminderJob(row.getObject("id", UUID.class),
+                row.getObject("subscription_id", UUID.class), row.getInt("schedule_revision"), row.getString("status"),
+                row.getTimestamp("due_at").toInstant(), row.getTimestamp("ready_at").toInstant()), meetingId(meeting));
+    }
+
+    private ReminderJob reminderJob(String meeting, UUID subscription) {
+        return reminderJobs(meeting).stream().filter(job -> job.subscriptionId().equals(subscription))
+                .findFirst().orElseThrow();
+    }
+
+    private record ReminderJob(UUID id, UUID subscriptionId, int revision, String status, Instant dueAt,
+            Instant readyAt) {
     }
 
     @Test

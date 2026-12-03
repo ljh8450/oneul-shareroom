@@ -1,5 +1,6 @@
 package com.oneul.shareroom.meeting;
 
+import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -15,8 +16,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
+import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 import static com.oneul.shareroom.api.ApiRequest.accountId;
 import static com.oneul.shareroom.api.ApiRequest.parseUuid;
+import static com.oneul.shareroom.api.ApiRequest.requireObjectSize;
 import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 
 @RestController
@@ -55,6 +58,18 @@ class MeetingController {
         var meeting = meetings.updateSchedule(parseUuid(teamId), parseUuid(meetingId), accountId(user),
                 MeetingWrite.parseSchedule(body));
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).body(meeting);
+    }
+
+    @PutMapping("/{meetingId}/reminder")
+    ResponseEntity<MeetingService.ReminderSetting> setReminder(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String meetingId, @RequestBody JsonNode body) {
+        requireObjectSize(body, 1);
+        var enabled = body.path("enabled");
+        if (!enabled.isBoolean()) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
+                .body(meetings.setReminder(parseUuid(teamId), parseUuid(meetingId), accountId(user), enabled.asBoolean()));
     }
 
     @PostMapping("/{meetingId}/cancel")

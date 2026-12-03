@@ -1,11 +1,13 @@
 package com.oneul.shareroom.push;
 
+import java.util.List;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.ApiRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.AUTH_REQUIRED;
@@ -15,12 +17,14 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.PUSH_ENDPOINT_CONFLICT;
 @Service
 public class PushSubscriptions {
     private final JdbcTemplate jdbc;
+    private final MeetingReminders reminders;
 
-    PushSubscriptions(JdbcTemplate jdbc) {
+    PushSubscriptions(JdbcTemplate jdbc, MeetingReminders reminders) {
         this.jdbc = jdbc;
+        this.reminders = reminders;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     Registration register(UUID accountId, String sessionId, PushWrite write) {
         // Serialize writes with logout even when both requests already passed Spring Security.
         var sessions = jdbc.queryForList("""
@@ -30,6 +34,7 @@ public class PushSubscriptions {
         if (sessions.isEmpty()) {
             throw new ApiFailure(AUTH_REQUIRED);
         }
+        reminders.lockAccount(accountId);
         UUID registrationSession = sessions.getFirst();
         UUID newId = UUID.randomUUID();
         var ids = jdbc.query(connection -> {
@@ -57,10 +62,13 @@ public class PushSubscriptions {
             throw new ApiFailure(PUSH_ENDPOINT_CONFLICT);
         }
         UUID id = ids.getFirst();
+        reminders.scheduleForSubscription(id);
         return new Registration(id, newId.equals(id));
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     void revoke(UUID accountId, UUID subscriptionId) {
+        reminders.lockAccount(accountId);
         if (jdbc.update("""
                 UPDATE push_subscriptions
                 SET revoked_at = COALESCE(revoked_at, CURRENT_TIMESTAMP),
@@ -69,9 +77,10 @@ public class PushSubscriptions {
                 """, subscriptionId, accountId) == 0) {
             throw new ApiFailure(NOT_FOUND);
         }
+        reminders.cancelForSubscriptions(List.of(subscriptionId));
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void revokeForLogout(UUID accountId, String sessionId) {
         var sessions = jdbc.queryForList("""
                 UPDATE spring_session SET push_logout_started = TRUE
@@ -79,10 +88,13 @@ public class PushSubscriptions {
                 RETURNING CAST(primary_id AS uuid)
                 """, UUID.class, sessionId, accountId.toString());
         if (!sessions.isEmpty()) {
-            jdbc.update("""
+            reminders.lockAccount(accountId);
+            var revoked = jdbc.queryForList("""
                     UPDATE push_subscriptions SET revoked_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
                     WHERE account_id = ? AND registered_session_id = ? AND revoked_at IS NULL
-                    """, accountId, sessions.getFirst());
+                    RETURNING id
+                    """, UUID.class, accountId, sessions.getFirst());
+            reminders.cancelForSubscriptions(revoked);
         }
     }
 
