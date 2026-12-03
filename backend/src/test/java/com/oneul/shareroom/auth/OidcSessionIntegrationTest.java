@@ -73,11 +73,18 @@ import static org.mockito.Mockito.when;
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"google.client.id=false", "spring.session.jdbc.cleanup-cron=-",
-                "SHAREROOM_PUBLIC_ORIGIN=http://localhost:5174"})
+                "SHAREROOM_PUBLIC_ORIGIN=http://localhost:5174",
+                "SHAREROOM_VAPID_PUBLIC_KEY=" + OidcSessionIntegrationTest.VAPID_PUBLIC_KEY})
 @Import(OidcSessionIntegrationTest.ProviderConfiguration.class)
 class OidcSessionIntegrationTest {
     private static final String CLIENT_ID = "test-client";
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    static final String VAPID_PUBLIC_KEY =
+            "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8";
+    private static final String PUSH_PUBLIC_KEY =
+            "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+    private static final String PUSH_AUTH = "BTBZMqHH6r4Tts7J_aSIgg";
+    private static final String PUSH_SUBSCRIPTIONS = "/api/push/subscriptions";
     private static final String UNSCHEDULED_MEETING = """
             {"title":"첫 회차","startsAt":null,"callUrl":null,"preparations":[]}
             """;
@@ -177,6 +184,168 @@ class OidcSessionIntegrationTest {
         try (HttpClient client = HttpClient.newHttpClient()) {
             assertError(client.send(replay, HttpResponse.BodyHandlers.ofString()), 401, "AUTH_REQUIRED");
         }
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void validatesPushRegistrationAndKeepsCredentialsOutOfResponsesAndTraceLogs(CapturedOutput output) throws Exception {
+        var browser = signIn("push-input", "푸시 등록");
+        String csrf = csrfToken(browser);
+        String endpoint = "https://push.example.test/opaque-input-secret?token=private-endpoint";
+        String body = pushBody(endpoint);
+        var anonymous = new Browser();
+        assertError(anonymous.get("/api/push/config"), 401, "AUTH_REQUIRED");
+        assertError(anonymous.write(PUSH_SUBSCRIPTIONS, "POST", null, body), 401, "AUTH_REQUIRED");
+        var config = browser.get("/api/push/config");
+        assertThat(config.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(config);
+        assertThat(json.readTree(config.body()).asObject())
+                .isEqualTo(json.createObjectNode().put("publicKey", VAPID_PUBLIC_KEY));
+        assertError(browser.write(PUSH_SUBSCRIPTIONS, "POST", null, body), 403, "CSRF_INVALID");
+
+        var mvcLog = (Logger) LoggerFactory.getLogger("org.springframework.web.servlet.mvc.method.annotation");
+        var jdbcLog = (Logger) LoggerFactory.getLogger("org.springframework.jdbc.core");
+        Level previousMvc = mvcLog.getLevel();
+        Level previousJdbc = jdbcLog.getLevel();
+        mvcLog.setLevel(Level.TRACE);
+        jdbcLog.setLevel(Level.TRACE);
+        UUID id;
+        try {
+            for (String invalid : List.of(
+                    pushBody("http://push.example.test/path"), pushBody("https:///no-host"),
+                    pushBody("https://user:password@push.example.test/path"),
+                    pushBody("https://push.example.test/path#fragment"),
+                    body.replace(PUSH_AUTH, "invalid+base64"),
+                    body.replace(PUSH_AUTH, "eA"),
+                    body.replace(PUSH_PUBLIC_KEY, "BA" + "A".repeat(85)),
+                    body.substring(0, body.length() - 1))) {
+                var response = browser.write(PUSH_SUBSCRIPTIONS, "POST", csrf, invalid);
+                assertError(response, 400, "VALIDATION_FAILED");
+                assertThat(response.body()).doesNotContain(endpoint, PUSH_PUBLIC_KEY, PUSH_AUTH, invalid);
+            }
+            var registered = browser.write(PUSH_SUBSCRIPTIONS, "POST", csrf, body);
+            assertThat(registered.statusCode()).isEqualTo(201);
+            assertPrivateNoStore(registered);
+            id = UUID.fromString(json.readTree(registered.body()).get("id").asString());
+            assertThat(json.readTree(registered.body()).asObject())
+                    .isEqualTo(json.createObjectNode().put("id", id.toString()));
+            var retry = browser.write(PUSH_SUBSCRIPTIONS, "POST", csrf, body.replace(PUSH_AUTH, PUSH_AUTH + "=="));
+            assertThat(retry.statusCode()).isEqualTo(200);
+            assertThat(retry.body()).isEqualTo(registered.body());
+        } finally {
+            mvcLog.setLevel(previousMvc);
+            jdbcLog.setLevel(previousJdbc);
+        }
+        assertThat(output.getAll()).doesNotContain(endpoint, PUSH_PUBLIC_KEY, PUSH_AUTH);
+        var stored = jdbc.queryForMap("""
+                SELECT endpoint, p256dh, auth, endpoint_digest, revoked_at, updated_at
+                FROM push_subscriptions WHERE id = ?
+                """, id);
+        assertThat(stored).containsEntry("endpoint", endpoint).containsEntry("p256dh", PUSH_PUBLIC_KEY)
+                .containsEntry("auth", PUSH_AUTH + "==").containsEntry("revoked_at", null);
+        assertThat((byte[]) stored.get("endpoint_digest"))
+                .isEqualTo(MessageDigest.getInstance("SHA-256").digest(endpoint.getBytes(StandardCharsets.UTF_8)));
+        assertThat(stored.get("updated_at")).isNotNull();
+    }
+
+    @Test
+    void concurrentlyRegistersOneEndpointAcrossSessionsAndKeepsItsOwner() throws Exception {
+        var first = signIn("push-retry-owner", "푸시 소유자");
+        var second = signIn("push-retry-owner", "푸시 소유자");
+        var outsider = signIn("push-retry-outsider", "다른 계정");
+        String endpoint = "https://push.example.test/concurrent-retry";
+        String body = pushBody(endpoint);
+        String firstCsrf = csrfToken(first);
+        String secondCsrf = csrfToken(second);
+        var pendingFirst = first.writeAsync(PUSH_SUBSCRIPTIONS, "POST", firstCsrf, body);
+        var pendingSecond = second.writeAsync(PUSH_SUBSCRIPTIONS, "POST", secondCsrf, body);
+        var resultFirst = pendingFirst.get(10, TimeUnit.SECONDS);
+        var resultSecond = pendingSecond.get(10, TimeUnit.SECONDS);
+        assertThat(List.of(resultFirst.statusCode(), resultSecond.statusCode())).containsExactlyInAnyOrder(200, 201);
+        assertThat(resultFirst.body()).isEqualTo(resultSecond.body());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM push_subscriptions WHERE endpoint = ?",
+                Long.class, endpoint)).isEqualTo(1);
+
+        String outsiderCsrf = csrfToken(outsider);
+        var conflict = outsider.write(PUSH_SUBSCRIPTIONS, "POST", outsiderCsrf, body);
+        assertError(conflict, 409, "PUSH_ENDPOINT_CONFLICT");
+        assertThat(conflict.body()).doesNotContain(endpoint, PUSH_PUBLIC_KEY, PUSH_AUTH, resultFirst.body());
+        String path = PUSH_SUBSCRIPTIONS + "/" + json.readTree(resultFirst.body()).get("id").asString();
+        assertError(outsider.write(path, "DELETE", outsiderCsrf, null), 404, "NOT_FOUND");
+        assertError(first.write(path, "DELETE", null, null), 403, "CSRF_INVALID");
+        assertError(first.write(PUSH_SUBSCRIPTIONS + "/bad-id", "DELETE", firstCsrf, null), 400, "VALIDATION_FAILED");
+    }
+
+    @Test
+    void logsOutOnlyTheCurrentDeviceAndRequiresANewEndpointAfterAccountSwitch() throws Exception {
+        var switching = signIn("push-two-devices", "첫 계정");
+        var otherDevice = signIn("push-two-devices", "첫 계정");
+        String firstCsrf = csrfToken(switching);
+        String otherCsrf = csrfToken(otherDevice);
+        String originalBody = pushBody("https://push.example.test/switching-device");
+        UUID firstId = registerPush(switching, firstCsrf, originalBody);
+        UUID otherId = registerPush(otherDevice, otherCsrf, pushBody("https://push.example.test/other-device"));
+        assertError(switching.postLogout("wrong-token"), 403, "CSRF_INVALID");
+        assertThat(pushRevokedAt(firstId)).isNull();
+        assertThat(switching.postLogout(firstCsrf).statusCode()).isEqualTo(204);
+        assertThat(pushRevokedAt(firstId)).isNotNull();
+        assertThat(pushRevokedAt(otherId)).isNull();
+        assertThat(otherDevice.get("/api/me").statusCode()).isEqualTo(200);
+
+        signIn(switching, "push-switched-account", "둘째 계정");
+        String switchedCsrf = csrfToken(switching);
+        assertError(switching.write(PUSH_SUBSCRIPTIONS, "POST", switchedCsrf, originalBody),
+                409, "PUSH_ENDPOINT_CONFLICT");
+        UUID replacementId = registerPush(switching, switchedCsrf,
+                pushBody("https://push.example.test/replacement-device"));
+        String replacementPath = PUSH_SUBSCRIPTIONS + "/" + replacementId;
+        assertThat(switching.write(replacementPath, "DELETE", switchedCsrf, null).statusCode()).isEqualTo(204);
+        Timestamp revokedAt = pushRevokedAt(replacementId);
+        assertThat(revokedAt).isNotNull();
+        assertThat(switching.write(replacementPath, "DELETE", switchedCsrf, null).statusCode()).isEqualTo(204);
+        assertThat(pushRevokedAt(replacementId)).isEqualTo(revokedAt);
+        assertThat(pushRevokedAt(otherId)).isNull();
+        var restored = otherDevice.write(PUSH_SUBSCRIPTIONS, "POST", otherCsrf, originalBody);
+        assertThat(restored.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(restored.body()).get("id").asString()).isEqualTo(firstId.toString());
+        assertThat(pushRevokedAt(firstId)).isNull();
+    }
+
+    @Test
+    void keepsTheSessionAndSubscriptionWhenLogoutRevocationFailsAndAllowsARetry() throws Exception {
+        var browser = signIn("push-logout-retry", "로그아웃 재시도");
+        String csrf = csrfToken(browser);
+        String body = pushBody("https://push.example.test/logout-retry");
+        UUID id = registerPush(browser, csrf, body);
+        jdbc.execute("""
+                ALTER TABLE push_subscriptions ADD CONSTRAINT test_reject_push_revocation
+                CHECK (id <> '%s' OR revoked_at IS NULL)
+                """.formatted(id));
+        try {
+            assertError(browser.postLogout(csrf), 500, "SERVER_ERROR");
+            assertThat(browser.get("/api/me").statusCode()).isEqualTo(200);
+            assertThat(pushRevokedAt(id)).isNull();
+            assertThat(browser.write(PUSH_SUBSCRIPTIONS, "POST", csrf, body).statusCode()).isEqualTo(200);
+        } finally {
+            jdbc.execute("ALTER TABLE push_subscriptions DROP CONSTRAINT test_reject_push_revocation");
+        }
+        assertThat(browser.postLogout(csrf).statusCode()).isEqualTo(204);
+        assertThat(pushRevokedAt(id)).isNotNull();
+    }
+
+    private String pushBody(String endpoint) {
+        return json.writeValueAsString(Map.of("endpoint", endpoint,
+                "keys", Map.of("p256dh", PUSH_PUBLIC_KEY, "auth", PUSH_AUTH)));
+    }
+
+    private UUID registerPush(Browser browser, String csrf, String body) throws Exception {
+        var response = browser.write(PUSH_SUBSCRIPTIONS, "POST", csrf, body);
+        assertThat(response.statusCode()).isEqualTo(201);
+        return UUID.fromString(json.readTree(response.body()).get("id").asString());
+    }
+
+    private Timestamp pushRevokedAt(UUID id) {
+        return jdbc.queryForObject("SELECT revoked_at FROM push_subscriptions WHERE id = ?", Timestamp.class, id);
     }
 
     @Test

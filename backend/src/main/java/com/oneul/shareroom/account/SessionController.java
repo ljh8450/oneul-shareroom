@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.auth.ApiSecurityErrors;
+import com.oneul.shareroom.push.PushSubscriptions;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
@@ -29,11 +30,13 @@ class SessionController {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private final AccountRepository accounts;
     private final ApiSecurityErrors errors;
+    private final PushSubscriptions pushSubscriptions;
     private final SecurityContextLogoutHandler logoutHandler = new SecurityContextLogoutHandler();
 
-    SessionController(AccountRepository accounts, ApiSecurityErrors errors) {
+    SessionController(AccountRepository accounts, ApiSecurityErrors errors, PushSubscriptions pushSubscriptions) {
         this.accounts = accounts;
         this.errors = errors;
+        this.pushSubscriptions = pushSubscriptions;
     }
 
     @GetMapping("/me")
@@ -60,7 +63,12 @@ class SessionController {
     }
 
     @PostMapping("/logout")
-    void logout(HttpServletRequest request, HttpServletResponse response, Authentication authentication) {
+    void logout(HttpServletRequest request, HttpServletResponse response, Authentication authentication,
+            @AuthenticationPrincipal AccountOidcUser user) {
+        var session = request.getSession(false);
+        if (user != null && session != null) {
+            pushSubscriptions.revokeForLogout(user.getAccountId(), session.getId());
+        }
         logoutHandler.logout(request, response, authentication);
         response.setStatus(HttpStatus.NO_CONTENT.value());
         response.setHeader(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE);
