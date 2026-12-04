@@ -144,6 +144,182 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void changesOnlyTheCurrentProfileAndShowsTheNameOnExistingMaterialsAndMemberships() throws Exception {
+        var leader = signIn("profile-leader", "자료 작성자");
+        var member = signIn("profile-member", "팀 멤버");
+        String csrf = csrfToken(leader);
+        UUID actor = accountId(leader);
+        String team = createTeamPath(leader, csrf);
+        assertThat(member.acceptInvitation(issue(leader, team + "/invitations", csrf).token(), csrfToken(member))
+                .statusCode()).isEqualTo(200);
+        String originalMembership = membershipId(leader, team, 0);
+        String meeting = createMeetingPath(leader, csrf, team, UNSCHEDULED_MEETING);
+        var material = registerMaterial(leader, csrf, meeting, TEMPLATE_MATERIAL);
+        assertThat(material.get("authorDisplayName").asString()).isEqualTo("자료 작성자");
+
+        String body = "{\"displayName\":\"  새 이름 🌱  \"}";
+        assertError(new Browser().write("/api/me", "PATCH", null, body), 401, "AUTH_REQUIRED");
+        assertError(leader.write("/api/me", "PATCH", null, body), 403, "CSRF_INVALID");
+        for (String invalid : List.of("{}", "{\"displayName\":\"   \"}", "{\"displayName\":17}",
+                "{\"displayName\":\"이름\",\"id\":\"" + accountId(member) + "\"}",
+                "{\"displayName\":\"" + "🌱".repeat(81) + "\"}")) {
+            assertError(leader.write("/api/me", "PATCH", csrf, invalid), 400, "VALIDATION_FAILED");
+        }
+        var saved = leader.write("/api/me", "PATCH", csrf, body);
+        assertThat(saved.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(saved);
+        assertThat(json.readTree(saved.body()).get("id").asString()).isEqualTo(actor.toString());
+        assertThat(json.readTree(saved.body()).get("displayName").asString()).isEqualTo("새 이름 🌱");
+        assertThat(json.readTree(member.get("/api/me").body()).get("displayName").asString()).isEqualTo("팀 멤버");
+
+        var membership = json.readTree(member.get(team).body()).get("members").get(0);
+        assertThat(membership.get("membershipId").asString()).isEqualTo(originalMembership);
+        assertThat(membership.get("displayName").asString()).isEqualTo("새 이름 🌱");
+        for (String path : List.of(team + "/materials", meeting)) {
+            var data = json.readTree(member.get(path).body());
+            var item = data.get(path.equals(meeting) ? "materials" : "items").get(0);
+            assertThat(item.get("id")).isEqualTo(material.get("id"));
+            assertThat(item.get("authorDisplayName").asString()).isEqualTo("새 이름 🌱");
+        }
+        var relogged = signIn("profile-leader", "Google의 갱신된 이름");
+        assertThat(accountId(relogged)).isEqualTo(actor);
+        assertThat(json.readTree(relogged.get("/api/me").body()).get("displayName").asString()).isEqualTo("새 이름 🌱");
+        assertThat(jdbc.queryForMap("SELECT oidc_issuer, oidc_subject FROM accounts WHERE id = ?", actor))
+                .containsEntry("oidc_issuer", provider.origin()).containsEntry("oidc_subject", "profile-leader");
+    }
+
+    @Test
+    void changesTeamNameAndTransfersCurrentPermissionsWithAnIdempotentAudit() throws Exception {
+        var leader = signIn("settings-leader", "기존 팀장");
+        var member = signIn("settings-member", "새 팀장");
+        var outsider = signIn("settings-outsider", "팀 외부인");
+        String csrf = csrfToken(leader);
+        String memberCsrf = csrfToken(member);
+        String outsiderCsrf = csrfToken(outsider);
+        String team = createTeamPath(leader, csrf);
+        UUID teamId = UUID.fromString(team.substring(team.lastIndexOf('/') + 1));
+        assertThat(member.acceptInvitation(issue(leader, team + "/invitations", csrf).token(), memberCsrf)
+                .statusCode()).isEqualTo(200);
+        String ownId = membershipId(leader, team, 0);
+        String targetId = membershipId(leader, team, 1);
+        String transfer = team + "/leadership/transfer";
+        String name = "{\"name\":\"  계정과 개인 계획  \"}";
+        String body = transferWrite(targetId);
+        String key = UUID.randomUUID().toString();
+
+        assertError(member.write(team, "PATCH", memberCsrf, name), 403, "FORBIDDEN");
+        assertError(outsider.write(team, "PATCH", outsiderCsrf, name), 404, "NOT_FOUND");
+        assertError(member.postWithKey(transfer, key, memberCsrf, transferWrite(ownId)), 403, "FORBIDDEN");
+        assertError(outsider.postWithKey(transfer, key, outsiderCsrf, body), 404, "NOT_FOUND");
+        assertError(leader.postWithKey(transfer, key, null, body), 403, "CSRF_INVALID");
+        assertError(leader.postWithKey(transfer, key, csrf, transferWrite(ownId)), 400, "VALIDATION_FAILED");
+        assertError(leader.postWithKey(transfer, key, csrf, transferWrite(UUID.randomUUID().toString())),
+                409, "VERSION_CONFLICT");
+
+        var renamed = leader.write(team, "PATCH", csrf, name);
+        assertThat(renamed.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(renamed);
+        assertThat(json.readTree(renamed.body()).get("name").asString()).isEqualTo("계정과 개인 계획");
+        assertThat(leader.write(team, "PATCH", csrf, name).statusCode()).isEqualTo(200);
+        assertThat(json.readTree(member.get(team).body()).get("team").get("name").asString()).isEqualTo("계정과 개인 계획");
+
+        String memberSession = member.sessionCookie();
+        var saved = leader.postWithKey(transfer, key, csrf, body);
+        assertThat(saved.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(saved);
+        var details = json.readTree(saved.body());
+        assertThat(details.get("team").get("role").asString()).isEqualTo("MEMBER");
+        assertThat(details.get("activeInvitationId").isNull()).isTrue();
+        assertThat(details.get("members").get(0).get("membershipId").asString()).isEqualTo(targetId);
+        assertThat(json.readTree(leader.postWithKey(transfer, key, csrf, body).body())).isEqualTo(details);
+        assertError(leader.postWithKey(transfer, key, csrf, transferWrite(ownId)), 409, "IDEMPOTENCY_KEY_REUSED");
+        assertError(leader.postWithKey(transfer, UUID.randomUUID().toString(), csrf, body), 403, "FORBIDDEN");
+        assertError(leader.write(team, "PATCH", csrf, name), 403, "FORBIDDEN");
+        assertError(leader.write(team + "/invitations", "POST", csrf, null), 403, "FORBIDDEN");
+        assertThat(json.readTree(member.get(team).body()).get("team").get("role").asString()).isEqualTo("LEADER");
+        assertThat(member.sessionCookie()).isEqualTo(memberSession);
+        issue(member, team + "/invitations", memberCsrf);
+        assertThat(jdbc.queryForMap("""
+                SELECT actor_id, previous_name, new_name FROM team_audit_events
+                WHERE team_id = ? AND kind = 'NAME_CHANGED'
+                """, teamId)).containsEntry("actor_id", accountId(leader)).containsEntry("previous_name", "초대 검증 팀")
+                .containsEntry("new_name", "계정과 개인 계획");
+        assertThat(jdbc.queryForMap("""
+                SELECT actor_id, target_membership_id FROM team_audit_events
+                WHERE team_id = ? AND kind = 'LEADER_TRANSFERRED'
+                """, teamId)).containsEntry("actor_id", accountId(leader))
+                .containsEntry("target_membership_id", UUID.fromString(targetId));
+    }
+
+    @Test
+    void serializesCompetingTransfersAfterAuditFailureAndRejectsRemovedTargets() throws Exception {
+        var leader = signIn("transfer-race-leader", "기존 팀장");
+        var first = signIn("transfer-race-first", "첫째 멤버");
+        var second = signIn("transfer-race-second", "둘째 멤버");
+        var removed = signIn("transfer-race-removed", "제외할 멤버");
+        String csrf = csrfToken(leader);
+        String team = createTeamPath(leader, csrf);
+        UUID teamId = UUID.fromString(team.substring(team.lastIndexOf('/') + 1));
+        for (var member : List.of(first, second, removed)) {
+            assertThat(member.acceptInvitation(issue(leader, team + "/invitations", csrf).token(), csrfToken(member))
+                    .statusCode()).isEqualTo(200);
+        }
+        String leaderId = membershipId(leader, team, 0);
+        String firstId = membershipId(leader, team, 1);
+        String secondId = membershipId(leader, team, 2);
+        String removedId = membershipId(leader, team, 3);
+        String transfer = team + "/leadership/transfer";
+        String key = UUID.randomUUID().toString();
+        String firstBody = transferWrite(firstId);
+
+        assertThat(leader.write(team + "/members/" + removedId, "DELETE", csrf, null).statusCode()).isEqualTo(204);
+        assertError(leader.postWithKey(transfer, key, csrf, transferWrite(removedId)), 409, "VERSION_CONFLICT");
+        jdbc.execute("ALTER TABLE team_audit_events ADD CONSTRAINT reject_test_transfer CHECK (team_id <> '" + teamId + "')");
+        try {
+            assertError(leader.postWithKey(transfer, key, csrf, firstBody), 500, "SERVER_ERROR");
+            assertThat(jdbc.queryForList("""
+                    SELECT id::text FROM memberships WHERE team_id = ? AND role = 'LEADER' AND revoked_at IS NULL
+                    """, String.class, teamId)).containsExactly(leaderId);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM team_audit_events WHERE team_id = ?", Long.class, teamId))
+                    .isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM write_requests WHERE request_key = ?",
+                    Long.class, UUID.fromString(key))).isZero();
+        } finally {
+            jdbc.execute("ALTER TABLE team_audit_events DROP CONSTRAINT reject_test_transfer");
+        }
+
+        CompletableFuture<HttpResponse<String>> firstTransfer;
+        CompletableFuture<HttpResponse<String>> competing;
+        CompletableFuture<HttpResponse<String>> replay;
+        try (var connection = jdbc.getDataSource().getConnection()) {
+            connection.setAutoCommit(false);
+            try (var lock = connection.prepareStatement("SELECT id FROM teams WHERE id = ? FOR UPDATE")) {
+                lock.setObject(1, teamId);
+                lock.executeQuery().close();
+            }
+            firstTransfer = leader.postWithKeyAsync(transfer, key, csrf, firstBody);
+            awaitTeamLockWaiters(1);
+            competing = leader.postWithKeyAsync(transfer, UUID.randomUUID().toString(), csrf, transferWrite(secondId));
+            awaitTeamLockWaiters(2);
+            replay = leader.postWithKeyAsync(transfer, key, csrf, firstBody);
+            awaitTeamLockWaiters(3);
+            connection.commit();
+        }
+        assertThat(firstTransfer.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        assertError(competing.get(10, TimeUnit.SECONDS), 403, "FORBIDDEN");
+        assertThat(replay.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        assertThat(jdbc.queryForList("""
+                SELECT id::text FROM memberships WHERE team_id = ? AND role = 'LEADER' AND revoked_at IS NULL
+                """, String.class, teamId)).containsExactly(firstId);
+        assertThat(jdbc.queryForList("SELECT target_membership_id::text FROM team_audit_events WHERE team_id = ?",
+                String.class, teamId)).containsExactly(firstId);
+    }
+
+    private String transferWrite(String membershipId) {
+        return json.createObjectNode().put("membershipId", membershipId).toString();
+    }
+
+    @Test
     void requiresLoginAndRejectsExpiredSessions() throws Exception {
         var anonymous = new Browser();
         assertError(anonymous.get("/api/me"), 401, "AUTH_REQUIRED");
@@ -2244,7 +2420,7 @@ class OidcSessionIntegrationTest {
         var task = json.readTree(one.body());
         assertThat(json.readTree(two.body())).isEqualTo(task);
         var expected = json.createObjectNode().put("id", UUID.fromString(task.get("id").asString()).toString())
-                .put("title", "공통 준비").put("plannedDate", "2030-01-02")
+                .put("title", "공통 준비").put("plannedDate", "2030-01-02").put("capturedDate", "2030-01-02")
                 .putNull("completedAt").putNull("memo").put("version", 1);
         assertThat(task).isEqualTo(withTaskSource(expected, meeting, prep, "2030-01-03T12:00:00Z"));
         assertThat(readToday(leader).get("tasks")).containsExactly(task);
@@ -2496,6 +2672,306 @@ class OidcSessionIntegrationTest {
         return (ObjectNode) json.readTree(response.body());
     }
 
+    @Test
+    void plansManualTasksBySeoulDateOrDueDateAndKeepsCompletionOnReschedule() throws Exception {
+        var owner = signIn("planner-task-owner", "계획 소유자");
+        var other = signIn("planner-task-other", "다른 계정");
+        String csrf = csrfToken(owner);
+        String otherCsrf = csrfToken(other);
+        String tasks = "/api/planner/tasks";
+        String day = "/api/planner/days/2030-06-12";
+        when(clock.instant()).thenReturn(Instant.parse("2030-06-11T16:00:00Z"));
+        ObjectNode both = json.createObjectNode().put("title", "오늘 계획과 오늘 기한").put("plannedDate", "2030-06-12")
+                .put("dueAt", "2030-06-11T15:00:00Z").put("memo", "개인 메모");
+        String key = UUID.randomUUID().toString();
+        assertError(new Browser().postWithKey(tasks, key, null, both.toString()), 401, "AUTH_REQUIRED");
+        assertError(owner.postWithKey(tasks, key, null, both.toString()), 403, "CSRF_INVALID");
+        assertError(owner.postWithKey(tasks, key, csrf, both.deepCopy().put("plannedDate", "2030-02-30").toString()),
+                400, "VALIDATION_FAILED");
+        var created = owner.postWithKey(tasks, key, csrf, both.toString());
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertPrivateNoStore(created);
+        var original = json.readTree(created.body());
+        var retry = owner.postWithKey(tasks, key, csrf, both.toString());
+        assertThat(retry.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(retry.body())).isEqualTo(original);
+        assertError(owner.postWithKey(tasks, key, csrf, both.deepCopy().put("title", "다른 요청").toString()),
+                409, "IDEMPOTENCY_KEY_REUSED");
+        var dueOnly = postPlanner(owner, csrf, tasks, both.deepCopy().put("title", "기한만").putNull("plannedDate"));
+        var planOnly = postPlanner(owner, csrf, tasks, both.deepCopy().put("title", "할 날짜만").putNull("dueAt"));
+        var unplanned = postPlanner(owner, csrf, tasks, both.deepCopy().put("title", "날짜 미정")
+                .putNull("plannedDate").putNull("dueAt"));
+
+        var today = json.readTree(owner.get(day).body());
+        assertThat(today.get("tasks")).containsExactlyInAnyOrder(original, dueOnly, planOnly);
+        assertThat(today.get("unplannedTasks")).containsExactly(unplanned);
+        assertThat(today.get("progress")).isEqualTo(json.createObjectNode().put("total", 3).put("done", 0));
+        assertThat(readToday(owner).get("tasks")).containsExactlyInAnyOrder(original, dueOnly, planOnly);
+        assertThat(json.readTree(other.get(day).body()).get("tasks")).isEmpty();
+
+        String path = tasks + "/" + original.get("id").asString();
+        String complete = both.deepCopy().put("isCompleted", true).put("expectedVersion", 1).toString();
+        assertError(other.get(path), 404, "NOT_FOUND");
+        assertError(other.write(path, "PUT", otherCsrf, complete), 404, "NOT_FOUND");
+        assertError(other.write(path + "?expectedVersion=1", "DELETE", otherCsrf, null), 404, "NOT_FOUND");
+        var completed = owner.write(path, "PUT", csrf, complete);
+        assertThat(completed.statusCode()).isEqualTo(200);
+        var saved = json.readTree(completed.body());
+        assertThat(saved.get("completedAt").asString()).isEqualTo("2030-06-11T16:00:00Z");
+        assertError(owner.write(path, "PUT", csrf, complete), 409, "VERSION_CONFLICT");
+        assertError(owner.write(path + "?expectedVersion=1", "DELETE", csrf, null), 409, "VERSION_CONFLICT");
+
+        String move = both.deepCopy().put("plannedDate", "2030-06-13").put("isCompleted", true)
+                .put("expectedVersion", 2).toString();
+        var moved = json.readTree(owner.write(path, "PUT", csrf, move).body());
+        assertThat(moved.get("completedAt")).isEqualTo(saved.get("completedAt"));
+        assertThat(moved.get("dueAt")).isEqualTo(original.get("dueAt"));
+        assertThat(json.readTree(owner.get(day).body()).get("tasks")).containsExactlyInAnyOrder(moved, dueOnly, planOnly);
+        assertThat(json.readTree(owner.get("/api/planner/days/2030-06-13").body()).get("tasks")).containsExactly(moved);
+        var page = json.readTree(owner.get(tasks + "?limit=1").body());
+        assertThat(page.get("items")).hasSize(1);
+        var remaining = json.readTree(owner.get(tasks + "?cursor=" + page.get("nextCursor").asString()).body());
+        assertThat(remaining.get("items")).hasSize(3).doesNotContain(page.get("items").get(0));
+        assertThat(json.readTree(owner.get(tasks + "?state=DONE").body()).get("items")).containsExactly(moved);
+        assertThat(owner.write(path + "?expectedVersion=3", "DELETE", csrf, null).statusCode()).isEqualTo(204);
+        assertError(owner.get(path), 404, "NOT_FOUND");
+        assertThat(json.readTree(owner.get(day).body()).get("progress")).isEqualTo(json.createObjectNode().put("total", 2).put("done", 0));
+    }
+
+    @Test
+    void readsPrivateEventsAlongsideTeamMeetingsAndRejectsStaleOrForeignWrites() throws Exception {
+        var owner = signIn("planner-event-owner", "약속 소유자");
+        var other = signIn("planner-event-other", "다른 계정");
+        String csrf = csrfToken(owner);
+        String otherCsrf = csrfToken(other);
+        String team = createTeamPath(owner, csrf);
+        assertThat(other.acceptInvitation(issue(owner, team + "/invitations", csrf).token(), otherCsrf).statusCode())
+                .isEqualTo(200);
+        String meeting = createMeetingPath(owner, csrf, team, UNSCHEDULED_MEETING);
+        var scheduled = updateSchedule(owner, csrf, meeting, scheduleWrite("2030-06-12T06:00:00Z", null, 1));
+        String events = "/api/planner/events";
+        String day = "/api/planner/days/2030-06-12";
+        var fields = json.createObjectNode().put("title", "오전 약속").put("startsAt", "2030-06-12T09:00:00+09:00")
+                .put("endsAt", "2030-06-12T10:00:00+09:00").put("memo", "비공개");
+        String key = UUID.randomUUID().toString();
+        assertError(owner.postWithKey(events, key, csrf, fields.deepCopy().put("endsAt", "2030-06-12T00:00:00Z").toString()),
+                400, "VALIDATION_FAILED");
+        assertError(owner.get("/api/planner/days/2030-02-30"), 400, "VALIDATION_FAILED");
+        var created = owner.postWithKey(events, key, csrf, fields.toString());
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertPrivateNoStore(created);
+        var event = json.readTree(created.body());
+        var duplicate = owner.postWithKey(events, key, csrf, fields.toString());
+        assertThat(duplicate.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(duplicate.body())).isEqualTo(event);
+        var late = postPlanner(owner, csrf, events, fields.deepCopy().put("title", "늦은 약속")
+                .put("startsAt", "2030-06-12T14:59:00Z").putNull("endsAt"));
+        var next = postPlanner(owner, csrf, events, fields.deepCopy().put("title", "자정 약속")
+                .put("startsAt", "2030-06-12T15:00:00Z").putNull("endsAt"));
+
+        var ownerDay = json.readTree(owner.get(day).body());
+        assertThat(ownerDay.get("events")).containsExactly(event, late);
+        assertThat(ownerDay.get("meetings")).containsExactly(todayMeeting(scheduled));
+        assertThat(json.readTree(owner.get("/api/planner/days/2030-06-13").body()).get("events")).containsExactly(next);
+        var otherDay = json.readTree(other.get(day).body());
+        assertThat(otherDay.get("meetings")).containsExactly(todayMeeting(scheduled));
+        assertThat(otherDay.get("events")).isEmpty();
+        String path = events + "/" + event.get("id").asString();
+        String update = fields.deepCopy().put("title", "바뀐 약속").put("expectedVersion", 1).toString();
+        assertError(other.get(path), 404, "NOT_FOUND");
+        assertError(other.write(path, "PUT", otherCsrf, update), 404, "NOT_FOUND");
+        assertError(other.write(path + "?expectedVersion=1", "DELETE", otherCsrf, null), 404, "NOT_FOUND");
+        assertThat(owner.write(path, "PUT", csrf, update).statusCode()).isEqualTo(200);
+        assertError(owner.write(path, "PUT", csrf, update), 409, "VERSION_CONFLICT");
+        assertError(owner.write(path + "?expectedVersion=1", "DELETE", csrf, null), 409, "VERSION_CONFLICT");
+        assertThat(owner.write(path + "?expectedVersion=2", "DELETE", csrf, null).statusCode()).isEqualTo(204);
+        assertError(owner.get(path), 404, "NOT_FOUND");
+        assertThat(json.readTree(owner.get(day).body()).get("events")).containsExactly(late);
+    }
+
+    @Test
+    void keepsEachRoutineDayAndTemplateIndependentAcrossSessions() throws Exception {
+        var owner = signIn("routine-owner", "루틴 계정");
+        var second = signIn("routine-owner", "루틴 계정");
+        var other = signIn("routine-other", "다른 계정");
+        String csrf = csrfToken(owner);
+        String secondCsrf = csrfToken(second);
+        when(clock.instant()).thenReturn(Instant.parse("2030-06-14T00:00:00Z"));
+        String templates = "/api/planner/routine-templates";
+        var example = json.readTree("""
+                {"title":"기본 루틴","items":[
+                  {"id":null,"title":"영어 읽기","repeat":"DAILY","startsLocalTime":null,"quantity":"10쪽"},
+                  {"id":null,"title":"평일 정리","repeat":"WEEKDAYS","startsLocalTime":null,"quantity":null}]}
+                """);
+        var base = postPlanner(owner, csrf, templates, (ObjectNode) example);
+        var alternate = postPlanner(owner, csrf, templates, ((ObjectNode) example).deepCopy().put("title", "오늘만 다른 루틴"));
+        String useBase = json.createObjectNode().set("templateId", base.get("id")).toString();
+        String useAlternate = json.createObjectNode().set("templateId", alternate.get("id")).toString();
+        String defaults = "/api/planner/routine-default";
+        assertThat(owner.write(defaults, "PUT", csrf, useBase).statusCode()).isEqualTo(200);
+        assertError(other.write(defaults, "PUT", csrfToken(other), useBase), 404, "NOT_FOUND");
+        String friday = "/api/planner/days/2030-06-14/routine";
+        String useDefault = "{\"templateId\":null}";
+        var first = owner.writeAsync(friday, "PUT", csrf, useDefault);
+        var simultaneous = second.writeAsync(friday, "PUT", secondCsrf, useDefault);
+        var day = json.readTree(first.get(10, TimeUnit.SECONDS).body());
+        assertThat(json.readTree(simultaneous.get(10, TimeUnit.SECONDS).body())).isEqualTo(day);
+        assertThat(day.get("entries")).hasSize(2);
+        var daily = day.get("entries").get(0);
+        String entry = friday.replace("/routine", "/routine-entries/") + daily.get("id").asString();
+        String update = "{\"status\":\"DONE\",\"position\":1,\"quantity\":\"12쪽\",\"progressMemo\":\"14쪽부터\",\"expectedVersion\":1}";
+        assertThat(owner.write(entry, "PATCH", csrf, update).statusCode()).isEqualTo(200);
+        assertError(second.write(entry, "PATCH", secondCsrf, update), 409, "VERSION_CONFLICT");
+        assertThat(owner.write(friday, "PUT", csrf, useAlternate).statusCode()).isEqualTo(200);
+        var restored = json.readTree(owner.write(friday, "PUT", csrf, useBase).body());
+        var existing = restored.get("entries").get(1);
+        assertThat(existing.get("id")).isEqualTo(daily.get("id"));
+        assertThat(existing.get("status").asString()).isEqualTo("DONE");
+        assertThat(existing.get("progressMemo").asString()).isEqualTo("14쪽부터");
+        assertThat(owner.write(entry, "PATCH", csrf, "{\"status\":\"SKIPPED\",\"expectedVersion\":2}").statusCode()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM routine_snapshots WHERE owner_id = ?", Long.class, accountId(owner)))
+                .isEqualTo(2);
+
+        when(clock.instant()).thenReturn(Instant.parse("2030-06-15T00:00:00Z"));
+        var weekend = json.readTree(second.write("/api/planner/days/2030-06-15/routine", "PUT", secondCsrf, useDefault).body());
+        assertThat(weekend.get("templateId")).isEqualTo(base.get("id"));
+        assertThat(weekend.get("entries")).hasSize(1);
+        var next = weekend.get("entries").get(0);
+        assertThat(next.get("quantity").asString()).isEqualTo("10쪽");
+        assertThat(next.get("status").asString()).isEqualTo("PENDING");
+        assertThat(next.get("progressMemo").isNull()).isTrue();
+        assertThat(next.get("recentDate").asString()).isEqualTo("2030-06-14");
+        assertThat(next.get("recentMemo").asString()).isEqualTo("14쪽부터");
+        assertError(owner.write(entry, "PATCH", csrf, "{\"status\":\"DONE\",\"expectedVersion\":3}"), 400, "VALIDATION_FAILED");
+    }
+
+    @Test
+    void rollsBackReflectionWithAStaleTaskAndKeepsFixedDatesAndWeeklyCompletions() throws Exception {
+        var owner = signIn("reflection-owner", "회고 계정");
+        String csrf = csrfToken(owner);
+        when(clock.instant()).thenReturn(Instant.parse("2030-06-12T10:00:00Z"));
+        var plan = json.createObjectNode().put("title", "첫 할 일").put("plannedDate", "2030-06-12")
+                .put("dueAt", "2030-06-12T11:00:00Z").put("memo", "개인 메모");
+        String tasks = "/api/planner/tasks";
+        var first = postPlanner(owner, csrf, tasks, plan);
+        var second = postPlanner(owner, csrf, tasks, plan.deepCopy().put("title", "둘째 할 일"));
+        var completed = postPlanner(owner, csrf, tasks, plan.deepCopy().put("title", "완료할 일"));
+        String completedId = completed.get("id").asString();
+        assertThat(owner.write("/api/today/tasks/" + completedId, "PATCH", csrf, "{\"isCompleted\":true,\"expectedVersion\":1}")
+                .statusCode()).isEqualTo(200);
+        String path = "/api/planner/reflections/2030-06-12";
+        String id = first.get("id").asString();
+        var saved = json.createObjectNode().put("note", "내일 계속").put("targetDate", "2030-06-13");
+        saved.putArray("moveTasks").addObject().put("taskId", id).put("expectedVersion", 1);
+        var invalid = saved.deepCopy();
+        ((tools.jackson.databind.node.ArrayNode) invalid.get("moveTasks")).addObject().put("taskId", second.get("id").asString()).put("expectedVersion", 2);
+        String key = UUID.randomUUID().toString();
+        assertError(owner.write(path, "PUT", csrf, saved.toString()), 400, "VALIDATION_FAILED");
+        assertError(owner.putWithKey(path, key, csrf, invalid.toString()), 409, "VERSION_CONFLICT");
+        assertError(owner.get(path), 404, "NOT_FOUND");
+        assertThat(json.readTree(owner.get(tasks + "/" + id).body())).isEqualTo(first);
+        var response = owner.putWithKey(path, key, csrf, saved.toString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(owner.putWithKey(path, key, csrf, saved.toString()).body())).isEqualTo(json.readTree(response.body()));
+        assertThat(owner.putWithKey(path, UUID.randomUUID().toString(), csrf, saved.toString()).statusCode()).isEqualTo(200);
+        var moved = json.readTree(owner.get(tasks + "/" + id).body());
+        assertThat(moved.get("plannedDate").asString()).isEqualTo("2030-06-13");
+        assertThat(moved.get("dueAt")).isEqualTo(first.get("dueAt"));
+        assertThat(moved.get("memo")).isEqualTo(first.get("memo"));
+        assertThat(moved.get("version").asInt()).isEqualTo(2);
+        assertThat(json.readTree(owner.get(path + "/candidates").body()).get("candidates")).containsExactly(second);
+        var week = json.readTree(owner.get("/api/planner/weeks/2030-06-12").body());
+        assertThat(week.get("weekStart").asString()).isEqualTo("2030-06-10");
+        assertThat(week.get("days").get(2).get("completed").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void publishesOnlyReviewedTaskFieldsAndWithdrawsThemAcrossMembershipChanges() throws Exception {
+        var leader = signIn("share-leader", "팀장");
+        var owner = signIn("share-owner", "공유한 멤버");
+        var viewer = signIn("share-viewer", "보는 멤버");
+        var outsider = signIn("share-other", "외부인");
+        String leadCsrf = csrfToken(leader);
+        String ownerCsrf = csrfToken(owner);
+        String viewCsrf = csrfToken(viewer);
+        String team = createTeamPath(leader, leadCsrf);
+        assertThat(owner.acceptInvitation(issue(leader, team + "/invitations", leadCsrf).token(), ownerCsrf)
+                .statusCode()).isEqualTo(200);
+        assertThat(viewer.acceptInvitation(issue(leader, team + "/invitations", leadCsrf).token(), viewCsrf)
+                .statusCode()).isEqualTo(200);
+        String viewerId = membershipId(leader, team, 2);
+        String ownerId = membershipId(leader, team, 1);
+        String meeting = createMeetingPath(leader, leadCsrf, team, UNSCHEDULED_MEETING);
+        String shares = meeting + "/shared-tasks";
+        String tasks = "/api/planner/tasks";
+        var plan = json.createObjectNode().put("title", "확정한 준비").putNull("plannedDate")
+                .put("dueAt", "2030-06-12T11:27:49Z").put("memo", "공개하면 안 되는 메모");
+        var task = postPlanner(owner, ownerCsrf, tasks, plan);
+        String taskPath = tasks + "/" + task.get("id").asString();
+        var preview = json.createObjectNode().set("sourceTaskId", task.get("id"));
+        preview.put("shareDueAt", true).put("expectedTitle", "확정한 준비").set("expectedDueAt", task.get("dueAt"));
+        String key = UUID.randomUUID().toString();
+        assertError(outsider.get(shares), 404, "NOT_FOUND");
+        assertError(viewer.postWithKey(shares, key, viewCsrf, preview.toString()), 404, "NOT_FOUND");
+        assertError(owner.postWithKey(shares, key, ownerCsrf, preview.deepCopy().put("expectedTitle", "오래된 제목").toString()),
+                409, "VERSION_CONFLICT");
+        var submitted = owner.postWithKeyAsync(shares, key, ownerCsrf, preview.toString());
+        var retried = owner.postWithKeyAsync(shares, key, ownerCsrf, preview.toString());
+        var one = submitted.get(10, TimeUnit.SECONDS);
+        var two = retried.get(10, TimeUnit.SECONDS);
+        assertThat(List.of(one.statusCode(), two.statusCode())).containsExactlyInAnyOrder(200, 201);
+        assertPrivateNoStore(one);
+        var shared = json.readTree(one.body());
+        assertThat(json.readTree(two.body())).isEqualTo(shared);
+        assertThat(shared.propertyNames()).containsExactlyInAnyOrder("id", "sharedByMembershipId", "title", "dueAt", "sharedAt");
+        assertThat(shared.get("dueAt")).isEqualTo(task.get("dueAt"));
+        assertThat(json.readTree(viewer.get(shares).body()).get("items")).containsExactly(shared);
+        String publicPath = shares + "/" + shared.get("id").asString();
+        assertThat(json.readTree(viewer.get(publicPath).body())).isEqualTo(shared);
+        assertError(viewer.write(publicPath, "DELETE", viewCsrf, null), 403, "FORBIDDEN");
+
+        var repeat = owner.postWithKey(shares, UUID.randomUUID().toString(), ownerCsrf, preview.toString());
+        assertThat(repeat.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(repeat.body())).isEqualTo(shared);
+        var withoutDue = preview.deepCopy().put("shareDueAt", false).putNull("expectedDueAt");
+        assertError(owner.postWithKey(shares, UUID.randomUUID().toString(), ownerCsrf, withoutDue.toString()),
+                409, "SHARE_ALREADY_PUBLISHED");
+
+        var updatedPlan = plan.deepCopy().put("title", "내 원본만 변경").putNull("dueAt").put("isCompleted", true).put("expectedVersion", 1);
+        assertThat(owner.write(taskPath, "PUT", ownerCsrf, updatedPlan.toString()).statusCode()).isEqualTo(200);
+        assertError(owner.postWithKey(shares, UUID.randomUUID().toString(), ownerCsrf,
+                withoutDue.deepCopy().put("expectedTitle", "내 원본만 변경").toString()), 409, "SHARE_ALREADY_PUBLISHED");
+        assertThat(json.readTree(owner.postWithKey(shares, key, ownerCsrf, preview.toString()).body())).isEqualTo(shared);
+        assertThat(json.readTree(viewer.get(publicPath).body())).isEqualTo(shared);
+        assertThat(leader.write(team + "/members/" + viewerId, "DELETE", leadCsrf, null).statusCode()).isEqualTo(204);
+        assertError(viewer.get(shares), 404, "NOT_FOUND");
+        assertError(viewer.get(publicPath), 404, "NOT_FOUND");
+        assertThat(owner.write(publicPath, "DELETE", ownerCsrf, null).statusCode()).isEqualTo(204);
+        assertThat(json.readTree(leader.get(shares).body()).get("items")).isEmpty();
+        assertError(leader.get(publicPath), 404, "NOT_FOUND");
+        var original = json.readTree(owner.get(taskPath).body());
+        assertThat(original.get("title").asString()).isEqualTo("내 원본만 변경");
+        assertThat(original.get("memo").asString()).isEqualTo("공개하면 안 되는 메모");
+        assertThat(original.get("completedAt").isNull()).isFalse();
+
+        var fresh = preview.deepCopy().put("expectedTitle", "내 원본만 변경").put("shareDueAt", false).putNull("expectedDueAt");
+        var sharedAgain = postPlanner(owner, ownerCsrf, shares, fresh);
+        assertThat(sharedAgain.get("dueAt").isNull()).isTrue();
+        String nextPublicPath = shares + "/" + sharedAgain.get("id").asString();
+        assertThat(leader.write(team + "/members/" + ownerId, "DELETE", leadCsrf, null).statusCode()).isEqualTo(204);
+        assertError(owner.get(shares), 404, "NOT_FOUND");
+        assertError(leader.get(nextPublicPath), 404, "NOT_FOUND");
+        assertThat(owner.acceptInvitation(issue(leader, team + "/invitations", leadCsrf).token(), ownerCsrf)
+                .statusCode()).isEqualTo(200);
+        assertThat(json.readTree(owner.get(shares).body()).get("items")).isEmpty();
+    }
+
+    private JsonNode postPlanner(Browser owner, String csrf, String path, ObjectNode body) throws Exception {
+        var response = owner.postWithKey(path, UUID.randomUUID().toString(), csrf, body.toString());
+        assertThat(response.statusCode()).isEqualTo(201);
+        return json.readTree(response.body());
+    }
+
     private JsonNode readToday(Browser owner) throws Exception {
         var response = owner.get("/api/today");
         assertThat(response.statusCode()).isEqualTo(200);
@@ -2508,12 +2984,14 @@ class OidcSessionIntegrationTest {
     private ObjectNode seedPersonalTask(UUID owner, JsonNode preparation, String title, String completed, String memo) {
         var id = UUID.randomUUID();
         var planned = LocalDate.parse("2029-12-31");
-        jdbc.update("""
+        var capturedDate = jdbc.queryForObject("""
                 INSERT INTO personal_tasks (id, owner_id, preparation_id, title, planned_date, completed_at, memo, version)
                 VALUES (?, ?, ?, ?, ?, ?, ?, 3)
-                """, id, owner, UUID.fromString(preparation.get("id").asString()), title, planned,
+                RETURNING (created_at AT TIME ZONE 'Asia/Seoul')::date
+                """, LocalDate.class, id, owner, UUID.fromString(preparation.get("id").asString()), title, planned,
                 completed == null ? null : Timestamp.from(Instant.parse(completed)), memo);
         return json.createObjectNode().put("id", id.toString()).put("title", title).put("plannedDate", planned.toString())
+                .put("capturedDate", capturedDate.toString())
                 .put("completedAt", completed).put("memo", memo).put("version", 3).putNull("source").putNull("dueAt");
     }
 
@@ -2646,6 +3124,10 @@ class OidcSessionIntegrationTest {
             if ("1".equals(System.getenv("SHAREROOM_PUSH_BROWSER_SMOKE"))) timeout += 180;
             if ("1".equals(System.getenv("SHAREROOM_PREPARATION_BROWSER_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_REPEAT_PILOT_SMOKE"))) timeout += 180;
+            if ("1".equals(System.getenv("SHAREROOM_SETTINGS_BROWSER_SMOKE"))) timeout += 150;
+            if ("1".equals(System.getenv("SHAREROOM_PLANNER_BROWSER_SMOKE"))) timeout += 150;
+            if ("1".equals(System.getenv("SHAREROOM_ROUTINE_BROWSER_SMOKE"))) timeout += 150;
+            if ("1".equals(System.getenv("SHAREROOM_SHARE_TASK_BROWSER_SMOKE"))) timeout += 150;
             assertThat(browser.waitFor(timeout, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
             assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
         } finally {
@@ -2763,6 +3245,11 @@ class OidcSessionIntegrationTest {
 
         HttpResponse<String> postWithKey(String path, String key, String csrfToken, String body) throws Exception {
             return client.send(keyedPost(path, key, csrfToken, body), HttpResponse.BodyHandlers.ofString());
+        }
+
+        HttpResponse<String> putWithKey(String path, String key, String csrfToken, String body) throws Exception {
+            return client.send(writeRequest(path, "PUT", csrfToken, body).header("Idempotency-Key", key).build(),
+                    HttpResponse.BodyHandlers.ofString());
         }
 
         HttpResponse<Void> postWithKeyDiscardingBody(String path, String key, String csrfToken, String body)

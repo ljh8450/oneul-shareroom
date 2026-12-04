@@ -379,6 +379,22 @@ try {
     const { exerciseRepeatPilot } = await import('./repeat-pilot-browser-smoke.mjs');
     await exerciseRepeatPilot({ page, signIn, address, output, allowExternal: tab => externalPopups.add(tab.context()) });
   }
+  if (process.env.SHAREROOM_SETTINGS_BROWSER_SMOKE === '1') {
+    const { exerciseSettings } = await import('./settings-browser-smoke.mjs');
+    await exerciseSettings({ page, signIn, address, output });
+  }
+  if (process.env.SHAREROOM_PLANNER_BROWSER_SMOKE === '1') {
+    const { exercisePlanner } = await import('./planner-browser-smoke.mjs');
+    await exercisePlanner({ page, signIn, address, output });
+  }
+  if (process.env.SHAREROOM_ROUTINE_BROWSER_SMOKE === '1') {
+    const { exerciseRoutines } = await import('./routine-browser-smoke.mjs');
+    await exerciseRoutines({ page, signIn, address, output });
+  }
+  if (process.env.SHAREROOM_SHARE_TASK_BROWSER_SMOKE === '1') {
+    const { exerciseTaskSharing } = await import('./task-share-browser-smoke.mjs');
+    await exerciseTaskSharing({ page, signIn, address, output });
+  }
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpectedTabs, [], 'Team navigation must stay in each existing browser tab.');
   console.log('PASS rejoin, self-leave, session expiry and OIDC account switch denying the prior team address');

@@ -2,8 +2,12 @@ package com.oneul.shareroom.account;
 
 import java.util.UUID;
 
+import com.oneul.shareroom.api.ApiFailure;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import static com.oneul.shareroom.api.ApiFailure.Reason.AUTH_REQUIRED;
+import static com.oneul.shareroom.api.ApiRequest.requiredText;
 
 @Service
 public class AccountService {
@@ -23,5 +27,14 @@ public class AccountService {
         }
         accounts.insertIfAbsent(UUID.randomUUID(), issuer, subject, displayName);
         return accounts.findByOidcIssuerAndOidcSubject(issuer, subject).orElseThrow().getId();
+    }
+
+    @Transactional
+    public String updateDisplayName(UUID id, String value) {
+        String name = requiredText(value, DISPLAY_NAME_LIMIT);
+        if (accounts.updateDisplayName(id, name) == 0) {
+            throw new ApiFailure(AUTH_REQUIRED);
+        }
+        return name;
     }
 }

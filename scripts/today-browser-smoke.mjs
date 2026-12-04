@@ -96,7 +96,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     assert.deepEqual(empty.meetings, []);
     assert.equal(empty.timeZone, 'Asia/Seoul');
     await byRole(leader, 'heading', '내 준비').waitFor();
-    await leader.getByText('오늘 예정된 회차가 없어요.', { exact: true }).waitFor();
+    await leader.getByText('오늘 예정된 일정이 없어요.', { exact: true }).waitFor();
     await leader.getByText('오늘 목록에 담긴 준비가 없어요.', { exact: true }).waitFor();
     await leader.locator(`main time[datetime="${empty.date}"]`).filter({ hasText: /서울 기준/ }).waitFor();
     await expectFocus(leader, byRole(leader, 'heading', '오늘'));

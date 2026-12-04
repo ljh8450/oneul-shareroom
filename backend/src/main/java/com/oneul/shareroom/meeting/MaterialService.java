@@ -25,9 +25,11 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
 class MaterialService {
     private static final String CREATE_MATERIAL = "createMeetingMaterial";
     private static final String SELECT_MATERIAL = """
-            SELECT m.id, m.title, m.kind, m.url, m.source_meeting_id, source.title AS source_meeting_title
+            SELECT m.id, m.title, m.kind, m.url, m.source_meeting_id, source.title AS source_meeting_title,
+                   author.display_name AS author_display_name
             FROM materials m
             JOIN meetings source ON source.team_id = m.team_id AND source.id = m.source_meeting_id
+            JOIN accounts author ON author.id = m.created_by
             """;
 
     private final JdbcTemplate jdbc;
@@ -141,7 +143,8 @@ class MaterialService {
     private static Material material(ResultSet row, int index) throws SQLException {
         return new Material(row.getObject("id", UUID.class), row.getString("title"),
                 Kind.valueOf(row.getString("kind")), row.getString("url"),
-                row.getObject("source_meeting_id", UUID.class), row.getString("source_meeting_title"));
+                row.getObject("source_meeting_id", UUID.class), row.getString("source_meeting_title"),
+                row.getString("author_display_name"));
     }
 
     enum Kind { TEMPLATE, DECISION, REFERENCE }
@@ -149,7 +152,8 @@ class MaterialService {
     record MaterialWrite(String title, Kind kind, String url) {
     }
 
-    record Material(UUID id, String title, Kind kind, String url, UUID sourceMeetingId, String sourceMeetingTitle) {
+    record Material(UUID id, String title, Kind kind, String url, UUID sourceMeetingId, String sourceMeetingTitle,
+                    String authorDisplayName) {
     }
 
     record CreatedMaterial(Material material, boolean created) {

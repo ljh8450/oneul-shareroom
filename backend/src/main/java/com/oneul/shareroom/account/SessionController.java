@@ -19,10 +19,13 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 
 import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 
@@ -31,12 +34,15 @@ import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 class SessionController {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private final AccountRepository accounts;
+    private final AccountService accountService;
     private final ApiSecurityErrors errors;
     private final PushSubscriptions pushSubscriptions;
     private final SecurityContextLogoutHandler logoutHandler = new SecurityContextLogoutHandler();
 
-    SessionController(AccountRepository accounts, ApiSecurityErrors errors, PushSubscriptions pushSubscriptions) {
+    SessionController(AccountRepository accounts, AccountService accountService, ApiSecurityErrors errors,
+            PushSubscriptions pushSubscriptions) {
         this.accounts = accounts;
+        this.accountService = accountService;
         this.errors = errors;
         this.pushSubscriptions = pushSubscriptions;
     }
@@ -54,8 +60,20 @@ class SessionController {
             return null;
         }
         var current = account.get();
+        return meResponse(current.getId(), current.getDisplayName());
+    }
+
+    @PatchMapping("/me")
+    ResponseEntity<Me> updateProfile(@AuthenticationPrincipal AccountOidcUser user, @RequestBody JsonNode body) {
+        UUID id = ApiRequest.accountId(user);
+        ApiRequest.requireObjectSize(body, 1);
+        String displayName = accountService.updateDisplayName(id, ApiRequest.stringValue(body.path("displayName")));
+        return meResponse(id, displayName);
+    }
+
+    private static ResponseEntity<Me> meResponse(UUID id, String displayName) {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
-                .body(new Me(current.getId(), current.getDisplayName(), LocalDate.now(SEOUL), SEOUL.getId()));
+                .body(new Me(id, displayName, LocalDate.now(SEOUL), SEOUL.getId()));
     }
 
     @GetMapping("/csrf")

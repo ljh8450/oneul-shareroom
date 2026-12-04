@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  getTeam, issueInvite, revokeInvite, revokeMember, TeamApiError, teamErrorMessage,
+  changeTeamName, getTeam, issueInvite, revokeInvite, revokeMember, TeamApiError, teamErrorMessage, transferTeamLeader,
 } from './teamApi';
 import type { IssuedInvite, TeamMember } from './teamApi';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
@@ -11,13 +11,15 @@ type Confirmation =
   | { kind: 'replace' }
   | { kind: 'revoke'; inviteId: string }
   | { kind: 'remove'; member: TeamMember }
-  | { kind: 'leave'; member: TeamMember };
+  | { kind: 'leave'; member: TeamMember }
+  | { kind: 'transfer'; member: TeamMember; key: string };
 
 const confirmationCopy = {
   replace: { title: '새 초대 링크를 만들까요?', description: '지금 링크는 취소되고 새 링크가 생겨요.', button: '새 링크 발급' },
   revoke: { title: '초대 링크를 취소할까요?', description: '이 링크로 팀에 참여할 수 없게 돼요.', button: '초대 취소' },
   remove: { title: '팀에서 멤버를 제외할까요?', description: '이 멤버는 팀을 더 이상 열 수 없어요.', button: '멤버 제외' },
   leave: { title: '이 팀에서 탈퇴할까요?', description: '다시 참여하려면 팀장의 새 초대가 필요해요.', button: '팀 탈퇴' },
+  transfer: { title: '팀장을 위임할까요?', description: '선택한 멤버가 팀장이 되고, 나는 일반 멤버로 남아요.', button: '팀장 위임 확정' },
 };
 
 const inviteTime = new Intl.DateTimeFormat('ko-KR', {
@@ -61,13 +63,19 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   const [issued, setIssued] = useState<IssuedInvite | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [status, setStatus] = useState('');
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [targetId, setTargetId] = useState('');
   const confirmDialog = useRef<HTMLDialogElement>(null);
   const confirmTrigger = useRef<HTMLElement | null>(null);
   const linkField = useRef<HTMLInputElement>(null);
   const membersHeading = useRef<HTMLHeadingElement>(null);
   const teamVisible = active && !loading && result.kind === 'ready' && !result.refreshFailure;
+  const transferTarget = confirmation?.kind === 'transfer' && result.kind === 'ready'
+    ? result.data.members.find(member => member.membershipId === confirmation.member.membershipId && member.role === 'MEMBER')
+    : undefined;
   const mayConfirm = confirmation !== null && result.kind === 'ready'
-    && result.data.team.role === (confirmation.kind === 'leave' ? 'MEMBER' : 'LEADER');
+    && result.data.team.role === (confirmation.kind === 'leave' ? 'MEMBER' : 'LEADER')
+    && (confirmation.kind !== 'transfer' || Boolean(transferTarget));
   const dialogAvailable = teamVisible && !checking && mayConfirm;
 
   useEffect(() => {
@@ -81,6 +89,14 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
       else membersHeading.current?.focus();
     };
   }, [dialogAvailable]);
+
+  useEffect(() => {
+    if (confirmation?.kind === 'transfer' && teamVisible && !checking && !mayConfirm && !action.busy) {
+      setConfirmation(null);
+      setTargetId('');
+      setStatus('팀 정보가 바뀌었어요. 최신 멤버 목록을 확인해 주세요.');
+    }
+  }, [confirmation, teamVisible, checking, mayConfirm, action.busy]);
 
   // A refreshed team can have lost its active invite while this tab still holds the old link.
   const activeId = result.kind === 'ready' ? result.data.activeInvitationId : undefined;
@@ -109,7 +125,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   }
 
   function confirm() {
-    if (!confirmation) return;
+    if (!confirmation || !dialogAvailable) return;
     if (confirmation.kind === 'replace') {
       void issue();
       return;
@@ -121,6 +137,14 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
           if (signal.aborted) return;
           update(team => ({ ...team, activeInvitationId: null }));
           setStatus('초대 링크를 취소했어요.');
+        } else if (confirmation.kind === 'transfer') {
+          const saved = await transferTeamLeader(accountId, teamId, confirmation.member.membershipId, confirmation.key, signal);
+          if (signal.aborted) return;
+          update(() => saved);
+          setTargetId('');
+          setNameDraft(null);
+          setStatus('팀장 위임을 완료했어요.');
+          requestAnimationFrame(() => membersHeading.current?.focus());
         } else {
           await revokeMember(accountId, teamId, confirmation.member.membershipId, signal);
           if (signal.aborted) return;
@@ -136,6 +160,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         setConfirmation(null);
       } catch (error) {
         if (!signal.aborted && error instanceof TeamApiError && [403, 404, 409].includes(error.status)) {
+          if (confirmation.kind === 'transfer') setTargetId('');
           setConfirmation(null);
           reload();
         }
@@ -170,7 +195,15 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   const { team, members, activeInvitationId } = result.data;
   const invite = issued && issued.id === activeInvitationId ? issued : null;
   const self = members.find(member => member.accountId === accountId);
+  const eligible = members.filter(member => member.role === 'MEMBER');
+  const selected = eligible.find(member => member.membershipId === targetId);
+  const name = (nameDraft ?? team.name).trim();
   const dialog = confirmation && mayConfirm ? confirmationCopy[confirmation.kind] : null;
+
+  function memberLabel(member: TeamMember) {
+    return members.some(other => other !== member && other.displayName === member.displayName)
+      ? `${member.displayName} · 멤버 ${member.membershipId.slice(-8)}` : member.displayName;
+  }
 
   const content = (
     <>
@@ -191,11 +224,11 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
           <ul className="team-rows">
             {members.map(member => (
               <li className="team-row" key={member.membershipId}>
-                <strong>{member.displayName}{member.accountId === accountId && <small>나</small>}</strong>
+                <strong>{memberLabel(member)}{member.accountId === accountId && <small>나</small>}</strong>
                 <span className="team-role">{member.role === 'LEADER' ? '팀장' : '멤버'}</span>
                 {team.role === 'LEADER' && member.role !== 'LEADER' && (
                   <button className="team-text-button team-danger-text" type="button" disabled={action.busy}
-                    aria-label={member.displayName + ' 멤버 제외'} onClick={() => ask({ kind: 'remove', member })}>
+                    aria-label={memberLabel(member) + ' 멤버 제외'} onClick={() => ask({ kind: 'remove', member })}>
                     제외
                   </button>
                 )}
@@ -225,7 +258,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
             <div className="team-actions">
               <button className="team-primary" type="button" disabled={action.busy}
                 onClick={() => activeInvitationId ? ask({ kind: 'replace' }) : void issue()}>
-                {action.busy && !confirmation ? '발급 중' : activeInvitationId ? '새 링크 발급' : '초대 링크 발급'}
+                {activeInvitationId ? '새 링크 발급' : '초대 링크 발급'}
               </button>
               {activeInvitationId && (
                 <button className="team-secondary" type="button" disabled={action.busy}
@@ -235,6 +268,53 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
           </section>
         )}
       </div>
+      {team.role === 'LEADER' && <section className="team-card team-settings" aria-labelledby="team-settings-heading">
+        <h2 id="team-settings-heading">팀 설정</h2>
+        <form onSubmit={event => {
+          event.preventDefault();
+          if (checking) return;
+          setStatus('');
+          void action.run(async signal => {
+            try {
+              const saved = await changeTeamName(accountId, teamId, name, signal);
+              if (signal.aborted) return;
+              update(data => ({ ...data, team: saved }));
+              setNameDraft(null);
+              setStatus('팀 이름을 저장했어요.');
+            } catch (error) {
+              if (!signal.aborted && error instanceof TeamApiError && [403, 404].includes(error.status)) reload();
+              throw error;
+            }
+          });
+        }}>
+          <label htmlFor="team-settings-name">팀 이름</label>
+          <input id="team-settings-name" required value={nameDraft ?? team.name} disabled={action.busy}
+            onChange={event => setNameDraft(event.target.value)} />
+          <div className="team-actions">
+            <button className="team-primary" type="submit"
+              disabled={checking || action.busy || !name || [...name].length > 80 || name === team.name}>팀 이름 저장</button>
+          </div>
+        </form>
+        {eligible.length ? <form onSubmit={event => {
+          event.preventDefault();
+          if (selected && !checking) {
+            setStatus('');
+            ask({ kind: 'transfer', member: selected, key: crypto.randomUUID() });
+          }
+        }}>
+          <label htmlFor="team-settings-leader">다음 팀장</label>
+          <select id="team-settings-leader" value={selected?.membershipId ?? ''} disabled={action.busy}
+            onChange={event => setTargetId(event.target.value)} required>
+            <option value="">멤버 선택</option>
+            {eligible.map(member => <option key={member.membershipId} value={member.membershipId}>
+              {memberLabel(member)}
+            </option>)}
+          </select>
+          <div className="team-actions">
+            <button type="submit" className="team-secondary" disabled={checking || action.busy || !selected}>위임 내용 확인</button>
+          </div>
+        </form> : <p className="team-meta">함께 참여 중인 멤버가 있으면 팀장을 위임할 수 있어요.</p>}
+      </section>}
       {dialog && (
         <dialog className="team-dialog" ref={confirmDialog} aria-labelledby="team-confirmation"
           aria-describedby="team-confirmation-description" onCancel={event => {
@@ -244,6 +324,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
           <h2 id="team-confirmation">{dialog.title}</h2>
           <p id="team-confirmation-description">
             {confirmation?.kind === 'remove' && <strong>{confirmation.member.displayName} 님. </strong>}
+            {transferTarget && <strong>{memberLabel(transferTarget)} 님에게 위임합니다. </strong>}
             {dialog.description}
           </p>
           {action.error != null && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}

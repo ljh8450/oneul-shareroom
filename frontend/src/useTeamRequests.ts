@@ -9,18 +9,19 @@ type Result<T> =
 export const WorkspaceRefresh = createContext({ workspaceRevision: 0, checkingSession: false });
 
 export function useTeamQuery<T>(read: (signal: AbortSignal) => Promise<T>, active: boolean, checkSession: () => void,
-    keepReadyOnRefresh = false) {
+    keepReadyOnRefresh = false, dataRevision = 0) {
   const [result, setResult] = useState<Result<T>>({ kind: 'loading' });
   const [checking, setChecking] = useState(true);
   const [blocking, setBlocking] = useState(true);
   const [revision, setRevision] = useState(0);
   const { workspaceRevision, checkingSession } = useContext(WorkspaceRefresh);
   const writeRevision = useRef(0);
-  const previous = useRef<{ read: typeof read; active: boolean; revision: number; workspaceRevision: number }>(null);
+  const previous = useRef<{ read: typeof read; active: boolean; revision: number; workspaceRevision: number; dataRevision: number }>(null);
   useEffect(() => {
     const background = previous.current?.read === read && previous.current.active === active
-      && previous.current.revision === revision && previous.current.workspaceRevision !== workspaceRevision;
-    previous.current = { read, active, revision, workspaceRevision };
+      && previous.current.revision === revision
+      && (previous.current.workspaceRevision !== workspaceRevision || previous.current.dataRevision !== dataRevision);
+    previous.current = { read, active, revision, workspaceRevision, dataRevision };
     setChecking(true);
     setBlocking(!background);
     if (!background && !keepReadyOnRefresh) setResult({ kind: 'loading' });
@@ -51,7 +52,7 @@ export function useTeamQuery<T>(read: (signal: AbortSignal) => Promise<T>, activ
       if (error instanceof TeamApiError && error.status === 401) checkSession();
     });
     return () => controller.abort();
-  }, [read, active, revision, checkSession, keepReadyOnRefresh, workspaceRevision]);
+  }, [read, active, revision, checkSession, keepReadyOnRefresh, workspaceRevision, dataRevision]);
 
   function reload() {
     setRevision(value => value + 1);
@@ -62,7 +63,8 @@ export function useTeamQuery<T>(read: (signal: AbortSignal) => Promise<T>, activ
     setResult(previous => previous.kind === 'ready' ? { ...previous, data: change(previous.data) } : previous);
   }
 
-  const pendingRefresh = previous.current !== null && previous.current.workspaceRevision !== workspaceRevision;
+  const pendingRefresh = previous.current !== null
+    && (previous.current.workspaceRevision !== workspaceRevision || previous.current.dataRevision !== dataRevision);
   return { result, checking: checking || checkingSession || pendingRefresh, loading: checking && blocking, reload, update };
 }
 

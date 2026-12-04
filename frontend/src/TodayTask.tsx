@@ -8,9 +8,9 @@ import { useTeamAction } from './useTeamRequests';
 
 type Conflict = { changes: TaskChanges; loaded: boolean };
 
-export function TodayTask({ task, accountId, checkSession, onUpdate, trackEditing, reload }: {
+export function TodayTask({ task, accountId, checkSession, onUpdate, trackEditing, reload, share }: {
   task: PersonalTask; accountId: string; checkSession: () => void;
-  onUpdate: (task: PersonalTask) => void; trackEditing: (id: string, editing: boolean) => void; reload: () => void;
+  onUpdate: (task: PersonalTask) => void; trackEditing: (id: string, editing: boolean) => void; reload: () => void; share: () => void;
 }) {
   const [draft, setDraft] = useState<{ text: string; version: number } | null>(null);
   const [conflict, setConflict] = useState<Conflict | null>(null);
@@ -140,5 +140,6 @@ export function TodayTask({ task, accountId, checkSession, onUpdate, trackEditin
     </div>}
     {action.error != null && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
     {notice && <p className="team-meta" role="status">{notice}</p>}
+    <button className="team-text-button" type="button" aria-label={task.title + ' 공유'} onClick={share}>회차에 공유</button>
   </article>;
 }
