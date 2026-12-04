@@ -3406,13 +3406,13 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "회차 참여자에게 현재 자료·슬라이드와 진행 상태를 반환한다."
+      description: "회차 참여자에게 발표 자료의 공유 버전, 화면 모드와 현재 슬라이드를 반환한다."
       x-priority: "중"
       x-feature-ids: [PRES-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
     put:
       tags: ["발표와 채팅"]
-      summary: "발표 시작·슬라이드 변경·종료"
+      summary: "발표 시작·모드 변경·슬라이드 이동·종료"
       operationId: setPresentationStage
       parameters:
         - $ref: "#/components/parameters/TeamId"
@@ -3446,10 +3446,42 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "팀장이 확정하는 공유 상태를 갱신한다. 자료는 같은 회차에서 접근 가능한 범위여야 한다."
+      description: "현재 팀장이 이 회차의 승인된 발표자료 버전으로 시작하고 진행 중에는 같은 버전을 사용한다."
       x-priority: "중"
       x-feature-ids: [PRES-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
+  /api/teams/{teamId}/meetings/{meetingId}/stage/decks:
+    get:
+      tags: ["발표와 채팅"]
+      summary: "발표 가능한 팀 공유본"
+      operationId: listPresentationDecks
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      x-access: "활성 팀 멤버"
+      responses:
+        "200":
+          description: "조회 또는 갱신 결과"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StageDeckList"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      description: "이 회차에서 승인된 발표 초안의 최신 공유 버전을 조회한다."
+      x-priority: "중"
+      x-feature-ids: [PRES-01]
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/feedback:
     get:
       tags: ["발표와 채팅"]
@@ -3478,10 +3510,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "활성 멤버에게 위치와 자료 버전이 연결된 피드백을 제공한다."
+      description: "활성 멤버에게 피드백 위치와 원본 버전을 반환한다. 커서는 더 오래된 항목을 읽을 순번이다."
       x-priority: "중"
       x-feature-ids: [PRES-02, PRES-04]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
     post:
       tags: ["발표와 채팅"]
       summary: "질문·피드백 등록"
@@ -3528,7 +3560,7 @@ paths:
       description: "위치 종류에 따라 자료·버전·페이지나 번호·캡처 좌표를 검증한다."
       x-priority: "중"
       x-feature-ids: [PRES-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/feedback/{feedbackId}:
     patch:
       tags: ["발표와 채팅"]
@@ -3570,8 +3602,37 @@ paths:
       description: "작성자의 본문 수정과 작성자 또는 팀장의 해결 처리를 허용하며 최신 버전을 검사한다."
       x-priority: "중"
       x-feature-ids: [PRES-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/feedback-transfers:
+    get:
+      tags: ["발표와 채팅"]
+      summary: "피드백 이동 이력 조회"
+      operationId: listMeetingFeedbackTransfers
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+      x-access: "활성 팀 멤버"
+      responses:
+        "200":
+          description: "조회 또는 갱신 결과"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedbackTransferHistory"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      description: "팀 목적지와 본인이 만든 개인 할 일의 원본·목적지 연결을 조회한다."
+      x-priority: "중"
+      x-feature-ids: [PRES-04]
+      x-design-status: "구현 계약"
     post:
       tags: ["발표와 채팅"]
       summary: "선택 피드백을 안건·준비·개인 작업으로 이동"
@@ -3615,10 +3676,40 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "목적에 맞는 권한으로 저장한다. 팀 안건·준비는 팀장이 정하고 개인 할 일은 본인이 결정한다."
+      description: "팀장이 연결된 다음 회차의 안건·준비로 옮기고 활성 멤버는 자신의 할 일로 옮긴다. 같은 종류와 본문은 동일 목적지에 한 번만 생성한다."
       x-priority: "중"
       x-feature-ids: [PRES-04]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
+  /api/teams/{teamId}/meetings/{meetingId}/followup-agenda:
+    get:
+      tags: ["발표와 채팅"]
+      summary: "이전 회차에서 받은 안건"
+      operationId: listFollowupAgenda
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+      x-access: "활성 팀 멤버"
+      responses:
+        "200":
+          description: "조회 또는 갱신 결과"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FollowupAgenda"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      description: "이 회차로 이동한 안건과 원본 회차를 조회한다."
+      x-priority: "중"
+      x-feature-ids: [PRES-04]
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/chat:
     get:
       tags: ["발표와 채팅"]
@@ -3647,10 +3738,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "팀 멤버십과 회차 범위를 확인해 이력을 조회한다."
+      description: "활성 멤버의 회차 채팅 이력을 반환한다. 커서는 더 오래된 메시지를 읽을 순번이다."
       x-priority: "중"
       x-feature-ids: [PRES-03, NOTICE-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
     post:
       tags: ["발표와 채팅"]
       summary: "회차 채팅 전송"
@@ -3697,7 +3788,75 @@ paths:
       description: "활성 멤버의 메시지를 저장한다. 요청 키 재사용 시 같은 메시지를 돌려준다."
       x-priority: "중"
       x-feature-ids: [PRES-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
+  /api/teams/{teamId}/meetings/{meetingId}/chat/notice-source:
+    get:
+      tags: ["발표와 채팅"]
+      summary: "선택한 공지 출처 조회"
+      operationId: getChatNoticeSource
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+      x-access: "현재 팀장"
+      responses:
+        "200":
+          description: "조회 또는 갱신 결과"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatNoticeSource"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      description: "현재 회차에서 공지 초안에 쓸 채팅 메시지를 반환한다."
+      x-priority: "중"
+      x-feature-ids: [PRES-03, NOTICE-02]
+      x-design-status: "구현 계약"
+    put:
+      tags: ["발표와 채팅"]
+      summary: "공지 출처 채팅 선택"
+      operationId: setChatNoticeSource
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      x-access: "현재 팀장"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatNoticeSourceWrite"
+      responses:
+        "200":
+          description: "조회 또는 갱신 결과"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatNoticeSource"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      description: "이 회차의 채팅을 공지에 사용할 출처로 저장한다."
+      x-priority: "중"
+      x-feature-ids: [PRES-03, NOTICE-02]
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/events:
     get:
       tags: ["발표와 채팅"]
@@ -3714,7 +3873,7 @@ paths:
             text/event-stream:
               schema:
                 type: string
-                description: "각 메시지는 변경 종류·순서·리소스 식별자를 제공한다. 회차 상세 API에서 최신 상태를 다시 읽을 수 있다."
+                description: "ready로 연결을 확인하고 change로 종류(STAGE, FEEDBACK, CHAT, TRANSFER, DRAFT)와 순번, 리소스 ID를 받는다."
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -3725,10 +3884,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "현재 권한을 확인한 뒤 채팅·발표·피드백 변경 ID를 보낸다. 재연결은 이벤트 ID 또는 최신 조회를 사용하고 접근 회수 시 구독을 종료한다."
+      description: "연결과 재연결 시 최신 상태를 다시 읽는다. 서버는 세션 또는 팀 접근 권한이 끝나면 access-ended를 전송하고 구독을 종료한다."
       x-priority: "중"
       x-feature-ids: [PRES-01, PRES-02, PRES-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/notices:
     get:
       tags: ["알림과 공지"]
@@ -5335,7 +5494,7 @@ paths:
       description: "현재 가입한 팀의 진행 중 발표를 조회한다."
       x-priority: "중"
       x-feature-ids: [PRES-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/recording-consent:
     get:
       tags: ["AI와 입력 원본"]
@@ -7996,11 +8155,19 @@ components:
     StageWrite:
       type: object
       additionalProperties: false
-      required: [status, materialId, slideIndex, expectedVersion]
+      required: [status, mode, materialId, materialVersion, slideIndex, expectedVersion]
       properties:
         status:
           type: string
-          enum: [NOT_STARTED, LIVE, ENDED]
+          enum: [LIVE, ENDED]
+        mode:
+          type: string
+          enum: [SLIDES, DISCUSSION]
+        materialVersion:
+          oneOf:
+            - type: integer
+              minimum: 1
+            - type: "null"
         materialId:
           oneOf:
             - type: string
@@ -8017,11 +8184,28 @@ components:
     StageView:
       type: object
       additionalProperties: false
-      required: [status, materialId, slideIndex, updatedAt, version]
+      required: [status, mode, materialId, materialVersion, slideIndex, title, slideCount, slide, updatedAt, version]
       properties:
         status:
           type: string
           enum: [NOT_STARTED, LIVE, ENDED]
+        mode:
+          type: string
+          enum: [SLIDES, DISCUSSION]
+        materialVersion:
+          oneOf:
+            - type: integer
+              minimum: 1
+            - type: "null"
+        title:
+          type: [string, "null"]
+        slideCount:
+          type: integer
+          minimum: 0
+        slide:
+          oneOf:
+            - $ref: "#/components/schemas/DraftBlock"
+            - type: "null"
         materialId:
           oneOf:
             - type: string
@@ -8043,11 +8227,16 @@ components:
     FeedbackAnchor:
       type: object
       additionalProperties: false
-      required: [kind, referenceId, versionId, pageOrSlide, paragraph, x, y]
+      required: [kind, referenceId, versionId, sourceVersion, pageOrSlide, paragraph, x, y]
       properties:
         kind:
           type: string
           enum: [MEETING, SLIDE, DOCUMENT, CAPTURE]
+        sourceVersion:
+          oneOf:
+            - type: integer
+              minimum: 1
+            - type: "null"
         referenceId:
           oneOf:
             - type: string
@@ -8116,8 +8305,12 @@ components:
     Feedback:
       type: object
       additionalProperties: false
-      required: [id, kind, body, anchor, status, authorMembershipId, version, createdAt]
+      required: [id, sequence, kind, body, anchor, status, authorMembershipId, version, createdAt]
       properties:
+        sequence:
+          type: integer
+          format: int64
+          minimum: 1
         id:
           type: string
           format: uuid
@@ -8208,8 +8401,12 @@ components:
     ChatMessage:
       type: object
       additionalProperties: false
-      required: [id, authorMembershipId, body, createdAt]
+      required: [id, sequence, authorMembershipId, body, createdAt]
       properties:
+        sequence:
+          type: integer
+          format: int64
+          minimum: 1
         id:
           type: string
           format: uuid
@@ -8238,6 +8435,119 @@ components:
             - type: string
               minLength: 1
               maxLength: 250
+            - type: "null"
+    StageDeck:
+      type: object
+      additionalProperties: false
+      required: [id, version, title, slideCount]
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+        slideCount:
+          type: integer
+          minimum: 1
+    StageDeckList:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/StageDeck"
+        nextCursor:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: "null"
+    FeedbackTransferItem:
+      type: object
+      additionalProperties: false
+      required: [feedbackId, sourceVersion, sourceBody, target, targetMeetingId, destinationId, createdAt]
+      properties:
+        feedbackId:
+          type: string
+          format: uuid
+        sourceVersion:
+          type: integer
+          minimum: 1
+        sourceBody:
+          type: string
+        target:
+          type: string
+          enum: [NEXT_AGENDA, NEXT_PREPARATION, MY_TASK]
+        targetMeetingId:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: "null"
+        destinationId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+    FeedbackTransferHistory:
+      type: object
+      additionalProperties: false
+      required: [nextMeetingId, items]
+      properties:
+        nextMeetingId:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: "null"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/FeedbackTransferItem"
+    FollowupAgendaItem:
+      type: object
+      additionalProperties: false
+      required: [id, body, sourceMeetingId, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        body:
+          type: string
+        sourceMeetingId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+    FollowupAgenda:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/FollowupAgendaItem"
+    ChatNoticeSourceWrite:
+      type: object
+      additionalProperties: false
+      required: [messageId]
+      properties:
+        messageId:
+          type: string
+          format: uuid
+    ChatNoticeSource:
+      type: object
+      additionalProperties: false
+      required: [message]
+      properties:
+        message:
+          oneOf:
+            - $ref: "#/components/schemas/ChatMessage"
             - type: "null"
     NoticeCompose:
       type: object

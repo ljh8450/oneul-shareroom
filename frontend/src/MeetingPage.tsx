@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeviceKind } from './devicePush';
 import { cancelMeeting, getMaterials, getMeeting, hasErrorStatus, isOpenMeeting, isUncertainWrite, revokeMaterial, updateSchedule } from './meetingApi';
 import type { Material, Meeting, MeetingDetail } from './meetingApi';
@@ -13,6 +13,7 @@ import { MeetingMinutes } from './MeetingMinutes';
 import { AttachmentPanel } from './AttachmentPanel';
 import { MeetingTemplates } from './TeamTemplates';
 import { MeetingDraftPanel } from './MeetingDraftPanel';
+import { LiveMeeting } from './LiveMeeting';
 import { getTeam } from './teamApi';
 import type { TeamDetail } from './teamApi';
 import { meetingPath, navigateTo, teamPath } from './teamEntry';
@@ -118,6 +119,10 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
   const preparationHeading = useRef<HTMLHeadingElement>(null);
   const action = useTeamAction(checkSession);
   const currentPath = meetingPath(teamId, id);
+  const fragment = window.location.hash;
+  useEffect(() => {
+    if (verified && fragment.startsWith('#preparation-')) document.getElementById(fragment.slice(1))?.focus();
+  }, [fragment, verified]);
 
   function apply(updated: Meeting) {
     updateDetail(previous => ({ ...previous, meeting: updated, preparations: previous.preparations.map(item => ({
@@ -238,6 +243,9 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
     {myMembership && <MeetingDraftPanel teamId={teamId} meetingId={id} accountId={accountId}
       membershipId={myMembership.membershipId} verified={verified} checkSession={checkSession}
       canWrite={meeting.status !== 'CANCELED'} linkedMaterials={materials} />}
+    {myMembership && <LiveMeeting teamId={teamId} meetingId={id} accountId={accountId} membershipId={myMembership.membershipId}
+      meeting={meeting} members={team.members} materials={materials} leader={leader} verified={verified}
+      checkSession={checkSession} recheck={recheck} />}
     <div className="meeting-command-row">
       {canAddMaterial && <MaterialEditor teamId={teamId} meetingId={id} accountId={accountId} checkSession={checkSession}
         recheck={recheck} onSaved={material => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MeetingDate } from './MeetingFields';
 import { AttachmentPanel } from './AttachmentPanel';
+import { TodayLiveStages } from './LiveMeeting';
 import { PlannerEditor } from './PlannerEditor';
 import { FocusTimer } from './FocusTimer';
 import { ReflectionPanel } from './ReflectionPanel';
@@ -181,6 +182,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       </div>
     </div>
     {active && <FocusTimer accountId={accountId} />}
+    <TodayLiveStages active={active} checkSession={checkSession} />
     {data && <div className="planner-date-nav" aria-label="날짜 이동">
       <button className="team-secondary" type="button" aria-label="이전 날짜" disabled={!visible || data.date === '0001-01-01'}
         onClick={() => chooseDay(shiftDate(data.date, -1))}>‹</button>

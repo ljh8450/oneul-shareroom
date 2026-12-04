@@ -53,7 +53,7 @@ export function PreparationList({ items, members, renderAction }: {
   if (!items.length) return <p>등록된 준비가 없어요.</p>;
   return <ul className="meeting-preparations">
     {items.map(item => <li key={item.id}>
-      <strong id={'preparation-' + item.id}>{item.title}</strong>
+      <strong id={'preparation-' + item.id} tabIndex={-1}>{item.title}</strong>
       <p className="team-meta">
         {item.assigneeMembershipId
           ? members.find(member => member.membershipId === item.assigneeMembershipId)?.displayName ?? '이전 멤버'

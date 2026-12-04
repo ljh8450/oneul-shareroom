@@ -59,9 +59,10 @@ class MeetingDrafts {
     private final WriteRequests writes;
     private final ObjectMapper json;
     private final Clock clock;
+    private final MeetingEvents events;
 
     MeetingDrafts(JdbcTemplate jdbc, TeamService teams, MeetingService meetings, MeetingDraftSources sources,
-            WriteRequests writes, ObjectMapper json, Clock clock) {
+            WriteRequests writes, ObjectMapper json, Clock clock, MeetingEvents events) {
         this.jdbc = jdbc;
         this.teams = teams;
         this.meetings = meetings;
@@ -69,6 +70,7 @@ class MeetingDrafts {
         this.writes = writes;
         this.json = json;
         this.clock = clock;
+        this.events = events;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -157,6 +159,7 @@ class MeetingDrafts {
                 UPDATE meeting_document_versions SET shared_at = ?
                 WHERE team_id = ? AND draft_id = ? AND version = ?
                 """, Timestamp.from(clock.instant()), teamId, id, expectedVersion);
+        if (current.kind() == Kind.PRESENTATION) events.record(teamId, meetingId, MeetingEvents.Kind.DRAFT, id);
         return view(version(teamId, meetingId, id, member, expectedVersion), false);
     }
 

@@ -63,9 +63,10 @@ class MeetingService {
     private final ObjectMapper json;
     private final Clock clock;
     private final MeetingReminders reminders;
+    private final MeetingEvents events;
 
     MeetingService(JdbcTemplate jdbc, TeamService teams, MaterialService materials, WriteRequests writes,
-            ObjectMapper json, Clock clock, MeetingReminders reminders) {
+            ObjectMapper json, Clock clock, MeetingReminders reminders, MeetingEvents events) {
         this.jdbc = jdbc;
         this.queries = JdbcClient.create(jdbc);
         this.teams = teams;
@@ -74,6 +75,7 @@ class MeetingService {
         this.json = json;
         this.clock = clock;
         this.reminders = reminders;
+        this.events = events;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -102,7 +104,10 @@ class MeetingService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Meeting cancel(UUID teamId, UUID meetingId, UUID actor, int expectedVersion) {
         Meeting meeting = requireEditableMeeting(teamId, meetingId, actor, expectedVersion);
-        return saveSchedule(meeting, meeting.startsAt(), meeting.callUrl(), Status.CANCELED, now());
+        Instant now = now();
+        var canceled = saveSchedule(meeting, meeting.startsAt(), meeting.callUrl(), Status.CANCELED, now);
+        events.endStage(teamId, meetingId, Timestamp.from(now));
+        return canceled;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -203,6 +208,7 @@ class MeetingService {
             throw new ApiFailure(VERSION_CONFLICT);
         }
         reminders.replaceForMeeting(meetingId);
+        events.endStage(teamId, meetingId, Timestamp.from(now));
 
         insertMeeting(teamId, nextId, meetingId, next, now);
         materials.linkToNewMeeting(teamId, nextId, request.materialIds());

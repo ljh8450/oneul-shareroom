@@ -27,7 +27,7 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
 import static com.oneul.shareroom.today.PersonalEvents.timestamp;
 
 @Service
-class TodayService {
+public class TodayService {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final String TASK_DUE = "COALESCE(t.due_at, source.due_at)";
     private static final String SELECT_PERSONAL_TASK = """
@@ -134,6 +134,12 @@ class TodayService {
                 """, id, ownerId, plan.title(), plan.plannedDate(), timestamp(plan.dueAt()), plan.memo(),
                 timestamp(clock.instant()));
         return new CapturedTask(getTask(id, ownerId), true);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public UUID createFeedbackTask(UUID ownerId, UUID key, String title, String memo) {
+        var plan = new PlannerWrite.TaskPlan(title, LocalDate.ofInstant(clock.instant(), SEOUL), null, memo);
+        return createTask(ownerId, key, plan).task().id();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
