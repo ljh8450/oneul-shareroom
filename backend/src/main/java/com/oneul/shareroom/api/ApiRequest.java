@@ -4,6 +4,10 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -15,6 +19,10 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 
 public final class ApiRequest {
     private static final Pattern UUID_FORMAT = Pattern.compile("(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+    private static final Pattern DATE_TIME = Pattern.compile(
+            "(?i)[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})");
+    private static final Instant FIRST_UTC_YEAR = Instant.parse("0001-01-01T00:00:00Z");
+    private static final Instant AFTER_LAST_UTC_YEAR = Instant.parse("+10000-01-01T00:00:00Z");
 
     private ApiRequest() {
     }
@@ -69,6 +77,25 @@ public final class ApiRequest {
             throw new ApiFailure(VALIDATION_FAILED);
         }
         return value.asString();
+    }
+
+    public static Instant timestamp(JsonNode value) {
+        if (value.isNull()) {
+            return null;
+        }
+        String text = stringValue(value);
+        if (!DATE_TIME.matcher(text).matches()) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+        try {
+            Instant instant = OffsetDateTime.parse(text).toInstant();
+            if (instant.isBefore(FIRST_UTC_YEAR) || !instant.isBefore(AFTER_LAST_UTC_YEAR)) {
+                throw new ApiFailure(VALIDATION_FAILED);
+            }
+            return instant.truncatedTo(ChronoUnit.MICROS);
+        } catch (DateTimeParseException invalid) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
     }
 
     public static String httpsUrl(String value) {

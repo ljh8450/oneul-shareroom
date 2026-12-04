@@ -59,7 +59,7 @@ class ShareroomApplicationTest {
     }
 
     @Test
-    void appliesFlywayV1ThroughV9ToAnEmptyDatabase() {
+    void appliesFlywayV1ThroughV10ToAnEmptyDatabase() {
         var versions = jdbc.queryForList("""
                 SELECT version
                 FROM flyway_schema_history
@@ -67,13 +67,13 @@ class ShareroomApplicationTest {
                 ORDER BY installed_rank
                 """, String.class);
 
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
         assertThat(jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()
                 """, String.class)).contains("accounts", "spring_session", "spring_session_attributes",
                 "teams", "memberships", "invitations", "write_requests", "meetings", "preparations",
                 "materials", "meeting_materials", "personal_tasks", "push_subscriptions", "reminder_preferences",
-                "reminder_jobs", "team_audit_events");
+                "reminder_jobs", "team_audit_events", "personal_events");
     }
 
     @Test
@@ -102,6 +102,44 @@ class ShareroomApplicationTest {
                 """, membership)).containsEntry("oidc_subject", "v8-existing").containsEntry("display_name", "기존 팀장")
                 .containsEntry("role", "LEADER").containsEntry("name", "기존 팀");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM upgrade_v8.team_audit_events", Long.class)).isZero();
+    }
+
+    @Test
+    void upgradesFromV9WithoutRewritingExistingCapturedPreparation() {
+        Flyway.configure().dataSource(dataSource).schemas("upgrade_v9").target("9").load().migrate();
+        UUID owner = UUID.randomUUID();
+        UUID team = UUID.randomUUID();
+        UUID meeting = UUID.randomUUID();
+        UUID preparation = UUID.randomUUID();
+        UUID task = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO upgrade_v9.accounts (id, oidc_issuer, oidc_subject, display_name)
+                VALUES (?, 'https://issuer.example', 'v9-existing', '기존 멤버')
+                """, owner);
+        jdbc.update("INSERT INTO upgrade_v9.teams (id, name) VALUES (?, '기존 팀')", team);
+        jdbc.update("INSERT INTO upgrade_v9.meetings (id, team_id, title, status) VALUES (?, ?, '회차', 'UNSCHEDULED')",
+                meeting, team);
+        jdbc.update("""
+                INSERT INTO upgrade_v9.preparations (id, team_id, meeting_id, title, due_kind, position)
+                VALUES (?, ?, ?, '준비', 'MEETING_START', 0)
+                """, preparation, team, meeting);
+        jdbc.update("""
+                INSERT INTO upgrade_v9.personal_tasks
+                    (id, owner_id, preparation_id, title, planned_date, completed_at, memo, version)
+                VALUES (?, ?, ?, '준비', '2029-11-25', '2029-11-25T01:23:45Z', '기존 메모', 5)
+                """, task, owner, preparation);
+
+        var upgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v9").target("10").load().migrate();
+
+        assertThat(upgrade.migrationsExecuted).isEqualTo(1);
+        assertThat(jdbc.queryForMap("""
+                SELECT preparation_id, version, completed_at IS NOT NULL AS completed, memo, planned_date::text AS date
+                FROM upgrade_v9.personal_tasks WHERE id = ?
+                """, task)).containsEntry("preparation_id", preparation).containsEntry("version", 5)
+                .containsEntry("completed", true).containsEntry("memo", "기존 메모").containsEntry("date", "2029-11-25");
+        assertThat(jdbc.update("""
+                INSERT INTO upgrade_v9.personal_tasks (id, owner_id, title) VALUES (?, ?, '첫 할 일'), (?, ?, '둘째 할 일')
+                """, UUID.randomUUID(), owner, UUID.randomUUID(), owner)).isEqualTo(2);
     }
 
     @Test

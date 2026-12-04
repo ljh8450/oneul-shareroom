@@ -1,14 +1,10 @@
 package com.oneul.shareroom.meeting;
 
 import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.format.DateTimeParseException;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 import com.oneul.shareroom.api.ApiFailure;
 import tools.jackson.databind.JsonNode;
@@ -20,13 +16,9 @@ import static com.oneul.shareroom.api.ApiRequest.parseUuid;
 import static com.oneul.shareroom.api.ApiRequest.requireObjectSize;
 import static com.oneul.shareroom.api.ApiRequest.requiredText;
 import static com.oneul.shareroom.api.ApiRequest.stringValue;
+import static com.oneul.shareroom.api.ApiRequest.timestamp;
 
 record MeetingWrite(String title, Instant startsAt, String callUrl, List<PreparationWrite> preparations) {
-    private static final Pattern DATE_TIME = Pattern.compile(
-            "(?i)[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})");
-    private static final Instant FIRST_UTC_YEAR = Instant.parse("0001-01-01T00:00:00Z");
-    private static final Instant AFTER_LAST_UTC_YEAR = Instant.parse("+10000-01-01T00:00:00Z");
-
     static MeetingWrite parse(JsonNode body) {
         requireObjectSize(body, 4);
         return meetingFields(body);
@@ -95,25 +87,6 @@ record MeetingWrite(String title, Instant startsAt, String callUrl, List<Prepara
             throw new ApiFailure(VALIDATION_FAILED);
         }
         return new PreparationWrite(title, assigneeId, dueKind, fixedDueAt);
-    }
-
-    private static Instant timestamp(JsonNode value) {
-        if (value.isNull()) {
-            return null;
-        }
-        String text = stringValue(value);
-        if (!DATE_TIME.matcher(text).matches()) {
-            throw new ApiFailure(VALIDATION_FAILED);
-        }
-        try {
-            Instant instant = OffsetDateTime.parse(text).toInstant();
-            if (instant.isBefore(FIRST_UTC_YEAR) || !instant.isBefore(AFTER_LAST_UTC_YEAR)) {
-                throw new ApiFailure(VALIDATION_FAILED);
-            }
-            return instant.truncatedTo(ChronoUnit.MICROS);
-        } catch (DateTimeParseException invalid) {
-            throw new ApiFailure(VALIDATION_FAILED);
-        }
     }
 
     private static String callUrl(JsonNode value) {

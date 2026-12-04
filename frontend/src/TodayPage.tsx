@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MeetingDate } from './MeetingFields';
+import { PlannerEditor } from './PlannerEditor';
 import { TeamApiError, teamErrorMessage } from './teamApi';
-import { meetingPath } from './teamEntry';
-import { getPersonalTask, getToday } from './todayApi';
-import type { PersonalTask } from './todayApi';
+import { meetingPath, navigateTo } from './teamEntry';
+import { getPersonalTask, getPlannerDay, getToday, updatePersonalTask } from './todayApi';
+import type { PersonalTask, PlannerItem, PlannerKind } from './todayApi';
 import { TodayTask } from './TodayTask';
-import { useTeamQuery } from './useTeamRequests';
+import { useTeamAction, useTeamQuery } from './useTeamRequests';
 import './today.css';
 
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {
@@ -24,25 +25,80 @@ async function readOutsideToday(id: string, signal: AbortSignal) {
   }
 }
 
-async function readTodayPage(taskId: string | null, editingIds: Set<string>, signal: AbortSignal) {
-  const today = await getToday(signal);
+async function readTodayPage(date: string | null, taskId: string | null, editingIds: Set<string>, signal: AbortSignal) {
+  const today = date ? await getPlannerDay(date, signal) : await getToday(signal);
   const retained = new Set(editingIds);
   if (taskId) retained.add(taskId);
-  for (const task of today.tasks) retained.delete(task.id);
+  for (const task of [...today.tasks, ...today.unplannedTasks]) retained.delete(task.id);
   const extra = await Promise.all([...retained].map(id => readOutsideToday(id, signal)));
-  return { ...today, extra: extra.filter(task => task !== null), taskId };
+  return { ...today, extra: extra.filter(task => task !== null), taskId, selectedDate: date };
 }
 
-export function TodayPage({ accountId, active, checkSession, taskId }: {
-  accountId: string; active: boolean; checkSession: () => void; taskId: string | null;
+function plannedOn(task: PersonalTask, date: string) {
+  return task.plannedDate === date || (!!task.dueAt && seoulDay.format(new Date(task.dueAt)) === date);
+}
+
+function shiftDate(date: string, days: number) {
+  const value = new Date(date + 'T12:00:00Z');
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
+function ManualTask({ task, accountId, checkSession, onUpdate, edit, reload }: {
+  task: PersonalTask; accountId: string; checkSession: () => void; onUpdate: (task: PersonalTask) => void;
+  edit: () => void; reload: () => void;
+}) {
+  const action = useTeamAction(checkSession);
+  const id = 'task-' + task.id;
+  return <article className="today-task" id={id} aria-labelledby={id + '-title'} tabIndex={-1}>
+    <div className="today-task-heading">
+      <h3 id={id + '-title'}>{task.title}</h3>
+      <label className="today-check"><input type="checkbox" checked={!!task.completedAt} disabled={action.busy}
+        onChange={event => {
+          const isCompleted = event.target.checked;
+          void action.run(async signal => {
+            try {
+              const saved = await updatePersonalTask(task.id, accountId, { isCompleted, expectedVersion: task.version }, signal);
+              if (!signal.aborted) onUpdate(saved);
+            } catch (error) {
+              if (!signal.aborted && error instanceof TeamApiError && error.code === 'VERSION_CONFLICT') {
+                try {
+                  const latest = await getPersonalTask(task.id, signal);
+                  if (!signal.aborted) onUpdate(latest);
+                } catch (readError) {
+                  if (!signal.aborted && readError instanceof TeamApiError && readError.status === 404) reload();
+                  throw readError;
+                }
+                throw new TeamApiError(409, 'PLANNER_VERSION_CONFLICT');
+              }
+              if (!signal.aborted && error instanceof TeamApiError && error.status === 404) reload();
+              throw error;
+            }
+          });
+        }} />완료</label>
+    </div>
+    <div className="today-source">
+      <span>{task.plannedDate ? <>할 날짜 <time dateTime={task.plannedDate}>{task.plannedDate}</time> · 시간 미정</> : '할 날짜 미정'}</span>
+      <span>{task.dueAt ? <>기한 <MeetingDate value={task.dueAt} /></> : '기한 미정'}</span>
+    </div>
+    {task.memo && <p className="planner-memo">{task.memo}</p>}
+    <button className="team-text-button" type="button" aria-label={task.title + ' 편집'} onClick={edit}>편집</button>
+    {action.error != null && <p className="team-error" role="alert">{teamErrorMessage(action.error)}</p>}
+  </article>;
+}
+
+export function TodayPage({ accountId, active, checkSession, taskId, date }: {
+  accountId: string; active: boolean; checkSession: () => void; taskId: string | null; date: string | null;
 }) {
   const editingIds = useRef(new Set<string>());
-  const read = useCallback((signal: AbortSignal) => readTodayPage(taskId, editingIds.current, signal), [taskId]);
+  const read = useCallback((signal: AbortSignal) => readTodayPage(date, taskId, editingIds.current, signal), [date, taskId]);
   const query = useTeamQuery(read, active, checkSession, true);
   const data = query.result.kind === 'ready' ? query.result.data : null;
   const error = query.result.kind === 'error' ? query.result.error :
     query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
-  const visible = active && !query.loading && data?.taskId === taskId && !error;
+  const visible = active && !query.loading && data?.taskId === taskId && data.selectedDate === date && !error;
+  const [editor, setEditor] = useState<{ kind: PlannerKind; item: PlannerItem | null } | null>(null);
+  const [notice, setNotice] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
   const focused = useRef<string | null>(null);
   const restoreFocus = useRef(false);
@@ -64,16 +120,42 @@ export function TodayPage({ accountId, active, checkSession, taskId }: {
 
   function replaceTask(updated: PersonalTask) {
     query.update(previous => {
-      const belongsToday = !updated.completedAt || seoulDay.format(new Date(updated.completedAt)) === previous.date;
+      const belongsToday = plannedOn(updated, previous.date) || (!previous.selectedDate && !!updated.capturedDate
+        && (!updated.completedAt || seoulDay.format(new Date(updated.completedAt)) === previous.date));
+      const unplanned = !updated.capturedDate && !updated.plannedDate && !updated.dueAt;
       function replace(items: PersonalTask[], include: boolean) {
         if (!include) return items.filter(task => task.id !== updated.id);
         return items.some(task => task.id === updated.id)
           ? items.map(task => task.id === updated.id ? updated : task)
           : [...items, updated];
       }
-      return { ...previous, tasks: replace(previous.tasks, belongsToday), extra: replace(previous.extra, !belongsToday) };
+      const tasks = replace(previous.tasks, belongsToday);
+      const counted = tasks.filter(task => plannedOn(task, previous.date));
+      return { ...previous, tasks, extra: replace(previous.extra, !belongsToday && !unplanned),
+        unplannedTasks: replace(previous.unplannedTasks, unplanned),
+        progress: { total: counted.length, done: counted.filter(task => !!task.completedAt).length } };
     });
   }
+
+  function chooseDay(next: string | null) {
+    setNotice('');
+    navigateTo(next ? '/today#date-' + next : '/today');
+  }
+
+  function manualRow(task: PersonalTask) {
+    return <div className="today-item" key={task.id}>
+      <ManualTask task={task} accountId={accountId} checkSession={checkSession} onUpdate={replaceTask}
+        edit={() => setEditor({ kind: 'task', item: task })} reload={query.reload} />
+    </div>;
+  }
+
+  const schedule = data ? [
+    ...data.meetings.map(meeting => ({ type: 'meeting' as const, item: meeting })),
+    ...data.events.map(event => ({ type: 'event' as const, item: event })),
+  ].sort((first, second) => Date.parse(first.item.startsAt) - Date.parse(second.item.startsAt)) : [];
+  const manualTasks = data?.tasks.filter(task => !task.capturedDate) ?? [];
+  const capturedTasks = data?.tasks.filter(task => !!task.capturedDate) ?? [];
+
   return <>
     <div className="team-page-heading">
       <div>
@@ -83,6 +165,15 @@ export function TodayPage({ accountId, active, checkSession, taskId }: {
         </time>}
       </div>
     </div>
+    {data && <div className="planner-date-nav" aria-label="날짜 이동">
+      <button className="team-secondary" type="button" aria-label="이전 날짜" disabled={!visible || data.date === '0001-01-01'}
+        onClick={() => chooseDay(shiftDate(data.date, -1))}>‹</button>
+      <label>볼 날짜<input type="date" min="0001-01-01" max="9999-12-31" value={data.date} disabled={!visible}
+        onChange={event => { if (event.target.value && event.target.validity.valid) chooseDay(event.target.value); }} /></label>
+      <button className="team-secondary" type="button" aria-label="다음 날짜" disabled={!visible || data.date === '9999-12-31'}
+        onClick={() => chooseDay(shiftDate(data.date, 1))}>›</button>
+      <button className="team-secondary" type="button" disabled={!date} onClick={() => chooseDay(null)}>오늘로</button>
+    </div>}
     {(query.loading || (!error && !visible)) && <p role="status">오늘 목록을 불러오고 있어요.</p>}
     {!!error && !query.checking && <section className="team-card">
       <p role="alert">오늘 목록을 불러오지 못했어요. {teamErrorMessage(error)}</p>
@@ -90,30 +181,62 @@ export function TodayPage({ accountId, active, checkSession, taskId }: {
         restoreFocus.current = true;
         query.reload();
       }}>오늘 다시 불러오기</button>
+      {date && <button className="team-secondary" type="button" onClick={() => chooseDay(null)}>오늘 보기</button>}
     </section>}
+    {notice && <p className="team-message" role="status">{notice}</p>}
     {data && <div hidden={!visible}>
-      {taskId && ![...data.tasks, ...data.extra].some(task => task.id === taskId) &&
+      {taskId && ![...data.tasks, ...data.extra, ...data.unplannedTasks].some(task => task.id === taskId) &&
         <p role="alert" className="team-message">이 준비를 열 수 없어요.</p>}
       <div className="today-columns">
-        <section className="team-card today-schedule" aria-label="오늘 일정">
-          <h2>오늘 일정</h2>
-          {data.meetings.length ? <ul>
-            {data.meetings.map(meeting => <li key={meeting.id}>
-              <a className="team-text-link" href={meetingPath(meeting.teamId, meeting.id)}>{meeting.title}</a>
-              <MeetingDate value={meeting.startsAt} />
+        <section className="team-card today-schedule" aria-label={date ? '선택한 날짜 일정' : '오늘 일정'}>
+          <div className="today-task-heading">
+            <h2>{date ? '일정' : '오늘 일정'}</h2>
+            <button className="team-secondary" type="button" onClick={() => setEditor({ kind: 'event', item: null })}>개인 약속 추가</button>
+          </div>
+          {schedule.length ? <ul>
+            {schedule.map(entry => <li key={entry.type + entry.item.id}>
+              <span className="team-role">{entry.type === 'meeting' ? '팀 회차' : '개인 약속'}</span>
+              {entry.type === 'meeting' ? <a className="team-text-link" href={meetingPath(entry.item.teamId, entry.item.id)}>{entry.item.title}</a>
+                : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'}
+                  onClick={() => setEditor({ kind: 'event', item: entry.item })}>{entry.item.title}</button>}
+              <MeetingDate value={entry.item.startsAt} />
+              {entry.type === 'event' && entry.item.endsAt && <span className="team-meta">종료 <MeetingDate value={entry.item.endsAt} /></span>}
+              {entry.type === 'event' && entry.item.memo && <p className="planner-memo">{entry.item.memo}</p>}
             </li>)}
-          </ul> : <p>오늘 예정된 회차가 없어요.</p>}
+          </ul> : <p>{date ? '예정된 일정이 없어요.' : '오늘 예정된 일정이 없어요.'}</p>}
         </section>
-        <section className="team-card today-tasks" aria-label="내 준비">
-          <h2>내 준비</h2>
-          {!data.tasks.length && <p>오늘 목록에 담긴 준비가 없어요.</p>}
-          {[...data.tasks, ...data.extra].map((task, index) => <div className="today-item" key={task.id}>
-            {index === data.tasks.length && <h2 className="today-selected">지난 완료</h2>}
-            <TodayTask task={task} accountId={accountId} checkSession={checkSession}
-              onUpdate={replaceTask} trackEditing={trackEditing} reload={query.reload} />
-          </div>)}
-        </section>
+        <div className="team-card today-tasks">
+          <section aria-label="할 일">
+            <div className="today-task-heading">
+              <h2>할 일</h2>
+              <button className="team-secondary" type="button" onClick={() => setEditor({ kind: 'task', item: null })}>할 일 추가</button>
+            </div>
+            <p className="team-meta">날짜별 진행률 {data.progress.done} / {data.progress.total} 완료</p>
+            {manualTasks.length ? manualTasks.map(manualRow) : <p>이 날짜에 계획했거나 기한이 있는 개인 할 일이 없어요.</p>}
+            {!!data.unplannedTasks.length && <section aria-label="날짜 미정 할 일" className="planner-subsection">
+              <h2>날짜 미정 할 일</h2>
+              {data.unplannedTasks.map(manualRow)}
+            </section>}
+          </section>
+          <section aria-label="내 준비" className="planner-subsection">
+            <h2>내 준비</h2>
+            {!capturedTasks.length && <p>{date ? '이 날짜에 담긴 준비가 없어요.' : '오늘 목록에 담긴 준비가 없어요.'}</p>}
+            {[...capturedTasks, ...data.extra.filter(task => task.capturedDate)].map((task, index) => <div className="today-item" key={task.id}>
+              {index === capturedTasks.length && <h2 className="today-selected">지난 완료</h2>}
+              <TodayTask task={task} accountId={accountId} checkSession={checkSession}
+                onUpdate={replaceTask} trackEditing={trackEditing} reload={query.reload} />
+            </div>)}
+          </section>
+          {data.extra.filter(task => !task.capturedDate).map(manualRow)}
+        </div>
       </div>
     </div>}
+    {editor && active && data && <PlannerEditor kind={editor.kind} item={editor.item} date={data.date} accountId={accountId}
+      checkSession={checkSession} close={() => setEditor(null)} onSaved={message => {
+        setEditor(null);
+        setNotice(message);
+        restoreFocus.current = true;
+        query.reload();
+      }} />}
   </>;
 }

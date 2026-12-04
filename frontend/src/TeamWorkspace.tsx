@@ -133,7 +133,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {entry.kind === 'profile' && <ProfileSettings account={account} checkSession={checkSession} />}
             {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'today' && <TodayPage accountId={account.id} active={active} checkSession={checkSession}
-              taskId={entry.taskId} />}
+              taskId={entry.taskId} date={entry.date} />}
             {entry.kind === 'not-found' && <TeamUnavailable />}
           </div>
         </main>

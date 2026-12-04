@@ -12,8 +12,10 @@ import java.util.List;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.team.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,13 +24,16 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.FORBIDDEN;
 import static com.oneul.shareroom.api.ApiFailure.Reason.INVALID_MEETING_STATE;
 import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
+import static com.oneul.shareroom.today.PersonalEvents.timestamp;
 
 @Service
 class TodayService {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    private static final String TASK_DUE = "COALESCE(t.due_at, source.due_at)";
     private static final String SELECT_PERSONAL_TASK = """
             SELECT t.id, t.title, t.planned_date, t.completed_at, t.memo, t.version,
-                   source.team_id, source.meeting_id, source.preparation_id, source.status, source.due_at
+                   CASE WHEN t.preparation_id IS NOT NULL THEN (t.created_at AT TIME ZONE 'Asia/Seoul')::date END AS captured_date,
+                   source.team_id, source.meeting_id, source.preparation_id, source.status, %s AS due_at
             FROM personal_tasks t
             LEFT JOIN (
                 SELECT member.account_id, p.team_id, p.meeting_id, p.id AS preparation_id, m.status,
@@ -38,21 +43,35 @@ class TodayService {
                 JOIN meetings m ON m.team_id = p.team_id AND m.id = p.meeting_id
                 JOIN memberships member ON member.team_id = p.team_id AND member.revoked_at IS NULL
             ) source ON source.preparation_id = t.preparation_id AND source.account_id = t.owner_id
-            """;
+            """.formatted(TASK_DUE);
 
     private final JdbcTemplate jdbc;
     private final TeamService teams;
+    private final PersonalEvents events;
+    private final WriteRequests writes;
+    private final JdbcClient queries;
     private final Clock clock;
 
-    TodayService(JdbcTemplate jdbc, TeamService teams, Clock clock) {
+    TodayService(JdbcTemplate jdbc, TeamService teams, PersonalEvents events, WriteRequests writes, Clock clock) {
         this.jdbc = jdbc;
         this.teams = teams;
+        this.events = events;
+        this.writes = writes;
+        this.queries = JdbcClient.create(jdbc);
         this.clock = clock;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Today get(UUID ownerId) {
-        LocalDate date = LocalDate.ofInstant(clock.instant(), SEOUL);
+        return readDay(ownerId, LocalDate.ofInstant(clock.instant(), SEOUL), true);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Today day(UUID ownerId, LocalDate date) {
+        return readDay(ownerId, date, false);
+    }
+
+    private Today readDay(UUID ownerId, LocalDate date, boolean includeOpenPreparations) {
         Timestamp start = Timestamp.from(date.atStartOfDay(SEOUL).toInstant());
         Timestamp end = Timestamp.from(date.plusDays(1).atStartOfDay(SEOUL).toInstant());
 
@@ -67,11 +86,87 @@ class TodayService {
                 row.getObject("team_id", UUID.class), row.getString("title"), row.getTimestamp("starts_at").toInstant()),
                 ownerId, start, end);
 
-        var tasks = jdbc.query(SELECT_PERSONAL_TASK + """
-                WHERE t.owner_id = ? AND (t.completed_at IS NULL OR (t.completed_at >= ? AND t.completed_at < ?))
+        var tasks = queries.sql(SELECT_PERSONAL_TASK + """
+                WHERE t.owner_id = :owner AND t.deleted_at IS NULL AND (
+                    t.planned_date = :date OR (%1$s >= :start AND %1$s < :end)
+                    OR (:includeOpen AND t.preparation_id IS NOT NULL
+                        AND (t.completed_at IS NULL OR (t.completed_at >= :start AND t.completed_at < :end))))
                 ORDER BY (t.completed_at IS NOT NULL), t.created_at, t.id
-                """, TodayService::personalTask, ownerId, start, end);
-        return new Today(date, SEOUL.getId(), meetings, tasks);
+                """.formatted(TASK_DUE)).param("owner", ownerId).param("date", date)
+                .param("start", start).param("end", end).param("includeOpen", includeOpenPreparations)
+                .query(TodayService::personalTask).list();
+        var unplanned = jdbc.query(SELECT_PERSONAL_TASK + """
+                WHERE t.owner_id = ? AND t.deleted_at IS NULL AND t.planned_date IS NULL AND t.due_at IS NULL
+                ORDER BY (t.completed_at IS NOT NULL), t.created_at, t.id
+                """, TodayService::personalTask, ownerId);
+        var planned = tasks.stream().filter(task -> date.equals(task.plannedDate())
+                || (task.dueAt() != null && date.equals(LocalDate.ofInstant(task.dueAt(), SEOUL)))).toList();
+        return new Today(date, SEOUL.getId(), meetings, tasks, events.list(ownerId, start, end), unplanned,
+                new Progress(planned.size(), planned.stream().filter(task -> task.completedAt() != null).count()));
+    }
+
+    @Transactional(readOnly = true)
+    public TaskList listTasks(UUID ownerId, UUID cursor, int limit, TaskState state) {
+        var items = jdbc.query(SELECT_PERSONAL_TASK + """
+                WHERE t.owner_id = ? AND t.deleted_at IS NULL AND (CAST(? AS uuid) IS NULL OR t.id > ?)
+                    AND (CAST(? AS boolean) IS NULL OR (t.completed_at IS NOT NULL) = ?)
+                ORDER BY t.id LIMIT ?
+                """, TodayService::personalTask, ownerId, cursor, cursor,
+                state == null ? null : state == TaskState.DONE, state == null ? null : state == TaskState.DONE, limit + 1);
+        var page = items.stream().limit(limit).toList();
+        return new TaskList(page, items.size() > limit ? page.getLast().id() : null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public CapturedTask createTask(UUID ownerId, UUID key, PlannerWrite.TaskPlan plan) {
+        UUID id = UUID.randomUUID();
+        // Length-prefix the free-text fields so distinct writes cannot share a fingerprint.
+        String request = plan.title().length() + ":" + plan.title() + "\n" + plan.plannedDate() + "\n" + plan.dueAt()
+                + "\n" + (plan.memo() == null ? "-" : ":" + plan.memo());
+        var previous = writes.claimSingle(ownerId, "createManualTask", key, request, id);
+        if (previous.isPresent()) {
+            return new CapturedTask(getTask(previous.get(), ownerId), false);
+        }
+        jdbc.update("""
+                INSERT INTO personal_tasks (id, owner_id, title, planned_date, due_at, memo, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, id, ownerId, plan.title(), plan.plannedDate(), timestamp(plan.dueAt()), plan.memo(),
+                timestamp(clock.instant()));
+        return new CapturedTask(getTask(id, ownerId), true);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public PersonalTask updateManualTask(UUID id, UUID ownerId, PlannerWrite.TaskUpdate request) {
+        var plan = request.plan();
+        int updated = jdbc.update("""
+                UPDATE personal_tasks SET title = ?, planned_date = ?, due_at = ?, memo = ?, version = version + 1,
+                    completed_at = CASE WHEN ? THEN COALESCE(completed_at, ?) ELSE NULL END
+                WHERE id = ? AND owner_id = ? AND preparation_id IS NULL AND deleted_at IS NULL AND version = ?
+                """, plan.title(), plan.plannedDate(), timestamp(plan.dueAt()), plan.memo(), request.completed(),
+                timestamp(clock.instant()), id, ownerId, request.version());
+        return checkedManualTask(id, ownerId, updated);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void deleteManualTask(UUID id, UUID ownerId, int version) {
+        int updated = jdbc.update("""
+                UPDATE personal_tasks SET deleted_at = ?, version = version + 1
+                WHERE id = ? AND owner_id = ? AND preparation_id IS NULL AND deleted_at IS NULL AND version = ?
+                """, timestamp(clock.instant()), id, ownerId, version);
+        if (updated == 0) {
+            checkedManualTask(id, ownerId, updated);
+        }
+    }
+
+    private PersonalTask checkedManualTask(UUID id, UUID ownerId, int updated) {
+        var task = getTask(id, ownerId);
+        if (task.capturedDate() != null) {
+            throw new ApiFailure(NOT_FOUND);
+        }
+        if (updated == 0) {
+            throw new ApiFailure(VERSION_CONFLICT);
+        }
+        return task;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -114,7 +209,7 @@ class TodayService {
                         ELSE completed_at END,
                     memo = CASE WHEN ? THEN ? ELSE memo END,
                     version = version + 1
-                WHERE id = ? AND owner_id = ? AND version = ?
+                WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND version = ?
                 """, request.isCompleted(), Timestamp.from(clock.instant().truncatedTo(ChronoUnit.MICROS)),
                 request.hasMemo(), request.memo(), taskId, ownerId, request.expectedVersion());
 
@@ -126,7 +221,7 @@ class TodayService {
     }
 
     public PersonalTask getTask(UUID taskId, UUID ownerId) {
-        return jdbc.query(SELECT_PERSONAL_TASK + "WHERE t.id = ? AND t.owner_id = ?",
+        return jdbc.query(SELECT_PERSONAL_TASK + "WHERE t.id = ? AND t.owner_id = ? AND t.deleted_at IS NULL",
                 TodayService::personalTask, taskId, ownerId).stream().findFirst()
                 .orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }
@@ -136,7 +231,8 @@ class TodayService {
         TaskSource source = preparationId == null ? null : new TaskSource(row.getObject("team_id", UUID.class),
                 row.getObject("meeting_id", UUID.class), preparationId, row.getString("status"));
         return new PersonalTask(row.getObject("id", UUID.class), row.getString("title"),
-                row.getObject("planned_date", LocalDate.class), readTime(row, "due_at"), readTime(row, "completed_at"),
+                row.getObject("planned_date", LocalDate.class), row.getObject("captured_date", LocalDate.class),
+                readTime(row, "due_at"), readTime(row, "completed_at"),
                 row.getString("memo"), row.getInt("version"), source);
     }
 
@@ -145,13 +241,20 @@ class TodayService {
         return timestamp == null ? null : timestamp.toInstant();
     }
 
-    record Today(LocalDate date, String timeZone, List<TodayMeeting> meetings, List<PersonalTask> tasks) {
+    record Today(LocalDate date, String timeZone, List<TodayMeeting> meetings, List<PersonalTask> tasks,
+            List<PersonalEvents.Event> events, List<PersonalTask> unplannedTasks, Progress progress) {
     }
+
+    record Progress(int total, long done) {}
+
+    enum TaskState { OPEN, DONE }
+
+    record TaskList(List<PersonalTask> items, UUID nextCursor) {}
 
     record TodayMeeting(UUID id, UUID teamId, String title, Instant startsAt) {
     }
 
-    record PersonalTask(UUID id, String title, LocalDate plannedDate, Instant dueAt, Instant completedAt,
+    record PersonalTask(UUID id, String title, LocalDate plannedDate, LocalDate capturedDate, Instant dueAt, Instant completedAt,
             String memo, int version, TaskSource source) {
     }
 
