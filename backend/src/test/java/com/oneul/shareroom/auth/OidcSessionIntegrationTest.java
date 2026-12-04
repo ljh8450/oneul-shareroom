@@ -2589,6 +2589,7 @@ class OidcSessionIntegrationTest {
             int timeout = "1".equals(System.getenv("SHAREROOM_MEETING_BROWSER_SMOKE")) ? 300 : 150;
             if ("1".equals(System.getenv("SHAREROOM_TODAY_BROWSER_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_PUSH_BROWSER_SMOKE"))) timeout += 180;
+            if ("1".equals(System.getenv("SHAREROOM_PREPARATION_BROWSER_SMOKE"))) timeout += 150;
             assertThat(browser.waitFor(timeout, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
             assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
         } finally {

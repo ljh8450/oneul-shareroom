@@ -87,6 +87,8 @@ export const updateSchedule = (teamId: string, meetingId: string, actor: string,
   send<Meeting>(detailPath(teamId, meetingId) + '/schedule', actor, signal, 'PUT', body);
 export const cancelMeeting = (teamId: string, meetingId: string, actor: string, version: number, signal: AbortSignal) =>
   send<Meeting>(detailPath(teamId, meetingId) + '/cancel', actor, signal, 'POST', { expectedVersion: version });
+export const addPreparation = (teamId: string, meetingId: string, actor: string, body: PreparationWrite, key: string, signal: AbortSignal) =>
+  send<Preparation>(detailPath(teamId, meetingId) + '/preparations', actor, signal, 'POST', body, key);
 export const addMaterial = (teamId: string, meetingId: string, actor: string, body: MaterialWrite, key: string, signal: AbortSignal) =>
   send<Material>(detailPath(teamId, meetingId) + '/materials', actor, signal, 'POST', body, key);
 export const finalizeMeeting = (teamId: string, meetingId: string, actor: string, body: FinalizeWrite, key: string, signal: AbortSignal) =>
