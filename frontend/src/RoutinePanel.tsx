@@ -8,8 +8,16 @@ const blank: RoutineItem = { id: null, title: '', repeat: 'DAILY', startsLocalTi
 const examples: RoutineItem[] = [{ ...blank, title: '영어 읽기', quantity: '10쪽' },
   { ...blank, title: '하루 계획 정리', repeat: 'WEEKDAYS', quantity: '5분' }];
 
-export function RoutinePanel({ date, editable, accountId, checkSession }: {
-  date: string; editable: boolean; accountId: string; checkSession: () => void;
+type RoutineChanges = Partial<Pick<RoutineEntry, 'status' | 'position' | 'quantity' | 'progressMemo'>>;
+type DraftField = { text: string; basis: string | null };
+
+function draftAfterSave(current: DraftField | null, submitted: DraftField | null, saved: string | null) {
+  if (!submitted || !current) return current;
+  return current === submitted ? null : { ...current, basis: saved };
+}
+
+export function RoutinePanel({ date, editable, accountId, checkSession, onChange }: {
+  date: string; editable: boolean; accountId: string; checkSession: () => void; onChange: () => void;
 }) {
   const read = useCallback(async (signal: AbortSignal) => {
     const [templates, current] = await Promise.all([getTemplates(signal), getRoutine(date, signal)]);
@@ -44,7 +52,7 @@ export function RoutinePanel({ date, editable, accountId, checkSession }: {
     });
   }
 
-  function patch(entry: RoutineEntry, changes: Partial<Pick<RoutineEntry, 'status' | 'position' | 'quantity' | 'progressMemo'>>) {
+  function patch(entry: RoutineEntry, changes: RoutineChanges, onSaved?: (saved: RoutineEntry) => void) {
     void action.run(async signal => {
       try {
         const saved = await updateRoutine(accountId, date, entry, changes, signal);
@@ -52,6 +60,8 @@ export function RoutinePanel({ date, editable, accountId, checkSession }: {
         if (changes.position === undefined) query.update(previous => ({ ...previous, day: { ...previous.day,
           entries: previous.day.entries.map(item => item.id === saved.id ? saved : item) } }));
         else query.reload();
+        onSaved?.(saved);
+        if (changes.status !== undefined) onChange();
         setNotice('오늘 루틴을 저장했어요.');
       } catch (error) {
         if (!signal.aborted && error instanceof TeamApiError && [404, 409].includes(error.status)) query.reload();
@@ -85,7 +95,11 @@ export function RoutinePanel({ date, editable, accountId, checkSession }: {
               if (!id) return;
               void action.run(async signal => {
                 const day = await prepareRoutine(accountId, date, id, signal);
-                if (!signal.aborted) { query.update(previous => ({ ...previous, day })); setNotice('오늘 루틴을 바꿨어요.'); }
+                if (!signal.aborted) {
+                  query.update(previous => ({ ...previous, day }));
+                  onChange();
+                  setNotice('오늘 루틴을 바꿨어요.');
+                }
               });
             }}><option value="" disabled>오늘 루틴 선택</option>{data.templates.map(template =>
               <option value={template.id} key={template.id}>{template.title}</option>)}</select></div>
@@ -138,13 +152,19 @@ export function RoutinePanel({ date, editable, accountId, checkSession }: {
 
 function RoutineRow({ entry, editable, disabled, save }: {
   entry: RoutineEntry; editable: boolean; disabled: boolean;
-  save: (entry: RoutineEntry, changes: Partial<Pick<RoutineEntry, 'status' | 'position' | 'quantity' | 'progressMemo'>>) => void;
+  save: (entry: RoutineEntry, changes: RoutineChanges, onSaved?: (saved: RoutineEntry) => void) => void;
 }) {
-  const [quantity, setQuantity] = useState<string | null>(null);
-  const [memo, setMemo] = useState<string | null>(null);
-  const fields = quantity !== null || memo !== null;
-  const currentQuantity = quantity ?? entry.quantity ?? '';
-  const currentMemo = memo ?? entry.progressMemo ?? '';
+  const [quantity, setQuantity] = useState<DraftField | null>(null);
+  const [memo, setMemo] = useState<DraftField | null>(null);
+  const currentQuantity = quantity?.text ?? entry.quantity ?? '';
+  const currentMemo = memo?.text ?? entry.progressMemo ?? '';
+  const nextQuantity = currentQuantity.trim() || null;
+  const nextMemo = currentMemo || null;
+  const changedQuantity = quantity !== null && nextQuantity !== entry.quantity;
+  const changedMemo = memo !== null && nextMemo !== entry.progressMemo;
+  const quantityConflict = changedQuantity && quantity.basis !== entry.quantity;
+  const memoConflict = changedMemo && memo.basis !== entry.progressMemo;
+  const conflict = quantityConflict || memoConflict;
   return <li className="planner-routine-row">
     <div className="today-task-heading"><strong>{entry.title}</strong>
       <span className="team-role">{entry.status === 'DONE' ? '완료' : entry.status === 'SKIPPED' ? '건너뜀' : '미완료'}</span>
@@ -162,14 +182,39 @@ function RoutineRow({ entry, editable, disabled, save }: {
       </div>
       <form className="planner-form" onSubmit={event => {
         event.preventDefault();
-        save(entry, { quantity: currentQuantity.trim() || null, progressMemo: currentMemo || null });
+        if (disabled || conflict || (!changedQuantity && !changedMemo)) return;
+        save(entry, { ...(changedQuantity ? { quantity: nextQuantity } : {}), ...(changedMemo ? { progressMemo: nextMemo } : {}) }, saved => {
+          setQuantity(current => draftAfterSave(current, changedQuantity ? quantity : null, saved.quantity));
+          setMemo(current => draftAfterSave(current, changedMemo ? memo : null, saved.progressMemo));
+        });
       }}>
         <label htmlFor={entry.id + '-quantity'}>오늘 분량</label>
-        <input id={entry.id + '-quantity'} maxLength={160} value={currentQuantity} onChange={event => setQuantity(event.target.value)} />
+        <input id={entry.id + '-quantity'} maxLength={160} value={currentQuantity} onChange={event => {
+          const text = event.target.value;
+          setQuantity(previous => ({ text, basis: previous ? previous.basis : entry.quantity }));
+        }} />
         <label htmlFor={entry.id + '-progress'}>오늘 진행 메모</label>
-        <textarea id={entry.id + '-progress'} rows={2} maxLength={1000} value={currentMemo} onChange={event => setMemo(event.target.value)} />
-        <div className="team-actions"><button className="team-secondary" disabled={disabled || !fields
-          || ((currentQuantity.trim() || null) === entry.quantity && (currentMemo || null) === entry.progressMemo)}>진행 저장</button></div>
+        <textarea id={entry.id + '-progress'} rows={2} maxLength={1000} value={currentMemo} onChange={event => {
+          const text = event.target.value;
+          setMemo(previous => ({ text, basis: previous ? previous.basis : entry.progressMemo }));
+        }} />
+        {conflict && <div className="today-conflict">
+          <p role="alert">다른 화면에서 진행 기록이 바뀌었어요.</p>
+          {quantityConflict && <p>저장된 분량 <strong>{entry.quantity || '없음'}</strong></p>}
+          {memoConflict && <p>저장된 메모 <strong>{entry.progressMemo || '없음'}</strong></p>}
+          <div className="team-actions">
+            <button type="button" className="team-secondary" disabled={disabled} onClick={() => {
+              if (quantityConflict) setQuantity(null);
+              if (memoConflict) setMemo(null);
+            }}>최신 진행값 사용</button>
+            <button type="button" className="team-secondary" disabled={disabled} onClick={() => {
+              if (quantityConflict) setQuantity({ ...quantity, basis: entry.quantity });
+              if (memoConflict) setMemo({ ...memo, basis: entry.progressMemo });
+            }}>내 입력으로 계속 편집</button>
+          </div>
+        </div>}
+        <div className="team-actions"><button className="team-secondary" disabled={disabled || conflict
+          || (!changedQuantity && !changedMemo)}>진행 저장</button></div>
       </form>
     </> : <p>분량 {entry.quantity ?? '미정'}{entry.progressMemo && <> · 진행 메모 {entry.progressMemo}</>}</p>}
   </li>;

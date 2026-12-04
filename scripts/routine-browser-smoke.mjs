@@ -5,6 +5,11 @@ import { resolve } from 'node:path';
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 const label = (scope, name) => scope.getByLabel(name, { exact: true });
 const region = (scope, name) => scope.getByRole('region', { name, exact: true });
+const dialog = (scope, name) => scope.getByRole('dialog', { name, exact: true });
+
+function routineWrite(tab) {
+  return tab.waitForResponse(response => response.request().method() === 'PATCH' && response.url().includes('/routine-entries/'));
+}
 
 export async function exerciseRoutines({ page, signIn, address, output }) {
   const [desktop, phone] = await Promise.all([1440, 390].map(async width => {
@@ -26,16 +31,18 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   const original = await task.json();
   await desktop.goto(address + '/today');
   const routines = region(desktop, '반복 루틴');
+  const reflections = region(desktop, '회고와 이월');
+  await reflections.getByText('주간 완료 기록', { exact: true }).click();
   await button(routines, '예시 루틴 추가').click();
   await routines.getByText(/기본 생활 루틴.*저장했어요/).waitFor();
   await label(routines, '기본 루틴').selectOption({ label: '기본 생활 루틴' });
   await button(routines, '영어 읽기 완료 전환').click();
   const daily = routines.getByRole('listitem').filter({ hasText: '영어 읽기' });
   await daily.getByText('완료', { exact: true }).waitFor();
+  await reflections.getByRole('listitem').filter({ hasText: date }).getByText(/루틴 완료 1건/).waitFor();
   await label(daily, '오늘 분량').fill('12쪽');
   await label(daily, '오늘 진행 메모').fill('다음은 13쪽부터');
-  const memoSaved = desktop.waitForResponse(response => response.request().method() === 'PATCH'
-    && response.url().includes('/routine-entries/'));
+  const memoSaved = routineWrite(desktop);
   await button(daily, '진행 저장').click();
   assert.equal((await memoSaved).status(), 200);
   await desktop.screenshot({ path: resolve(output, '43-routine-desktop.png') });
@@ -45,6 +52,42 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   const mobileDaily = mobileRoutine.getByRole('listitem').filter({ hasText: '영어 읽기' });
   await mobileDaily.getByText('완료', { exact: true }).waitFor();
   assert.equal(await label(mobileDaily, '오늘 진행 메모').inputValue(), '다음은 13쪽부터');
+
+  const updatedMemo = '다른 기기에서 다시 읽은 기록';
+  await label(mobileDaily, '오늘 진행 메모').fill(updatedMemo);
+  const remoteSave = routineWrite(phone);
+  await button(mobileDaily, '진행 저장').click();
+  assert.equal((await remoteSave).status(), 200);
+  await desktop.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const memoInputId = await label(daily, '오늘 진행 메모').getAttribute('id');
+  await desktop.waitForFunction(({ id, memo }) => document.getElementById(id)?.value === memo,
+    { id: memoInputId, memo: updatedMemo });
+
+  let releaseSave;
+  const hold = new Promise(resolve => { releaseSave = resolve; });
+  let fetchFinished;
+  const fetched = new Promise(resolve => { fetchFinished = resolve; });
+  await desktop.route('**/api/planner/days/*/routine-entries/*', async route => {
+    const upstream = await route.fetch();
+    fetchFinished();
+    await hold;
+    await route.fulfill({ response: upstream });
+  }, { times: 1 });
+  const quantity = label(daily, '오늘 분량');
+  await quantity.fill('13쪽');
+  const partialSave = routineWrite(desktop);
+  await button(daily, '진행 저장').click();
+  await fetched;
+  await quantity.fill('14쪽');
+  releaseSave();
+  const partial = await partialSave;
+  assert.equal(partial.status(), 200);
+  assert.deepEqual(Object.keys(partial.request().postDataJSON()).sort(), ['expectedVersion', 'quantity']);
+  assert.equal((await partial.json()).progressMemo, updatedMemo);
+  await desktop.waitForFunction(id => !document.getElementById(id)?.closest('form')?.querySelector('button')?.disabled,
+    await quantity.getAttribute('id'));
+  assert.equal(await quantity.inputValue(), '14쪽');
+  assert.equal(await label(daily, '오늘 진행 메모').inputValue(), updatedMemo);
   const focus = region(phone, '집중 타이머');
   await focus.getByText('25:00', { exact: true }).waitFor();
   await button(focus, '집중 시작').click();
@@ -57,8 +100,35 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   await button(focus, '집중 중지').click();
   await focus.getByText('25:00', { exact: true }).waitFor();
 
-  const reflections = region(desktop, '회고와 이월');
   await label(reflections, '회고 메모').fill('초안만 내일 이어서 검토');
+  const fresh = '같은 화면에서 추가한 이월 후보';
+  const renamed = '이월 후보 제목 수정';
+  await button(desktop, '할 일 추가').click();
+  const create = dialog(desktop, '할 일 추가');
+  await label(create, '할 일 제목').fill(fresh);
+  await button(create, '저장').click();
+  await label(reflections, fresh).check();
+  await button(desktop, fresh + ' 편집').click();
+  const editor = dialog(desktop, '할 일 편집');
+  await label(editor, '할 일 제목').fill(renamed);
+  await button(editor, '저장').click();
+  await label(reflections, renamed).waitFor();
+  assert.equal(await label(reflections, renamed).isChecked(), false);
+  await button(reflections, '변경된 선택 해제').click();
+  assert.equal(await label(reflections, '회고 메모').inputValue(), '초안만 내일 이어서 검토');
+
+  const taskRow = desktop.getByRole('article', { name: renamed, exact: true });
+  const complete = taskRow.getByRole('checkbox', { name: '완료' });
+  await complete.click();
+  await label(reflections, renamed).waitFor({ state: 'hidden' });
+  await reflections.getByRole('listitem').filter({ hasText: date }).getByText(/할 일 완료 1건/).waitFor();
+  await complete.click();
+  await label(reflections, renamed).waitFor();
+  await button(desktop, renamed + ' 편집').click();
+  await button(editor, '삭제').click();
+  await button(dialog(desktop, '할 일 삭제'), '삭제 확정').click();
+  await taskRow.waitFor({ state: 'hidden' });
+  await label(reflections, renamed).waitFor({ state: 'hidden' });
   await label(reflections, taskName).check();
   await button(reflections, '회고와 이월 저장').scrollIntoViewIfNeeded();
   await desktop.screenshot({ path: resolve(output, '43-reflection-desktop.png') });
@@ -73,4 +143,5 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   await button(desktop, '다음 날짜').click();
   await desktop.getByRole('article', { name: taskName }).waitFor();
   console.log('PASS AT-17 routine snapshots across desktop/mobile, AT-18 reflection and AT-19 timer reload');
+  console.log('PASS PR #60 reflection refreshes after same-page writes and routine progress keeps remote and post-submit edits');
 }

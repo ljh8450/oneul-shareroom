@@ -107,6 +107,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   const [editor, setEditor] = useState<{ kind: PlannerKind; item: PlannerItem | null } | null>(null);
   const [notice, setNotice] = useState('');
   const [sharingTaskId, setSharingTaskId] = useState<string | null>(null);
+  const [reflectionRevision, setReflectionRevision] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const focused = useRef<string | null>(null);
   const restoreFocus = useRef(false);
@@ -126,6 +127,10 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     else editingIds.current.delete(id);
   }, []);
 
+  function refreshReflection() {
+    setReflectionRevision(current => current + 1);
+  }
+
   function replaceTask(updated: PersonalTask) {
     query.update(previous => {
       const belongsToday = plannedOn(updated, previous.date) || (!previous.selectedDate && !!updated.capturedDate
@@ -143,6 +148,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         unplannedTasks: replace(previous.unplannedTasks, unplanned),
         progress: { total: counted.length, done: counted.filter(task => !!task.completedAt).length } };
     });
+    refreshReflection();
   }
 
   function chooseDay(next: string | null) {
@@ -240,13 +246,15 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         </div>
       </div>
       <div className="planner-day-sections" key={data.date}>
-        <RoutinePanel date={data.date} editable={!date || data.date === accountToday} accountId={accountId} checkSession={checkSession} />
+        <RoutinePanel date={data.date} editable={!date || data.date === accountToday} accountId={accountId} checkSession={checkSession}
+          onChange={refreshReflection} />
         <ReflectionPanel date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}
-          accountId={accountId} checkSession={checkSession} reloadToday={query.reload} />
+          accountId={accountId} checkSession={checkSession} reloadToday={query.reload} dataRevision={reflectionRevision} />
       </div>
     </div>}
     {editor && active && data && <PlannerEditor kind={editor.kind} item={editor.item} date={data.date} accountId={accountId}
       checkSession={checkSession} close={() => setEditor(null)} onSaved={message => {
+        if (editor.kind === 'task') refreshReflection();
         setEditor(null);
         setNotice(message);
         restoreFocus.current = true;

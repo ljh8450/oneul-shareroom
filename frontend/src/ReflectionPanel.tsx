@@ -4,14 +4,14 @@ import { getReflection, getWeek, saveReflection } from './routineApi';
 import { TeamApiError, teamErrorMessage } from './teamApi';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 
-export function ReflectionPanel({ date, editable, accountId, checkSession, reloadToday }: {
-  date: string; editable: boolean; accountId: string; checkSession: () => void; reloadToday: () => void;
+export function ReflectionPanel({ date, editable, accountId, checkSession, reloadToday, dataRevision }: {
+  date: string; editable: boolean; accountId: string; checkSession: () => void; reloadToday: () => void; dataRevision: number;
 }) {
   const read = useCallback(async (signal: AbortSignal) => {
     const [view, week] = await Promise.all([getReflection(date, signal), getWeek(date, signal)]);
     return { view, week };
   }, [date]);
-  const query = useTeamQuery(read, true, checkSession, true);
+  const query = useTeamQuery(read, true, checkSession, true, dataRevision);
   const action = useTeamAction(checkSession);
   const [draft, setDraft] = useState<string | null>(null);
   const [target, setTarget] = useState<string | null>(null);
@@ -23,10 +23,13 @@ export function ReflectionPanel({ date, editable, accountId, checkSession, reloa
   const nextDate = new Date(Date.parse(date + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10);
   const note = draft ?? data?.view.reflection?.note ?? '';
   const targetDate = target ?? data?.view.reflection?.targetDate ?? nextDate;
+  const currentSelection = new Map(data?.view.candidates.filter(task => selected.get(task.id) === task.version)
+    .map(task => [task.id, task.version]));
+  const selectionChanged = selected.size !== currentSelection.size;
 
   function save() {
-    if (!targetDate || targetDate < nextDate) return;
-    const payload = { note: note || null, targetDate, moveTasks: [...selected].map(([taskId, expectedVersion]) => ({ taskId, expectedVersion })) };
+    if (!targetDate || targetDate < nextDate || query.checking || error || selectionChanged) return;
+    const payload = { note: note || null, targetDate, moveTasks: [...currentSelection].map(([taskId, expectedVersion]) => ({ taskId, expectedVersion })) };
     const body = JSON.stringify(payload);
     if (pending.current?.body !== body) pending.current = { body, key: crypto.randomUUID() };
     const key = pending.current.key;
@@ -68,20 +71,22 @@ export function ReflectionPanel({ date, editable, accountId, checkSession, reloa
           onChange={event => setTarget(event.target.value)} />
         {data.view.candidates.length ? <fieldset className="planner-fields"><legend>이월할 미완료</legend>
           {data.view.candidates.map(task => <div key={task.id}>
-            <label className="today-check"><input type="checkbox" checked={selected.has(task.id)}
-              disabled={action.busy || (selected.size >= 50 && !selected.has(task.id))} onChange={event => {
-                const checked = event.target.checked;
-                setSelected(previous => {
-                  const next = new Map(previous);
-                  if (checked) next.set(task.id, task.version);
-                  else next.delete(task.id);
-                  return next;
-                });
+            <label className="today-check"><input type="checkbox" checked={currentSelection.has(task.id)}
+              disabled={action.busy || query.checking || (currentSelection.size >= 50 && !currentSelection.has(task.id))} onChange={event => {
+                const next = new Map(currentSelection);
+                if (event.target.checked) next.set(task.id, task.version);
+                else next.delete(task.id);
+                setSelected(next);
               }} />{task.title}</label>
             <p className="team-meta">{task.dueAt ? <>기한 <MeetingDate value={task.dueAt} /></> : '기한 미정'}</p>
           </div>)}
         </fieldset> : <p>이월할 미완료가 없어요.</p>}
-        <div className="team-actions"><button className="team-primary" disabled={action.busy || query.checking || !targetDate}>
+        {selectionChanged && <div>
+          <p role="status">변경된 할 일이 있어요. 이월할 항목을 다시 골라 주세요.</p>
+          <button type="button" className="team-secondary" disabled={query.checking || action.busy}
+            onClick={() => setSelected(currentSelection)}>변경된 선택 해제</button>
+        </div>}
+        <div className="team-actions"><button className="team-primary" disabled={action.busy || query.checking || !targetDate || selectionChanged}>
           회고와 이월 저장
         </button></div>
       </form> : <p>이 날짜의 회고는 당일 이후 작성할 수 있어요.</p>}
