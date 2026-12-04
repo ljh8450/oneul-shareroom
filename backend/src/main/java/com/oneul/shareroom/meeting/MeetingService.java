@@ -37,12 +37,22 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
 @Service
 class MeetingService {
     private static final String FINALIZE_MEETING = "finalizeMeeting";
+    private static final String ADD_PREPARATION = "addMeetingPreparation";
     private static final String SELECT_MEETING = """
             SELECT m.id, m.team_id, m.title, m.starts_at, m.call_url, m.status, m.summary, m.completed_at,
                    m.previous_meeting_id, m.version,
                    (SELECT n.id FROM meetings n WHERE n.previous_meeting_id = m.id AND n.team_id = m.team_id)
                        AS next_meeting_id
             FROM meetings m
+            """;
+    private static final String SELECT_PREPARATION = """
+            SELECT id, title, assignee_membership_id, due_kind, fixed_due_at
+            FROM preparations WHERE team_id = ? AND meeting_id = ?
+            """;
+    private static final String INSERT_PREPARATION = """
+            INSERT INTO preparations (id, team_id, meeting_id, title, assignee_membership_id, due_kind,
+                                      fixed_due_at, position)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
     private final JdbcTemplate jdbc;
@@ -93,6 +103,30 @@ class MeetingService {
     public Meeting cancel(UUID teamId, UUID meetingId, UUID actor, int expectedVersion) {
         Meeting meeting = requireEditableMeeting(teamId, meetingId, actor, expectedVersion);
         return saveSchedule(meeting, meeting.startsAt(), meeting.callUrl(), Status.CANCELED, now());
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AddedPreparation addPreparation(UUID teamId, UUID meetingId, UUID actor, UUID key,
+            PreparationWrite request) {
+        teams.lockForLeader(teamId, actor);
+        Meeting meeting = findMeeting(teamId, meetingId);
+        UUID newId = UUID.randomUUID();
+        String path = "/api/teams/" + teamId + "/meetings/" + meetingId + "/preparations";
+        String normalized = path + "\n" + json.writeValueAsString(request);
+        var previous = writes.claimSingle(actor, ADD_PREPARATION, key, normalized, newId);
+        if (previous.isEmpty()) {
+            if (!meeting.status().isOpen()) {
+                throw new ApiFailure(INVALID_MEETING_STATE, "마무리되거나 취소된 회차에는 준비를 추가할 수 없어요.");
+            }
+            requireActiveAssignees(teamId, List.of(request));
+            int position = jdbc.queryForObject("""
+                    SELECT COALESCE(MAX(position) + 1, 0) FROM preparations WHERE team_id = ? AND meeting_id = ?
+                    """, Integer.class, teamId, meetingId);
+            jdbc.update(INSERT_PREPARATION, preparationValues(newId, teamId, meetingId, request, position));
+        }
+        var saved = jdbc.queryForObject(SELECT_PREPARATION + "AND id = ?",
+                (row, index) -> preparation(row, meeting), teamId, meetingId, previous.orElse(newId));
+        return new AddedPreparation(saved, previous.isEmpty());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -151,18 +185,8 @@ class MeetingService {
     public MeetingDetail detail(UUID teamId, UUID meetingId, UUID actor) {
         UUID membershipId = teams.requireMember(teamId, actor);
         Meeting meeting = findMeeting(teamId, meetingId);
-        Instant meetingDueAt = meeting.status() == Status.CANCELED ? null : meeting.startsAt();
-        var preparations = jdbc.query("""
-                SELECT id, title, assignee_membership_id, due_kind, fixed_due_at
-                FROM preparations WHERE team_id = ? AND meeting_id = ?
-                ORDER BY position, id
-                """, (row, index) -> {
-                    DueKind dueKind = DueKind.valueOf(row.getString("due_kind"));
-                    Instant fixedDueAt = readTime(row, "fixed_due_at");
-                    return new Preparation(row.getObject("id", UUID.class), row.getString("title"),
-                            row.getObject("assignee_membership_id", UUID.class), dueKind, fixedDueAt,
-                            dueKind == DueKind.FIXED ? fixedDueAt : meetingDueAt);
-                }, teamId, meetingId);
+        var preparations = jdbc.query(SELECT_PREPARATION + "ORDER BY position, id",
+                (row, index) -> preparation(row, meeting), teamId, meetingId);
         return new MeetingDetail(meeting, materials.listForMeeting(teamId, meetingId), preparations,
                 reminders.enabled(meetingId, membershipId));
     }
@@ -214,15 +238,16 @@ class MeetingService {
     private void insertPreparations(UUID teamId, UUID meetingId, List<PreparationWrite> items) {
         var preparations = new ArrayList<Object[]>(items.size());
         for (var preparation : items) {
-            preparations.add(new Object[]{UUID.randomUUID(), teamId, meetingId, preparation.title(),
-                    preparation.assigneeMembershipId(), preparation.dueKind().name(),
-                    sqlTime(preparation.fixedDueAt()), preparations.size()});
+            preparations.add(preparationValues(UUID.randomUUID(), teamId, meetingId, preparation,
+                    preparations.size()));
         }
-        jdbc.batchUpdate("""
-                INSERT INTO preparations (id, team_id, meeting_id, title, assignee_membership_id, due_kind,
-                                          fixed_due_at, position)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, preparations);
+        jdbc.batchUpdate(INSERT_PREPARATION, preparations);
+    }
+
+    private static Object[] preparationValues(UUID id, UUID teamId, UUID meetingId, PreparationWrite request,
+            int position) {
+        return new Object[]{id, teamId, meetingId, request.title(), request.assigneeMembershipId(),
+                request.dueKind().name(), sqlTime(request.fixedDueAt()), position};
     }
 
     private FinalizeResult finalizationResult(UUID teamId, UUID completedId, UUID nextId) {
@@ -295,6 +320,15 @@ class MeetingService {
                 row.getInt("version"));
     }
 
+    private static Preparation preparation(ResultSet row, Meeting meeting) throws SQLException {
+        DueKind dueKind = DueKind.valueOf(row.getString("due_kind"));
+        Instant fixedDueAt = readTime(row, "fixed_due_at");
+        Instant meetingDueAt = meeting.status() == Status.CANCELED ? null : meeting.startsAt();
+        return new Preparation(row.getObject("id", UUID.class), row.getString("title"),
+                row.getObject("assignee_membership_id", UUID.class), dueKind, fixedDueAt,
+                dueKind == DueKind.FIXED ? fixedDueAt : meetingDueAt);
+    }
+
     private static Instant readTime(ResultSet row, String column) throws SQLException {
         Timestamp timestamp = row.getTimestamp(column);
         return timestamp == null ? null : timestamp.toInstant();
@@ -318,6 +352,9 @@ class MeetingService {
 
     record Preparation(UUID id, String title, UUID assigneeMembershipId, DueKind dueKind, Instant fixedDueAt,
             Instant dueAt) {
+    }
+
+    record AddedPreparation(Preparation preparation, boolean created) {
     }
 
     record MeetingList(Meeting current, List<Meeting> recent) {

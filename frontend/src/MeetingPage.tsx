@@ -6,6 +6,7 @@ import { ConfirmationDialog, fromInputTime, MeetingBadge, MeetingDate, MeetingEr
 import { MaterialEditor, MaterialsPanel } from './MeetingMaterials';
 import { MeetingFinalization } from './MeetingFinalization';
 import { MeetingReminder } from './MeetingReminder';
+import { MeetingPreparationEditor } from './MeetingPreparationEditor';
 import { getTeam } from './teamApi';
 import type { TeamDetail } from './teamApi';
 import { meetingPath, navigateTo, teamPath } from './teamEntry';
@@ -48,7 +49,7 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, device, ac
   if (unavailable || (result.kind === 'error' && hasErrorStatus(result.error, 404))) {
     return <section className="team-card">
       <MeetingHeading>회차를 열 수 없어요</MeetingHeading>
-      <p>현재 계정의 팀과 회차를 확인해 주세요.</p>
+      <p>현재 계정의 팀 접근 권한과 회차 주소를 확인해 주세요.</p>
       <a className="team-secondary" href="/">팀 목록으로</a>
     </section>;
   }
@@ -94,6 +95,7 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
   const { id, teamId } = meeting;
   const leader = team.team.role === 'LEADER';
   const open = isOpenMeeting(meeting);
+  const canAddMaterial = open || (leader && meeting.status === 'COMPLETED');
   const myMembership = team.members.find(member => member.accountId === accountId);
   const [editing, setEditing] = useState(false);
   const [cancelVersion, setCancelVersion] = useState<number | null>(null);
@@ -173,6 +175,15 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
       </section>
       <section className="team-card" aria-label="회차 준비">
         <h2>회차 준비</h2>
+        {leader && <MeetingPreparationEditor meeting={meeting} members={team.members} accountId={accountId}
+          verified={verified} checkSession={checkSession} refresh={refresh}
+          onSaved={saved => {
+            updateDetail(previous => ({ ...previous, preparations: previous.preparations.some(item => item.id === saved.id)
+              ? previous.preparations.map(item => item.id === saved.id ? saved : item)
+              : [...previous.preparations, saved] }));
+            setNotice('준비를 추가했어요.');
+          }}
+          onAccessDenied={() => setNotice('현재 계정으로는 준비를 추가할 수 없어요.')} />}
         <PreparationList items={preparations} members={team.members} renderAction={item =>
           open && myMembership && (item.assigneeMembershipId === null || item.assigneeMembershipId === myMembership.membershipId)
             ? <CaptureButton preparationId={item.id} checkSession={checkSession}
@@ -180,7 +191,7 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
       </section>
     </div>
     <div className="meeting-command-row">
-      {open && <MaterialEditor teamId={teamId} meetingId={id} accountId={accountId} checkSession={checkSession}
+      {canAddMaterial && <MaterialEditor teamId={teamId} meetingId={id} accountId={accountId} checkSession={checkSession}
         recheck={recheck} onSaved={material => {
           updateDetail(previous => ({ ...previous, materials: previous.materials.some(item => item.id === material.id)
             ? previous.materials : [...previous.materials, material] }));

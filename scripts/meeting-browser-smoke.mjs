@@ -370,12 +370,50 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   assert.equal(await originalChoice.count(), 0);
   console.log('PASS AT-06 revoked material is hidden in past, next and team views and carry-forward choices');
 
+  const lateTitle = '첫 회차 보완 자료';
+  const lateUrl = 'https://study.example.test/completed-meeting-material';
+  await leader.goto(detail);
+  await text(leader, '마무리 완료').waitFor();
+  await button(leader, '원문 링크 추가').click();
+  const lateTitleInput = field(leader, '자료 제목');
+  await lateTitleInput.waitFor();
+  assert.equal(await focused(lateTitleInput), true);
+  await lateTitleInput.fill(lateTitle);
+  await field(leader, 'HTTPS 원문 주소').fill(lateUrl);
+  await button(leader, '자료 등록').click();
+  await leader.getByRole('checkbox', { name: lateTitle, exact: true }).waitFor();
+  await leader.reload();
+  await leader.getByRole('checkbox', { name: lateTitle, exact: true }).waitFor();
+  await text(leader, summary).waitFor();
+
+  await member.goto(next);
+  await link(member, '이전 회차 보기').click();
+  const lateLink = link(member, lateTitle + ' 원문 열기 (새 탭)');
+  await lateLink.waitFor();
+  assert.equal(member.url(), detail);
+  assert.equal(await button(member, '원문 링크 추가').count(), 0);
+  const lateItem = member.getByRole('listitem').filter({ has: lateLink });
+  assert.equal(new URL(await link(lateItem, '트랜잭션 격리 수준').getAttribute('href'), address).href, detail);
+  await member.context().route(lateUrl, route => route.fulfill({
+    contentType: 'text/html; charset=utf-8',
+    body: '<!doctype html><html lang="ko"><meta charset="utf-8"><h1>보완된 첫 회차 원문</h1></html>',
+  }));
+  allowExternal(member);
+  const latePopup = member.context().waitForEvent('page');
+  await lateLink.click();
+  const openedMaterial = await latePopup;
+  await heading(openedMaterial, '보완된 첫 회차 원문').waitFor({ timeout: 12_000 });
+  await openedMaterial.close();
+  assert.equal(member.url(), detail);
+  console.log('PASS #39 leader adds a source to a completed meeting and member opens it through the next meeting');
+
   await leader.setViewportSize({ width: 390, height: 844 });
   await leader.goto(next);
   await button(leader, '회차 취소').click();
   await checkDialogRefresh(address + '/api/me', '연결을 확인해 주세요');
   await dialog.getByRole('button', { name: '회차 취소' }).click();
   await text(leader, '회차를 취소했어요.').waitFor();
+  assert.equal(await button(leader, '원문 링크 추가').count(), 0);
   await assertViewport(leader, 390);
   await leader.setViewportSize({ width: 1440, height: 900 });
   await member.goto(next);

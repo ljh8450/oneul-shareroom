@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import { useEffect, useId, useRef } from 'react';
+import type { FormEvent, ReactNode, Ref } from 'react';
 import { meetingError, meetingStatus } from './meetingApi';
 import type { Meeting, MeetingWrite, Preparation, PreparationWrite } from './meetingApi';
 import type { TeamMember } from './teamApi';
@@ -14,17 +14,22 @@ const inputTime = new Intl.DateTimeFormat('sv-SE', {
 export const toInputTime = (value: string | null) => value ? inputTime.format(new Date(value)).replace(' ', 'T') : '';
 export const fromInputTime = (value: string) => value ? value + (value.length === 16 ? ':00' : '') + '+09:00' : null;
 
-type PreparationDraft = { id: string; title: string; assignee: string; dueKind: PreparationWrite['dueKind']; due: string };
-export type MeetingDraft = { title: string; start: string; url: string; preparations: PreparationDraft[] };
+export type PreparationDraft = { title: string; assignee: string; dueKind: PreparationWrite['dueKind']; due: string };
+export type MeetingDraft = { title: string; start: string; url: string; preparations: (PreparationDraft & { id: string })[] };
+export const emptyPreparation: PreparationDraft = { title: '', assignee: '', dueKind: 'MEETING_START', due: '' };
 export const emptyMeeting: MeetingDraft = { title: '', start: '', url: '', preparations: [] };
+
+export function preparationWrite(draft: PreparationDraft): PreparationWrite {
+  return {
+    title: draft.title.trim(), assigneeMembershipId: draft.assignee || null, dueKind: draft.dueKind,
+    fixedDueAt: draft.dueKind === 'FIXED' ? fromInputTime(draft.due) : null,
+  };
+}
 
 export function meetingWrite(draft: MeetingDraft): MeetingWrite {
   return {
     title: draft.title.trim(), startsAt: fromInputTime(draft.start), callUrl: draft.url.trim() || null,
-    preparations: draft.preparations.map(item => ({
-      title: item.title.trim(), assigneeMembershipId: item.assignee || null, dueKind: item.dueKind,
-      fixedDueAt: item.dueKind === 'FIXED' ? fromInputTime(item.due) : null,
-    })),
+    preparations: draft.preparations.map(preparationWrite),
   };
 }
 
@@ -74,6 +79,43 @@ export function ScheduleFields({ start, url, onChange, focusStart = false }: {
   </div>;
 }
 
+export function missingAssignee(draft: PreparationDraft, members: TeamMember[]) {
+  return !!draft.assignee && !members.some(member => member.membershipId === draft.assignee);
+}
+
+export function PreparationFields({ draft, members, titleRef, onChange }: {
+  draft: PreparationDraft; members: TeamMember[]; titleRef?: Ref<HTMLInputElement>;
+  onChange: (change: Partial<PreparationDraft>) => void;
+}) {
+  const id = useId();
+  const missing = missingAssignee(draft, members);
+  return <>
+    <label>준비 제목
+      <input ref={titleRef} required value={draft.title} onChange={event => onChange({ title: event.target.value })} />
+    </label>
+    <div className="meeting-field">
+      <label htmlFor={id + '-assignee'}>담당자</label>
+      <select id={id + '-assignee'} value={draft.assignee} aria-invalid={missing || undefined}
+        onChange={event => onChange({ assignee: event.target.value })}>
+        <option value="">공통 준비</option>
+        {missing && <option value={draft.assignee} disabled>제외된 멤버 · 담당자를 다시 선택하세요</option>}
+        {members.map(member => <option key={member.membershipId} value={member.membershipId}>{member.displayName}</option>)}
+      </select>
+    </div>
+    <div className="meeting-field">
+      <label htmlFor={id + '-due'}>기한</label>
+      <select id={id + '-due'} value={draft.dueKind}
+        onChange={event => onChange({ dueKind: event.target.value === 'FIXED' ? 'FIXED' : 'MEETING_START' })}>
+        <option value="MEETING_START">회차 시작까지</option>
+        <option value="FIXED">직접 지정</option>
+      </select>
+    </div>
+    {draft.dueKind === 'FIXED' && <label>준비 기한 (서울 기준)
+      <input required type="datetime-local" value={draft.due} onChange={event => onChange({ due: event.target.value })} />
+    </label>}
+  </>;
+}
+
 export function MeetingFields({ draft, onChange, members, titleLabel, focusTitle = false }: {
   draft: MeetingDraft; onChange: (draft: MeetingDraft) => void; members: TeamMember[];
   titleLabel: string; focusTitle?: boolean;
@@ -102,33 +144,9 @@ export function MeetingFields({ draft, onChange, members, titleLabel, focusTitle
     <fieldset className="meeting-group">
       <legend>준비 항목</legend>
       {draft.preparations.map(item => <div className="meeting-preparation-edit" key={item.id}>
-        <label>준비 제목
-          <input required ref={newPreparation.current === item.id ? preparationTitle : null} value={item.title}
-            onChange={event => changePreparation(item.id, { title: event.target.value })} />
-        </label>
-        <div className="meeting-field">
-          <label htmlFor={'assignee-' + item.id}>담당자</label>
-          <select id={'assignee-' + item.id} value={item.assignee}
-            onChange={event => changePreparation(item.id, { assignee: event.target.value })}>
-            <option value="">공통 준비</option>
-            {item.assignee && !members.some(member => member.membershipId === item.assignee) &&
-              <option value={item.assignee} disabled>제외된 멤버 · 담당자를 다시 선택하세요</option>}
-            {members.map(member => <option key={member.membershipId} value={member.membershipId}>{member.displayName}</option>)}
-          </select>
-        </div>
-        <div className="meeting-field">
-          <label htmlFor={'due-kind-' + item.id}>기한</label>
-          <select id={'due-kind-' + item.id} value={item.dueKind} onChange={event => changePreparation(item.id, {
-            dueKind: event.target.value === 'FIXED' ? 'FIXED' : 'MEETING_START',
-          })}>
-            <option value="MEETING_START">회차 시작까지</option>
-            <option value="FIXED">직접 지정</option>
-          </select>
-        </div>
-        {item.dueKind === 'FIXED' && <label>준비 기한 (서울 기준)
-          <input required type="datetime-local" value={item.due}
-            onChange={event => changePreparation(item.id, { due: event.target.value })} />
-        </label>}
+        <PreparationFields draft={item} members={members}
+          titleRef={newPreparation.current === item.id ? preparationTitle : null}
+          onChange={change => changePreparation(item.id, change)} />
         <button className="team-text-button team-danger-text" type="button"
           onClick={() => onChange({ ...draft, preparations: draft.preparations.filter(value => value.id !== item.id) })}>
           준비 삭제
@@ -137,7 +155,7 @@ export function MeetingFields({ draft, onChange, members, titleLabel, focusTitle
       <button className="team-secondary" disabled={draft.preparations.length >= 30} type="button" onClick={() => {
         const id = crypto.randomUUID();
         newPreparation.current = id;
-        onChange({ ...draft, preparations: [...draft.preparations, { id, title: '', assignee: '', dueKind: 'MEETING_START', due: '' }] });
+        onChange({ ...draft, preparations: [...draft.preparations, { ...emptyPreparation, id }] });
       }}>준비 추가</button>
     </fieldset>
   </div>;
