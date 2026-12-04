@@ -11,6 +11,20 @@ function routineWrite(tab) {
   return tab.waitForResponse(response => response.request().method() === 'PATCH' && response.url().includes('/routine-entries/'));
 }
 
+async function holdResponse(tab, path) {
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  let fetched;
+  const committed = new Promise(resolve => { fetched = resolve; });
+  await tab.route(path, async route => {
+    const upstream = await route.fetch();
+    fetched();
+    await hold;
+    await route.fulfill({ response: upstream });
+  }, { times: 1 });
+  return { committed, release };
+}
+
 export async function exerciseRoutines({ page, signIn, address, output }) {
   const [desktop, phone] = await Promise.all([1440, 390].map(async width => {
     const tab = await page({ width, height: width === 390 ? 844 : 900 });
@@ -63,23 +77,14 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   await desktop.waitForFunction(({ id, memo }) => document.getElementById(id)?.value === memo,
     { id: memoInputId, memo: updatedMemo });
 
-  let releaseSave;
-  const hold = new Promise(resolve => { releaseSave = resolve; });
-  let fetchFinished;
-  const fetched = new Promise(resolve => { fetchFinished = resolve; });
-  await desktop.route('**/api/planner/days/*/routine-entries/*', async route => {
-    const upstream = await route.fetch();
-    fetchFinished();
-    await hold;
-    await route.fulfill({ response: upstream });
-  }, { times: 1 });
+  const routineResponse = await holdResponse(desktop, '**/api/planner/days/*/routine-entries/*');
   const quantity = label(daily, '오늘 분량');
   await quantity.fill('13쪽');
   const partialSave = routineWrite(desktop);
   await button(daily, '진행 저장').click();
-  await fetched;
+  await routineResponse.committed;
   await quantity.fill('14쪽');
-  releaseSave();
+  routineResponse.release();
   const partial = await partialSave;
   assert.equal(partial.status(), 200);
   assert.deepEqual(Object.keys(partial.request().postDataJSON()).sort(), ['expectedVersion', 'quantity']);
@@ -132,9 +137,32 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   await label(reflections, taskName).check();
   await button(reflections, '회고와 이월 저장').scrollIntoViewIfNeeded();
   await desktop.screenshot({ path: resolve(output, '43-reflection-desktop.png') });
+  const reflectionUrl = address + '/api/planner/reflections/' + date;
+  const reflectionResponse = await holdResponse(desktop, reflectionUrl);
+  const reflectionSaved = desktop.waitForResponse(response => response.url() === reflectionUrl && response.request().method() === 'PUT');
   await button(reflections, '회고와 이월 저장').click();
+  await reflectionResponse.committed;
+  const laterNote = '첫 저장 응답을 기다리며 덧붙인 메모';
+  const laterDate = new Date(Date.parse(next + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10);
+  await label(reflections, '회고 메모').fill(laterNote);
+  await label(reflections, '이월 날짜').fill(laterDate);
+  reflectionResponse.release();
+  const firstReflection = await reflectionSaved;
+  assert.equal(firstReflection.status(), 200);
+  const firstValues = await firstReflection.json();
+  assert.equal(firstValues.note, '초안만 내일 이어서 검토');
+  assert.equal(firstValues.targetDate, next);
   await reflections.getByText('회고를 저장했어요.', { exact: true }).waitFor();
+  assert.equal(await label(reflections, '회고 메모').inputValue(), laterNote);
+  assert.equal(await label(reflections, '이월 날짜').inputValue(), laterDate);
   assert.equal(await label(reflections, taskName).count(), 0);
+  const newerSaved = desktop.waitForResponse(response => response.url() === reflectionUrl && response.request().method() === 'PUT');
+  await button(reflections, '회고와 이월 저장').click();
+  const newer = await newerSaved;
+  assert.equal(newer.status(), 200);
+  const newerValues = await newer.json();
+  assert.equal(newerValues.note, laterNote);
+  assert.equal(newerValues.targetDate, laterDate);
   const moved = await (await desktop.request.get(address + '/api/planner/tasks/' + original.id)).json();
   assert.equal(moved.id, original.id);
   assert.equal(moved.plannedDate, next);
@@ -144,4 +172,5 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   await desktop.getByRole('article', { name: taskName }).waitFor();
   console.log('PASS AT-17 routine snapshots across desktop/mobile, AT-18 reflection and AT-19 timer reload');
   console.log('PASS PR #60 reflection refreshes after same-page writes and routine progress keeps remote and post-submit edits');
+  console.log('PASS PR #60 reflection keeps note and target-date edits entered while the prior save is pending');
 }

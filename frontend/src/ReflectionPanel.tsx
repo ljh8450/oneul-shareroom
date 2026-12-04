@@ -41,8 +41,8 @@ export function ReflectionPanel({ date, editable, accountId, checkSession, reloa
           task => !reflection.movedTaskIds.includes(task.id),
         ) } }));
         setSelected(new Map());
-        setDraft(null);
-        setTarget(null);
+        setDraft(current => current === draft ? null : current);
+        setTarget(current => current === target ? null : current);
         pending.current = null;
         setNotice('회고를 저장했어요.');
         query.reload();
