@@ -1715,6 +1715,8 @@ class OidcSessionIntegrationTest {
                 .isEqualTo(200);
         assertError(member.postWithKey(registerPath, UUID.randomUUID().toString(), memberCsrf, TEMPLATE_MATERIAL),
                 409, "INVALID_MEETING_STATE");
+        assertError(leader.postWithKey(registerPath, UUID.randomUUID().toString(), leaderCsrf, TEMPLATE_MATERIAL),
+                409, "INVALID_MEETING_STATE");
         assertThat(member.postWithKey(registerPath, key, memberCsrf, TEMPLATE_MATERIAL).statusCode()).isEqualTo(200);
         String nextMeeting = createMeetingPath(leader, leaderCsrf, teamPath,
                 UNSCHEDULED_MEETING.replace("첫 회차", "다음 회차"));
@@ -1749,6 +1751,58 @@ class OidcSessionIntegrationTest {
                 Long.class, materialId)).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT revoked_at IS NOT NULL FROM materials WHERE id = ?",
                 Boolean.class, materialId)).isTrue();
+    }
+
+    @Test
+    void onlyTheTeamLeaderCanAddNewMaterialsToACompletedMeeting() throws Exception {
+        var leader = signIn("completed-material-leader", "마무리 자료 팀장");
+        var member = signIn("completed-material-member", "마무리 자료 멤버");
+        var outsider = signIn("completed-material-outsider", "마무리 자료 외부인");
+        String leaderCsrf = csrfToken(leader);
+        String memberCsrf = csrfToken(member);
+        String outsiderCsrf = csrfToken(outsider);
+        String team = createTeamPath(leader, leaderCsrf);
+        var invite = issue(leader, team + "/invitations", leaderCsrf);
+        assertThat(member.acceptInvitation(invite.token(), memberCsrf).statusCode()).isEqualTo(200);
+        String first = createMeetingPath(leader, leaderCsrf, team, UNSCHEDULED_MEETING);
+        String path = first + "/materials";
+        String originalKey = UUID.randomUUID().toString();
+        var original = member.postWithKey(path, originalKey, memberCsrf, TEMPLATE_MATERIAL);
+        assertThat(original.statusCode()).isEqualTo(201);
+        var originalMaterial = json.readTree(original.body());
+        var finalized = leader.postWithKey(first + "/finalize", UUID.randomUUID().toString(), leaderCsrf,
+                finalizationWrite(1, "첫 회차 마무리", List.of(originalMaterial.get("id").asString()), ""));
+        assertThat(finalized.statusCode()).isEqualTo(201);
+        var finalization = json.readTree(finalized.body());
+        var firstMeeting = finalization.get("meeting");
+        String next = team + "/meetings/" + finalization.get("nextMeeting").get("id").asString();
+
+        String additional = TEMPLATE_MATERIAL.replace("지난 발표 양식", "회차가 끝난 뒤 등록한 원문");
+        String key = UUID.randomUUID().toString();
+        assertError(new Browser().postWithKey(path, key, null, additional), 401, "AUTH_REQUIRED");
+        assertError(leader.postWithKey(path, key, null, additional), 403, "CSRF_INVALID");
+        assertError(outsider.postWithKey(path, key, outsiderCsrf, additional), 404, "NOT_FOUND");
+        assertError(member.postWithKey(path, key, memberCsrf, additional), 403, "FORBIDDEN");
+        var priorReplay = member.postWithKey(path, originalKey, memberCsrf, TEMPLATE_MATERIAL);
+        assertThat(priorReplay.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(priorReplay.body())).isEqualTo(originalMaterial);
+        assertThat(json.readTree(member.get(first).body()).get("materials")).containsExactly(originalMaterial);
+
+        var created = leader.postWithKey(path, key, leaderCsrf, additional);
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertPrivateNoStore(created);
+        var added = json.readTree(created.body());
+        assertThat(added.get("sourceMeetingId")).isEqualTo(firstMeeting.get("id"));
+        assertThat(added.get("url")).isEqualTo(originalMaterial.get("url"));
+        var replay = leader.postWithKey(path, key, leaderCsrf, additional);
+        assertThat(replay.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(replay.body())).isEqualTo(added);
+        var completed = json.readTree(member.get(first).body());
+        assertThat(completed.get("meeting")).isEqualTo(firstMeeting);
+        assertThat(completed.get("materials")).containsExactly(originalMaterial, added);
+        assertThat(json.readTree(member.get(next).body()).get("materials")).containsExactly(originalMaterial);
+        assertThat(json.readTree(member.get(team + "/materials").body()).get("items"))
+                .containsExactlyInAnyOrder(originalMaterial, added);
     }
 
     @Test

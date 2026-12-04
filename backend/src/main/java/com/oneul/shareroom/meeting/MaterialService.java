@@ -59,8 +59,10 @@ class MaterialService {
         if (previous.isPresent()) {
             return new CreatedMaterial(findPublic(teamId, previous.get()), false);
         }
-        if (!status.isOpen()) {
-            throw new ApiFailure(INVALID_MEETING_STATE, "진행 중인 회차에만 자료를 등록할 수 있어요.");
+        if (status == Status.COMPLETED) {
+            teams.lockForLeader(teamId, actor);
+        } else if (!status.isOpen()) {
+            throw new ApiFailure(INVALID_MEETING_STATE, "취소된 회차에는 자료를 등록할 수 없어요.");
         }
 
         jdbc.update("""

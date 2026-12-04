@@ -95,6 +95,7 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
   const { id, teamId } = meeting;
   const leader = team.team.role === 'LEADER';
   const open = isOpenMeeting(meeting);
+  const canAddMaterial = open || (leader && meeting.status === 'COMPLETED');
   const myMembership = team.members.find(member => member.accountId === accountId);
   const [editing, setEditing] = useState(false);
   const [cancelVersion, setCancelVersion] = useState<number | null>(null);
@@ -190,7 +191,7 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
       </section>
     </div>
     <div className="meeting-command-row">
-      {open && <MaterialEditor teamId={teamId} meetingId={id} accountId={accountId} checkSession={checkSession}
+      {canAddMaterial && <MaterialEditor teamId={teamId} meetingId={id} accountId={accountId} checkSession={checkSession}
         recheck={recheck} onSaved={material => {
           updateDetail(previous => ({ ...previous, materials: previous.materials.some(item => item.id === material.id)
             ? previous.materials : [...previous.materials, material] }));

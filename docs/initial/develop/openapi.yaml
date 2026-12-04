@@ -873,7 +873,7 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "활성 멤버가 마무리 전 회차에 팀이 볼 제목·유형·원문 URL을 저장한다. 같은 요청 키로 성공 결과를 조회할 수 있다. 링크가 공개 철회된 뒤에는 404를 반환한다."
+      description: "활성 멤버는 열린 회차에 등록할 수 있고 현재 팀장은 마무리된 회차에도 등록할 수 있다. 취소된 회차의 새 등록은 409다. 같은 요청 키로 성공 결과를 조회할 수 있다. 링크가 공개 철회된 뒤에는 404를 반환한다."
       x-priority: "상"
       x-feature-ids: [MAT-01]
       x-design-status: "파일럿 계약"
