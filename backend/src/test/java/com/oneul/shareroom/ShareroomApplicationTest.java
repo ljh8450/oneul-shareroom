@@ -59,7 +59,7 @@ class ShareroomApplicationTest {
     }
 
     @Test
-    void appliesFlywayV1ThroughV12ToAnEmptyDatabase() {
+    void appliesFlywayV1ThroughV16ToAnEmptyDatabase() {
         var versions = jdbc.queryForList("""
                 SELECT version
                 FROM flyway_schema_history
@@ -67,14 +67,19 @@ class ShareroomApplicationTest {
                 ORDER BY installed_rank
                 """, String.class);
 
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16");
         assertThat(jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()
                 """, String.class)).contains("accounts", "spring_session", "spring_session_attributes",
                 "teams", "memberships", "invitations", "write_requests", "meetings", "preparations",
                 "materials", "meeting_materials", "personal_tasks", "push_subscriptions", "reminder_preferences",
                 "reminder_jobs", "team_audit_events", "personal_events", "routine_templates", "routine_days", "routine_entries",
-                "reflections", "reflection_moves", "personal_task_shares");
+                "reflections", "reflection_moves", "personal_task_shares", "meeting_availability",
+                "meeting_attendance", "meeting_attendance_versions", "meeting_minutes_drafts", "minutes_publications",
+                "team_templates", "template_versions", "meeting_template_versions", "file_assets", "meeting_file_versions",
+                "meeting_document_drafts", "meeting_document_versions", "meeting_document_sources",
+                "presentation_states", "meeting_events", "meeting_feedback", "meeting_chat_messages",
+                "meeting_notice_message_sources", "meeting_followup_agenda", "feedback_transfers", "feedback_transfer_sources");
     }
 
     @Test
@@ -106,7 +111,7 @@ class ShareroomApplicationTest {
     }
 
     @Test
-    void upgradesFromV9WithoutRewritingExistingCapturedPreparation() {
+    void upgradesFromV9AndV12WithoutRewritingExistingCapturedPreparation() {
         Flyway.configure().dataSource(dataSource).schemas("upgrade_v9").target("9").load().migrate();
         UUID owner = UUID.randomUUID();
         UUID team = UUID.randomUUID();
@@ -141,6 +146,18 @@ class ShareroomApplicationTest {
         assertThat(jdbc.update("""
                 INSERT INTO upgrade_v9.personal_tasks (id, owner_id, title) VALUES (?, ?, '첫 할 일'), (?, ?, '둘째 할 일')
                 """, UUID.randomUUID(), owner, UUID.randomUUID(), owner)).isEqualTo(2);
+
+        Flyway.configure().dataSource(dataSource).schemas("upgrade_v9").target("12").load().migrate();
+        var coordination = Flyway.configure().dataSource(dataSource).schemas("upgrade_v9").target("13").load().migrate();
+        assertThat(coordination.migrationsExecuted).isEqualTo(1);
+        assertThat(jdbc.queryForMap("""
+                SELECT p.version AS preparation_version, p.revoked_at IS NULL AS active, t.preparation_id,
+                       t.version AS task_version, t.completed_at IS NOT NULL AS completed, t.memo
+                FROM upgrade_v9.personal_tasks t JOIN upgrade_v9.preparations p ON p.id = t.preparation_id
+                WHERE t.id = ?
+                """, task)).containsEntry("preparation_version", 1).containsEntry("active", true)
+                .containsEntry("preparation_id", preparation).containsEntry("task_version", 5)
+                .containsEntry("completed", true).containsEntry("memo", "기존 메모");
     }
 
     @Test

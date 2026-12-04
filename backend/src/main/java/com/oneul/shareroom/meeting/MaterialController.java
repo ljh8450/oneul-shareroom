@@ -1,5 +1,6 @@
 package com.oneul.shareroom.meeting;
 
+import java.net.URI;
 import java.util.List;
 
 import com.oneul.shareroom.api.ApiFailure;
@@ -64,6 +65,14 @@ class MaterialController {
             @PathVariable String materialId) {
         materials.revoke(parseUuid(teamId), parseUuid(materialId), accountId(user));
         return ResponseEntity.noContent().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).build();
+    }
+
+    @GetMapping("/materials/{materialId}/open")
+    ResponseEntity<Void> open(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String teamId,
+            @PathVariable String materialId) {
+        String url = materials.openUrl(parseUuid(teamId), parseUuid(materialId), accountId(user));
+        return ResponseEntity.status(HttpStatus.SEE_OTHER).location(URI.create(url))
+                .header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).header("Referrer-Policy", "no-referrer").build();
     }
 
     private static Kind parseKind(String value) {

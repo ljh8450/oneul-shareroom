@@ -6,6 +6,9 @@ import type { IssuedInvite, TeamMember } from './teamApi';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 import { navigateTo } from './teamEntry';
 import { MeetingOverview } from './MeetingOverview';
+import { AttachmentPanel } from './AttachmentPanel';
+import { TeamHistory } from './TeamHistory';
+import { TeamTemplateLibrary } from './TeamTemplates';
 
 type Confirmation =
   | { kind: 'replace' }
@@ -218,6 +221,11 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
       {action.error != null && !confirmation && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
       <MeetingOverview key={team.role} data={result.data} accountId={accountId} active={teamVisible}
         checkSession={checkSession} reloadTeam={reload} />
+      <TeamHistory teamId={teamId} verified={teamVisible && !checking} checkSession={checkSession} />
+      <TeamTemplateLibrary key={'templates-' + team.role} teamId={teamId} leader={team.role === 'LEADER'}
+        accountId={accountId} verified={teamVisible && !checking} checkSession={checkSession} />
+      <AttachmentPanel key={'files-' + team.role} context={{ kind: 'team', teamId }} accountId={accountId}
+        verified={teamVisible && !checking} checkSession={checkSession} />
       <div className="team-detail-grid">
         <section className="team-card" aria-labelledby="team-members">
           <h2 id="team-members" ref={membersHeading} tabIndex={-1}>팀 멤버</h2>

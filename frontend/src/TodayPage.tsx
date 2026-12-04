@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MeetingDate } from './MeetingFields';
+import { AttachmentPanel } from './AttachmentPanel';
+import { TodayLiveStages } from './LiveMeeting';
 import { PlannerEditor } from './PlannerEditor';
 import { FocusTimer } from './FocusTimer';
 import { ReflectionPanel } from './ReflectionPanel';
@@ -180,6 +182,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       </div>
     </div>
     {active && <FocusTimer accountId={accountId} />}
+    <TodayLiveStages active={active} checkSession={checkSession} />
     {data && <div className="planner-date-nav" aria-label="날짜 이동">
       <button className="team-secondary" type="button" aria-label="이전 날짜" disabled={!visible || data.date === '0001-01-01'}
         onClick={() => chooseDay(shiftDate(data.date, -1))}>‹</button>
@@ -251,6 +254,8 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         <ReflectionPanel date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}
           accountId={accountId} checkSession={checkSession} reloadToday={query.reload} dataRevision={reflectionRevision} />
       </div>
+      <AttachmentPanel context={{ kind: 'personal' }} accountId={accountId} verified={visible && !query.checking}
+        checkSession={checkSession} />
     </div>}
     {editor && active && data && <PlannerEditor kind={editor.kind} item={editor.item} date={data.date} accountId={accountId}
       checkSession={checkSession} close={() => setEditor(null)} onSaved={message => {

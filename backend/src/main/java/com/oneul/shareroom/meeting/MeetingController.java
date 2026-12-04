@@ -6,6 +6,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
@@ -100,5 +102,24 @@ class MeetingController {
         var status = finalized.created() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status).header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
                 .body(finalized.result());
+    }
+
+    @PutMapping("/{meetingId}/preparations/{preparationId}")
+    ResponseEntity<MeetingService.Preparation> editPreparation(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String meetingId, @PathVariable String preparationId,
+            @RequestBody JsonNode body) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
+                .body(meetings.editPreparation(parseUuid(teamId), parseUuid(meetingId), parseUuid(preparationId),
+                        accountId(user), MeetingWrite.parsePreparationUpdate(body)));
+    }
+
+    @DeleteMapping("/{meetingId}/preparations/{preparationId}")
+    ResponseEntity<Void> revokePreparation(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String meetingId, @PathVariable String preparationId,
+            @RequestParam int expectedVersion) {
+        if (expectedVersion < 1) throw new ApiFailure(VALIDATION_FAILED);
+        meetings.revokePreparation(parseUuid(teamId), parseUuid(meetingId), parseUuid(preparationId),
+                accountId(user), expectedVersion);
+        return ResponseEntity.noContent().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).build();
     }
 }

@@ -74,6 +74,15 @@ record MeetingWrite(String title, Instant startsAt, String callUrl, List<Prepara
 
     static PreparationWrite parsePreparation(JsonNode item) {
         requireObjectSize(item, 4);
+        return preparationFields(item);
+    }
+
+    static PreparationUpdate parsePreparationUpdate(JsonNode item) {
+        requireObjectSize(item, 5);
+        return new PreparationUpdate(expectedVersion(item), preparationFields(item));
+    }
+
+    private static PreparationWrite preparationFields(JsonNode item) {
         String title = requiredText(stringValue(item.path("title")), 120);
         JsonNode assignee = item.path("assigneeMembershipId");
         UUID assigneeId = assignee.isNull() ? null : parseUuid(stringValue(assignee));
@@ -97,6 +106,8 @@ record MeetingWrite(String title, Instant startsAt, String callUrl, List<Prepara
 
     record PreparationWrite(String title, UUID assigneeMembershipId, DueKind dueKind, Instant fixedDueAt) {
     }
+
+    record PreparationUpdate(int expectedVersion, PreparationWrite fields) {}
 
     record ScheduleWrite(Instant startsAt, String callUrl, int expectedVersion) {
     }

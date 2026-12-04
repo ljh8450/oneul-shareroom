@@ -46,6 +46,7 @@ function relay(request, response) {
     response.statusCode = 502;
     response.end();
   });
+  response.on('close', () => target.destroy());
   request.pipe(target);
 }
 
@@ -394,6 +395,22 @@ try {
   if (process.env.SHAREROOM_SHARE_TASK_BROWSER_SMOKE === '1') {
     const { exerciseTaskSharing } = await import('./task-share-browser-smoke.mjs');
     await exerciseTaskSharing({ page, signIn, address, output });
+  }
+  if (process.env.SHAREROOM_MEETING_COORDINATION_SMOKE === '1') {
+    const { exerciseMeetingCoordination } = await import('./meeting-coordination-browser-smoke.mjs');
+    await exerciseMeetingCoordination({ page, signIn, address, output });
+  }
+  if (process.env.SHAREROOM_VERSIONED_MATERIALS_SMOKE === '1') {
+    const { exerciseVersionedMaterials } = await import('./versioned-materials-browser-smoke.mjs');
+    await exerciseVersionedMaterials({ page, signIn, address, output });
+  }
+  if (process.env.SHAREROOM_MEETING_DRAFTS_SMOKE === '1') {
+    const { exerciseMeetingDrafts } = await import('./meeting-drafts-browser-smoke.mjs');
+    await exerciseMeetingDrafts({ page, signIn, address, output });
+  }
+  if (process.env.SHAREROOM_LIVE_MEETING_SMOKE === '1') {
+    const { exerciseLiveMeeting } = await import('./live-meeting-browser-smoke.mjs');
+    await exerciseLiveMeeting({ page, signIn, address, output });
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpectedTabs, [], 'Team navigation must stay in each existing browser tab.');

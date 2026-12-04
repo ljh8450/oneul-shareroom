@@ -242,6 +242,10 @@ public class TeamService {
         return requireActiveMembership(teamId, actor).id();
     }
 
+    public boolean isLeader(UUID teamId, UUID actor) {
+        return requireActiveMembership(teamId, actor).team().role() == Role.LEADER;
+    }
+
     public UUID lockForMember(UUID teamId, UUID actor) {
         lockTeam(teamId);
         return requireActiveMembership(teamId, actor).id();

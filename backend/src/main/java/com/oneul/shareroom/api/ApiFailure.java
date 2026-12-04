@@ -6,6 +6,9 @@ public final class ApiFailure extends RuntimeException {
     public enum Reason {
         AUTH_REQUIRED(HttpStatus.UNAUTHORIZED, "다시 로그인해 주세요."),
         VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요."),
+        FILE_TYPE_UNSUPPORTED(HttpStatus.BAD_REQUEST, "PDF, PNG, JPEG 또는 UTF-8 텍스트 파일을 선택해 주세요."),
+        FILE_TOO_LARGE(HttpStatus.valueOf(413), "첨부 파일은 10 MiB까지 올릴 수 있어요."),
+        DRAFT_SOURCE_UNAVAILABLE(HttpStatus.NOT_FOUND, "참고 자료나 양식에 접근할 수 없어요."),
         FORBIDDEN(HttpStatus.FORBIDDEN, "이 작업을 할 권한이 없어요."),
         NOT_FOUND(HttpStatus.NOT_FOUND, "항목을 찾을 수 없어요."),
         SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요."),
