@@ -107,7 +107,7 @@ class PlannerController {
         return response(HttpStatus.NO_CONTENT).build();
     }
 
-    private static ResponseEntity.BodyBuilder response(HttpStatus status) {
+    static ResponseEntity.BodyBuilder response(HttpStatus status) {
         return ResponseEntity.status(status).header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE);
     }
 }

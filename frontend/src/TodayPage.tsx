@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MeetingDate } from './MeetingFields';
 import { PlannerEditor } from './PlannerEditor';
+import { FocusTimer } from './FocusTimer';
+import { ReflectionPanel } from './ReflectionPanel';
+import { RoutinePanel } from './RoutinePanel';
 import { TeamApiError, teamErrorMessage } from './teamApi';
 import { meetingPath, navigateTo } from './teamEntry';
 import { getPersonalTask, getPlannerDay, getToday, updatePersonalTask } from './todayApi';
@@ -87,8 +90,8 @@ function ManualTask({ task, accountId, checkSession, onUpdate, edit, reload }: {
   </article>;
 }
 
-export function TodayPage({ accountId, active, checkSession, taskId, date }: {
-  accountId: string; active: boolean; checkSession: () => void; taskId: string | null; date: string | null;
+export function TodayPage({ accountId, accountToday, active, checkSession, taskId, date }: {
+  accountId: string; accountToday: string; active: boolean; checkSession: () => void; taskId: string | null; date: string | null;
 }) {
   const editingIds = useRef(new Set<string>());
   const read = useCallback((signal: AbortSignal) => readTodayPage(date, taskId, editingIds.current, signal), [date, taskId]);
@@ -165,6 +168,7 @@ export function TodayPage({ accountId, active, checkSession, taskId, date }: {
         </time>}
       </div>
     </div>
+    {active && <FocusTimer accountId={accountId} />}
     {data && <div className="planner-date-nav" aria-label="날짜 이동">
       <button className="team-secondary" type="button" aria-label="이전 날짜" disabled={!visible || data.date === '0001-01-01'}
         onClick={() => chooseDay(shiftDate(data.date, -1))}>‹</button>
@@ -229,6 +233,11 @@ export function TodayPage({ accountId, active, checkSession, taskId, date }: {
           </section>
           {data.extra.filter(task => !task.capturedDate).map(manualRow)}
         </div>
+      </div>
+      <div className="planner-day-sections" key={data.date}>
+        <RoutinePanel date={data.date} editable={!date || data.date === accountToday} accountId={accountId} checkSession={checkSession} />
+        <ReflectionPanel date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}
+          accountId={accountId} checkSession={checkSession} reloadToday={query.reload} />
       </div>
     </div>}
     {editor && active && data && <PlannerEditor kind={editor.kind} item={editor.item} date={data.date} accountId={accountId}

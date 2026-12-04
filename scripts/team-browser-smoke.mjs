@@ -387,6 +387,10 @@ try {
     const { exercisePlanner } = await import('./planner-browser-smoke.mjs');
     await exercisePlanner({ page, signIn, address, output });
   }
+  if (process.env.SHAREROOM_ROUTINE_BROWSER_SMOKE === '1') {
+    const { exerciseRoutines } = await import('./routine-browser-smoke.mjs');
+    await exerciseRoutines({ page, signIn, address, output });
+  }
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpectedTabs, [], 'Team navigation must stay in each existing browser tab.');
   console.log('PASS rejoin, self-leave, session expiry and OIDC account switch denying the prior team address');

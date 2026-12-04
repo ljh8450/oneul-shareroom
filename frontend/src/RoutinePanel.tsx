@@ -1,0 +1,176 @@
+import { useCallback, useRef, useState } from 'react';
+import { chooseDefault, createTemplate, getRoutine, getTemplates, prepareRoutine, updateRoutine } from './routineApi';
+import type { RoutineEntry, RoutineItem } from './routineApi';
+import { TeamApiError, teamErrorMessage } from './teamApi';
+import { useTeamAction, useTeamQuery } from './useTeamRequests';
+
+const blank: RoutineItem = { id: null, title: '', repeat: 'DAILY', startsLocalTime: null, quantity: null };
+const examples: RoutineItem[] = [{ ...blank, title: '영어 읽기', quantity: '10쪽' },
+  { ...blank, title: '하루 계획 정리', repeat: 'WEEKDAYS', quantity: '5분' }];
+
+export function RoutinePanel({ date, editable, accountId, checkSession }: {
+  date: string; editable: boolean; accountId: string; checkSession: () => void;
+}) {
+  const read = useCallback(async (signal: AbortSignal) => {
+    const [templates, current] = await Promise.all([getTemplates(signal), getRoutine(date, signal)]);
+    const day = editable && current.templateId === null && templates.items.some(template => template.isDefault)
+      ? await prepareRoutine(accountId, date, null, signal) : current;
+    return { templates: templates.items, day };
+  }, [accountId, date, editable]);
+  const query = useTeamQuery(read, true, checkSession, true);
+  const action = useTeamAction(checkSession);
+  const [creating, setCreating] = useState(false);
+  const [title, setTitle] = useState('');
+  const [items, setItems] = useState([blank]);
+  const [notice, setNotice] = useState('');
+  const pending = useRef<{ body: string; key: string } | null>(null);
+  const data = query.result.kind === 'ready' ? query.result.data : null;
+  const error = query.result.kind === 'error' ? query.result.error : query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
+  const disabled = query.checking || action.busy || !!error;
+
+  function makeTemplate(name: string, entries: RoutineItem[]) {
+    const body = JSON.stringify({ name, entries });
+    if (pending.current?.body !== body) pending.current = { body, key: crypto.randomUUID() };
+    const key = pending.current.key;
+    void action.run(async signal => {
+      const saved = await createTemplate(accountId, name, entries, key, signal);
+      if (signal.aborted) return;
+      setCreating(false);
+      setTitle('');
+      setItems([blank]);
+      pending.current = null;
+      setNotice(`‘${saved.title}’을 저장했어요. 기본 루틴이나 오늘 루틴으로 선택할 수 있어요.`);
+      query.reload();
+    });
+  }
+
+  function patch(entry: RoutineEntry, changes: Partial<Pick<RoutineEntry, 'status' | 'position' | 'quantity' | 'progressMemo'>>) {
+    void action.run(async signal => {
+      try {
+        const saved = await updateRoutine(accountId, date, entry, changes, signal);
+        if (signal.aborted) return;
+        if (changes.position === undefined) query.update(previous => ({ ...previous, day: { ...previous.day,
+          entries: previous.day.entries.map(item => item.id === saved.id ? saved : item) } }));
+        else query.reload();
+        setNotice('오늘 루틴을 저장했어요.');
+      } catch (error) {
+        if (!signal.aborted && error instanceof TeamApiError && [404, 409].includes(error.status)) query.reload();
+        throw error;
+      }
+    });
+  }
+
+  return <section className="team-card planner-section" aria-labelledby="routine-heading">
+    <h2 id="routine-heading">반복 루틴</h2>
+    {!data && !error && <p role="status">루틴을 불러오고 있어요.</p>}
+    {error != null && <div><p className="team-error" role="alert">루틴을 불러오지 못했어요.</p>
+      <button className="team-secondary" type="button" onClick={query.reload}>루틴 다시 불러오기</button></div>}
+    {data && !error && <>
+      {editable && <>
+        <div className="planner-settings-grid">
+          <div className="planner-field"><label htmlFor="routine-default">기본 루틴</label>
+          <select id="routine-default" value={data.templates.find(template => template.isDefault)?.id ?? ''} disabled={disabled}
+            onChange={event => {
+              const id = event.target.value || null;
+              void action.run(async signal => {
+                await chooseDefault(accountId, id, signal);
+                if (!signal.aborted) { setNotice('기본 루틴을 저장했어요.'); query.reload(); }
+              });
+            }}><option value="">기본 루틴 없음</option>{data.templates.map(template =>
+              <option value={template.id} key={template.id}>{template.title}</option>)}</select></div>
+          <div className="planner-field"><label htmlFor="routine-today">오늘 루틴</label>
+          <select id="routine-today" value={data.day.templateId ?? ''} disabled={disabled || !data.templates.length}
+            onChange={event => {
+              const id = event.target.value;
+              if (!id) return;
+              void action.run(async signal => {
+                const day = await prepareRoutine(accountId, date, id, signal);
+                if (!signal.aborted) { query.update(previous => ({ ...previous, day })); setNotice('오늘 루틴을 바꿨어요.'); }
+              });
+            }}><option value="" disabled>오늘 루틴 선택</option>{data.templates.map(template =>
+              <option value={template.id} key={template.id}>{template.title}</option>)}</select></div>
+        </div>
+        <div className="team-actions">
+          <button className="team-secondary" disabled={disabled} type="button" onClick={() => setCreating(!creating)}>
+            {creating ? '작성 닫기' : '루틴 만들기'}
+          </button>
+          <button className="team-secondary" disabled={disabled} type="button" onClick={() => makeTemplate('기본 생활 루틴', examples)}>
+            예시 루틴 추가
+          </button>
+        </div>
+        {creating && <form className="planner-form" aria-label="루틴 만들기" onSubmit={event => {
+          event.preventDefault();
+          makeTemplate(title.trim(), items.map(item => ({ ...item, title: item.title.trim(), quantity: item.quantity?.trim() || null })));
+        }}>
+          <label>루틴 이름<input value={title} required maxLength={120} onChange={event => setTitle(event.target.value)} /></label>
+          {items.map((item, index) => <fieldset key={index} className="planner-fields">
+            <legend>루틴 항목 {index + 1}</legend>
+            <label>항목 이름<input required maxLength={120} value={item.title} onChange={event => setItems(previous =>
+              previous.map((current, position) => position === index ? { ...current, title: event.target.value } : current))} /></label>
+            <div className="planner-settings-grid">
+              <div className="planner-field"><label htmlFor={'routine-repeat-' + index}>반복</label>
+              <select id={'routine-repeat-' + index} value={item.repeat} onChange={event => setItems(previous => previous.map((current, position) =>
+                position === index ? { ...current, repeat: event.target.value as RoutineItem['repeat'] } : current))}>
+                <option value="DAILY">매일</option><option value="WEEKDAYS">평일</option>
+              </select></div>
+              <label>기본 분량<input maxLength={160} value={item.quantity ?? ''} onChange={event => setItems(previous =>
+                previous.map((current, position) => position === index ? { ...current, quantity: event.target.value } : current))} /></label>
+            </div>
+            {items.length > 1 && <button className="team-text-button team-danger-text" type="button"
+              onClick={() => setItems(previous => previous.filter((_, position) => position !== index))}>항목 삭제</button>}
+          </fieldset>)}
+          <div className="team-actions">
+            <button className="team-secondary" type="button" disabled={items.length >= 40 || disabled}
+              onClick={() => setItems(previous => [...previous, blank])}>루틴 항목 추가</button>
+            <button className="team-primary" disabled={disabled || !title.trim() || items.some(item => !item.title.trim())}>루틴 저장</button>
+          </div>
+        </form>}
+      </>}
+      {data.day.entries.length ? <ul className="team-rows planner-routine-items" aria-label="날짜별 루틴">
+        {data.day.entries.map(entry => <RoutineRow key={entry.id} entry={entry} editable={editable} disabled={disabled} save={patch} />)}
+      </ul> : <p>{data.day.templateId ? '이 날짜에 반복하는 항목이 없어요.' : '이 날짜에 준비된 루틴이 없어요.'}</p>}
+    </>}
+    {action.error != null && <p className="team-error" role="alert">{action.error instanceof TeamApiError && action.error.status === 409
+      ? '다른 화면에서 루틴이 바뀌었어요. 최신 항목을 확인해 주세요.' : teamErrorMessage(action.error)}</p>}
+    {notice && <p role="status">{notice}</p>}
+  </section>;
+}
+
+function RoutineRow({ entry, editable, disabled, save }: {
+  entry: RoutineEntry; editable: boolean; disabled: boolean;
+  save: (entry: RoutineEntry, changes: Partial<Pick<RoutineEntry, 'status' | 'position' | 'quantity' | 'progressMemo'>>) => void;
+}) {
+  const [quantity, setQuantity] = useState<string | null>(null);
+  const [memo, setMemo] = useState<string | null>(null);
+  const fields = quantity !== null || memo !== null;
+  const currentQuantity = quantity ?? entry.quantity ?? '';
+  const currentMemo = memo ?? entry.progressMemo ?? '';
+  return <li className="planner-routine-row">
+    <div className="today-task-heading"><strong>{entry.title}</strong>
+      <span className="team-role">{entry.status === 'DONE' ? '완료' : entry.status === 'SKIPPED' ? '건너뜀' : '미완료'}</span>
+    </div>
+    {entry.recentMemo && <p className="team-meta planner-memo">이전 기록 · {entry.recentDate} · {entry.recentMemo}</p>}
+    {editable ? <>
+      <div className="team-actions">
+        <button className="team-secondary" type="button" disabled={disabled} aria-label={entry.title + ' 완료 전환'}
+          onClick={() => save(entry, { status: entry.status === 'DONE' ? 'PENDING' : 'DONE' })}>{entry.status === 'DONE' ? '완료 해제' : '완료'}</button>
+        <button className="team-text-button" type="button" disabled={disabled} aria-label={entry.title + ' 건너뛰기 전환'}
+          onClick={() => save(entry, { status: entry.status === 'SKIPPED' ? 'PENDING' : 'SKIPPED' })}>
+          {entry.status === 'SKIPPED' ? '다시 진행' : '오늘 건너뛰기'}</button>
+        <button className="team-text-button" type="button" aria-label={entry.title + ' 위로 이동'} disabled={disabled || entry.position === 0}
+          onClick={() => save(entry, { position: entry.position - 1 })}>위로</button>
+      </div>
+      <form className="planner-form" onSubmit={event => {
+        event.preventDefault();
+        save(entry, { quantity: currentQuantity.trim() || null, progressMemo: currentMemo || null });
+      }}>
+        <label htmlFor={entry.id + '-quantity'}>오늘 분량</label>
+        <input id={entry.id + '-quantity'} maxLength={160} value={currentQuantity} onChange={event => setQuantity(event.target.value)} />
+        <label htmlFor={entry.id + '-progress'}>오늘 진행 메모</label>
+        <textarea id={entry.id + '-progress'} rows={2} maxLength={1000} value={currentMemo} onChange={event => setMemo(event.target.value)} />
+        <div className="team-actions"><button className="team-secondary" disabled={disabled || !fields
+          || ((currentQuantity.trim() || null) === entry.quantity && (currentMemo || null) === entry.progressMemo)}>진행 저장</button></div>
+      </form>
+    </> : <p>분량 {entry.quantity ?? '미정'}{entry.progressMemo && <> · 진행 메모 {entry.progressMemo}</>}</p>}
+  </li>;
+}
