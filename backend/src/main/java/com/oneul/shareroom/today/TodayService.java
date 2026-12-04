@@ -42,6 +42,7 @@ class TodayService {
                 FROM preparations p
                 JOIN meetings m ON m.team_id = p.team_id AND m.id = p.meeting_id
                 JOIN memberships member ON member.team_id = p.team_id AND member.revoked_at IS NULL
+                WHERE p.revoked_at IS NULL
             ) source ON source.preparation_id = t.preparation_id AND source.account_id = t.owner_id
             """.formatted(TASK_DUE);
 
@@ -175,7 +176,7 @@ class TodayService {
         var preparation = jdbc.query("""
                 SELECT p.title, p.assignee_membership_id, m.status IN ('UNSCHEDULED', 'SCHEDULED') AS meeting_open
                 FROM preparations p JOIN meetings m ON m.team_id = p.team_id AND m.id = p.meeting_id
-                WHERE p.team_id = ? AND p.meeting_id = ? AND p.id = ?
+                WHERE p.team_id = ? AND p.meeting_id = ? AND p.id = ? AND p.revoked_at IS NULL
                 """, (row, index) -> new Preparation(row.getString("title"),
                 row.getObject("assignee_membership_id", UUID.class), row.getBoolean("meeting_open")),
                 teamId, meetingId, preparationId).stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));

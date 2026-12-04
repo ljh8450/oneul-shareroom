@@ -7,6 +7,9 @@ import { MaterialEditor, MaterialsPanel } from './MeetingMaterials';
 import { MeetingFinalization } from './MeetingFinalization';
 import { MeetingReminder } from './MeetingReminder';
 import { MeetingPreparationEditor } from './MeetingPreparationEditor';
+import { MeetingPreparationChanges } from './MeetingPreparationChanges';
+import { MeetingAttendance, MeetingAvailability } from './MeetingCoordination';
+import { MeetingMinutes } from './MeetingMinutes';
 import { getTeam } from './teamApi';
 import type { TeamDetail } from './teamApi';
 import { meetingPath, navigateTo, teamPath } from './teamEntry';
@@ -103,10 +106,13 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
   const open = isOpenMeeting(meeting);
   const canAddMaterial = open || (leader && meeting.status === 'COMPLETED');
   const myMembership = team.members.find(member => member.accountId === accountId);
-  const [editing, setEditing] = useState(false);
+  const [scheduleEdit, setScheduleEdit] = useState<{ candidate: string | null } | null>(null);
+  const [coordinationRevision, setCoordinationRevision] = useState(0);
   const [cancelVersion, setCancelVersion] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
   const trigger = useRef<HTMLButtonElement>(null);
+  const scheduleOrigin = useRef<HTMLButtonElement | null>(null);
+  const preparationHeading = useRef<HTMLHeadingElement>(null);
   const action = useTeamAction(checkSession);
   const currentPath = meetingPath(teamId, id);
 
@@ -117,9 +123,20 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
   }
 
   function closeEditor() {
-    setEditing(false);
-    requestAnimationFrame(() => trigger.current?.focus());
+    setScheduleEdit(null);
+    requestAnimationFrame(() => {
+      if (scheduleOrigin.current?.isConnected) scheduleOrigin.current.focus();
+      else trigger.current?.focus();
+    });
   }
+
+  function openEditor(candidate: string | null, button: HTMLButtonElement) {
+    scheduleOrigin.current = button;
+    setScheduleEdit({ candidate });
+  }
+
+  const coordination = { teamId, meetingId: id, members: team.members, accountId, verified, checkSession, recheck,
+    dataRevision: coordinationRevision };
 
   async function captureItem(preparationId: string, signal: AbortSignal) {
     try {
@@ -152,7 +169,7 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
           외부 회의 열기 ↗
         </a> : open && <p>외부 회의 링크가 아직 없어요.</p>}
         {leader && open && <div className="team-actions">
-          {!editing && <button className="team-secondary" type="button" ref={trigger} onClick={() => setEditing(true)}>
+          {!scheduleEdit && <button className="team-secondary" type="button" ref={trigger} onClick={event => openEditor(null, event.currentTarget)}>
             {meeting.status === 'UNSCHEDULED' ? '일정 확정' : '일정 편집'}
           </button>}
           <a className="team-primary" href={currentPath + '/finalize'}>회차 마무리</a>
@@ -161,7 +178,8 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
             setCancelVersion(meeting.version);
           }}>회차 취소</button>
         </div>}
-        {editing && leader && open && <ScheduleEditor meeting={meeting} accountId={accountId} checkSession={checkSession}
+        {scheduleEdit && leader && open && <ScheduleEditor candidate={scheduleEdit.candidate}
+          meeting={meeting} accountId={accountId} checkSession={checkSession}
           refresh={refresh} recheck={recheck} close={closeEditor} onSaved={updated => {
             apply(updated);
             setNotice(updated.startsAt ? '회차 일정을 저장했어요.' : '회차를 일정 미정으로 저장했어요.');
@@ -170,6 +188,8 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
         <MeetingReminder meeting={meeting} accountId={accountId} enabled={detail.reminderEnabled}
           device={device} verified={verified} checkSession={checkSession} recheck={recheck}
           onSaved={reminderEnabled => updateDetail(previous => ({ ...previous, reminderEnabled }))} />
+        {open && myMembership && <MeetingAvailability {...coordination} membershipId={myMembership.membershipId}
+          selectCandidate={leader ? openEditor : undefined} scheduleEditing={scheduleEdit !== null} />}
         {meeting.summary && <div className="meeting-summary-block">
           <h2>마무리 기록</h2><p className="meeting-summary">{meeting.summary}</p>
           {meeting.completedAt && <p className="team-meta"><MeetingDate value={meeting.completedAt} /></p>}
@@ -180,7 +200,7 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
         </div>}
       </section>
       <section className="team-card" aria-label="회차 준비">
-        <h2>회차 준비</h2>
+        <h2 ref={preparationHeading} tabIndex={-1}>회차 준비</h2>
         {leader && <MeetingPreparationEditor meeting={meeting} members={team.members} accountId={accountId}
           verified={verified} checkSession={checkSession} refresh={refresh}
           onSaved={saved => {
@@ -190,21 +210,41 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
             setNotice('준비를 추가했어요.');
           }}
           onAccessDenied={() => setNotice('현재 계정으로는 준비를 추가할 수 없어요.')} />}
-        <PreparationList items={preparations} members={team.members} renderAction={item =>
-          open && myMembership && (item.assigneeMembershipId === null || item.assigneeMembershipId === myMembership.membershipId)
+        <PreparationList items={preparations} members={team.members} renderAction={item => <>
+          {open && myMembership && (item.assigneeMembershipId === null || item.assigneeMembershipId === myMembership.membershipId)
             ? <CaptureButton preparationId={item.id} checkSession={checkSession}
-              capture={signal => captureItem(item.id, signal)} /> : null} />
+              capture={signal => captureItem(item.id, signal)} /> : null}
+          {open && leader && <MeetingPreparationChanges item={item} meeting={meeting} members={team.members}
+            accountId={accountId} verified={verified} checkSession={checkSession} refresh={refresh} recheck={recheck}
+            onSaved={saved => {
+              updateDetail(previous => ({ ...previous, preparations: previous.preparations.map(value => value.id === saved.id ? saved : value) }));
+              setNotice('준비를 수정했어요.');
+            }} onRevoked={revokedId => {
+              updateDetail(previous => ({ ...previous, preparations: previous.preparations.filter(value => value.id !== revokedId) }));
+              setNotice('준비를 철회했어요.');
+              requestAnimationFrame(() => preparationHeading.current?.focus());
+            }} />}
+        </>} />
       </section>
     </div>
+    {meeting.status !== 'CANCELED' && <div className="meeting-home-grid meeting-coordination-grid">
+      <MeetingAttendance key={'attendance-' + leader} {...coordination} leader={leader} />
+      <MeetingMinutes key={'minutes-' + leader} meeting={meeting} accountId={accountId} leader={leader} members={team.members}
+        verified={verified} checkSession={checkSession} recheck={recheck} dataRevision={coordinationRevision} />
+    </div>}
     <div className="meeting-command-row">
       {canAddMaterial && <MaterialEditor teamId={teamId} meetingId={id} accountId={accountId} checkSession={checkSession}
         recheck={recheck} onSaved={material => {
           updateDetail(previous => ({ ...previous, materials: previous.materials.some(item => item.id === material.id)
             ? previous.materials : [...previous.materials, material] }));
+          setCoordinationRevision(value => value + 1);
           setNotice('원문 링크를 등록했어요.');
         }} />}
       <button className="team-secondary" disabled={action.busy} type="button"
-        onClick={() => void action.run(async signal => { await refresh(signal); })}>회차 새로고침</button>
+        onClick={() => void action.run(async signal => {
+          await refresh(signal);
+          if (!signal.aborted) setCoordinationRevision(value => value + 1);
+        })}>회차 새로고침</button>
     </div>
     {cancelVersion === null && <MeetingError error={action.error} />}
     <SharedTaskList items={data.sharedTasks} membershipId={myMembership?.membershipId} enabled={verified} checkSession={checkSession}
@@ -223,6 +263,7 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
           await revokeMaterial(teamId, materialId, accountId, signal);
           if (!signal.aborted) {
             updateDetail(previous => ({ ...previous, materials: previous.materials.filter(item => item.id !== materialId) }));
+            setCoordinationRevision(value => value + 1);
             setNotice('자료의 공개를 철회했어요.');
           }
         } catch (error) {
@@ -240,7 +281,7 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
             if (signal.aborted) return;
             apply(updated);
             setCancelVersion(null);
-            setEditing(false);
+            setScheduleEdit(null);
             setNotice('회차를 취소했어요.');
           } catch (error) {
             await recheck(error, signal);
@@ -267,12 +308,13 @@ function CaptureButton({ preparationId, checkSession, capture }: {
   </div>;
 }
 
-function ScheduleEditor({ meeting, accountId, checkSession, onSaved, refresh, recheck, close }: {
+function ScheduleEditor({ candidate, meeting, accountId, checkSession, onSaved, refresh, recheck, close }: {
+  candidate: string | null;
   meeting: Meeting; accountId: string; checkSession: () => void; close: () => void;
   onSaved: (meeting: Meeting) => void; refresh: (signal: AbortSignal) => Promise<Meeting>;
   recheck: (error: unknown, signal: AbortSignal) => Promise<void>;
 }) {
-  const [start, setStart] = useState(toInputTime(meeting.startsAt));
+  const [start, setStart] = useState(toInputTime(candidate ?? meeting.startsAt));
   const [url, setUrl] = useState(meeting.callUrl ?? '');
   const [basis, setBasis] = useState(meeting);
   const [needsCheck, setNeedsCheck] = useState(false);
@@ -284,7 +326,8 @@ function ScheduleEditor({ meeting, accountId, checkSession, onSaved, refresh, re
     void action.run(async signal => {
       try {
         const updated = await updateSchedule(meeting.teamId, meeting.id, accountId, {
-          startsAt: start === toInputTime(basis.startsAt) ? basis.startsAt : fromInputTime(start),
+          startsAt: candidate && start === toInputTime(candidate) ? candidate
+            : start === toInputTime(basis.startsAt) ? basis.startsAt : fromInputTime(start),
           callUrl: url.trim() || null, expectedVersion: basis.version,
         }, signal);
         if (!signal.aborted) onSaved(updated);

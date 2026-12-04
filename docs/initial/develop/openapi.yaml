@@ -2244,7 +2244,7 @@ paths:
       description: "활성 팀원에게 멤버별 후보를 제공한다. 확정 시각은 회차 리소스에 별도로 표시한다."
       x-priority: "중"
       x-feature-ids: [MEET-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/availability/me:
     put:
       tags: ["회차"]
@@ -2287,7 +2287,7 @@ paths:
       description: "호출자의 후보를 교체한다. 빈 목록은 제안을 철회하며 회차 예약에 영향이 없다."
       x-priority: "중"
       x-feature-ids: [MEET-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/attendance:
     get:
       tags: ["회차"]
@@ -2317,7 +2317,7 @@ paths:
       description: "팀장에게 전체를 제공하고 멤버에게 본인의 상태만 제공한다."
       x-priority: "중"
       x-feature-ids: [MEET-04]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
     put:
       tags: ["회차"]
       summary: "참석 기록 저장과 확정"
@@ -2357,7 +2357,84 @@ paths:
       description: "팀장이 최신 버전의 참석 상태를 저장한다. 미확인 상태는 알림 대상 판단에서 보류한다."
       x-priority: "중"
       x-feature-ids: [MEET-04]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
+  /api/teams/{teamId}/meetings/{meetingId}/minutes/draft:
+    get:
+      tags: ["회차"]
+      summary: "팀장 전용 회의록 초안 조회"
+      operationId: getMinutesDraft
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+      x-access: "현재 팀장"
+      responses:
+        "200":
+          description: "회차 초안. 최초 작성 전에는 draft가 null이다."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [draft]
+                properties:
+                  draft:
+                    oneOf:
+                      - $ref: "#/components/schemas/MinutesDraft"
+                      - type: "null"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      x-priority: "중"
+      x-feature-ids: [MEET-05]
+      x-design-status: "구현 계약"
+    put:
+      tags: ["회차"]
+      summary: "팀장 전용 회의록 초안 저장"
+      operationId: saveMinutesDraft
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      x-access: "현재 팀장"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/MinutesDraftFields"
+                - type: object
+                  required: [expectedVersion]
+                  properties:
+                    expectedVersion:
+                      type: integer
+                      minimum: 1
+              unevaluatedProperties: false
+      responses:
+        "200":
+          description: "저장된 초안"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MinutesDraft"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+      description: "최초 저장의 expectedVersion은 1이다. 팀에 공개된 양식 링크를 참고하고 작성 메모와 게시할 결정·담당·기한·다음 시각을 별도로 저장한다."
+      x-priority: "중"
+      x-feature-ids: [MEET-05]
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/minutes:
     get:
       tags: ["회차"]
@@ -2384,13 +2461,13 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "현재 공유 중인 확정 회의록과 출처 초안을 읽는다."
+      description: "현재 공유 중인 회의록과 출처 초안의 ID·버전을 읽는다. 작성 메모와 초안은 팀장만 조회한다."
       x-priority: "중"
       x-feature-ids: [MEET-05]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
     post:
       tags: ["회차"]
-      summary: "회의록 공유와 선택한 불참 안내"
+      summary: "회의록 게시"
       operationId: publishMeetingMinutes
       parameters:
         - $ref: "#/components/parameters/TeamId"
@@ -2408,7 +2485,7 @@ paths:
               $ref: "#/components/schemas/MinutesPublishWrite"
       responses:
         "200":
-          description: "같은 키로 처리한 기존 결과"
+          description: "이미 같은 초안 버전으로 게시한 결과"
           content:
             application/json:
               schema:
@@ -2431,10 +2508,10 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "팀장이 마무리된 회차의 승인한 최신 초안으로 게시한다. 선택한 불참 대상은 확정된 회차 참석 정보를 기준으로 저장한다."
+      description: "팀장이 마무리된 회차의 최신 초안으로 게시한다. 같은 초안 버전으로 재시도하면 기존 게시본을 반환한다."
       x-priority: "중"
-      x-feature-ids: [MEET-05, NOTICE-03]
-      x-design-status: "확장 설계 초안"
+      x-feature-ids: [MEET-05]
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/minutes/{publicationId}/absent-notice:
     post:
       tags: ["알림과 공지"]
@@ -5255,7 +5332,7 @@ paths:
       description: "팀장이 최신 버전으로 제목·담당·기한을 수정한다. 담은 개인 항목의 완료와 메모를 보존한다."
       x-priority: "중"
       x-feature-ids: [MEET-06]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
     delete:
       tags: ["회차"]
       summary: "팀 준비 철회"
@@ -5287,7 +5364,7 @@ paths:
       description: "팀장이 최신 버전으로 팀 준비를 철회한다. 개인 목록에 담긴 항목은 유지하며 철회한 출처와 기한은 숨긴다."
       x-priority: "중"
       x-feature-ids: [MEET-06]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/audit:
     get:
       tags: ["팀"]
@@ -6121,7 +6198,7 @@ components:
     Preparation:
       type: object
       additionalProperties: false
-      required: [id, title, assigneeMembershipId, dueKind, fixedDueAt, dueAt]
+      required: [id, title, assigneeMembershipId, dueKind, fixedDueAt, dueAt, version]
       properties:
         id:
           type: string
@@ -6149,7 +6226,7 @@ components:
         version:
           type: integer
           minimum: 1
-          description: "준비 관리 기능 활성화 뒤 제공하는 수정 버전"
+          description: "담당·기한 수정과 철회에 사용하는 버전"
     NextMeetingWrite:
       type: object
       additionalProperties: false
@@ -7068,7 +7145,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Availability"
-          maxItems: 100
     AttendanceEntry:
       type: object
       additionalProperties: false
@@ -7092,7 +7168,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AttendanceEntry"
-          maxItems: 100
         confirmed:
           type: boolean
     AttendanceView:
@@ -7107,7 +7182,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AttendanceEntry"
-          maxItems: 100
         confirmedAt:
           oneOf:
             - type: string
@@ -7469,6 +7543,51 @@ components:
               minLength: 1
               maxLength: 250
             - type: "null"
+    MinutesDraftFields:
+      type: object
+      required: [title, templateMaterialId, notes, decision, assigneeMembershipId, dueAt, nextStartsAt]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        templateMaterialId:
+          type: [string, "null"]
+          format: uuid
+        notes:
+          type: string
+          maxLength: 4000
+        decision:
+          type: string
+          maxLength: 4000
+        assigneeMembershipId:
+          type: [string, "null"]
+          format: uuid
+        dueAt:
+          type: [string, "null"]
+          format: date-time
+        nextStartsAt:
+          type: [string, "null"]
+          format: date-time
+    MinutesDraft:
+      type: object
+      additionalProperties: false
+      required: [id, version, content]
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 2
+        content:
+          type: object
+          required: [fields, templateTitle]
+          properties:
+            fields:
+              $ref: "#/components/schemas/MinutesDraftFields"
+            templateTitle:
+              type: [string, "null"]
     MinutesPublication:
       type: object
       additionalProperties: false
@@ -7511,6 +7630,8 @@ components:
           minimum: 1
         notifyAbsent:
           type: boolean
+          const: false
+          description: "불참 안내는 게시본과 확정 참석에 연결하는 별도 작업에서 지원한다."
     StageWrite:
       type: object
       additionalProperties: false

@@ -84,6 +84,35 @@
 
 .meeting-summary {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.meeting-coordination-grid {
+  margin-top: 1rem;
+}
+
+.meeting-candidate-list {
+  list-style: none;
+  padding: 0;
+  margin: .4rem 0 0;
+}
+
+.meeting-candidate-list li {
+  border: 0;
+  padding-block: .15rem;
+}
+
+.meeting-minutes-content {
+  display: grid;
+  gap: .75rem;
+}
+
+.meeting-minutes-content dt {
+  font-weight: 700;
+}
+
+.meeting-minutes-content dd {
+  margin: .25rem 0 0;
 }
 
 .meeting-editor, .meeting-command-row, .meeting-form-section .meeting-fields {

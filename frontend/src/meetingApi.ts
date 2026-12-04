@@ -12,7 +12,20 @@ export type Material = MaterialWrite & { id: string; sourceMeetingId: string; so
 export type PreparationWrite = {
   title: string; assigneeMembershipId: string | null; dueKind: 'MEETING_START' | 'FIXED'; fixedDueAt: string | null;
 };
-export type Preparation = PreparationWrite & { id: string; dueAt: string | null };
+export type Preparation = PreparationWrite & { id: string; dueAt: string | null; version: number };
+export type Availability = { membershipId: string; candidateTimes: string[]; updatedAt: string };
+export type AttendanceStatus = 'PRESENT' | 'ABSENT' | 'UNKNOWN';
+export type AttendanceEntry = { membershipId: string; status: AttendanceStatus };
+export type Attendance = { version: number; entries: AttendanceEntry[]; confirmedAt: string | null };
+export type MinutesFields = {
+  title: string; templateMaterialId: string | null; notes: string; decision: string;
+  assigneeMembershipId: string | null; dueAt: string | null; nextStartsAt: string | null;
+};
+export type MinutesDraft = { id: string; version: number; content: { fields: MinutesFields; templateTitle: string | null } };
+export type MinutesPublication = {
+  id: string; meetingId: string; draftId: string; draftVersion: number; title: string; publishedAt: string;
+  blocks: { title: string; body: string; speakerNotes: string | null }[];
+};
 export type MeetingDetail = {
   meeting: Meeting;
   materials: Material[];
@@ -89,6 +102,37 @@ export const cancelMeeting = (teamId: string, meetingId: string, actor: string, 
   send<Meeting>(detailPath(teamId, meetingId) + '/cancel', actor, signal, 'POST', { expectedVersion: version });
 export const addPreparation = (teamId: string, meetingId: string, actor: string, body: PreparationWrite, key: string, signal: AbortSignal) =>
   send<Preparation>(detailPath(teamId, meetingId) + '/preparations', actor, signal, 'POST', body, key);
+export const editPreparation = (teamId: string, meetingId: string, id: string, actor: string,
+    body: PreparationWrite & { expectedVersion: number }, signal: AbortSignal) =>
+  send<Preparation>(detailPath(teamId, meetingId) + '/preparations/' + encodeURIComponent(id), actor, signal, 'PUT', body);
+export const revokePreparation = (teamId: string, meetingId: string, id: string, actor: string, version: number, signal: AbortSignal) =>
+  write(detailPath(teamId, meetingId) + '/preparations/' + encodeURIComponent(id) + '?expectedVersion=' + version,
+    actor, signal, { method: 'DELETE' });
+export const getAvailability = (teamId: string, meetingId: string, signal: AbortSignal) =>
+  readTeamJson<{ items: Availability[] }>(detailPath(teamId, meetingId) + '/availability', signal);
+export const setAvailability = (teamId: string, meetingId: string, actor: string, candidateTimes: string[], signal: AbortSignal) =>
+  send<Availability>(detailPath(teamId, meetingId) + '/availability/me', actor, signal, 'PUT', { candidateTimes });
+export const getAttendance = (teamId: string, meetingId: string, signal: AbortSignal) =>
+  readTeamJson<Attendance>(detailPath(teamId, meetingId) + '/attendance', signal);
+export const setAttendance = (teamId: string, meetingId: string, actor: string,
+    body: { entries: AttendanceEntry[]; expectedVersion: number; confirmed: boolean }, signal: AbortSignal) =>
+  send<Attendance>(detailPath(teamId, meetingId) + '/attendance', actor, signal, 'PUT', body);
+export const getMinutesDraft = (teamId: string, meetingId: string, signal: AbortSignal) =>
+  readTeamJson<{ draft: MinutesDraft | null }>(detailPath(teamId, meetingId) + '/minutes/draft', signal);
+export const saveMinutesDraft = (teamId: string, meetingId: string, actor: string,
+    body: MinutesFields & { expectedVersion: number }, signal: AbortSignal) =>
+  send<MinutesDraft>(detailPath(teamId, meetingId) + '/minutes/draft', actor, signal, 'PUT', body);
+export async function getMinutes(teamId: string, meetingId: string, signal: AbortSignal) {
+  try {
+    return await readTeamJson<MinutesPublication>(detailPath(teamId, meetingId) + '/minutes', signal);
+  } catch (error) {
+    if (hasErrorStatus(error, 404)) return null;
+    throw error;
+  }
+}
+export const publishMinutes = (teamId: string, meetingId: string, actor: string, draft: MinutesDraft, key: string, signal: AbortSignal) =>
+  send<MinutesPublication>(detailPath(teamId, meetingId) + '/minutes', actor, signal, 'POST',
+    { draftId: draft.id, expectedDraftVersion: draft.version, notifyAbsent: false }, key);
 export const addMaterial = (teamId: string, meetingId: string, actor: string, body: MaterialWrite, key: string, signal: AbortSignal) =>
   send<Material>(detailPath(teamId, meetingId) + '/materials', actor, signal, 'POST', body, key);
 export const finalizeMeeting = (teamId: string, meetingId: string, actor: string, body: FinalizeWrite, key: string, signal: AbortSignal) =>
