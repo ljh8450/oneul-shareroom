@@ -122,6 +122,16 @@ class TeamTemplates {
                 .orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }
 
+    Selection findSelection(UUID teamId, UUID versionId) {
+        return jdbc.query("""
+                SELECT t.id AS template_id, t.kind, v.id, v.number, v.title, v.body, v.created_at
+                FROM template_versions v JOIN team_templates t ON t.team_id = v.team_id AND t.id = v.template_id
+                WHERE v.team_id = ? AND v.id = ?
+                """, (row, index) -> new Selection(row.getObject("template_id", UUID.class),
+                Kind.valueOf(row.getString("kind")), version(row, index)), teamId, versionId)
+                .stream().findFirst().orElse(null);
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public CatalogPage<Selection> selections(UUID teamId, UUID meetingId, UUID actor, UUID after, int limit) {
         teams.requireMember(teamId, actor);

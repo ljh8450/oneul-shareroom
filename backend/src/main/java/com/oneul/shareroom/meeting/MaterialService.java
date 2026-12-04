@@ -90,6 +90,12 @@ class MaterialService {
                 """, MaterialService::material, teamId);
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public String openUrl(UUID teamId, UUID materialId, UUID actor) {
+        teams.requireMember(teamId, actor);
+        return findPublic(teamId, materialId).url();
+    }
+
     List<Material> listForMeeting(UUID teamId, UUID meetingId) {
         return jdbc.query(SELECT_MATERIAL + """
                 JOIN meeting_materials link ON link.team_id = m.team_id AND link.material_id = m.id
@@ -109,6 +115,14 @@ class MaterialService {
         if (publicCount != materialIds.size()) {
             throw new ApiFailure(NOT_FOUND);
         }
+    }
+
+    List<Material> publicByIds(UUID teamId, List<UUID> ids) {
+        if (ids.isEmpty()) return List.of();
+        return queries.sql(SELECT_MATERIAL + """
+                WHERE m.team_id = :teamId AND m.id IN (:ids) AND m.revoked_at IS NULL
+                ORDER BY m.id
+                """).param("teamId", teamId).param("ids", ids).query(MaterialService::material).list();
     }
 
     void linkToNewMeeting(UUID teamId, UUID meetingId, List<UUID> materialIds) {

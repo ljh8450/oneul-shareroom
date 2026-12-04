@@ -18,6 +18,7 @@ export function teamErrorMessage(error: unknown): string {
       case 'VALIDATION_FAILED': return '입력값을 확인해 주세요.';
       case 'FILE_TYPE_UNSUPPORTED': return '파일 형식을 확인해 주세요. 캡처는 PNG 또는 JPEG로 올릴 수 있어요.';
       case 'FILE_TOO_LARGE': return '첨부 파일은 10 MiB까지 올릴 수 있어요.';
+      case 'DRAFT_SOURCE_UNAVAILABLE': return '접근할 수 없는 참고 자료나 양식이 있어요. 선택을 확인해 주세요.';
       case 'CSRF_INVALID': return '요청을 확인하지 못했어요. 다시 시도해 주세요.';
       case 'FORBIDDEN': return '이 작업을 할 권한이 없어요.';
       case 'NOT_FOUND': return '팀이나 항목을 열 수 없어요.';

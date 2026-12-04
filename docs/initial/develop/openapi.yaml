@@ -905,6 +905,34 @@ paths:
       x-priority: "상"
       x-feature-ids: [MAT-01]
       x-design-status: "파일럿 계약"
+  /api/teams/{teamId}/materials/{materialId}/open:
+    get:
+      tags: ["자료"]
+      summary: "현재 공개된 원문 열기"
+      operationId: openPublicMaterial
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MaterialId"
+      x-access: "활성 팀 멤버"
+      responses:
+        "303":
+          description: "저장된 HTTPS 원문 위치로 이동"
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+                format: uri
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      description: "초안의 원문을 열 때 현재 팀 멤버십과 자료의 공개 상태를 확인한다."
+      x-priority: "중"
+      x-feature-ids: [PREP-01, PREP-02]
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/preparations/{preparationId}/capture:
     post:
       tags: ["오늘"]
@@ -3140,13 +3168,13 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "활성 멤버는 본인 초안과 공유된 초안을 조회한다."
+      description: "작성자의 최신 버전과 다른 작성자가 팀에 공유한 버전을 조회한다."
       x-priority: "중"
-      x-feature-ids: [PREP-01, PREP-02, MEET-05]
-      x-design-status: "확장 설계 초안"
+      x-feature-ids: [PREP-01, PREP-02]
+      x-design-status: "구현 계약"
     post:
       tags: ["자료"]
-      summary: "안건·발표·회의록 초안 생성"
+      summary: "안건·발표 초안 생성"
       operationId: createMeetingDraft
       parameters:
         - $ref: "#/components/parameters/TeamId"
@@ -3187,11 +3215,45 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "목적·주제·참고 자료·역할별 인터뷰의 입력을 저장한다. 기본 초안은 작성자가 본다."
+      description: "입력과 선택한 양식·출처로 편집 가능한 예시 문서나 슬라이드를 구성하고 작성자 초안으로 저장한다."
       x-priority: "중"
-      x-feature-ids: [PREP-01, PREP-02, MEET-05]
-      x-design-status: "확장 설계 초안"
+      x-feature-ids: [PREP-01, PREP-02]
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/drafts/{draftId}:
+    get:
+      tags: ["자료"]
+      summary: "회차 초안 또는 공유본 조회"
+      operationId: getMeetingDraft
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+        - $ref: "#/components/parameters/DraftId"
+        - name: view
+          in: query
+          description: "TEAM이면 승인한 버전을, 생략하면 권한에 따른 최신 버전을 읽는다."
+          schema:
+            type: string
+            enum: [AUTHOR, TEAM]
+      x-access: "작성자 또는 공유본을 읽는 활성 팀 멤버"
+      responses:
+        "200":
+          description: "초안 또는 공유본"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DraftView"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      description: "팀 공유본에는 역할·편집한 문단·발표 노트와 현재 접근 가능한 출처가 포함된다."
+      x-priority: "중"
+      x-feature-ids: [PREP-01, PREP-02]
+      x-design-status: "구현 계약"
     put:
       tags: ["자료"]
       summary: "문서·슬라이드·발표 노트 편집"
@@ -3229,10 +3291,10 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "작성자가 최신 버전의 초안과 필요한 인터뷰 답을 저장한다."
+      description: "작성자가 최신 버전으로 편집 내용을 저장한다. 출처 필드 셋을 함께 전달하면 출처도 바꾼다. 새 편집 내용은 승인 전까지 작성자만 조회한다."
       x-priority: "중"
-      x-feature-ids: [PREP-01, PREP-02, MEET-05]
-      x-design-status: "확장 설계 초안"
+      x-feature-ids: [PREP-01, PREP-02]
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/drafts/{draftId}/build:
     post:
       tags: ["자료"]
@@ -3272,10 +3334,10 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "작성자가 선택한 기존 입력과 양식으로 안건, 회의록 또는 슬라이드 초안을 구성한다. 수정 사항을 덮어쓸 때 최신 버전을 확인한다."
+      description: "작성자가 해당 버전의 저장된 입력과 양식으로 새 예시 버전을 만든다. 같은 키로 재시도하면 그 요청에서 저장한 버전을 반환한다."
       x-priority: "중"
-      x-feature-ids: [PREP-01, PREP-02, MEET-05]
-      x-design-status: "확장 설계 초안"
+      x-feature-ids: [PREP-01, PREP-02]
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/drafts/{draftId}/share:
     put:
       tags: ["자료"]
@@ -3314,10 +3376,10 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "작성자가 해당 버전의 안건 또는 발표 초안을 팀에 공유한다. 회의록 게시에는 별도 팀장 요청을 사용한다."
+      description: "작성자가 최신 버전을 승인해 팀에 공유한다. 이후 편집은 다시 승인하기 전까지 작성자에게만 보인다. 승인된 문단과 노트, 발표 역할을 함께 제공한다."
       x-priority: "중"
       x-feature-ids: [PREP-01, PREP-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/stage:
     get:
       tags: ["발표와 채팅"]
@@ -7652,7 +7714,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [AGENDA, PRESENTATION, MINUTES]
+          enum: [AGENDA, PRESENTATION]
         title:
           type: string
           minLength: 1
@@ -7672,6 +7734,14 @@ components:
             format: uuid
           maxItems: 30
           uniqueItems: true
+        sourceFileIds:
+          description: "현재 팀에 공유된 파일 원본 버전. 링크와 합해 최대 30개다."
+          type: array
+          items:
+            type: string
+            format: uuid
+          maxItems: 30
+          uniqueItems: true
         interview:
           oneOf:
             - $ref: "#/components/schemas/DraftInterview"
@@ -7680,6 +7750,10 @@ components:
       type: object
       additionalProperties: false
       required: [title, blocks, interview, expectedVersion]
+      dependentRequired:
+        templateVersionId: [sourceMaterialIds, sourceFileIds]
+        sourceMaterialIds: [templateVersionId, sourceFileIds]
+        sourceFileIds: [templateVersionId, sourceMaterialIds]
       properties:
         title:
           type: string
@@ -7689,6 +7763,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DraftBlock"
+          minItems: 1
           maxItems: 40
         interview:
           oneOf:
@@ -7697,17 +7772,37 @@ components:
         expectedVersion:
           type: integer
           minimum: 1
+        templateVersionId:
+          type: [string, "null"]
+          format: uuid
+        sourceMaterialIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          maxItems: 30
+          uniqueItems: true
+        sourceFileIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          maxItems: 30
+          uniqueItems: true
     DraftView:
       type: object
       additionalProperties: false
-      required: [id, kind, title, authorMembershipId, blocks, sourceMaterialIds, templateVersionId, interview, visibility, version]
+      required: [id, kind, meetingPurpose, title, authorMembershipId, blocks, sourceMaterialIds, sourceFileIds, templateVersionId, template, sources, role, interview, visibility, version, sharedVersion]
       properties:
         id:
           type: string
           format: uuid
         kind:
           type: string
-          enum: [AGENDA, PRESENTATION, MINUTES]
+          enum: [AGENDA, PRESENTATION]
+        meetingPurpose:
+          type: string
+          enum: [STUDY, PROJECT]
         title:
           type: string
           minLength: 1
@@ -7726,12 +7821,61 @@ components:
             type: string
             format: uuid
           maxItems: 30
+        sourceFileIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          maxItems: 30
         templateVersionId:
           oneOf:
             - type: string
               format: uuid
             - type: "null"
+        template:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [templateId, versionId, title, number]
+          properties:
+            templateId:
+              type: string
+              format: uuid
+            versionId:
+              type: string
+              format: uuid
+            title:
+              type: string
+            number:
+              type: integer
+              minimum: 1
+        sources:
+          type: array
+          description: "현재 활성 팀 멤버가 읽을 수 있는 참조만 제공한다."
+          maxItems: 30
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind, id, title, meetingId, version]
+            properties:
+              kind:
+                type: string
+                enum: [MATERIAL, FILE]
+              id:
+                type: string
+                format: uuid
+              title:
+                type: string
+              meetingId:
+                type: string
+                format: uuid
+              version:
+                type: [integer, "null"]
+                minimum: 1
+        role:
+          type: [string, "null"]
+          enum: [FACILITATOR, PRESENTER, null]
         interview:
+          description: "작성자 조회에만 원래 답변을 제공한다."
           oneOf:
             - $ref: "#/components/schemas/DraftInterview"
             - type: "null"
@@ -7740,6 +7884,9 @@ components:
           enum: [AUTHOR, TEAM]
         version:
           type: integer
+          minimum: 1
+        sharedVersion:
+          type: [integer, "null"]
           minimum: 1
     DraftList:
       type: object

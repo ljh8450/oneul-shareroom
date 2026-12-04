@@ -12,6 +12,7 @@ import { MeetingAttendance, MeetingAvailability } from './MeetingCoordination';
 import { MeetingMinutes } from './MeetingMinutes';
 import { AttachmentPanel } from './AttachmentPanel';
 import { MeetingTemplates } from './TeamTemplates';
+import { MeetingDraftPanel } from './MeetingDraftPanel';
 import { getTeam } from './teamApi';
 import type { TeamDetail } from './teamApi';
 import { meetingPath, navigateTo, teamPath } from './teamEntry';
@@ -234,6 +235,9 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
       <MeetingMinutes key={'minutes-' + leader} meeting={meeting} accountId={accountId} leader={leader} members={team.members}
         verified={verified} checkSession={checkSession} recheck={recheck} dataRevision={coordinationRevision} />
     </div>}
+    {myMembership && <MeetingDraftPanel teamId={teamId} meetingId={id} accountId={accountId}
+      membershipId={myMembership.membershipId} verified={verified} checkSession={checkSession}
+      canWrite={meeting.status !== 'CANCELED'} linkedMaterials={materials} />}
     <div className="meeting-command-row">
       {canAddMaterial && <MaterialEditor teamId={teamId} meetingId={id} accountId={accountId} checkSession={checkSession}
         recheck={recheck} onSaved={material => {

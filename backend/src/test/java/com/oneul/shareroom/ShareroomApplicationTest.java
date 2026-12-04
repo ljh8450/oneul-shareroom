@@ -59,7 +59,7 @@ class ShareroomApplicationTest {
     }
 
     @Test
-    void appliesFlywayV1ThroughV14ToAnEmptyDatabase() {
+    void appliesFlywayV1ThroughV15ToAnEmptyDatabase() {
         var versions = jdbc.queryForList("""
                 SELECT version
                 FROM flyway_schema_history
@@ -67,7 +67,7 @@ class ShareroomApplicationTest {
                 ORDER BY installed_rank
                 """, String.class);
 
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15");
         assertThat(jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()
                 """, String.class)).contains("accounts", "spring_session", "spring_session_attributes",
@@ -76,7 +76,8 @@ class ShareroomApplicationTest {
                 "reminder_jobs", "team_audit_events", "personal_events", "routine_templates", "routine_days", "routine_entries",
                 "reflections", "reflection_moves", "personal_task_shares", "meeting_availability",
                 "meeting_attendance", "meeting_attendance_versions", "meeting_minutes_drafts", "minutes_publications",
-                "team_templates", "template_versions", "meeting_template_versions", "file_assets", "meeting_file_versions");
+                "team_templates", "template_versions", "meeting_template_versions", "file_assets", "meeting_file_versions",
+                "meeting_document_drafts", "meeting_document_versions", "meeting_document_sources");
     }
 
     @Test

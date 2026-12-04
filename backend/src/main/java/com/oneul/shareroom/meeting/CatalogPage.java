@@ -8,6 +8,9 @@ import com.oneul.shareroom.api.ApiFailure;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 
 record CatalogPage<T>(List<T> items, String nextCursor) {
+    <R> CatalogPage<R> map(Function<T, R> mapper) {
+        return new CatalogPage<>(items.stream().map(mapper).toList(), nextCursor);
+    }
     static <T> CatalogPage<T> of(List<T> rows, int limit, Function<T, String> cursor) {
         var items = rows.stream().limit(limit).toList();
         return new CatalogPage<>(items, rows.size() > limit ? cursor.apply(items.getLast()) : null);
