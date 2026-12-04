@@ -42,7 +42,7 @@ record MeetingWrite(String title, Instant startsAt, String callUrl, List<Prepara
         }
         var preparations = new ArrayList<PreparationWrite>(items.size());
         for (JsonNode item : items) {
-            preparations.add(preparation(item));
+            preparations.add(parsePreparation(item));
         }
         return new MeetingWrite(title, startsAt, callUrl, List.copyOf(preparations));
     }
@@ -80,7 +80,7 @@ record MeetingWrite(String title, Instant startsAt, String callUrl, List<Prepara
         return new FinalizeWrite(version, summary, meeting, List.copyOf(materialIds));
     }
 
-    private static PreparationWrite preparation(JsonNode item) {
+    static PreparationWrite parsePreparation(JsonNode item) {
         requireObjectSize(item, 4);
         String title = requiredText(stringValue(item.path("title")), 120);
         JsonNode assignee = item.path("assigneeMembershipId");

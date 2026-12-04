@@ -5063,7 +5063,7 @@ paths:
               $ref: "#/components/schemas/PreparationWrite"
       responses:
         "200":
-          description: "조회·갱신 또는 기존 결과"
+          description: "동일한 요청으로 이미 생성한 준비. 기한은 현재 회차 시각을 반영한다."
           content:
             application/json:
               schema:
@@ -5089,7 +5089,7 @@ paths:
       description: "팀장이 마무리 전 회차에 공통 또는 활성 멤버 지정 준비를 추가한다."
       x-priority: "중"
       x-feature-ids: [MEET-06]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "파일럿 계약"
   /api/teams/{teamId}/meetings/{meetingId}/preparations/{preparationId}:
     put:
       tags: ["회차"]

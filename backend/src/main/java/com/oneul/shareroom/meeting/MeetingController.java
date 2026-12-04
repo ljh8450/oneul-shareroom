@@ -80,6 +80,17 @@ class MeetingController {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).body(meeting);
     }
 
+    @PostMapping("/{meetingId}/preparations")
+    ResponseEntity<MeetingService.Preparation> addPreparation(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String meetingId,
+            @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
+        var added = meetings.addPreparation(parseUuid(teamId), parseUuid(meetingId), accountId(user),
+                parseUuid(key), MeetingWrite.parsePreparation(body));
+        var status = added.created() ? HttpStatus.CREATED : HttpStatus.OK;
+        return ResponseEntity.status(status).header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
+                .body(added.preparation());
+    }
+
     @PostMapping("/{meetingId}/finalize")
     ResponseEntity<MeetingService.FinalizeResult> finalizeMeeting(@AuthenticationPrincipal AccountOidcUser user,
             @PathVariable String teamId, @PathVariable String meetingId,
