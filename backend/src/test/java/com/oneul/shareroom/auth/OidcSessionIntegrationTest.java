@@ -21,6 +21,7 @@ import java.time.ZoneId;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -2644,6 +2645,7 @@ class OidcSessionIntegrationTest {
             if ("1".equals(System.getenv("SHAREROOM_TODAY_BROWSER_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_PUSH_BROWSER_SMOKE"))) timeout += 180;
             if ("1".equals(System.getenv("SHAREROOM_PREPARATION_BROWSER_SMOKE"))) timeout += 150;
+            if ("1".equals(System.getenv("SHAREROOM_REPEAT_PILOT_SMOKE"))) timeout += 180;
             assertThat(browser.waitFor(timeout, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
             assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
         } finally {
@@ -2893,6 +2895,8 @@ class OidcSessionIntegrationTest {
                 case "push-a" -> "알림 팀장";
                 case "push-b" -> "알림 멤버";
                 case "push-c" -> "전환 계정";
+                case "repeat-a", "repeat-b", "repeat-c", "repeat-d", "repeat-e", "repeat-f" ->
+                        "반복 모임 검증 " + account.substring("repeat-".length()).toUpperCase(Locale.ROOT);
                 default -> throw new IllegalArgumentException("Unknown browser fixture account");
             };
             URI callback = URI.create(formValue(query, "redirect_uri"));
