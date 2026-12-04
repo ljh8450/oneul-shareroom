@@ -22,6 +22,7 @@ export function teamErrorMessage(error: unknown): string {
       case 'IDEMPOTENCY_KEY_REUSED': return '이전 요청과 이름이 달라요. 팀 목록을 확인해 주세요.';
       case 'INVITE_USED': return '이미 사용한 초대예요. 팀장에게 새 초대를 요청해 주세요.';
       case 'LEADER_REQUIRED': return '팀에는 팀장이 한 명 필요해요.';
+      case 'VERSION_CONFLICT': return '팀 정보가 바뀌었어요. 최신 멤버 목록을 확인해 주세요.';
       case 'INVITE_UNAVAILABLE': return '초대가 만료됐거나 취소됐어요. 팀장에게 새 초대를 요청해 주세요.';
     }
   }
@@ -66,6 +67,19 @@ export async function getTeam(teamId: string, signal: AbortSignal): Promise<Team
 export async function createTeam(accountId: string, name: string, key: string, signal: AbortSignal): Promise<Team> {
   return (await write('/api/teams', accountId, signal, {
     method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ name }),
+  })).json();
+}
+
+export async function changeTeamName(accountId: string, teamId: string, name: string, signal: AbortSignal): Promise<Team> {
+  return (await write(teamApiPath(teamId), accountId, signal, {
+    method: 'PATCH', body: JSON.stringify({ name }),
+  })).json();
+}
+
+export async function transferTeamLeader(accountId: string, teamId: string, membershipId: string,
+    key: string, signal: AbortSignal): Promise<TeamDetail> {
+  return (await write(teamApiPath(teamId) + '/leadership/transfer', accountId, signal, {
+    method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ membershipId }),
   })).json();
 }
 

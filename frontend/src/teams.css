@@ -53,6 +53,12 @@
   visibility: hidden;
 }
 
+.team-account-actions {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+
 .team-account time {
   display: block;
   color: var(--team-muted);
@@ -159,11 +165,27 @@
   margin-top: .85rem;
 }
 
+.team-settings {
+  max-width: 32rem;
+  margin-block: 1rem;
+}
+
+.team-settings form {
+  display: grid;
+  gap: .5rem;
+  margin-top: 1rem;
+}
+
+.team-settings form + form {
+  border-top: 1px solid var(--team-line);
+  padding-top: 1rem;
+}
+
 .team-main label {
   font-weight: 650;
 }
 
-.team-main input {
+.team-main input, .team-settings select {
   width: 100%;
   min-width: 0;
   min-height: 44px;

@@ -16,6 +16,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -61,6 +62,21 @@ class TeamController {
     ResponseEntity<TeamService.TeamDetail> detail(@AuthenticationPrincipal AccountOidcUser user,
             @PathVariable String teamId) {
         return response(HttpStatus.OK).body(teams.detail(parseUuid(teamId), accountId(user)));
+    }
+
+    @PatchMapping("/teams/{teamId}")
+    ResponseEntity<TeamService.Team> changeName(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @RequestBody JsonNode body) {
+        String name = requiredText(textField(body, "name"), 80);
+        return response(HttpStatus.OK).body(teams.changeName(parseUuid(teamId), accountId(user), name));
+    }
+
+    @PostMapping("/teams/{teamId}/leadership/transfer")
+    ResponseEntity<TeamService.TeamDetail> transferLeader(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @RequestHeader("Idempotency-Key") String requestKey, @RequestBody JsonNode body) {
+        UUID targetId = parseUuid(textField(body, "membershipId"));
+        return response(HttpStatus.OK).body(teams.transferLeader(parseUuid(teamId), accountId(user),
+                parseUuid(requestKey), targetId));
     }
 
     @PostMapping("/teams/{teamId}/invitations")

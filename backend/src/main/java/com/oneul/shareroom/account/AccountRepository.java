@@ -12,6 +12,10 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
     Optional<Account> findByOidcIssuerAndOidcSubject(String oidcIssuer, String oidcSubject);
 
     @Modifying
+    @Query("update Account a set a.displayName = :displayName where a.id = :id")
+    int updateDisplayName(@Param("id") UUID id, @Param("displayName") String displayName);
+
+    @Modifying
     @Query(value = """
             INSERT INTO accounts (id, oidc_issuer, oidc_subject, display_name)
             VALUES (:id, :issuer, :subject, :displayName)

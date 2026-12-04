@@ -6,8 +6,9 @@ import { TeamList } from './TeamList';
 import { MeetingPage } from './MeetingPage';
 import { TodayPage } from './TodayPage';
 import { NotificationSettings } from './NotificationSettings';
+import { ProfileSettings } from './ProfileSettings';
 import { acceptInvite, TeamApiError, teamErrorMessage } from './teamApi';
-import { clearInvite, clearTeamReturn, navigateTo, notificationsPath, teamPath, workspaceLink } from './teamEntry';
+import { clearInvite, clearTeamReturn, navigateTo, notificationsPath, profilePath, teamPath, workspaceLink } from './teamEntry';
 import type { readTeamEntry } from './teamEntry';
 import { useTeamAction } from './useTeamRequests';
 import './teams.css';
@@ -101,7 +102,11 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
               {entry.kind !== 'today' &&
                 <time dateTime={account.today} title="오늘 · 서울 기준">{seoulDate.format(new Date(account.today))}</time>}
             </div>
-            <button className="team-secondary" type="button" onClick={signOut}>로그아웃</button>
+            <div className="team-account-actions">
+              <a className="team-text-link" href={profilePath}
+                aria-current={entry.kind === 'profile' ? 'page' : undefined}>프로필 설정</a>
+              <button className="team-secondary" type="button" onClick={signOut}>로그아웃</button>
+            </div>
           </div>
         </div>
       </header>
@@ -109,7 +114,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
         <nav className="workspace-nav" aria-label="주요 탐색">
           <a href="/today" aria-current={entry.kind === 'today' ? 'page' : undefined}>오늘</a>
           <a href="/" aria-current={entry.kind === 'list' ? 'page'
-            : entry.kind === 'today' || entry.kind === 'notifications' ? undefined : 'location'}>팀</a>
+            : ['today', 'notifications', 'profile'].includes(entry.kind) ? undefined : 'location'}>팀</a>
           <a href={notificationsPath} aria-current={entry.kind === 'notifications' ? 'page' : undefined}>알림 설정</a>
         </nav>
         <main className="team-main">
@@ -125,6 +130,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
               teamId={entry.id} meetingId={entry.meetingId} finalize={entry.finalize} accountId={account.id}
               device={device.state} active={active} checkSession={checkSession} />}
             {entry.kind === 'notifications' && <NotificationSettings device={device} active={active} />}
+            {entry.kind === 'profile' && <ProfileSettings account={account} checkSession={checkSession} />}
             {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'today' && <TodayPage accountId={account.id} active={active} checkSession={checkSession}
               taskId={entry.taskId} />}

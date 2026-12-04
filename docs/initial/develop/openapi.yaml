@@ -223,7 +223,7 @@ paths:
       description: "세션 계정의 표시 이름만 변경한다."
       x-priority: "중"
       x-feature-ids: [ACC-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/csrf:
     get:
       tags: ["계정"]
@@ -402,7 +402,7 @@ paths:
       description: "현재 팀장이 이름을 수정하고 운영 이력을 남긴다."
       x-priority: "중"
       x-feature-ids: [TEAM-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/invitations:
     post:
       tags: ["팀"]
@@ -1222,10 +1222,10 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "활성 멤버 한 명으로 위임하고 두 역할을 같은 트랜잭션에서 변경한다."
+      description: "활성 멤버 한 명으로 위임하고 두 역할과 감사 이력을 같은 트랜잭션에서 저장한다. 위임을 완료한 호출자가 아직 활성 멤버라면 동일한 키와 본문으로 현재 팀 상태를 다시 받을 수 있다. 위임 대상이 더 이상 선택 가능한 멤버가 아니면 409 VERSION_CONFLICT를 반환한다."
       x-priority: "중"
       x-feature-ids: [TEAM-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/me/data-requests:
     post:
       tags: ["계정"]
@@ -6103,7 +6103,7 @@ components:
     Material:
       type: object
       additionalProperties: false
-      required: [id, title, kind, url, sourceMeetingId, sourceMeetingTitle]
+      required: [id, title, kind, url, sourceMeetingId, sourceMeetingTitle, authorDisplayName]
       properties:
         id:
           type: string
@@ -6130,6 +6130,11 @@ components:
           minLength: 1
           maxLength: 120
           description: "앞뒤 공백을 제외한 제목"
+        authorDisplayName:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: "자료를 등록한 계정의 현재 제품 표시 이름"
     MaterialList:
       type: object
       additionalProperties: false

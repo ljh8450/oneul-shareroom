@@ -58,6 +58,7 @@ export function MaterialsPanel({ title, teamId, items, revoke, canConfirm, check
             <span className="team-role">{materialKinds[item.kind]}</span>
           </div>
           <p className="team-meta">최초 출처 · <a href={meetingPath(teamId, item.sourceMeetingId)}>{item.sourceMeetingTitle}</a></p>
+          {item.authorDisplayName && <p className="team-meta">작성자 · {item.authorDisplayName}</p>}
           <div className="meeting-inline-actions">
             <a className="team-text-link" href={item.url} target="_blank" rel="noopener noreferrer"
               aria-label={item.title + ' 원문 열기 (새 탭)'}>원문 열기 ↗</a>

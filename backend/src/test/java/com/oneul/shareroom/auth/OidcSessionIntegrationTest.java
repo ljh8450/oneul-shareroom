@@ -144,6 +144,182 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void changesOnlyTheCurrentProfileAndShowsTheNameOnExistingMaterialsAndMemberships() throws Exception {
+        var leader = signIn("profile-leader", "자료 작성자");
+        var member = signIn("profile-member", "팀 멤버");
+        String csrf = csrfToken(leader);
+        UUID actor = accountId(leader);
+        String team = createTeamPath(leader, csrf);
+        assertThat(member.acceptInvitation(issue(leader, team + "/invitations", csrf).token(), csrfToken(member))
+                .statusCode()).isEqualTo(200);
+        String originalMembership = membershipId(leader, team, 0);
+        String meeting = createMeetingPath(leader, csrf, team, UNSCHEDULED_MEETING);
+        var material = registerMaterial(leader, csrf, meeting, TEMPLATE_MATERIAL);
+        assertThat(material.get("authorDisplayName").asString()).isEqualTo("자료 작성자");
+
+        String body = "{\"displayName\":\"  새 이름 🌱  \"}";
+        assertError(new Browser().write("/api/me", "PATCH", null, body), 401, "AUTH_REQUIRED");
+        assertError(leader.write("/api/me", "PATCH", null, body), 403, "CSRF_INVALID");
+        for (String invalid : List.of("{}", "{\"displayName\":\"   \"}", "{\"displayName\":17}",
+                "{\"displayName\":\"이름\",\"id\":\"" + accountId(member) + "\"}",
+                "{\"displayName\":\"" + "🌱".repeat(81) + "\"}")) {
+            assertError(leader.write("/api/me", "PATCH", csrf, invalid), 400, "VALIDATION_FAILED");
+        }
+        var saved = leader.write("/api/me", "PATCH", csrf, body);
+        assertThat(saved.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(saved);
+        assertThat(json.readTree(saved.body()).get("id").asString()).isEqualTo(actor.toString());
+        assertThat(json.readTree(saved.body()).get("displayName").asString()).isEqualTo("새 이름 🌱");
+        assertThat(json.readTree(member.get("/api/me").body()).get("displayName").asString()).isEqualTo("팀 멤버");
+
+        var membership = json.readTree(member.get(team).body()).get("members").get(0);
+        assertThat(membership.get("membershipId").asString()).isEqualTo(originalMembership);
+        assertThat(membership.get("displayName").asString()).isEqualTo("새 이름 🌱");
+        for (String path : List.of(team + "/materials", meeting)) {
+            var data = json.readTree(member.get(path).body());
+            var item = data.get(path.equals(meeting) ? "materials" : "items").get(0);
+            assertThat(item.get("id")).isEqualTo(material.get("id"));
+            assertThat(item.get("authorDisplayName").asString()).isEqualTo("새 이름 🌱");
+        }
+        var relogged = signIn("profile-leader", "Google의 갱신된 이름");
+        assertThat(accountId(relogged)).isEqualTo(actor);
+        assertThat(json.readTree(relogged.get("/api/me").body()).get("displayName").asString()).isEqualTo("새 이름 🌱");
+        assertThat(jdbc.queryForMap("SELECT oidc_issuer, oidc_subject FROM accounts WHERE id = ?", actor))
+                .containsEntry("oidc_issuer", provider.origin()).containsEntry("oidc_subject", "profile-leader");
+    }
+
+    @Test
+    void changesTeamNameAndTransfersCurrentPermissionsWithAnIdempotentAudit() throws Exception {
+        var leader = signIn("settings-leader", "기존 팀장");
+        var member = signIn("settings-member", "새 팀장");
+        var outsider = signIn("settings-outsider", "팀 외부인");
+        String csrf = csrfToken(leader);
+        String memberCsrf = csrfToken(member);
+        String outsiderCsrf = csrfToken(outsider);
+        String team = createTeamPath(leader, csrf);
+        UUID teamId = UUID.fromString(team.substring(team.lastIndexOf('/') + 1));
+        assertThat(member.acceptInvitation(issue(leader, team + "/invitations", csrf).token(), memberCsrf)
+                .statusCode()).isEqualTo(200);
+        String ownId = membershipId(leader, team, 0);
+        String targetId = membershipId(leader, team, 1);
+        String transfer = team + "/leadership/transfer";
+        String name = "{\"name\":\"  계정과 개인 계획  \"}";
+        String body = transferWrite(targetId);
+        String key = UUID.randomUUID().toString();
+
+        assertError(member.write(team, "PATCH", memberCsrf, name), 403, "FORBIDDEN");
+        assertError(outsider.write(team, "PATCH", outsiderCsrf, name), 404, "NOT_FOUND");
+        assertError(member.postWithKey(transfer, key, memberCsrf, transferWrite(ownId)), 403, "FORBIDDEN");
+        assertError(outsider.postWithKey(transfer, key, outsiderCsrf, body), 404, "NOT_FOUND");
+        assertError(leader.postWithKey(transfer, key, null, body), 403, "CSRF_INVALID");
+        assertError(leader.postWithKey(transfer, key, csrf, transferWrite(ownId)), 400, "VALIDATION_FAILED");
+        assertError(leader.postWithKey(transfer, key, csrf, transferWrite(UUID.randomUUID().toString())),
+                409, "VERSION_CONFLICT");
+
+        var renamed = leader.write(team, "PATCH", csrf, name);
+        assertThat(renamed.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(renamed);
+        assertThat(json.readTree(renamed.body()).get("name").asString()).isEqualTo("계정과 개인 계획");
+        assertThat(leader.write(team, "PATCH", csrf, name).statusCode()).isEqualTo(200);
+        assertThat(json.readTree(member.get(team).body()).get("team").get("name").asString()).isEqualTo("계정과 개인 계획");
+
+        String memberSession = member.sessionCookie();
+        var saved = leader.postWithKey(transfer, key, csrf, body);
+        assertThat(saved.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(saved);
+        var details = json.readTree(saved.body());
+        assertThat(details.get("team").get("role").asString()).isEqualTo("MEMBER");
+        assertThat(details.get("activeInvitationId").isNull()).isTrue();
+        assertThat(details.get("members").get(0).get("membershipId").asString()).isEqualTo(targetId);
+        assertThat(json.readTree(leader.postWithKey(transfer, key, csrf, body).body())).isEqualTo(details);
+        assertError(leader.postWithKey(transfer, key, csrf, transferWrite(ownId)), 409, "IDEMPOTENCY_KEY_REUSED");
+        assertError(leader.postWithKey(transfer, UUID.randomUUID().toString(), csrf, body), 403, "FORBIDDEN");
+        assertError(leader.write(team, "PATCH", csrf, name), 403, "FORBIDDEN");
+        assertError(leader.write(team + "/invitations", "POST", csrf, null), 403, "FORBIDDEN");
+        assertThat(json.readTree(member.get(team).body()).get("team").get("role").asString()).isEqualTo("LEADER");
+        assertThat(member.sessionCookie()).isEqualTo(memberSession);
+        issue(member, team + "/invitations", memberCsrf);
+        assertThat(jdbc.queryForMap("""
+                SELECT actor_id, previous_name, new_name FROM team_audit_events
+                WHERE team_id = ? AND kind = 'NAME_CHANGED'
+                """, teamId)).containsEntry("actor_id", accountId(leader)).containsEntry("previous_name", "초대 검증 팀")
+                .containsEntry("new_name", "계정과 개인 계획");
+        assertThat(jdbc.queryForMap("""
+                SELECT actor_id, target_membership_id FROM team_audit_events
+                WHERE team_id = ? AND kind = 'LEADER_TRANSFERRED'
+                """, teamId)).containsEntry("actor_id", accountId(leader))
+                .containsEntry("target_membership_id", UUID.fromString(targetId));
+    }
+
+    @Test
+    void serializesCompetingTransfersAfterAuditFailureAndRejectsRemovedTargets() throws Exception {
+        var leader = signIn("transfer-race-leader", "기존 팀장");
+        var first = signIn("transfer-race-first", "첫째 멤버");
+        var second = signIn("transfer-race-second", "둘째 멤버");
+        var removed = signIn("transfer-race-removed", "제외할 멤버");
+        String csrf = csrfToken(leader);
+        String team = createTeamPath(leader, csrf);
+        UUID teamId = UUID.fromString(team.substring(team.lastIndexOf('/') + 1));
+        for (var member : List.of(first, second, removed)) {
+            assertThat(member.acceptInvitation(issue(leader, team + "/invitations", csrf).token(), csrfToken(member))
+                    .statusCode()).isEqualTo(200);
+        }
+        String leaderId = membershipId(leader, team, 0);
+        String firstId = membershipId(leader, team, 1);
+        String secondId = membershipId(leader, team, 2);
+        String removedId = membershipId(leader, team, 3);
+        String transfer = team + "/leadership/transfer";
+        String key = UUID.randomUUID().toString();
+        String firstBody = transferWrite(firstId);
+
+        assertThat(leader.write(team + "/members/" + removedId, "DELETE", csrf, null).statusCode()).isEqualTo(204);
+        assertError(leader.postWithKey(transfer, key, csrf, transferWrite(removedId)), 409, "VERSION_CONFLICT");
+        jdbc.execute("ALTER TABLE team_audit_events ADD CONSTRAINT reject_test_transfer CHECK (team_id <> '" + teamId + "')");
+        try {
+            assertError(leader.postWithKey(transfer, key, csrf, firstBody), 500, "SERVER_ERROR");
+            assertThat(jdbc.queryForList("""
+                    SELECT id::text FROM memberships WHERE team_id = ? AND role = 'LEADER' AND revoked_at IS NULL
+                    """, String.class, teamId)).containsExactly(leaderId);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM team_audit_events WHERE team_id = ?", Long.class, teamId))
+                    .isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM write_requests WHERE request_key = ?",
+                    Long.class, UUID.fromString(key))).isZero();
+        } finally {
+            jdbc.execute("ALTER TABLE team_audit_events DROP CONSTRAINT reject_test_transfer");
+        }
+
+        CompletableFuture<HttpResponse<String>> firstTransfer;
+        CompletableFuture<HttpResponse<String>> competing;
+        CompletableFuture<HttpResponse<String>> replay;
+        try (var connection = jdbc.getDataSource().getConnection()) {
+            connection.setAutoCommit(false);
+            try (var lock = connection.prepareStatement("SELECT id FROM teams WHERE id = ? FOR UPDATE")) {
+                lock.setObject(1, teamId);
+                lock.executeQuery().close();
+            }
+            firstTransfer = leader.postWithKeyAsync(transfer, key, csrf, firstBody);
+            awaitTeamLockWaiters(1);
+            competing = leader.postWithKeyAsync(transfer, UUID.randomUUID().toString(), csrf, transferWrite(secondId));
+            awaitTeamLockWaiters(2);
+            replay = leader.postWithKeyAsync(transfer, key, csrf, firstBody);
+            awaitTeamLockWaiters(3);
+            connection.commit();
+        }
+        assertThat(firstTransfer.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        assertError(competing.get(10, TimeUnit.SECONDS), 403, "FORBIDDEN");
+        assertThat(replay.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        assertThat(jdbc.queryForList("""
+                SELECT id::text FROM memberships WHERE team_id = ? AND role = 'LEADER' AND revoked_at IS NULL
+                """, String.class, teamId)).containsExactly(firstId);
+        assertThat(jdbc.queryForList("SELECT target_membership_id::text FROM team_audit_events WHERE team_id = ?",
+                String.class, teamId)).containsExactly(firstId);
+    }
+
+    private String transferWrite(String membershipId) {
+        return json.createObjectNode().put("membershipId", membershipId).toString();
+    }
+
+    @Test
     void requiresLoginAndRejectsExpiredSessions() throws Exception {
         var anonymous = new Browser();
         assertError(anonymous.get("/api/me"), 401, "AUTH_REQUIRED");
@@ -2646,6 +2822,7 @@ class OidcSessionIntegrationTest {
             if ("1".equals(System.getenv("SHAREROOM_PUSH_BROWSER_SMOKE"))) timeout += 180;
             if ("1".equals(System.getenv("SHAREROOM_PREPARATION_BROWSER_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_REPEAT_PILOT_SMOKE"))) timeout += 180;
+            if ("1".equals(System.getenv("SHAREROOM_SETTINGS_BROWSER_SMOKE"))) timeout += 150;
             assertThat(browser.waitFor(timeout, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
             assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
         } finally {

@@ -26,11 +26,14 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.INVITE_UNAVAILABLE;
 import static com.oneul.shareroom.api.ApiFailure.Reason.INVITE_USED;
 import static com.oneul.shareroom.api.ApiFailure.Reason.LEADER_REQUIRED;
 import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
+import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
+import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
 import static com.oneul.shareroom.api.ApiRequest.sha256;
 
 @Service
 public class TeamService {
     private static final String CREATE_TEAM = "createTeam";
+    private static final String TRANSFER_LEADER = "transferTeamLeader";
     private static final Duration INVITE_LIFETIME = Duration.ofHours(24);
     private final JdbcTemplate jdbc;
     private final Clock clock;
@@ -89,6 +92,50 @@ public class TeamService {
                     """, UUID.class, teamId, Timestamp.from(now())).stream().findFirst().orElse(null);
         }
         return new TeamDetail(team, members, activeInvitation);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Team changeName(UUID teamId, UUID actor, String name) {
+        lockTeam(teamId);
+        Team current = requireLeader(teamId, actor).team();
+        if (!current.name().equals(name)) {
+            jdbc.update("UPDATE teams SET name = ? WHERE id = ?", name, teamId);
+            jdbc.update("""
+                    INSERT INTO team_audit_events (id, team_id, actor_id, kind, previous_name, new_name, occurred_at)
+                    VALUES (?, ?, ?, 'NAME_CHANGED', ?, ?, ?)
+                    """, UUID.randomUUID(), teamId, actor, current.name(), name, Timestamp.from(now()));
+        }
+        return new Team(teamId, name, current.role());
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public TeamDetail transferLeader(UUID teamId, UUID actor, UUID requestKey, UUID targetId) {
+        lockTeam(teamId);
+        var current = requireActiveMembership(teamId, actor);
+        String request = "/api/teams/" + teamId + "/leadership/transfer\n" + targetId;
+        // The previous leader can recover the result of a committed request while still a member.
+        if (writes.claimSingle(actor, TRANSFER_LEADER, requestKey, request, targetId).isPresent()) {
+            return detail(teamId, actor);
+        }
+        checkLeader(current);
+        if (current.id().equals(targetId)) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+        boolean eligible = jdbc.queryForList("""
+                SELECT id FROM memberships WHERE team_id = ? AND id = ? AND role = 'MEMBER' AND revoked_at IS NULL
+                """, UUID.class, teamId, targetId).contains(targetId);
+        if (!eligible) {
+            throw new ApiFailure(VERSION_CONFLICT, "위임할 수 있는 멤버가 바뀌었어요. 최신 팀 정보를 확인해 주세요.");
+        }
+
+        // Demote first to satisfy the unique active-leader index. Both changes commit together.
+        jdbc.update("UPDATE memberships SET role = 'MEMBER' WHERE id = ?", current.id());
+        jdbc.update("UPDATE memberships SET role = 'LEADER' WHERE id = ?", targetId);
+        jdbc.update("""
+                INSERT INTO team_audit_events (id, team_id, actor_id, kind, target_membership_id, occurred_at)
+                VALUES (?, ?, ?, 'LEADER_TRANSFERRED', ?, ?)
+                """, UUID.randomUUID(), teamId, actor, targetId, Timestamp.from(now()));
+        return detail(teamId, actor);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -198,7 +245,17 @@ public class TeamService {
 
     public void lockForLeader(UUID teamId, UUID actor) {
         lockTeam(teamId);
-        if (requireActiveMembership(teamId, actor).team().role() != Role.LEADER) {
+        requireLeader(teamId, actor);
+    }
+
+    private ActiveMembership requireLeader(UUID teamId, UUID actor) {
+        var membership = requireActiveMembership(teamId, actor);
+        checkLeader(membership);
+        return membership;
+    }
+
+    private static void checkLeader(ActiveMembership membership) {
+        if (membership.team().role() != Role.LEADER) {
             throw new ApiFailure(FORBIDDEN);
         }
     }
