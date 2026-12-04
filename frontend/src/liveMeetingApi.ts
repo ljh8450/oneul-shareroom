@@ -31,6 +31,7 @@ const room = (teamId: string, meetingId: string) => teamApiPath(teamId) + '/meet
 const resource = (teamId: string, meetingId: string, path: string) => room(teamId, meetingId) + path;
 const stagePath = (teamId: string, meetingId: string) => resource(teamId, meetingId, '/stage');
 export const eventPath = (teamId: string, meetingId: string) => resource(teamId, meetingId, '/events');
+export const historyCursor = (item: { sequence: number }) => String(item.sequence);
 
 function page<T>(path: string, cursor: string | null, signal: AbortSignal) {
   return readTeamJson<CatalogPage<T>>(path + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), signal);

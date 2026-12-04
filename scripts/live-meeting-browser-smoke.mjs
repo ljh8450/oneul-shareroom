@@ -148,7 +148,8 @@ export async function exerciseLiveMeeting({ page, signIn, address, output }) {
   await memberFeedback.getByRole('link', { name: '내 할 일 열기' }).first().click();
   await member.waitForURL(url => url.pathname === '/today' && url.hash.startsWith('#task-'));
   await member.getByRole('article', { name: feedbackBody, exact: true }).waitFor();
-  await member.goto(detail);
+  const nextRoom = teamApi + '/meetings/' + finalized.nextMeeting.id;
+  await verifyLoadedHistory({ leader, member, write, address, room: nextRoom });
 
   const memberInfo = await (await member.request.get(address + teamApi)).json();
   const self = await (await member.request.get(address + '/api/me')).json();
@@ -158,8 +159,53 @@ export async function exerciseLiveMeeting({ page, signIn, address, output }) {
   await write(leader, teamApi + '/members/' + membership.membershipId, 'DELETE', undefined, 204);
   await member.getByRole('heading', { name: '회차를 열 수 없어요', exact: true }).waitFor();
   assert.equal(await viewer.count(), 0);
-  assert.equal((await member.request.get(address + room + '/events')).status(), 404);
+  assert.equal((await member.request.get(address + nextRoom + '/events')).status(), 404);
   await member.screenshot({ path: resolve(output, '48-revoked-mobile.png') });
   await Promise.all([leader.close(), member.close()]);
   console.log('PASS #48 desktop/mobile stage sync, reconnect, feedback anchors, chat, deduplicated agenda and access revocation');
+}
+
+async function verifyLoadedHistory({ leader, member, write, address, room }) {
+  await leader.goto(address);
+  const anchor = { kind: 'MEETING', referenceId: null, versionId: null, sourceVersion: null,
+    pageOrSlide: null, paragraph: null, x: null, y: null };
+  const oldestChat = '이전에 기록한 대화입니다.';
+  const oldestFeedback = '이전에 기록한 질문입니다.';
+  const draft = await write(leader, room + '/drafts', 'POST', {
+    kind: 'PRESENTATION', title: '기록을 열어 둔 발표', meetingPurpose: 'PROJECT', templateVersionId: null, sourceMaterialIds: [],
+    interview: { role: 'PRESENTER', topic: '후속 발표', message: '이전 논의를 돌아봐요.', evidence: '저장한 회차의 의견이에요.' },
+  }, 201, true);
+  await write(leader, room + '/drafts/' + draft.id + '/share', 'PUT', { expectedVersion: 1 }, 200);
+  await write(leader, room + '/chat', 'POST', { body: oldestChat }, 201, true);
+  const original = await write(leader, room + '/feedback', 'POST', { body: oldestFeedback, kind: 'QUESTION', anchor }, 201, true);
+  for (let number = 1; number < 40; number++) {
+    await write(leader, room + '/chat', 'POST', { body: '기록 대화 ' + number }, 201, true);
+    await write(leader, room + '/feedback', 'POST', { body: '기록 의견 ' + number, kind: 'FEEDBACK', anchor }, 201, true);
+  }
+
+  await member.goto(address + room.slice('/api'.length));
+  await status(region(member, '발표와 회차 대화'), '실시간 연결됨').waitFor();
+  const chat = region(member, '회차 채팅');
+  const feedback = region(member, '질문과 피드백');
+  const pastChat = chat.getByText(oldestChat, { exact: true });
+  const pastFeedback = feedback.getByRole('listitem').filter({ has: member.getByText('질문 · ' + oldestFeedback, { exact: true }) });
+  assert.equal(await pastChat.count(), 0);
+  await button(chat, '더 보기').click();
+  await pastChat.waitFor();
+  await button(feedback, '더 보기').click();
+  await pastFeedback.waitFor();
+
+  const start = { status: 'LIVE', mode: 'SLIDES', materialId: draft.id, materialVersion: 1, slideIndex: 1, expectedVersion: 1 };
+  const started = await write(leader, room + '/stage', 'PUT', start, 200);
+  await write(leader, room + '/stage', 'PUT', { ...start, slideIndex: 2, expectedVersion: started.version }, 200);
+  await region(member, '현재 발표').getByText(/v1 · 2\/3장/).waitFor();
+  await write(leader, room + '/chat', 'POST', { body: '새로 도착한 대화입니다.' }, 201, true);
+  await write(leader, room + '/feedback', 'POST', { body: '새로 도착한 의견입니다.', kind: 'FEEDBACK', anchor }, 201, true);
+  await write(leader, room + '/feedback/' + original.id, 'PATCH', { status: 'RESOLVED', expectedVersion: 1 }, 200);
+  await chat.getByText('새로 도착한 대화입니다.', { exact: true }).waitFor();
+  await feedback.getByText('피드백 · 새로 도착한 의견입니다.', { exact: true }).waitFor();
+  await pastFeedback.getByText('해결됨', { exact: true }).waitFor();
+  await pastChat.waitFor();
+  assert.equal(await chat.getByRole('listitem').count(), 41);
+  console.log('PASS #48 live refresh preserves loaded history and updates feedback shifted to a third page');
 }

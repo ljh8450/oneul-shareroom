@@ -3,7 +3,7 @@ import { CatalogMore, CatalogStatus } from './AttachmentPanel';
 import { useCatalog } from './useCatalog';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 import { MeetingDate, MeetingError } from './MeetingFields';
-import { eventPath, getAgenda, getChat, getChatSource, getDecks, getStage, getTodayStages, postChat, setChatSource, setStage } from './liveMeetingApi';
+import { eventPath, getAgenda, getChat, getChatSource, getDecks, getStage, getTodayStages, historyCursor, postChat, setChatSource, setStage } from './liveMeetingApi';
 import type { Deck, Stage, StageMode } from './liveMeetingApi';
 import { TeamApiError } from './teamApi';
 import type { TeamMember } from './teamApi';
@@ -251,7 +251,7 @@ function ChatPanel({ teamId, meetingId, accountId, members, verified, checkSessi
 }) {
   const read = useCallback((cursor: string | null, signal: AbortSignal) => getChat(teamId, meetingId, cursor, signal), [teamId, meetingId]);
   const sourceRead = useCallback((signal: AbortSignal) => getChatSource(teamId, meetingId, signal), [teamId, meetingId]);
-  const catalog = useCatalog(read, true, checkSession, revision);
+  const catalog = useCatalog(read, true, checkSession, revision, historyCursor);
   const source = useTeamQuery(sourceRead, leader, checkSession, true);
   const action = useTeamAction(checkSession);
   const [text, setText] = useState('');

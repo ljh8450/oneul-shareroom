@@ -4,7 +4,7 @@ import { fileContent, getAttachments } from './catalogApi';
 import type { FileAsset } from './catalogApi';
 import type { LiveAccess } from './LiveMeeting';
 import { MeetingDate, MeetingError } from './MeetingFields';
-import { getFeedback, getTransfers, moveFeedback, postFeedback, setFeedbackStatus } from './liveMeetingApi';
+import { getFeedback, getTransfers, historyCursor, moveFeedback, postFeedback, setFeedbackStatus } from './liveMeetingApi';
 import type { Anchor, Feedback, FeedbackKind, Stage, TransferTarget } from './liveMeetingApi';
 import type { Material } from './meetingApi';
 import { readTeamFile, TeamApiError, teamApiPath } from './teamApi';
@@ -25,7 +25,7 @@ export function MeetingFeedbackPanel({ stage, materials, revision, canWrite, ...
   const { teamId, meetingId, accountId, membershipId, members, verified, leader, checkSession } = access;
   const read = useCallback((cursor: string | null, signal: AbortSignal) => getFeedback(teamId, meetingId, cursor, signal), [teamId, meetingId]);
   const readHistory = useCallback((signal: AbortSignal) => getTransfers(teamId, meetingId, signal), [teamId, meetingId]);
-  const feedback = useCatalog(read, true, checkSession, revision);
+  const feedback = useCatalog(read, true, checkSession, revision, historyCursor);
   const history = useTeamQuery(readHistory, true, checkSession, true, revision);
   const action = useTeamAction(checkSession);
   const [creating, setCreating] = useState(false);
