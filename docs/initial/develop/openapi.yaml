@@ -2576,10 +2576,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "권한과 플랜 한도 안에서 양식과 최신 버전을 조회한다."
+      description: "현재 팀의 보관하지 않은 양식과 최신 버전을 조회한다."
       x-priority: "중"
       x-feature-ids: [MAT-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
     post:
       tags: ["자료"]
       summary: "팀 양식 저장"
@@ -2625,7 +2625,7 @@ paths:
       description: "팀장이 본문과 유형을 정해 첫 버전을 저장한다."
       x-priority: "중"
       x-feature-ids: [MAT-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/templates/{templateId}/versions:
     post:
       tags: ["자료"]
@@ -2673,7 +2673,7 @@ paths:
       description: "최신 버전으로 저장할 때 새 버전을 추가한다. 기존 회차 참조는 그대로 유지한다."
       x-priority: "중"
       x-feature-ids: [MAT-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
     get:
       tags: ["자료"]
       summary: "양식 버전 목록과 원문"
@@ -2701,10 +2701,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "플랜 및 팀 권한 범위에서 사용 가능한 원문 버전 목록을 읽는다."
+      description: "현재 팀의 원문 버전 목록을 읽는다. 최근 버전부터 제공한다."
       x-priority: "중"
       x-feature-ids: [MAT-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/templates/{templateId}:
     delete:
       tags: ["자료"]
@@ -2733,10 +2733,163 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "팀장이 이후 선택 목록에서 숨긴다. 이어 적용한 이전 회차의 참조는 유지한다."
+      description: "팀장이 이후 선택 목록과 검색에서 숨긴다. 이전 회차의 참조와 직접 조회할 수 있는 원문 버전은 유지한다."
       x-priority: "중"
       x-feature-ids: [MAT-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
+  /api/teams/{teamId}/templates/{templateId}/versions/{versionId}:
+    get:
+      tags: ["자료"]
+      summary: "양식 원문 버전 조회"
+      operationId: getTeamTemplateOriginal
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/TemplateId"
+        - $ref: "#/components/parameters/TemplateVersionId"
+      x-access: "활성 팀 멤버"
+      responses:
+        "200":
+          description: "조회 결과"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TemplateHistoryItem"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      x-priority: "중"
+      x-feature-ids: [MAT-03]
+      x-design-status: "구현 계약"
+  /api/teams/{teamId}/meetings/{meetingId}/template-versions:
+    get:
+      tags: ["자료"]
+      summary: "회차에 연결한 양식 버전 조회"
+      operationId: getMeetingTemplateVersions
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      x-access: "활성 팀 멤버"
+      responses:
+        "200":
+          description: "조회 결과"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeetingTemplateCatalog"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      x-priority: "중"
+      x-feature-ids: [MAT-03]
+      x-design-status: "구현 계약"
+  /api/teams/{teamId}/meetings/{meetingId}/template-versions/{versionId}:
+    put:
+      tags: ["자료"]
+      summary: "회차에 양식 원문 버전 연결"
+      operationId: selectMeetingTemplateVersion
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+        - $ref: "#/components/parameters/TemplateVersionId"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      x-access: "현재 팀장"
+      responses:
+        "204":
+          description: "선택한 버전 연결 완료"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      x-priority: "중"
+      x-feature-ids: [MAT-03]
+      x-design-status: "구현 계약"
+  /api/teams/{teamId}/file-versions:
+    get:
+      tags: ["자료"]
+      summary: "팀 파일별 최신 원본 조회"
+      operationId: getLatestTeamFileVersions
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      x-access: "활성 팀 멤버"
+      responses:
+        "200":
+          description: "조회 결과"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileCatalog"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      x-priority: "중"
+      x-feature-ids: [MAT-04]
+      x-design-status: "구현 계약"
+  /api/teams/{teamId}/meetings/{meetingId}/files/{fileId}:
+    put:
+      tags: ["자료"]
+      summary: "회차에 팀 파일 버전 연결"
+      operationId: selectMeetingFileVersion
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+        - $ref: "#/components/parameters/FileId"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      x-access: "현재 팀장"
+      responses:
+        "204":
+          description: "선택한 버전 연결 완료"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      x-priority: "중"
+      x-feature-ids: [MAT-04]
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/history:
     get:
       tags: ["자료"]
@@ -2766,10 +2919,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "팀과 플랜의 이력·검색 범위 안에서 검색한다. 제목과 공개 내용의 일치 항목을 반환한다."
+      description: "현재 팀의 공개 제목과 내용에서 검색한다. 철회한 파일·원문과 보관한 양식은 제외한다."
       x-priority: "중"
       x-feature-ids: [MAT-05, BIZ-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/files:
     get:
       tags: ["자료"]
@@ -2797,10 +2950,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "회차 ID가 있으면 같은 팀의 현재 회차에서 열 수 있는 첨부를, 생략하면 내 개인 첨부를 조회한다."
+      description: "회차 ID가 있으면 회차가 지정한 원본 버전을, 생략하면 내 개인 첨부를 조회한다."
       x-priority: "중"
       x-feature-ids: [MAT-04, AI-04]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
     post:
       tags: ["자료"]
       summary: "첨부·캡처·입력 원본 업로드"
@@ -2840,12 +2993,14 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/FileTooLarge"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "개인 또는 같은 팀의 회차에 파일을 저장한다. 파일 개수·용량·형식과 접근 권한을 검사한다."
+      description: "개인 또는 같은 팀의 회차에 10 MiB 이하 PDF, PNG, JPEG, UTF-8 텍스트를 첨부한다. 캡처는 PNG와 JPEG를 받는다."
       x-priority: "중"
-      x-feature-ids: [MAT-04, PRES-02, AI-03, AI-04, AI-05]
-      x-design-status: "확장 설계 초안"
+      x-feature-ids: [MAT-04]
+      x-design-status: "구현 계약"
   /api/files/{fileId}/versions:
     post:
       tags: ["자료"]
@@ -2887,12 +3042,14 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/FileTooLarge"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "원본 권한을 확인하고 동일 범위에 새 버전을 첨부한다. 기존 피드백은 예전 버전을 참조한다."
+      description: "소유자 또는 현재 팀장이 동일한 공개 범위에 새 원본을 저장한다. 회차가 선택한 이전 버전이 유지되며 새 버전은 팀에서 선택할 수 있다."
       x-priority: "중"
       x-feature-ids: [MAT-04, PRES-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/files/{fileId}/content:
     get:
       tags: ["자료"]
@@ -2921,10 +3078,10 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "조회 시 개인 또는 팀 권한을 확인하고 검증된 파일만 읽게 한다."
+      description: "호출할 때마다 소유권·멤버십·철회 상태를 확인하고 선택한 원본의 바이트를 첨부 다운로드로 반환한다."
       x-priority: "중"
       x-feature-ids: [MAT-04, AI-04]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/files/{fileId}:
     delete:
       tags: ["자료"]
@@ -2951,10 +3108,10 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "소유자 또는 팀장이 파일 접근을 회수하고 적용된 보관 정책에 따라 삭제한다."
+      description: "소유자 또는 현재 팀장이 원본의 모든 버전에 대한 조회·검색·다운로드 접근을 회수한다."
       x-priority: "중"
       x-feature-ids: [MAT-04, DATA-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/drafts:
     get:
       tags: ["자료"]
@@ -5611,6 +5768,13 @@ components:
       schema:
         type: string
         format: uuid
+    TemplateVersionId:
+      name: versionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     EntryId:
       name: entryId
       in: path
@@ -5791,6 +5955,12 @@ components:
             code: INVITE_UNAVAILABLE
             message: "팀장에게 새 초대를 요청해 주세요."
             requestId: demo-0001
+    FileTooLarge:
+      description: "첨부 파일이 10 MiB 제한을 초과했다."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     ServerError:
       description: "서버 처리 오류"
       content:
@@ -7296,10 +7466,33 @@ components:
               minLength: 1
               maxLength: 250
             - type: "null"
+    MeetingTemplateCatalog:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [templateId, kind, version]
+            properties:
+              templateId:
+                type: string
+                format: uuid
+              kind:
+                type: string
+                enum: [STUDY_AGENDA, PROJECT_AGENDA, MINUTES, PRESENTATION, REFLECTION]
+              version:
+                $ref: "#/components/schemas/TemplateHistoryItem"
+        nextCursor:
+          type: [string, "null"]
     FileUpload:
       type: object
       additionalProperties: false
-      required: [file, scope, meetingId, kind]
+      required: [file, scope, kind]
       properties:
         file:
           type: string
@@ -7308,18 +7501,29 @@ components:
           type: string
           enum: [PRIVATE, MEETING]
         meetingId:
+          description: "MEETING이면 필수이며 PRIVATE이면 생략한다."
           oneOf:
             - type: string
               format: uuid
             - type: "null"
         kind:
           type: string
-          enum: [ATTACHMENT, CAPTURE, RECORDING, INK, SKETCH]
+          enum: [ATTACHMENT, CAPTURE]
     FileInfo:
       type: object
       additionalProperties: false
-      required: [id, name, contentType, size, scope, meetingId, kind, sourceFileId, createdAt]
+      required: [id, rootFileId, version, name, contentType, size, scope, meetingId, kind, sourceFileId, createdAt, canManage, latest]
       properties:
+        rootFileId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        canManage:
+          type: boolean
+        latest:
+          type: boolean
         id:
           type: string
           format: uuid
@@ -7333,7 +7537,8 @@ components:
           maxLength: 120
         size:
           type: integer
-          minimum: 0
+          minimum: 1
+          maximum: 10485760
         scope:
           type: string
           enum: [PRIVATE, MEETING]
@@ -7344,7 +7549,7 @@ components:
             - type: "null"
         kind:
           type: string
-          enum: [ATTACHMENT, CAPTURE, RECORDING, INK, SKETCH]
+          enum: [ATTACHMENT, CAPTURE]
         sourceFileId:
           oneOf:
             - type: string
@@ -7372,8 +7577,17 @@ components:
     SearchHit:
       type: object
       additionalProperties: false
-      required: [kind, id, title, meetingId, snippet]
+      required: [kind, id, title, meetingId, snippet, source, templateId, version]
       properties:
+        version:
+          type: [integer, "null"]
+          minimum: 1
+        source:
+          type: string
+          enum: [MEETING, LINK, MINUTES, TEMPLATE, FILE]
+        templateId:
+          type: [string, "null"]
+          format: uuid
         kind:
           type: string
           enum: [MEETING, MATERIAL, DECISION, TEMPLATE]
@@ -7383,7 +7597,7 @@ components:
         title:
           type: string
           minLength: 1
-          maxLength: 120
+          maxLength: 255
         meetingId:
           oneOf:
             - type: string

@@ -16,6 +16,8 @@ export function teamErrorMessage(error: unknown): string {
   if (error instanceof TeamApiError) {
     switch (error.code) {
       case 'VALIDATION_FAILED': return '입력값을 확인해 주세요.';
+      case 'FILE_TYPE_UNSUPPORTED': return '파일 형식을 확인해 주세요. 캡처는 PNG 또는 JPEG로 올릴 수 있어요.';
+      case 'FILE_TOO_LARGE': return '첨부 파일은 10 MiB까지 올릴 수 있어요.';
       case 'CSRF_INVALID': return '요청을 확인하지 못했어요. 다시 시도해 주세요.';
       case 'FORBIDDEN': return '이 작업을 할 권한이 없어요.';
       case 'NOT_FOUND': return '팀이나 항목을 열 수 없어요.';
@@ -44,7 +46,7 @@ export async function write(path: string, accountId: string, signal: AbortSignal
 
   const headers = new Headers(options.headers);
   headers.set('X-CSRF-TOKEN', token);
-  if (options.body) headers.set('Content-Type', 'application/json');
+  if (typeof options.body === 'string' && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   // If the account changes after the check, its session cannot use this token.
   return checked(await sessionRequest(path, signal, { ...options, headers }));
 }
@@ -55,6 +57,10 @@ export function teamApiPath(teamId: string) {
 
 export async function readTeamJson<T>(path: string, signal: AbortSignal): Promise<T> {
   return (await checked(await sessionRequest(path, signal))).json();
+}
+
+export async function readTeamFile(path: string, signal: AbortSignal) {
+  return (await checked(await sessionRequest(path, signal))).blob();
 }
 
 export async function listTeams(signal: AbortSignal): Promise<{ items: Team[] }> {

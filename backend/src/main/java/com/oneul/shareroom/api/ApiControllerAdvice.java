@@ -10,8 +10,12 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 
@@ -31,9 +35,15 @@ class ApiControllerAdvice {
         errors.write(response, reason.status, reason.name(), failure.getMessage());
     }
 
-    @ExceptionHandler({HttpMessageNotReadableException.class, MissingRequestHeaderException.class})
+    @ExceptionHandler({HttpMessageNotReadableException.class, MissingRequestHeaderException.class,
+            MissingServletRequestParameterException.class, MissingServletRequestPartException.class, MultipartException.class})
     void badInput(HttpServletResponse response) throws IOException {
         apiFailure(new ApiFailure(VALIDATION_FAILED), response);
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    void excessiveUpload(HttpServletResponse response) throws IOException {
+        apiFailure(new ApiFailure(ApiFailure.Reason.FILE_TOO_LARGE), response);
     }
 
     @ExceptionHandler(DataAccessException.class)

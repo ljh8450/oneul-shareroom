@@ -3136,6 +3136,209 @@ class OidcSessionIntegrationTest {
         assertError(leader.write(retained + "?expectedVersion=1", "DELETE", leadCsrf, null), 409, "INVALID_MEETING_STATE");
     }
 
+    @Test
+    void selectsImmutableTemplateVersionsForEachMeeting() throws Exception {
+        var leader = signIn("template-version-leader", "양식 팀장");
+        var member = signIn("template-version-member", "양식 멤버");
+        var outside = signIn("template-version-outside", "외부인");
+        String leadCsrf = csrfToken(leader);
+        String memberCsrf = csrfToken(member);
+        String team = createTeamPath(leader, leadCsrf);
+        assertThat(member.acceptInvitation(issue(leader, team + "/invitations", leadCsrf).token(), memberCsrf)
+                .statusCode()).isEqualTo(200);
+        String catalog = team + "/templates";
+        String create = """
+                {"title":"공통 회고","kind":"REFLECTION","body":"첫 회고 원문"}
+                """;
+        String key = UUID.randomUUID().toString();
+        assertError(member.postWithKey(catalog, key, memberCsrf, create), 403, "FORBIDDEN");
+        var created = leader.postWithKey(catalog, key, leadCsrf, create);
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertPrivateNoStore(created);
+        var template = json.readTree(created.body());
+        String history = catalog + "/" + template.get("id").asString() + "/versions";
+        String original = template.get("latestVersionId").asString();
+        String meeting = createMeetingPath(leader, leadCsrf, team, UNSCHEDULED_MEETING);
+        assertThat(leader.write(meeting + "/template-versions/" + original, "PUT", leadCsrf, null).statusCode()).isEqualTo(204);
+
+        String replace = """
+                {"title":"공통 회고","body":"두 번째 회고 원문","expectedVersion":1}
+                """;
+        String revisionKey = UUID.randomUUID().toString();
+        var revision = leader.postWithKey(history, revisionKey, leadCsrf, replace);
+        assertThat(revision.statusCode()).isEqualTo(201);
+        var latest = json.readTree(revision.body());
+        assertThat(leader.postWithKey(history, revisionKey, leadCsrf, replace).statusCode()).isEqualTo(200);
+        assertError(leader.postWithKey(history, UUID.randomUUID().toString(), leadCsrf, replace), 409, "VERSION_CONFLICT");
+        assertThat(json.readTree(leader.postWithKey(catalog, key, leadCsrf, create).body())).isEqualTo(template);
+        assertThat(json.readTree(member.get(meeting + "/template-versions").body()).get("items").get(0).get("version")
+                .get("body").asString()).isEqualTo("첫 회고 원문");
+        var page = json.readTree(member.get(history + "?limit=1").body());
+        assertThat(page.get("items")).containsExactly(latest);
+        assertThat(json.readTree(member.get(history + "?limit=1&cursor=" + page.get("nextCursor").asString()).body())
+                .get("items").get(0).get("id").asString()).isEqualTo(original);
+        assertError(outside.get(history + "/" + original), 404, "NOT_FOUND");
+
+        var finalized = leader.postWithKey(meeting + "/finalize", UUID.randomUUID().toString(), leadCsrf,
+                finalizationWrite(1, "지난 회차", List.of(), ""));
+        assertThat(finalized.statusCode()).isEqualTo(201);
+        String next = team + "/meetings/" + json.readTree(finalized.body()).get("nextMeeting").get("id").asString();
+        String newVersion = latest.get("id").asString();
+        assertThat(leader.write(next + "/template-versions/" + newVersion, "PUT", leadCsrf, null).statusCode()).isEqualTo(204);
+        assertThat(json.readTree(member.get(next + "/template-versions").body()).get("items").get(0).get("version")).isEqualTo(latest);
+        String archive = catalog + "/" + template.get("id").asString() + "?expectedVersion=2";
+        assertThat(leader.write(archive, "DELETE", leadCsrf, null).statusCode()).isEqualTo(204);
+        assertThat(json.readTree(member.get(catalog).body()).get("items")).isEmpty();
+        assertThat(json.readTree(member.get(history + "/" + original).body()).get("body").asString()).isEqualTo("첫 회고 원문");
+        assertError(leader.write(next + "/template-versions/" + original, "PUT", leadCsrf, null), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void validatesFileUploadsAndProtectsOriginalVersionsAndDownloads() throws Exception {
+        var leader = signIn("asset-leader", "자료 팀장");
+        var member = signIn("asset-member", "자료 멤버");
+        var outside = signIn("asset-outside", "외부인");
+        String leadCsrf = csrfToken(leader);
+        String memberCsrf = csrfToken(member);
+        String team = createTeamPath(leader, leadCsrf);
+        assertThat(member.acceptInvitation(issue(leader, team + "/invitations", leadCsrf).token(), memberCsrf)
+                .statusCode()).isEqualTo(200);
+        String meeting = createMeetingPath(leader, leadCsrf, team, UNSCHEDULED_MEETING);
+        String meetingId = meetingId(meeting).toString();
+        String files = "/api/files";
+        String key = UUID.randomUUID().toString();
+        byte[] first = "팀 파일 첫 원문".getBytes(StandardCharsets.UTF_8);
+        byte[] second = "팀 파일 새 원문".getBytes(StandardCharsets.UTF_8);
+        assertError(member.upload(files, key, memberCsrf, "notes.png", first, meetingId, "ATTACHMENT"),
+                400, "FILE_TYPE_UNSUPPORTED");
+        assertError(member.upload(files, key, memberCsrf, "big.txt", new byte[10 * 1024 * 1024 + 1], meetingId, "ATTACHMENT"),
+                413, "FILE_TOO_LARGE");
+        assertError(member.upload(files, key, memberCsrf, "notes.txt", first, meetingId, "CAPTURE"), 400, "FILE_TYPE_UNSUPPORTED");
+        assertThat(json.readTree(member.get(files + "?meetingId=" + meetingId).body()).get("items")).isEmpty();
+
+        var privateFile = member.upload(files, UUID.randomUUID().toString(), memberCsrf,
+                "private.txt", "개인 원문".getBytes(StandardCharsets.UTF_8), null, "ATTACHMENT");
+        assertThat(privateFile.statusCode()).isEqualTo(201);
+        String privatePath = files + "/" + json.readTree(privateFile.body()).get("id").asString();
+        assertError(leader.get(privatePath + "/content"), 404, "NOT_FOUND");
+        assertError(outside.get(privatePath + "/content"), 404, "NOT_FOUND");
+        assertThat(member.get(privatePath + "/content").body()).isEqualTo("개인 원문");
+        assertThat(json.readTree(leader.get(files).body()).get("items")).isEmpty();
+
+        var saved = member.upload(files, key, memberCsrf, "notes.txt", first, meetingId, "ATTACHMENT");
+        assertThat(saved.statusCode()).isEqualTo(201);
+        var original = json.readTree(saved.body());
+        String originalId = original.get("id").asString();
+        String originalPath = files + "/" + originalId;
+        var downloaded = leader.get(originalPath + "/content");
+        assertThat(downloaded.body()).isEqualTo("팀 파일 첫 원문");
+        assertPrivateNoStore(downloaded);
+        assertThat(downloaded.headers().firstValue("Content-Disposition")).hasValueSatisfying(value ->
+                assertThat(value).startsWith("attachment").contains("notes.txt"));
+        assertThat(downloaded.headers().firstValue("X-Content-Type-Options")).contains("nosniff");
+        assertError(outside.get(originalPath + "/content"), 404, "NOT_FOUND");
+        assertError(outside.get(files + "?meetingId=" + meetingId), 404, "NOT_FOUND");
+        assertThat(member.upload(files, key, memberCsrf, "notes.txt", first, meetingId, "ATTACHMENT").statusCode()).isEqualTo(200);
+        assertError(member.upload(files, key, memberCsrf, "notes.txt", second, meetingId, "ATTACHMENT"),
+                409, "IDEMPOTENCY_KEY_REUSED");
+
+        var done = leader.postWithKey(meeting + "/finalize", UUID.randomUUID().toString(), leadCsrf,
+                finalizationWrite(1, "회차 마침", List.of(), ""));
+        assertThat(done.statusCode()).isEqualTo(201);
+        assertThat(member.upload(files, key, memberCsrf, "notes.txt", first, meetingId, "ATTACHMENT").statusCode()).isEqualTo(200);
+        String nextId = json.readTree(done.body()).get("nextMeeting").get("id").asString();
+        String revisionKey = UUID.randomUUID().toString();
+        var revision = member.upload(originalPath + "/versions", revisionKey, memberCsrf, "notes.txt", second, meetingId, "ATTACHMENT");
+        assertThat(revision.statusCode()).isEqualTo(201);
+        var latest = json.readTree(revision.body());
+        String latestId = latest.get("id").asString();
+        assertThat(latest.get("sourceFileId").asString()).isEqualTo(originalId);
+        assertThat(latest.get("rootFileId").asString()).isEqualTo(originalId);
+        assertThat(latest.get("version").asInt()).isEqualTo(2);
+        assertError(member.upload(originalPath + "/versions", UUID.randomUUID().toString(), memberCsrf,
+                "notes.txt", second, meetingId, "ATTACHMENT"), 409, "VERSION_CONFLICT");
+
+        String nextMeeting = team + "/meetings/" + nextId;
+        assertError(member.write(nextMeeting + "/files/" + latestId, "PUT", memberCsrf, null), 403, "FORBIDDEN");
+        assertThat(leader.write(nextMeeting + "/files/" + latestId, "PUT", leadCsrf, null).statusCode()).isEqualTo(204);
+        assertThat(json.readTree(member.get(files + "?meetingId=" + meetingId).body()).get("items"))
+                .singleElement().satisfies(item -> assertThat(item.get("id").asString()).isEqualTo(originalId));
+        assertThat(json.readTree(member.get(files + "?meetingId=" + nextId).body()).get("items"))
+                .singleElement().satisfies(item -> assertThat(item.get("id").asString()).isEqualTo(latestId));
+        assertThat(leader.get(originalPath + "/content").body()).isEqualTo("팀 파일 첫 원문");
+        assertThat(leader.get(files + "/" + latestId + "/content").body()).isEqualTo("팀 파일 새 원문");
+
+        byte[] png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+lCf0AAAAASUVORK5CYII=");
+        assertThat(leader.upload(files, UUID.randomUUID().toString(), leadCsrf, "captured.png", png, nextId, "CAPTURE")
+                .statusCode()).isEqualTo(201);
+        assertThat(leader.write(files + "/" + latestId, "DELETE", leadCsrf, null).statusCode()).isEqualTo(204);
+        assertError(member.get(originalPath + "/content"), 404, "NOT_FOUND");
+        assertError(member.get(files + "/" + latestId + "/content"), 404, "NOT_FOUND");
+        assertThat(json.readTree(member.get(team + "/history?kind=MATERIAL&q=notes.txt").body()).get("items")).isEmpty();
+        assertThat(leader.write(team + "/members/" + membershipId(member, team, 1), "DELETE", leadCsrf, null)
+                .statusCode()).isEqualTo(204);
+        assertError(member.get(files + "?meetingId=" + nextId), 404, "NOT_FOUND");
+        assertThat(member.get(privatePath + "/content").body()).isEqualTo("개인 원문");
+        assertThat(member.write(privatePath, "DELETE", memberCsrf, null).statusCode()).isEqualTo(204);
+        assertError(member.get(privatePath + "/content"), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void searchesOnlyTeamHistoryAndPublicMaterialKinds() throws Exception {
+        var leader = signIn("history-leader", "검색 팀장");
+        var outside = signIn("history-other", "외부 팀장");
+        String leadCsrf = csrfToken(leader);
+        String outsideCsrf = csrfToken(outside);
+        String team = createTeamPath(leader, leadCsrf);
+        String outsideTeam = createTeamPath(outside, outsideCsrf);
+        String meeting = createMeetingPath(leader, leadCsrf, team, UNSCHEDULED_MEETING.replace("첫 회차", "공유 검색 회차"));
+        createMeetingPath(outside, outsideCsrf, outsideTeam, UNSCHEDULED_MEETING.replace("첫 회차", "공유 검색 타팀"));
+        registerMaterial(leader, leadCsrf, meeting,
+                "{\"title\":\"공유 검색 50%\",\"kind\":\"REFERENCE\",\"url\":\"https://example.org/original#section\"}");
+        var revoked = registerMaterial(leader, leadCsrf, meeting,
+                "{\"title\":\"공유 검색 철회\",\"kind\":\"REFERENCE\",\"url\":\"https://example.org/revoked\"}");
+        registerMaterial(leader, leadCsrf, meeting,
+                "{\"title\":\"공유 검색 결정\",\"kind\":\"DECISION\",\"url\":\"https://example.org/decision\"}");
+        assertThat(leader.write(team + "/materials/" + revoked.get("id").asString(), "DELETE", leadCsrf, null).statusCode())
+                .isEqualTo(204);
+        var template = leader.postWithKey(team + "/templates", UUID.randomUUID().toString(), leadCsrf,
+                "{\"title\":\"공유 검색 양식\",\"kind\":\"PRESENTATION\",\"body\":\"발표 순서\"}");
+        assertThat(template.statusCode()).isEqualTo(201);
+        String search = team + "/history?q=" + URLEncoder.encode("공유 검색", StandardCharsets.UTF_8);
+        assertError(outside.get(search), 404, "NOT_FOUND");
+        var all = leader.get(search);
+        assertThat(all.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(all);
+        assertThat(json.readTree(all.body()).get("items")).extracting(hit -> hit.get("kind").asString())
+                .containsExactly("DECISION", "MATERIAL", "MEETING", "TEMPLATE");
+        assertThat(all.body()).doesNotContain("타팀", "철회", "example.org");
+        var filtered = json.readTree(leader.get(search + "&kind=DECISION").body()).get("items");
+        assertThat(filtered).singleElement().satisfies(hit -> assertThat(hit.get("title").asString()).isEqualTo("공유 검색 결정"));
+        assertThat(json.readTree(leader.get(team + "/history?q=%25").body()).get("items")).hasSize(1);
+        var first = json.readTree(leader.get(search + "&limit=1").body());
+        String cursor = URLEncoder.encode(first.get("nextCursor").asString(), StandardCharsets.UTF_8);
+        assertThat(json.readTree(leader.get(search + "&limit=1&cursor=" + cursor).body()).get("items").get(0).get("kind").asString())
+                .isEqualTo("MATERIAL");
+
+        var savedDraft = leader.write(meeting + "/minutes/draft", "PUT", leadCsrf, """
+                {"title":"공개 회의록","notes":"비공개 메모","decision":"게시된 결정 사항","expectedVersion":1,
+                 "templateMaterialId":null,"assigneeMembershipId":null,"dueAt":null,"nextStartsAt":null}
+                """);
+        assertThat(savedDraft.statusCode()).isEqualTo(200);
+        String decision = team + "/history?kind=DECISION&q=" + URLEncoder.encode("게시된 결정", StandardCharsets.UTF_8);
+        assertThat(json.readTree(leader.get(decision).body()).get("items")).isEmpty();
+        assertThat(leader.postWithKey(meeting + "/finalize", UUID.randomUUID().toString(), leadCsrf,
+                finalizationWrite(1, "마무리 기록", List.of(), "")).statusCode()).isEqualTo(201);
+        var reference = json.createObjectNode().put("draftId", json.readTree(savedDraft.body()).get("id").asString())
+                .put("expectedDraftVersion", 2).put("notifyAbsent", false);
+        assertThat(leader.postWithKey(meeting + "/minutes", UUID.randomUUID().toString(), leadCsrf,
+                reference.toString()).statusCode()).isEqualTo(201);
+        assertThat(json.readTree(leader.get(decision).body()).get("items")).singleElement()
+                .satisfies(hit -> assertThat(hit.get("source").asString()).isEqualTo("MINUTES"));
+        String memo = team + "/history?q=" + URLEncoder.encode("비공개 메모", StandardCharsets.UTF_8);
+        assertThat(json.readTree(leader.get(memo).body()).get("items")).isEmpty();
+    }
+
     private JsonNode postPlanner(Browser owner, String csrf, String path, ObjectNode body) throws Exception {
         var response = owner.postWithKey(path, UUID.randomUUID().toString(), csrf, body.toString());
         assertThat(response.statusCode()).isEqualTo(201);
@@ -3299,6 +3502,7 @@ class OidcSessionIntegrationTest {
             if ("1".equals(System.getenv("SHAREROOM_ROUTINE_BROWSER_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_SHARE_TASK_BROWSER_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_MEETING_COORDINATION_SMOKE"))) timeout += 150;
+            if ("1".equals(System.getenv("SHAREROOM_VERSIONED_MATERIALS_SMOKE"))) timeout += 150;
             assertThat(browser.waitFor(timeout, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
             assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
         } finally {
@@ -3404,6 +3608,24 @@ class OidcSessionIntegrationTest {
 
         HttpResponse<String> get(String path) throws Exception {
             return client.send(HttpRequest.newBuilder(app(path)).build(), HttpResponse.BodyHandlers.ofString());
+        }
+
+        HttpResponse<String> upload(String path, String key, String csrf, String name, byte[] bytes, String meetingId,
+                String kind) throws Exception {
+            String boundary = "test-" + UUID.randomUUID();
+            String prefix = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"scope\"\r\n\r\n"
+                    + (meetingId == null ? "PRIVATE" : "MEETING") + "\r\n"
+                    + (meetingId == null ? "" : "--" + boundary
+                    + "\r\nContent-Disposition: form-data; name=\"meetingId\"\r\n\r\n" + meetingId + "\r\n")
+                    + "--" + boundary + "\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\n" + kind + "\r\n"
+                    + "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name + "\"\r\n"
+                    + "Content-Type: application/octet-stream\r\n\r\n";
+            var body = HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(prefix),
+                    HttpRequest.BodyPublishers.ofByteArray(bytes), HttpRequest.BodyPublishers.ofString("\r\n--" + boundary + "--\r\n"));
+            var request = HttpRequest.newBuilder(app(path)).timeout(Duration.ofSeconds(20))
+                    .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                    .header("X-CSRF-TOKEN", csrf).header("Idempotency-Key", key).POST(body).build();
+            return client.send(request, HttpResponse.BodyHandlers.ofString());
         }
 
         HttpResponse<String> createTeam(String key, String csrfToken, String body) throws Exception {

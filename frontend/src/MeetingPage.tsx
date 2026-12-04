@@ -10,6 +10,8 @@ import { MeetingPreparationEditor } from './MeetingPreparationEditor';
 import { MeetingPreparationChanges } from './MeetingPreparationChanges';
 import { MeetingAttendance, MeetingAvailability } from './MeetingCoordination';
 import { MeetingMinutes } from './MeetingMinutes';
+import { AttachmentPanel } from './AttachmentPanel';
+import { MeetingTemplates } from './TeamTemplates';
 import { getTeam } from './teamApi';
 import type { TeamDetail } from './teamApi';
 import { meetingPath, navigateTo, teamPath } from './teamEntry';
@@ -257,6 +259,10 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
           throw error;
         }
       }} />
+    <MeetingTemplates teamId={teamId} meetingId={id} accountId={accountId} verified={verified} checkSession={checkSession}
+      canSelect={leader && meeting.status !== 'CANCELED'} />
+    <AttachmentPanel context={{ kind: 'meeting', teamId, meetingId: id, canUpload: canAddMaterial,
+      canSelect: leader && meeting.status !== 'CANCELED' }} accountId={accountId} verified={verified} checkSession={checkSession} />
     <MaterialsPanel title="회차 자료" teamId={teamId} items={materials} canConfirm={verified} checkSession={checkSession}
       revoke={leader ? async (materialId, signal) => {
         try {

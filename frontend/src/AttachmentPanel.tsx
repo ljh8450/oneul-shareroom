@@ -1,0 +1,235 @@
+import { useCallback, useId, useRef, useState } from 'react';
+import { fileContent, getAttachments, getLatestTeamFiles, revokeFile, selectFile, uploadFile } from './catalogApi';
+import type { FileAsset, FileKind } from './catalogApi';
+import { ConfirmationDialog, MeetingDate, MeetingError } from './MeetingFields';
+import { hasErrorStatus, isUncertainWrite } from './meetingApi';
+import { readTeamFile } from './teamApi';
+import { meetingPath } from './teamEntry';
+import { useCatalog } from './useCatalog';
+import { useTeamAction } from './useTeamRequests';
+
+const maxBytes = 10 * 1024 * 1024;
+const fileSize = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 });
+
+export function FileDownload({ id, name, label = name, verified, checkSession }: {
+  id: string; name: string; label?: string; verified: boolean; checkSession: () => void;
+}) {
+  const action = useTeamAction(checkSession);
+  return <>
+    <button className="team-text-button" type="button" aria-label={label + ' 내려받기'} disabled={!verified || action.busy}
+      onClick={() => void action.run(async signal => {
+        const data = await readTeamFile(fileContent(id), signal);
+        if (signal.aborted) return;
+        const url = URL.createObjectURL(data);
+        const download = document.createElement('a');
+        download.href = url;
+        download.download = name;
+        download.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      })}>{action.busy ? '불러오는 중' : '내려받기'}</button>
+    <MeetingError error={action.error} />
+  </>;
+}
+
+type AttachmentContext =
+  | { kind: 'personal' }
+  | { kind: 'team'; teamId: string }
+  | { kind: 'meeting'; teamId: string; meetingId: string; canUpload: boolean; canSelect: boolean };
+
+export function AttachmentPanel({ context, accountId, verified, checkSession }: {
+  context: AttachmentContext; accountId: string; verified: boolean; checkSession: () => void;
+}) {
+  const teamId = context.kind === 'personal' ? null : context.teamId;
+  const meetingId = context.kind === 'meeting' ? context.meetingId : null;
+  const library = context.kind === 'team';
+  const heading = useId();
+  const action = useTeamAction(checkSession);
+  const [editing, setEditing] = useState<{ source: FileAsset | null } | null>(null);
+  const [asking, setAsking] = useState<FileAsset | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const [notice, setNotice] = useState('');
+  const read = useCallback((cursor: string | null, signal: AbortSignal) =>
+    library && teamId ? getLatestTeamFiles(teamId, cursor, signal) : getAttachments(meetingId, cursor, signal),
+    [library, teamId, meetingId]);
+  const catalog = useCatalog(read, true, checkSession);
+  const enabled = verified && !catalog.checking && !action.busy;
+  const canUpload = context.kind === 'personal' || (context.kind === 'meeting' && context.canUpload);
+
+  return <section className="team-card catalog-panel" aria-labelledby={heading}>
+    <h2 id={heading}>{library ? '팀 파일' : meetingId ? '회차 첨부' : '내 첨부'}</h2>
+    <CatalogStatus catalog={catalog} empty={library ? '팀에 올린 파일이 없어요.' : '첨부한 파일이 없어요.'} />
+    {catalog.data && <>
+      <ul className="meeting-preparations catalog-items">
+        {catalog.data.items.map(file => <li key={file.id}>
+          <strong>{file.name}</strong>
+          <p className="team-meta">{file.kind === 'CAPTURE' ? '캡처' : '파일'} · v{file.version}
+            {' · '}{file.size < 1024 ? fileSize.format(file.size) + ' B' : fileSize.format(file.size / 1024) + ' KiB'}
+            {' · '}<MeetingDate value={file.createdAt} /></p>
+          <div className="meeting-inline-actions">
+            <FileDownload id={file.id} name={file.name} verified={enabled} checkSession={checkSession} />
+            {teamId && file.meetingId && file.meetingId !== meetingId &&
+              <a className="team-text-link" href={meetingPath(teamId, file.meetingId)}>원본 회차</a>}
+            {file.canManage && file.latest && <button className="team-text-button" type="button" disabled={!enabled || !!editing}
+              aria-label={file.name + ' 새 버전 올리기'} onClick={() => { setEditing({ source: file }); setNotice(''); }}>
+              새 버전 올리기
+            </button>}
+            {file.canManage && <button className="team-text-button team-danger-text" type="button" disabled={!enabled}
+              aria-label={file.name + ' 첨부 철회'} onClick={() => { action.setError(null); setAsking(file); }}>철회</button>}
+          </div>
+        </li>)}
+      </ul>
+      <CatalogMore catalog={catalog} />
+    </>}
+    <div className="team-actions">
+      {canUpload && !editing && <button className="team-secondary" disabled={!enabled} type="button"
+        onClick={() => { setEditing({ source: null }); setNotice(''); }}>파일 첨부</button>}
+      {context.kind === 'meeting' && context.canSelect && !choosing && <button className="team-secondary" type="button"
+        disabled={!verified} onClick={() => setChoosing(true)}>팀 파일 가져오기</button>}
+    </div>
+    {editing && <UploadEditor source={editing.source} meetingId={meetingId} accountId={accountId}
+      verified={verified} checkSession={checkSession} close={() => setEditing(null)} onStale={catalog.reload}
+      onSaved={file => {
+        setEditing(null);
+        catalog.reload();
+        setNotice(editing.source
+          ? file.name + ' v' + file.version + (file.scope === 'MEETING' ? '을 팀 파일에 저장했어요. 회차에서 사용할 버전을 선택할 수 있어요.' : '을 저장했어요.')
+          : '파일을 첨부했어요.');
+      }} />}
+    {choosing && context.kind === 'meeting' && <FilePicker teamId={context.teamId} meetingId={context.meetingId}
+      accountId={accountId} verified={verified} checkSession={checkSession} selected={catalog.data?.items ?? []}
+      close={() => setChoosing(false)} onSaved={() => {
+        setChoosing(false);
+        setNotice('선택한 파일 버전을 회차에 첨부했어요.');
+        catalog.reload();
+      }} />}
+    {verified && asking && <ConfirmationDialog title="이 첨부를 철회할까요?"
+      description="이 파일의 모든 버전이 숨겨지고 기존 다운로드 링크가 닫혀요."
+      button="첨부 철회" close={() => setAsking(null)} busy={action.busy} error={action.error}
+      confirm={event => {
+        event.preventDefault();
+        void action.run(async signal => {
+          await revokeFile(asking.id, accountId, signal);
+          if (signal.aborted) return;
+          setAsking(null);
+          setEditing(previous => previous?.source?.rootFileId === asking.rootFileId ? null : previous);
+          setNotice('첨부를 철회했어요.');
+          catalog.reload();
+        });
+      }} />}
+    {notice && <p className="team-message" role="status">{notice}</p>}
+  </section>;
+}
+
+function UploadEditor({ source, meetingId, accountId, verified, checkSession, close, onSaved, onStale }: {
+  source: FileAsset | null; meetingId: string | null; accountId: string; verified: boolean; checkSession: () => void;
+  close: () => void; onSaved: (file: FileAsset) => void; onStale: () => void;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [kind, setKind] = useState<FileKind>(source?.kind ?? 'ATTACHMENT');
+  const [invalid, setInvalid] = useState('');
+  const [stale, setStale] = useState(false);
+  const action = useTeamAction(checkSession);
+  const pending = useRef<string | null>(null);
+  const kindId = useId();
+  const filename = useId();
+  const capture = kind === 'CAPTURE';
+  return <form className="meeting-editor" aria-label={source ? '새 파일 버전' : '파일 첨부'} onSubmit={event => {
+    event.preventDefault();
+    if (!file || stale) return;
+    if (file.size === 0 || file.size > maxBytes) {
+      setInvalid(file.size === 0 ? '내용이 있는 파일을 선택해 주세요.' : '첨부 파일은 10 MiB까지 올릴 수 있어요.');
+      return;
+    }
+    pending.current ??= crypto.randomUUID();
+    const key = pending.current;
+    void action.run(async signal => {
+      try {
+        const saved = await uploadFile(file, source ? source.meetingId : meetingId, kind, source?.id ?? null, accountId, key, signal);
+        if (!signal.aborted) onSaved(saved);
+      } catch (error) {
+        if (!signal.aborted && hasErrorStatus(error, 409, 404)) {
+          setStale(true);
+          onStale();
+        }
+        throw error;
+      }
+    });
+  }}>
+    <fieldset className="meeting-plain meeting-fields" disabled={!verified || action.busy}>
+      {source ? <p className="team-meta">{source.name} v{source.version}의 다음 버전</p> : <div className="meeting-field">
+        <label htmlFor={kindId}>첨부 종류</label>
+        <select id={kindId} value={kind} onChange={event => {
+          setKind(event.target.value as FileKind);
+          pending.current = null;
+          action.setError(null);
+        }}>
+          <option value="ATTACHMENT">파일</option>
+          <option value="CAPTURE">캡처</option>
+        </select>
+      </div>}
+      <label htmlFor={filename}>첨부할 파일</label>
+      <input autoFocus id={filename} type="file" accept={capture ? '.png,.jpg,.jpeg' : '.pdf,.png,.jpg,.jpeg,.txt'}
+        required onChange={event => {
+          setFile(event.target.files?.[0] ?? null);
+          setInvalid('');
+          pending.current = null;
+          action.setError(null);
+        }} />
+      <p className="team-meta">{capture ? 'PNG 또는 JPEG' : 'PDF, PNG, JPEG 또는 UTF-8 텍스트'} · 최대 10 MiB</p>
+      {invalid && <p className="team-message team-error" role="alert">{invalid}</p>}
+      {stale && <p role="status">최신 파일 목록에서 원본을 다시 선택해 주세요.</p>}
+      <div className="team-actions">
+        <button className="team-primary" disabled={stale}>{action.busy ? '업로드 중'
+          : action.error != null && isUncertainWrite(action.error) ? '다시 올리기' : '업로드'}</button>
+        <button type="button" className="team-secondary" onClick={close}>닫기</button>
+      </div>
+    </fieldset>
+    <MeetingError error={action.error} />
+  </form>;
+}
+
+function FilePicker({ teamId, meetingId, accountId, verified, checkSession, selected, close, onSaved }: {
+  teamId: string; meetingId: string; accountId: string; verified: boolean; checkSession: () => void;
+  selected: FileAsset[]; close: () => void; onSaved: () => void;
+}) {
+  const read = useCallback((cursor: string | null, signal: AbortSignal) => getLatestTeamFiles(teamId, cursor, signal), [teamId]);
+  const catalog = useCatalog(read, true, checkSession);
+  const action = useTeamAction(checkSession);
+  return <div className="meeting-summary-block">
+    <h3>팀의 최신 파일 버전</h3>
+    <CatalogStatus catalog={catalog} empty="선택할 팀 파일이 없어요." />
+    <ul className="meeting-preparations catalog-items">
+      {catalog.data?.items.map(item => <li key={item.id}>
+        <strong>{item.name} · v{item.version}</strong>
+        <div className="team-actions">
+          <button type="button" className="team-secondary" aria-label={item.name + ' v' + item.version + ' 첨부'}
+            disabled={!verified || catalog.checking || action.busy || selected.some(file => file.id === item.id)}
+            onClick={() => void action.run(async signal => {
+              await selectFile(teamId, meetingId, item.id, accountId, signal);
+              if (!signal.aborted) onSaved();
+            })}>{selected.some(file => file.id === item.id) ? '첨부됨' : '이 버전 첨부'}</button>
+        </div>
+      </li>)}
+    </ul>
+    <CatalogMore catalog={catalog} />
+    <MeetingError error={action.error} />
+    <button type="button" className="team-text-button" onClick={close}>선택 닫기</button>
+  </div>;
+}
+
+export function CatalogStatus<T>({ catalog, empty }: { catalog: ReturnType<typeof useCatalog<T>>; empty: string }) {
+  if (catalog.error != null) return <>
+    <MeetingError error={catalog.error} />
+    <button type="button" className="team-secondary" onClick={catalog.reload}>목록 다시 불러오기</button>
+  </>;
+  if (catalog.result.kind === 'loading') return <p role="status">불러오는 중이에요.</p>;
+  return catalog.data?.items.length === 0 ? <p>{empty}</p> : null;
+}
+
+export function CatalogMore<T>({ catalog }: { catalog: ReturnType<typeof useCatalog<T>> }) {
+  return <>
+    {catalog.data?.nextCursor && <button type="button" className="team-secondary"
+      disabled={catalog.checking || catalog.more.busy} onClick={catalog.loadMore}>더 보기</button>}
+    <MeetingError error={catalog.more.error} />
+  </>;
+}

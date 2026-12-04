@@ -399,6 +399,10 @@ try {
     const { exerciseMeetingCoordination } = await import('./meeting-coordination-browser-smoke.mjs');
     await exerciseMeetingCoordination({ page, signIn, address, output });
   }
+  if (process.env.SHAREROOM_VERSIONED_MATERIALS_SMOKE === '1') {
+    const { exerciseVersionedMaterials } = await import('./versioned-materials-browser-smoke.mjs');
+    await exerciseVersionedMaterials({ page, signIn, address, output });
+  }
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpectedTabs, [], 'Team navigation must stay in each existing browser tab.');
   console.log('PASS rejoin, self-leave, session expiry and OIDC account switch denying the prior team address');

@@ -41,6 +41,18 @@ public final class ApiRequest {
         return UUID.fromString(value);
     }
 
+    public static UUID optionalUuid(String value) {
+        return value == null ? null : parseUuid(value);
+    }
+
+    public static <T extends Enum<T>> T enumValue(Class<T> type, String value) {
+        try {
+            return Enum.valueOf(type, value);
+        } catch (IllegalArgumentException invalid) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+    }
+
     public static String requiredText(String value, int maxLength) {
         String text = value.strip();
         if (text.isEmpty()) {

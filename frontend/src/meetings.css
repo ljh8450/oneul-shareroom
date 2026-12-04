@@ -91,6 +91,26 @@
   margin-top: 1rem;
 }
 
+.catalog-panel {
+  margin-block: 1rem;
+}
+
+.catalog-version {
+  padding-block: .45rem;
+  min-width: 0;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.catalog-panel .catalog-items:empty {
+  display: none;
+}
+
+.catalog-panel input[type="file"] {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .meeting-candidate-list {
   list-style: none;
   padding: 0;
