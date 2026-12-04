@@ -2885,6 +2885,78 @@ class OidcSessionIntegrationTest {
         assertThat(week.get("days").get(2).get("completed").asInt()).isEqualTo(1);
     }
 
+    @Test
+    void publishesOnlyReviewedTaskFieldsAndWithdrawsThemAcrossMembershipChanges() throws Exception {
+        var leader = signIn("share-leader", "팀장");
+        var owner = signIn("share-owner", "공유한 멤버");
+        var viewer = signIn("share-viewer", "보는 멤버");
+        var outsider = signIn("share-other", "외부인");
+        String leadCsrf = csrfToken(leader);
+        String ownerCsrf = csrfToken(owner);
+        String viewCsrf = csrfToken(viewer);
+        String team = createTeamPath(leader, leadCsrf);
+        assertThat(owner.acceptInvitation(issue(leader, team + "/invitations", leadCsrf).token(), ownerCsrf)
+                .statusCode()).isEqualTo(200);
+        assertThat(viewer.acceptInvitation(issue(leader, team + "/invitations", leadCsrf).token(), viewCsrf)
+                .statusCode()).isEqualTo(200);
+        String viewerId = membershipId(leader, team, 2);
+        String ownerId = membershipId(leader, team, 1);
+        String meeting = createMeetingPath(leader, leadCsrf, team, UNSCHEDULED_MEETING);
+        String shares = meeting + "/shared-tasks";
+        String tasks = "/api/planner/tasks";
+        var plan = json.createObjectNode().put("title", "확정한 준비").putNull("plannedDate")
+                .put("dueAt", "2030-06-12T11:27:49Z").put("memo", "공개하면 안 되는 메모");
+        var task = postPlanner(owner, ownerCsrf, tasks, plan);
+        String taskPath = tasks + "/" + task.get("id").asString();
+        var preview = json.createObjectNode().set("sourceTaskId", task.get("id"));
+        preview.put("shareDueAt", true).put("expectedTitle", "확정한 준비").set("expectedDueAt", task.get("dueAt"));
+        String key = UUID.randomUUID().toString();
+        assertError(outsider.get(shares), 404, "NOT_FOUND");
+        assertError(viewer.postWithKey(shares, key, viewCsrf, preview.toString()), 404, "NOT_FOUND");
+        assertError(owner.postWithKey(shares, key, ownerCsrf, preview.deepCopy().put("expectedTitle", "오래된 제목").toString()),
+                409, "VERSION_CONFLICT");
+        var submitted = owner.postWithKeyAsync(shares, key, ownerCsrf, preview.toString());
+        var retried = owner.postWithKeyAsync(shares, key, ownerCsrf, preview.toString());
+        var one = submitted.get(10, TimeUnit.SECONDS);
+        var two = retried.get(10, TimeUnit.SECONDS);
+        assertThat(List.of(one.statusCode(), two.statusCode())).containsExactlyInAnyOrder(200, 201);
+        assertPrivateNoStore(one);
+        var shared = json.readTree(one.body());
+        assertThat(json.readTree(two.body())).isEqualTo(shared);
+        assertThat(shared.propertyNames()).containsExactlyInAnyOrder("id", "sharedByMembershipId", "title", "dueAt", "sharedAt");
+        assertThat(shared.get("dueAt")).isEqualTo(task.get("dueAt"));
+        assertThat(json.readTree(viewer.get(shares).body()).get("items")).containsExactly(shared);
+        String publicPath = shares + "/" + shared.get("id").asString();
+        assertThat(json.readTree(viewer.get(publicPath).body())).isEqualTo(shared);
+        assertError(viewer.write(publicPath, "DELETE", viewCsrf, null), 403, "FORBIDDEN");
+
+        var updatedPlan = plan.deepCopy().put("title", "내 원본만 변경").putNull("dueAt").put("isCompleted", true).put("expectedVersion", 1);
+        assertThat(owner.write(taskPath, "PUT", ownerCsrf, updatedPlan.toString()).statusCode()).isEqualTo(200);
+        assertThat(json.readTree(owner.postWithKey(shares, key, ownerCsrf, preview.toString()).body())).isEqualTo(shared);
+        assertThat(json.readTree(viewer.get(publicPath).body())).isEqualTo(shared);
+        assertThat(leader.write(team + "/members/" + viewerId, "DELETE", leadCsrf, null).statusCode()).isEqualTo(204);
+        assertError(viewer.get(shares), 404, "NOT_FOUND");
+        assertError(viewer.get(publicPath), 404, "NOT_FOUND");
+        assertThat(owner.write(publicPath, "DELETE", ownerCsrf, null).statusCode()).isEqualTo(204);
+        assertThat(json.readTree(leader.get(shares).body()).get("items")).isEmpty();
+        assertError(leader.get(publicPath), 404, "NOT_FOUND");
+        var original = json.readTree(owner.get(taskPath).body());
+        assertThat(original.get("title").asString()).isEqualTo("내 원본만 변경");
+        assertThat(original.get("memo").asString()).isEqualTo("공개하면 안 되는 메모");
+        assertThat(original.get("completedAt").isNull()).isFalse();
+
+        var fresh = preview.deepCopy().put("expectedTitle", "내 원본만 변경").put("shareDueAt", false).putNull("expectedDueAt");
+        var sharedAgain = postPlanner(owner, ownerCsrf, shares, fresh);
+        assertThat(sharedAgain.get("dueAt").isNull()).isTrue();
+        String nextPublicPath = shares + "/" + sharedAgain.get("id").asString();
+        assertThat(leader.write(team + "/members/" + ownerId, "DELETE", leadCsrf, null).statusCode()).isEqualTo(204);
+        assertError(owner.get(shares), 404, "NOT_FOUND");
+        assertError(leader.get(nextPublicPath), 404, "NOT_FOUND");
+        assertThat(owner.acceptInvitation(issue(leader, team + "/invitations", leadCsrf).token(), ownerCsrf)
+                .statusCode()).isEqualTo(200);
+        assertThat(json.readTree(owner.get(shares).body()).get("items")).isEmpty();
+    }
+
     private JsonNode postPlanner(Browser owner, String csrf, String path, ObjectNode body) throws Exception {
         var response = owner.postWithKey(path, UUID.randomUUID().toString(), csrf, body.toString());
         assertThat(response.statusCode()).isEqualTo(201);
@@ -3046,6 +3118,7 @@ class OidcSessionIntegrationTest {
             if ("1".equals(System.getenv("SHAREROOM_SETTINGS_BROWSER_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_PLANNER_BROWSER_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_ROUTINE_BROWSER_SMOKE"))) timeout += 150;
+            if ("1".equals(System.getenv("SHAREROOM_SHARE_TASK_BROWSER_SMOKE"))) timeout += 150;
             assertThat(browser.waitFor(timeout, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
             assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
         } finally {

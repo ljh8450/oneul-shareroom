@@ -4,6 +4,7 @@ import { PlannerEditor } from './PlannerEditor';
 import { FocusTimer } from './FocusTimer';
 import { ReflectionPanel } from './ReflectionPanel';
 import { RoutinePanel } from './RoutinePanel';
+import { TaskShareDialog } from './TaskShareDialog';
 import { TeamApiError, teamErrorMessage } from './teamApi';
 import { meetingPath, navigateTo } from './teamEntry';
 import { getPersonalTask, getPlannerDay, getToday, updatePersonalTask } from './todayApi';
@@ -47,9 +48,9 @@ function shiftDate(date: string, days: number) {
   return value.toISOString().slice(0, 10);
 }
 
-function ManualTask({ task, accountId, checkSession, onUpdate, edit, reload }: {
+function ManualTask({ task, accountId, checkSession, onUpdate, edit, share, reload }: {
   task: PersonalTask; accountId: string; checkSession: () => void; onUpdate: (task: PersonalTask) => void;
-  edit: () => void; reload: () => void;
+  edit: () => void; share: () => void; reload: () => void;
 }) {
   const action = useTeamAction(checkSession);
   const id = 'task-' + task.id;
@@ -85,7 +86,10 @@ function ManualTask({ task, accountId, checkSession, onUpdate, edit, reload }: {
       <span>{task.dueAt ? <>기한 <MeetingDate value={task.dueAt} /></> : '기한 미정'}</span>
     </div>
     {task.memo && <p className="planner-memo">{task.memo}</p>}
-    <button className="team-text-button" type="button" aria-label={task.title + ' 편집'} onClick={edit}>편집</button>
+    <div className="team-actions">
+      <button className="team-text-button" type="button" aria-label={task.title + ' 편집'} onClick={edit}>편집</button>
+      <button className="team-text-button" type="button" aria-label={task.title + ' 공유'} onClick={share}>회차에 공유</button>
+    </div>
     {action.error != null && <p className="team-error" role="alert">{teamErrorMessage(action.error)}</p>}
   </article>;
 }
@@ -102,6 +106,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   const visible = active && !query.loading && data?.taskId === taskId && data.selectedDate === date && !error;
   const [editor, setEditor] = useState<{ kind: PlannerKind; item: PlannerItem | null } | null>(null);
   const [notice, setNotice] = useState('');
+  const [sharingTaskId, setSharingTaskId] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const focused = useRef<string | null>(null);
   const restoreFocus = useRef(false);
@@ -148,7 +153,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   function manualRow(task: PersonalTask) {
     return <div className="today-item" key={task.id}>
       <ManualTask task={task} accountId={accountId} checkSession={checkSession} onUpdate={replaceTask}
-        edit={() => setEditor({ kind: 'task', item: task })} reload={query.reload} />
+        edit={() => setEditor({ kind: 'task', item: task })} share={() => setSharingTaskId(task.id)} reload={query.reload} />
     </div>;
   }
 
@@ -228,7 +233,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
             {[...capturedTasks, ...data.extra.filter(task => task.capturedDate)].map((task, index) => <div className="today-item" key={task.id}>
               {index === capturedTasks.length && <h2 className="today-selected">지난 완료</h2>}
               <TodayTask task={task} accountId={accountId} checkSession={checkSession}
-                onUpdate={replaceTask} trackEditing={trackEditing} reload={query.reload} />
+                onUpdate={replaceTask} trackEditing={trackEditing} reload={query.reload} share={() => setSharingTaskId(task.id)} />
             </div>)}
           </section>
           {data.extra.filter(task => !task.capturedDate).map(manualRow)}
@@ -247,5 +252,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         restoreFocus.current = true;
         query.reload();
       }} />}
+    {sharingTaskId && active && <TaskShareDialog taskId={sharingTaskId} accountId={accountId} checkSession={checkSession}
+      onClose={() => setSharingTaskId(null)} />}
   </>;
 }

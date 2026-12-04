@@ -231,6 +231,10 @@ public class TeamService {
                 """, UUID.class, Timestamp.from(now), teamId, membershipId);
         if (!revoked.isEmpty()) {
             reminders.revokeForMembership(membershipId, revoked.getFirst(), now);
+            jdbc.update("""
+                    UPDATE personal_task_shares SET revoked_at = ?
+                    WHERE team_id = ? AND shared_by_membership_id = ? AND revoked_at IS NULL
+                    """, Timestamp.from(now), teamId, membershipId);
         }
     }
 

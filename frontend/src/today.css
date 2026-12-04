@@ -26,6 +26,7 @@
 .planner-memo { white-space: pre-wrap; }
 .planner-editor { width: min(100% - 2rem, 32rem); max-height: calc(100dvh - 2rem); }
 .planner-form, .planner-fields, .planner-fields label, .planner-memo-field { display: grid; gap: .5rem; }
+.planner-fields .today-check { display: inline-flex; }
 .planner-form { margin-top: .8rem; }
 .planner-fields { border: 0; min-width: 0; padding: 0; margin: 0; }
 .planner-fields textarea { width: 100%; padding: .6rem; border: 1px solid #82978b; border-radius: .55rem; font: inherit; resize: vertical; }
@@ -36,7 +37,7 @@
 .planner-day-sections { align-items: start; margin-top: 1rem; }
 .planner-settings-grid label, .planner-field { display: grid; gap: .35rem; }
 .planner-section .planner-settings-grid { margin-block: .8rem; }
-.planner-section select, .planner-section textarea { width: 100%; min-height: 44px; padding: .55rem .75rem; border: 1px solid #82978b; border-radius: .55rem; background: #fff; color: inherit; font: inherit; }
+.planner-section select, .planner-section textarea, .planner-form select { width: 100%; min-height: 44px; padding: .55rem .75rem; border: 1px solid #82978b; border-radius: .55rem; background: #fff; color: inherit; font: inherit; }
 .planner-routine-row { border-top: 1px solid var(--team-line); padding-block: .8rem; overflow-wrap: anywhere; }
 .planner-routine-row + .planner-routine-row { margin-top: .45rem; }
 @media (max-width: 48rem) {

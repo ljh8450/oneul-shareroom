@@ -2108,7 +2108,7 @@ paths:
       description: "현재 팀에 공유한 제목과 기한만 보여 준다."
       x-priority: "중"
       x-feature-ids: [TODAY-07]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
     post:
       tags: ["오늘"]
       summary: "선택한 개인 할 일 팀 공유"
@@ -2152,11 +2152,38 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "소유자가 회차와 공개 범위를 검토한 뒤 선택한 제목 및 기한을 복사한다."
+      description: "소유자가 확인한 제목과 선택한 기한을 복사한다. 미리보기 내용이 달라졌으면 409로 응답한다. 동일 요청과 같은 회차의 활성 공유본은 한 건으로 유지한다."
       x-priority: "중"
       x-feature-ids: [TODAY-07]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/shared-tasks/{shareId}:
+    get:
+      tags: ["오늘"]
+      summary: "공개된 할 일 조회"
+      operationId: getSharedPersonalTask
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+        - $ref: "#/components/parameters/ShareId"
+      x-access: "활성 팀 멤버"
+      responses:
+        "200":
+          description: "공개한 할 일"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalTaskShare"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      x-priority: "중"
+      x-feature-ids: [TODAY-07]
+      x-design-status: "구현 계약"
     delete:
       tags: ["오늘"]
       summary: "개인 할 일 공유 철회"
@@ -2187,7 +2214,7 @@ paths:
       description: "공유한 계정이 공개본을 철회한다."
       x-priority: "중"
       x-feature-ids: [TODAY-07]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/availability:
     get:
       tags: ["회차"]
@@ -6938,13 +6965,20 @@ components:
     PersonalTaskShareWrite:
       type: object
       additionalProperties: false
-      required: [sourceTaskId, shareDueAt]
+      required: [sourceTaskId, shareDueAt, expectedTitle, expectedDueAt]
       properties:
         sourceTaskId:
           type: string
           format: uuid
         shareDueAt:
           type: boolean
+        expectedTitle:
+          type: string
+          minLength: 1
+          maxLength: 120
+        expectedDueAt:
+          type: [string, "null"]
+          format: date-time
     PersonalTaskShare:
       type: object
       additionalProperties: false
@@ -6977,7 +7011,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PersonalTaskShare"
-          maxItems: 100
     DraftBlock:
       type: object
       additionalProperties: false

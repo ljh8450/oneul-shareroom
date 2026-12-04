@@ -12,21 +12,25 @@ import type { TeamDetail } from './teamApi';
 import { meetingPath, navigateTo, teamPath } from './teamEntry';
 import { capturePreparation } from './todayApi';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { getShares, revokeTaskShare } from './taskShareApi';
+import type { SharedTask } from './taskShareApi';
+import { SharedTaskList } from './SharedTaskList';
 
-type PageData = { team: TeamDetail; detail: MeetingDetail; carryForwardMaterials: Material[] };
+type PageData = { team: TeamDetail; detail: MeetingDetail; carryForwardMaterials: Material[]; sharedTasks: SharedTask[] };
 
 export function MeetingPage({ teamId, meetingId, accountId, finalize, device, active, checkSession }: {
   teamId: string; meetingId: string; accountId: string; finalize: boolean; active: boolean; checkSession: () => void;
   device: DeviceKind;
 }) {
   const read = useCallback(async (signal: AbortSignal): Promise<PageData> => {
-    const [team, detail] = await Promise.all([getTeam(teamId, signal), getMeeting(teamId, meetingId, signal)]);
-    if (!finalize || team.team.role !== 'LEADER') return { team, detail, carryForwardMaterials: [] };
+    const [team, detail, shares] = await Promise.all([getTeam(teamId, signal), getMeeting(teamId, meetingId, signal),
+      finalize ? Promise.resolve({ items: [] }) : getShares(teamId, meetingId, signal)]);
+    if (!finalize || team.team.role !== 'LEADER') return { team, detail, carryForwardMaterials: [], sharedTasks: shares.items };
 
     const { items } = await getMaterials(teamId, signal);
     const currentMaterialIds = new Set(detail.materials.map(material => material.id));
     const carryForwardMaterials = [...detail.materials, ...items.filter(material => !currentMaterialIds.has(material.id))];
-    return { team, detail, carryForwardMaterials };
+    return { team, detail, carryForwardMaterials, sharedTasks: shares.items };
   }, [teamId, meetingId, finalize]);
   const { result, checking, loading, update, reload } = useTeamQuery(read, active, checkSession, true);
   const [unavailable, setUnavailable] = useState(false);
@@ -79,16 +83,18 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, device, ac
           <a className="team-secondary" href={meetingPath(teamId, meetingId)}>회차 상세로</a>
         </section>
         : <MeetingRecord data={result.data} accountId={accountId} device={device} verified={verified} checkSession={checkSession} refresh={refresh}
-          recheck={recheck} updateDetail={change => update(previous => ({ ...previous, detail: change(previous.detail) }))} />}
+          recheck={recheck} updateDetail={change => update(previous => ({ ...previous, detail: change(previous.detail) }))}
+          removeShare={id => update(previous => ({ ...previous, sharedTasks: previous.sharedTasks.filter(item => item.id !== id) }))} />}
     </div>
   </>;
 }
 
-function MeetingRecord({ data, accountId, device, verified, checkSession, refresh, recheck, updateDetail }: {
+function MeetingRecord({ data, accountId, device, verified, checkSession, refresh, recheck, updateDetail, removeShare }: {
   data: PageData; accountId: string; device: DeviceKind; verified: boolean; checkSession: () => void;
   refresh: (signal: AbortSignal) => Promise<Meeting>;
   recheck: (error: unknown, signal: AbortSignal) => Promise<void>;
   updateDetail: (change: (detail: MeetingDetail) => MeetingDetail) => void;
+  removeShare: (id: string) => void;
 }) {
   const { team, detail } = data;
   const { meeting, materials, preparations } = detail;
@@ -201,6 +207,16 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
         onClick={() => void action.run(async signal => { await refresh(signal); })}>회차 새로고침</button>
     </div>
     {cancelVersion === null && <MeetingError error={action.error} />}
+    <SharedTaskList items={data.sharedTasks} membershipId={myMembership?.membershipId} enabled={verified} checkSession={checkSession}
+      onRevoke={async (shareId, signal) => {
+        try {
+          await revokeTaskShare(teamId, id, shareId, accountId, signal);
+          if (!signal.aborted) { removeShare(shareId); setNotice('할 일 공유를 철회했어요.'); }
+        } catch (error) {
+          await recheck(error, signal);
+          throw error;
+        }
+      }} />
     <MaterialsPanel title="회차 자료" teamId={teamId} items={materials} canConfirm={verified} checkSession={checkSession}
       revoke={leader ? async (materialId, signal) => {
         try {
