@@ -2930,8 +2930,17 @@ class OidcSessionIntegrationTest {
         assertThat(json.readTree(viewer.get(publicPath).body())).isEqualTo(shared);
         assertError(viewer.write(publicPath, "DELETE", viewCsrf, null), 403, "FORBIDDEN");
 
+        var repeat = owner.postWithKey(shares, UUID.randomUUID().toString(), ownerCsrf, preview.toString());
+        assertThat(repeat.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(repeat.body())).isEqualTo(shared);
+        var withoutDue = preview.deepCopy().put("shareDueAt", false).putNull("expectedDueAt");
+        assertError(owner.postWithKey(shares, UUID.randomUUID().toString(), ownerCsrf, withoutDue.toString()),
+                409, "SHARE_ALREADY_PUBLISHED");
+
         var updatedPlan = plan.deepCopy().put("title", "내 원본만 변경").putNull("dueAt").put("isCompleted", true).put("expectedVersion", 1);
         assertThat(owner.write(taskPath, "PUT", ownerCsrf, updatedPlan.toString()).statusCode()).isEqualTo(200);
+        assertError(owner.postWithKey(shares, UUID.randomUUID().toString(), ownerCsrf,
+                withoutDue.deepCopy().put("expectedTitle", "내 원본만 변경").toString()), 409, "SHARE_ALREADY_PUBLISHED");
         assertThat(json.readTree(owner.postWithKey(shares, key, ownerCsrf, preview.toString()).body())).isEqualTo(shared);
         assertThat(json.readTree(viewer.get(publicPath).body())).isEqualTo(shared);
         assertThat(leader.write(team + "/members/" + viewerId, "DELETE", leadCsrf, null).statusCode()).isEqualTo(204);

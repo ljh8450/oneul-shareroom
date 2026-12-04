@@ -33,6 +33,7 @@ export function TaskShareDialog({ taskId, accountId, checkSession, onClose }: {
   const due = includeDue ? data?.task.dueAt ?? null : null;
   const busy = query.checking || action.busy;
   const reviewing = preview !== null;
+  const existingShareConflict = action.error instanceof TeamApiError && action.error.code === 'SHARE_ALREADY_PUBLISHED';
 
   useEffect(() => {
     const modal = dialog.current;
@@ -45,7 +46,7 @@ export function TaskShareDialog({ taskId, accountId, checkSession, onClose }: {
   }, []);
 
   function submit() {
-    if (!data || !target || !targetTeam || busy || error) return;
+    if (!data || !target || !targetTeam || busy || error || existingShareConflict) return;
     if (!preview) {
       setPreview({ sourceTaskId: taskId, shareDueAt: includeDue, expectedTitle: data.task.title, expectedDueAt: due });
       setNotice('');
@@ -61,6 +62,7 @@ export function TaskShareDialog({ taskId, accountId, checkSession, onClose }: {
         setSaved(true);
         setNotice(`‘${published.title}’의 공개본을 회차에서 확인할 수 있어요.`);
       } catch (error) {
+        if (error instanceof TeamApiError && error.code === 'SHARE_ALREADY_PUBLISHED') throw error;
         if (!signal.aborted && error instanceof TeamApiError && [404, 409].includes(error.status)) {
           setPreview(null);
           setMeetingId('');
@@ -105,11 +107,15 @@ export function TaskShareDialog({ taskId, accountId, checkSession, onClose }: {
         {!!data.task.dueAt && <label className="today-check"><input type="checkbox" checked={includeDue}
           disabled={busy} onChange={event => setIncludeDue(event.target.checked)} />기한도 공유</label>}
       </>)}
-      {action.error != null && <p className="team-error" role="alert">{teamErrorMessage(action.error)}</p>}
+      {existingShareConflict ? <div>
+        <p className="team-error" role="alert">이 회차에 다른 제목이나 기한으로 이미 공유했어요. 기존 공개본을 철회한 뒤 다시 공유해 주세요.</p>
+        <a className="team-text-link" href={meetingPath(teamId, meetingId)} onClick={onClose}>기존 공개본 열기</a>
+      </div> : action.error != null && <p className="team-error" role="alert">{teamErrorMessage(action.error)}</p>}
       <div className="team-actions">
-        <button className="team-primary" disabled={busy || !target || !targetTeam || !!error}>{reviewing ? '공유 확정' : '공개 내용 미리 보기'}</button>
+        <button className="team-primary" disabled={busy || !target || !targetTeam || !!error || existingShareConflict}>
+          {reviewing ? '공유 확정' : '공개 내용 미리 보기'}</button>
         <button className="team-secondary" type="button" disabled={action.busy} onClick={() => {
-          if (reviewing) setPreview(null); else onClose();
+          if (reviewing) { setPreview(null); action.setError(null); } else onClose();
         }}>{reviewing ? '다시 선택' : '닫기'}</button>
       </div>
     </form>}

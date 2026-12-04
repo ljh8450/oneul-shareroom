@@ -20,6 +20,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.FORBIDDEN;
 import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
+import static com.oneul.shareroom.api.ApiFailure.Reason.SHARE_ALREADY_PUBLISHED;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
 import static com.oneul.shareroom.today.PersonalEvents.timestamp;
 
@@ -66,10 +67,10 @@ class TaskShares {
                 .stream().findFirst();
         UUID id = existing.map(Share::id).orElseGet(UUID::randomUUID);
         var previous = writes.claimSingle(actor, "sharePersonalTask", key, team + "\n" + meeting + "\n" + json.writeValueAsString(preview), id);
-        if (previous.isPresent()) return new Created(read(team, meeting, previous.get()), false);
+        if (previous.isPresent()) return reuse(read(team, meeting, previous.get()), preview);
 
         var source = today.getTask(preview.sourceTaskId(), actor);
-        if (existing.isPresent()) return new Created(existing.get(), false);
+        if (existing.isPresent()) return reuse(existing.get(), preview);
         Instant dueAt = preview.shareDueAt() ? source.dueAt() : null;
         if (!source.title().equals(preview.expectedTitle()) || !Objects.equals(dueAt, preview.expectedDueAt())) {
             throw new ApiFailure(VERSION_CONFLICT, "공유할 내용이 바뀌었어요. 다시 미리 봐 주세요.");
@@ -79,6 +80,13 @@ class TaskShares {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """, id, team, meeting, member, source.id(), source.title(), timestamp(dueAt), timestamp(clock.instant()));
         return new Created(read(team, meeting, id), true);
+    }
+
+    private static Created reuse(Share published, Preview preview) {
+        if (!published.title().equals(preview.expectedTitle()) || !Objects.equals(published.dueAt(), preview.expectedDueAt())) {
+            throw new ApiFailure(SHARE_ALREADY_PUBLISHED);
+        }
+        return new Created(published, false);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
