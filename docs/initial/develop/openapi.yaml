@@ -4860,46 +4860,131 @@ paths:
       x-feature-ids: [BIZ-02]
       x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/media-session:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - $ref: "#/components/parameters/MeetingId"
+      - $ref: "#/components/parameters/IdempotencyKey"
     post:
       tags: ["음성과 참여"]
-      summary: "회차 음성·화면 공유·카메라 세션 연결"
+      summary: "회차 통화 입장"
       operationId: createMediaSession
-      parameters:
-        - $ref: "#/components/parameters/TeamId"
-        - $ref: "#/components/parameters/MeetingId"
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-01, CALL-02, CALL-03]
       security:
         - sessionCookie: []
           csrfHeader: []
-      x-access: "활성 팀 멤버"
+      responses:
+        "200":
+          description: "회차 통화 입장"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaSession" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/teams/{teamId}/meetings/{meetingId}/media-session/{id}/sync:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - $ref: "#/components/parameters/MeetingId"
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: ["음성과 참여"]
+      summary: "참가 권한 재확인과 연결 정보 갱신"
+      operationId: syncMediaSession
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-01, CALL-02, CALL-03]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - { in: query, name: after, schema: { type: integer, format: int64, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: "참가 권한 재확인과 연결 정보 갱신"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaSession" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/teams/{teamId}/meetings/{meetingId}/media-session/{id}/sources/{source}:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - $ref: "#/components/parameters/MeetingId"
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      - { in: path, name: source, required: true, schema: { type: string, enum: [MICROPHONE, CAMERA, SCREEN] } }
+    put:
+      tags: ["음성과 참여"]
+      summary: "본인 미디어 송출 변경"
+      operationId: setMediaSource
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-01, CALL-02, CALL-03]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: "#/components/schemas/MediaSessionWrite"
+            schema: { $ref: "#/components/schemas/MediaSourceWrite" }
       responses:
-        "200":
-          description: "조회 또는 갱신 결과"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MediaSession"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
-        "500":
-          $ref: "#/components/responses/ServerError"
-      description: "현재 팀원에게 회차와 참가자 범위로 제한된 연결 정보를 발급한다. mayPublishCamera는 본인 카메라를 송출할 권한이다. 브라우저 권한 요청·켜기·끄기는 참가자가 선택하고 미디어 연결에서 카메라 트랙을 제어한다. 화면 공유 중재와 중계는 공급자 결정 후 연결한다."
-      x-priority: "하"
+        "204":
+          description: "본인 미디어 송출 변경"
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/teams/{teamId}/meetings/{meetingId}/media-session/{id}/signals/{recipient}:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - $ref: "#/components/parameters/MeetingId"
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      - { in: path, name: recipient, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: ["음성과 참여"]
+      summary: "같은 회차 참가자에게 WebRTC 연결 정보 전달"
+      operationId: sendMediaDescription
+      x-design-status: "구현 계약"
       x-feature-ids: [CALL-01, CALL-02, CALL-03]
-      x-design-status: "확장 설계 초안"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MediaDescription" }
+      responses:
+        "204":
+          description: "같은 회차 참가자에게 WebRTC 연결 정보 전달"
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/teams/{teamId}/meetings/{meetingId}/media-session/{id}:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - $ref: "#/components/parameters/MeetingId"
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: ["음성과 참여"]
+      summary: "본인 통화 종료"
+      operationId: leaveMediaSession
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-01, CALL-02, CALL-03]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      responses:
+        "204":
+          description: "본인 통화 종료"
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/teams/{teamId}/meetings/{meetingId}/participation-mode:
     get:
       tags: ["음성과 참여"]
@@ -9357,37 +9442,59 @@ components:
           items:
             $ref: "#/components/schemas/UsageCount"
           maxItems: 120
-    MediaSessionWrite:
+    MediaSourceWrite:
       type: object
       additionalProperties: false
-      required: [wantsScreenShare]
+      required: [enabled]
       properties:
-        wantsScreenShare:
-          type: boolean
+        enabled: { type: boolean }
+    MediaDescription:
+      type: object
+      required: [type, sdp]
+      properties:
+        type: { type: string, enum: [offer, answer] }
+        sdp: { type: string, minLength: 1, maxLength: 65536 }
     MediaSession:
       type: object
-      additionalProperties: false
-      required: [provider, transportUrl, accessToken, expiresAt, mayShareScreen, mayPublishCamera]
+      description: "서버가 발급한 selfId는 현재 로그인 세션과 활성 회차·멤버십에 귀속되며 20초 안에 갱신한다. 같은 세션의 입장 요청 키 재시도는 활성 연결을 반환한다. 화면 공유는 한 참가자만 시작할 수 있다."
+      required: [selfId, peers, signals, ice]
       properties:
-        provider:
-          type: string
-          minLength: 1
-          maxLength: 80
-        transportUrl:
-          type: string
-          format: uri
-        accessToken:
-          type: string
-          minLength: 1
-          maxLength: 4096
-        expiresAt:
-          type: string
-          format: date-time
-        mayShareScreen:
-          type: boolean
-        mayPublishCamera:
-          type: boolean
-          description: "이 회차 세션에서 본인 카메라를 발행할 수 있는 권한. 브라우저 권한과 실제 켜짐 상태는 참가자 클라이언트에서 확인한다."
+        selfId: { type: string, format: uuid }
+        peers:
+          type: array
+          items:
+            type: object
+            required: [id, membershipId, microphone, camera, screen]
+            properties:
+              id: { type: string, format: uuid }
+              membershipId: { type: string, format: uuid }
+              microphone: { type: boolean }
+              camera: { type: boolean }
+              screen: { type: boolean }
+        signals:
+          type: array
+          items:
+            allOf:
+              - { $ref: "#/components/schemas/MediaDescription" }
+              - type: object
+                required: [sequence, sender]
+                properties:
+                  sequence: { type: integer, format: int64 }
+                  sender: { type: string, format: uuid }
+        ice:
+          type: object
+          required: [iceServers, iceTransportPolicy]
+          properties:
+            iceTransportPolicy: { type: string, enum: [all, relay] }
+            iceServers:
+              type: array
+              items:
+                type: object
+                required: [urls]
+                properties:
+                  urls: { type: array, items: { type: string } }
+                  username: { type: [string, "null"] }
+                  credential: { type: [string, "null"] }
     ParticipationModeWrite:
       type: object
       additionalProperties: false

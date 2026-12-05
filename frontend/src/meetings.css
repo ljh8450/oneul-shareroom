@@ -364,3 +364,16 @@
     position: static;
   }
 }
+.call-screen video, .call-tile video {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 60vh;
+  object-fit: contain;
+  border-radius: .5rem;
+  background: #182025;
+}
+.call-screen { margin-block: 1rem; }
+.call-participants { display: flex; flex-wrap: wrap; gap: 1rem; }
+.call-participants > * { max-width: min(15rem, 100%); }
+.call-tile span, .call-screen span { font-size: .875rem; }

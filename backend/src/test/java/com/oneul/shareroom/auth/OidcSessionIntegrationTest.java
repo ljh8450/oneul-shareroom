@@ -4076,6 +4076,55 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void arbitratesConcurrentScreenPublicationAndScopesMediaSignalsToLiveSessions() throws Exception {
+        var leader = signIn("media-grant-a", "통화 팀장");
+        var member = signIn("media-grant-b", "통화 멤버");
+        var secondLogin = signIn("media-grant-a", "통화 팀장");
+        String a = csrfToken(leader), b = csrfToken(member);
+        String team = createTeamPath(leader, a);
+        assertThat(member.acceptInvitation(issue(leader, team + "/invitations", a).token(), b).statusCode()).isEqualTo(200);
+        String room = createMeetingPath(leader, a, team, UNSCHEDULED_MEETING);
+        String media = room + "/media-session";
+        String key = UUID.randomUUID().toString();
+        assertError(leader.postWithKey(media, key, null, null), 403, "CSRF_INVALID");
+        String first = json.readTree(leader.postWithKey(media, key, a, null).body()).get("selfId").asString();
+        String second = json.readTree(member.postWithKey(media, key, b, null).body()).get("selfId").asString();
+        assertThat(first).isNotEqualTo(second);
+        String firstPath = media + "/" + first, secondPath = media + "/" + second;
+        var retried = json.readTree(leader.postWithKey(media, key, a, null).body());
+        assertThat(retried.path("selfId").asString()).isEqualTo(first);
+        assertThat(retried.path("peers").size()).isEqualTo(2);
+        assertError(secondLogin.write(firstPath + "/sync", "POST", csrfToken(secondLogin), null), 404, "NOT_FOUND");
+
+        String startScreen = "{\"enabled\":true}";
+        var firstClaim = leader.writeAsync(firstPath + "/sources/SCREEN", "PUT", a, startScreen);
+        var secondClaim = member.writeAsync(secondPath + "/sources/SCREEN", "PUT", b, startScreen);
+        assertThat(List.of(firstClaim.join().statusCode(), secondClaim.join().statusCode())).containsExactlyInAnyOrder(204, 409);
+        String type = first.compareTo(second) < 0 ? "offer" : "answer";
+        String description = json.createObjectNode().put("type", type).put("sdp", "v=0\r\n").toString();
+        String signal = firstPath + "/signals/" + second;
+        assertThat(leader.write(signal, "PUT", a, description).statusCode()).isEqualTo(204);
+        assertThat(leader.write(signal, "PUT", a, description).statusCode()).isEqualTo(204);
+        var inbox = json.readTree(member.write(secondPath + "/sync", "POST", b, null).body()).path("signals");
+        assertThat(inbox.size()).isEqualTo(1);
+        long cursor = inbox.get(0).path("sequence").asLong();
+        assertThat(json.readTree(member.write(secondPath + "/sync?after=" + cursor, "POST", b, null).body())
+                .path("signals").size()).isZero();
+        assertThat(json.readTree(leader.write(firstPath + "/sync", "POST", a, null).body()).path("signals").size()).isZero();
+
+        boolean firstWon = firstClaim.join().statusCode() == 204;
+        String expired = firstWon ? first : second;
+        jdbc.update("UPDATE meeting_media_peers SET expires_at = CURRENT_TIMESTAMP - interval '1 second' WHERE id = ?",
+                UUID.fromString(expired));
+        assertError((firstWon ? leader : member).write(media + "/" + expired + "/sync", "POST", firstWon ? a : b, null),
+                404, "NOT_FOUND");
+        assertThat((firstWon ? member : leader).write((firstWon ? secondPath : firstPath) + "/sources/SCREEN", "PUT",
+                firstWon ? b : a, startScreen).statusCode()).isEqualTo(204);
+        assertThat(leader.write(room + "/cancel", "POST", a, versionWrite(1)).statusCode()).isEqualTo(200);
+        assertError(member.postWithKey(media, UUID.randomUUID().toString(), b, null), 404, "NOT_FOUND");
+    }
+
+    @Test
     @Timeout(60)
     void synchronizesVersionedStageAndDropsConnectedMembersOnRevocation() throws Exception {
         var leader = signIn("live-stage-leader", "발표 팀장");
@@ -4452,6 +4501,7 @@ class OidcSessionIntegrationTest {
             if ("1".equals(System.getenv("SHAREROOM_VERSIONED_MATERIALS_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_MEETING_DRAFTS_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_LIVE_MEETING_SMOKE"))) timeout += 150;
+            if ("1".equals(System.getenv("SHAREROOM_MEDIA_SMOKE"))) timeout += 180;
             if ("1".equals(System.getenv("SHAREROOM_NOTICE_BROWSER_SMOKE"))) timeout += 150;
             if (verifySupport) timeout += 150;
             if (verifyEntitlements) timeout += 150;

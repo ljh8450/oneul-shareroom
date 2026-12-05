@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { CatalogMore, CatalogStatus } from './AttachmentPanel';
 import { useCatalog } from './useCatalog';
@@ -14,6 +14,7 @@ import { MeetingFeedbackPanel } from './MeetingFeedback';
 import { NoticeComposer } from './NoticeComposer';
 
 const modes: Record<StageMode, string> = { SLIDES: '슬라이드', DISCUSSION: '토론' };
+const MeetingCallPanel = lazy(() => import('./MeetingCallPanel').then(module => ({ default: module.MeetingCallPanel })));
 
 export type LiveAccess = {
   teamId: string; meetingId: string; accountId: string; membershipId: string; members: TeamMember[];
@@ -142,6 +143,9 @@ export function LiveMeeting({ meeting, materials, recheck, ...access }: LiveAcce
       : connection === 'denied' ? '회차 접근 권한을 확인해 주세요.'
       : connection === 'retrying' ? '연결이 끊겼어요. 다시 연결하는 중이에요.' : '실시간 연결을 확인하는 중이에요.'}</p>
     {connection !== 'denied' && <>
+      {(meeting.status === 'UNSCHEDULED' || meeting.status === 'SCHEDULED') && <Suspense fallback={<p>회차 통화를 불러오는 중…</p>}>
+        <MeetingCallPanel key={[teamId, meetingId, access.accountId].join('/')} {...access} verified={available && !!state} />
+      </Suspense>}
       {state && (meeting.status === 'UNSCHEDULED' || meeting.status === 'SCHEDULED') && <details className="meeting-summary-block">
         <summary>현장 참여 QR</summary>
         <p className="team-meta">휴대폰으로 스캔하고 팀 계정으로 로그인하면 이 회차의 발표와 대화를 열 수 있어요.</p>

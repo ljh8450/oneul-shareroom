@@ -74,8 +74,11 @@ const server = createServer(async (request, response) => {
 await mkdir(output, { recursive: true });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const address = 'http://127.0.0.1:' + server.address().port;
-const browser = await chromium.launch(process.env.SHAREROOM_CHROME_PATH
-  ? { executablePath: process.env.SHAREROOM_CHROME_PATH } : { channel: 'chrome' });
+const mediaSmoke = process.env.SHAREROOM_MEDIA_SMOKE === '1';
+const browser = await chromium.launch({
+  ...(process.env.SHAREROOM_CHROME_PATH ? { executablePath: process.env.SHAREROOM_CHROME_PATH } : { channel: 'chrome' }),
+  args: mediaSmoke ? ['--use-fake-device-for-media-stream'] : [],
+});
 const errors = [];
 const unexpectedTabs = [];
 const externalPopups = new WeakSet();
@@ -413,6 +416,10 @@ try {
   if (process.env.SHAREROOM_LIVE_MEETING_SMOKE === '1') {
     const { exerciseLiveMeeting } = await import('./live-meeting-browser-smoke.mjs');
     await exerciseLiveMeeting({ page, signIn, address, output });
+  }
+  if (mediaSmoke) {
+    const { exerciseMeetingMedia } = await import('./meeting-media-browser-smoke.mjs');
+    await exerciseMeetingMedia({ page, signIn, address, output });
   }
   if (process.env.SHAREROOM_NOTICE_BROWSER_SMOKE === '1') {
     const { exerciseNotices } = await import('./notice-browser-smoke.mjs');
