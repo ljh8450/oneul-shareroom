@@ -83,6 +83,8 @@ export function InkCapture({ storageKey, onInput }: { storageKey: string; onInpu
     {message && <p role="status">{message}</p>}</fieldset>;
 }
 
+const recordingTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/wav', 'audio/mpeg'];
+
 export function AudioCapture({ check, onAudio, meeting }: { check: () => Promise<string>; onAudio:(data:string,epoch:string)=>void; meeting:boolean }) {
   const [recording,setRecording]=useState(false);
   const [message,setMessage]=useState('');
@@ -93,6 +95,11 @@ export function AudioCapture({ check, onAudio, meeting }: { check: () => Promise
   useEffect(()=>()=>{generation.current++;stop.current?.(false);},[]);
   async function record() {
     if(starting.current || stop.current) return;
+    const mimeType = recordingTypes.find(type => window.MediaRecorder?.isTypeSupported?.(type));
+    if (!mimeType) {
+      setMessage('이 브라우저에서 사용할 수 있는 녹음 형식이 없어요. 텍스트를 입력해 주세요.');
+      return;
+    }
     starting.current=true;const serial=++generation.current;
     let mic:MediaStream|undefined;let mixer:AudioContext|undefined;
     try {
@@ -115,8 +122,9 @@ export function AudioCapture({ check, onAudio, meeting }: { check: () => Promise
         stream=destination.stream;await mixer.resume();
       }
       if(serial!==generation.current) throw Error();
-      const rec=new MediaRecorder(stream);const chunks:Blob[]=[];let keep=false;let checking=false;
+      const rec=new MediaRecorder(stream, { mimeType });const chunks:Blob[]=[];let keep=false;let checking=false;
       const finish=(save:boolean)=>{keep=save;if(rec.state!=='inactive') rec.stop();mic?.getTracks().forEach(t=>t.stop());};
+      rec.start();
       stop.current=finish;
       const timer=window.setTimeout(()=>finish(true),60000);
       const poll=window.setInterval(async()=>{if(checking) return;checking=true;try {
@@ -134,7 +142,7 @@ export function AudioCapture({ check, onAudio, meeting }: { check: () => Promise
           onAudio(data,epoch);setMessage('녹음 원본을 준비했어요.');
         } catch {setMessage('동의 상태가 바뀌어 녹음을 폐기했어요.');}
       };
-      rec.onerror=()=>finish(false);rec.start();setRecording(true);setMessage('');
+      rec.onerror=()=>finish(false);setRecording(true);setMessage('');
     } catch {
       mic?.getTracks().forEach(t=>t.stop());void mixer?.close();
       if(serial===generation.current) setMessage('녹음을 시작할 수 없어요. 마이크 권한과 회의 동의를 확인하거나 텍스트를 입력해 주세요.');

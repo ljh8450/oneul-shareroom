@@ -37,6 +37,16 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await review.getByRole('button',{name:'생성 결과 삭제'}).click();
   await review.getByText('사용한 원본').click();await review.getByRole('link',{name:'원본 획 내려받기'}).waitFor();
   await kind.selectOption('PERSONAL_AUDIO');
+  // Model a browser whose implicit default is outside the server's accepted formats.
+  await tab.evaluate(() => {
+    const NativeRecorder = window.MediaRecorder;
+    window.MediaRecorder = class extends NativeRecorder {
+      constructor(stream, options) {
+        if (!options?.mimeType) throw new Error('Explicit recording format required');
+        super(stream, options);
+      }
+    };
+  });
   await tab.context().grantPermissions(['microphone'],{origin:address});
   await panel.getByRole('button',{name:'녹음 시작'}).click();await panel.getByRole('button',{name:'녹음 취소'}).click();
   await panel.getByText('녹음을 취소했어요.').waitFor();
@@ -52,6 +62,19 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await tab.reload();await panel.locator('summary').first().click();await kind.selectOption('PERSONAL_AUDIO');
   await panel.getByRole('button',{name:'녹음 시작'}).click();await panel.getByText(/녹음을 시작할 수 없어요/).waitFor();
   await panel.getByLabel('원문과 요청').fill('마이크 권한 거절 후 텍스트 입력');
+  await tab.evaluate(() => {
+    MediaRecorder.isTypeSupported = type => type === 'audio/ogg';
+    window.micRequests = 0;
+    navigator.mediaDevices.getUserMedia = async () => {
+      window.micRequests++;
+      throw new Error('Microphone must stay closed');
+    };
+  });
+  await panel.getByRole('button',{name:'녹음 시작'}).click();
+  await panel.getByText(/사용할 수 있는 녹음 형식이 없어요/).waitFor();
+  assert.equal(await tab.evaluate(() => window.micRequests), 0);
+  await panel.getByLabel('원문과 요청').fill('지원 형식이 없을 때 텍스트 입력');
+  console.log('PASS explicit supported recording MIME and text fallback before microphone access');
   console.log('PASS ink strokes and selected area across rotation/reload, selected apply/undo, retained input, virtual microphone cancellation, recorded-audio transcription/edit and text recovery');
   await tab.close();
 }
