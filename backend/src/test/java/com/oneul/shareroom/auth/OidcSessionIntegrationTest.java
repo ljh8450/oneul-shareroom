@@ -3554,10 +3554,6 @@ class OidcSessionIntegrationTest {
         assertThat(json.readTree(owner.write(removal + "/confirm", "POST", csrf, null).body()).path("status").asString())
                 .isEqualTo("BLOCKED");
         assertError(successor.write(removal + "/confirm", "POST", successorCsrf, null), 404, "NOT_FOUND");
-        var transfer = owner.postWithKey(team + "/leadership/transfer", UUID.randomUUID().toString(), csrf,
-                json.createObjectNode().put("membershipId", ownMembershipId(successor, team)).toString());
-        assertThat(transfer.statusCode()).isEqualTo(200);
-        assertThat(json.readTree(owner.get(removal).body()).path("status").asString()).isEqualTo("PENDING");
         registerPush(owner, csrf, pushBody("https://push.example.test/delete-account-recovery"));
         jdbc.update("INSERT INTO personal_events (id, owner_id, title, starts_at, memo) VALUES (?, ?, ?, now(), ?)",
                 UUID.randomUUID(), ownerId, "삭제할 개인 일정", "private note");
@@ -3569,8 +3565,18 @@ class OidcSessionIntegrationTest {
         String database = POSTGRES.getDatabaseName();
         String restored = "shareroom_data_restore";
         String user = POSTGRES.getUsername();
+        // This team's successor joins after the backup. Recovery must erase the account without inventing a new leader.
+        String laterTeam = createTeamPath(owner, csrf);
         postgres("pg_dump", "-U", user, "-Fc", "-f", "/tmp/shareroom-data-before.dump", database);
 
+        assertThat(successor.acceptInvitation(issue(owner, laterTeam + "/invitations", csrf).token(),
+                successorCsrf).statusCode()).isEqualTo(200);
+        for (String handedOff : List.of(team, laterTeam)) {
+            var transfer = owner.postWithKey(handedOff + "/leadership/transfer", UUID.randomUUID().toString(), csrf,
+                    json.createObjectNode().put("membershipId", ownMembershipId(successor, handedOff)).toString());
+            assertThat(transfer.statusCode()).isEqualTo(200);
+        }
+        assertThat(json.readTree(owner.get(removal).body()).path("status").asString()).isEqualTo("PENDING");
         assertThat(successor.write(revoke, "DELETE", successorCsrf, null).statusCode()).isEqualTo(204);
         assertThat(successor.write(revoke, "DELETE", successorCsrf, null).statusCode()).isEqualTo(204);
         assertError(successor.get(revoke), 404, "NOT_FOUND");
@@ -3581,6 +3587,11 @@ class OidcSessionIntegrationTest {
         assertError(owner.get(meeting), 401, "AUTH_REQUIRED");
         assertError(sameAccount.get(item + "/download"), 401, "AUTH_REQUIRED");
         assertThat(successor.get("/api/files/" + teamFile + "/content").body()).isEqualTo("shared bytes");
+        var revision = successor.upload("/api/files/" + teamFile + "/versions", UUID.randomUUID().toString(),
+                successorCsrf, "my-team-v2.txt", "edited team bytes".getBytes(StandardCharsets.UTF_8), meetingId, "ATTACHMENT");
+        assertThat(revision.statusCode()).as(revision.body()).isEqualTo(201);
+        assertThat(successor.get("/api/files/" + json.readTree(revision.body()).path("id").asString() + "/content").body())
+                .isEqualTo("edited team bytes");
         assertThat(successor.get("/api/files/" + theirPrivate + "/content").body()).isEqualTo("other private bytes");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session WHERE principal_name = ?", Integer.class, ownerId.toString())).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM personal_events WHERE owner_id = ?", Integer.class, ownerId)).isZero();
@@ -3605,8 +3616,13 @@ class OidcSessionIntegrationTest {
         assertThat(postgres("psql", "-U", user, "-d", restored, "-Atqc",
                 "SELECT deleted_at IS NULL FROM accounts WHERE id = '" + ownerId + "'")).isEqualTo("t");
         postgres("psql", "-U", user, "-d", restored, "-v", "ON_ERROR_STOP=1", "-f", "/tmp/shareroom-data-ledgers.sql");
-        postgres("psql", "-U", user, "-d", restored, "-v", "ON_ERROR_STOP=1", "-c", "SELECT replay_account_deletions()");
-        postgres("psql", "-U", user, "-d", restored, "-v", "ON_ERROR_STOP=1", "-c", "SELECT replay_account_deletions()");
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThat(postgres("psql", "-U", user, "-d", restored, "-v", "ON_ERROR_STOP=1", "-Atqc",
+                    "SELECT * FROM replay_account_deletions()")).isEqualTo(pathId(laterTeam).toString());
+        }
+        assertThat(postgres("psql", "-U", user, "-d", restored, "-Atqc", """
+                SELECT account_id FROM memberships WHERE team_id = '%s' AND role = 'LEADER' AND revoked_at IS NULL
+                """.formatted(pathId(team)))).isEqualTo(survivor.toString());
         assertThat(postgres("psql", "-U", user, "-d", restored, "-Atqc", """
                 SELECT a.deleted_at IS NOT NULL,
                     NOT EXISTS (SELECT 1 FROM spring_session WHERE principal_name = a.id::text),

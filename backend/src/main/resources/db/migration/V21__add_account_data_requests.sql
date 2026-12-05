@@ -25,6 +25,7 @@ CREATE TABLE account_deletion_ledger (
     account_id UUID PRIMARY KEY,
     identity_hash BYTEA NOT NULL UNIQUE CHECK (octet_length(identity_hash) = 32),
     request_id UUID NOT NULL,
+    successor_memberships JSONB NOT NULL DEFAULT '{}',
     deleted_at TIMESTAMPTZ NOT NULL
 );
 CREATE TABLE data_export_revocations (
@@ -65,7 +66,9 @@ CREATE TRIGGER active_routine_owner BEFORE INSERT OR UPDATE ON routine_templates
 CREATE TRIGGER active_reflection_owner BEFORE INSERT OR UPDATE ON reflections
     FOR EACH ROW EXECUTE FUNCTION enforce_active_data_owner('owner_id');
 CREATE TRIGGER active_file_owner BEFORE INSERT ON file_assets
-    FOR EACH ROW EXECUTE FUNCTION enforce_active_data_owner('owner_id');
+    -- Team revisions keep the original owner's id, including after that owner leaves.
+    FOR EACH ROW WHEN (NEW.team_id IS NULL OR NEW.source_file_id IS NULL)
+    EXECUTE FUNCTION enforce_active_data_owner('owner_id');
 CREATE TRIGGER active_push_owner BEFORE INSERT OR UPDATE ON push_subscriptions
     FOR EACH ROW WHEN (NEW.revoked_at IS NULL) EXECUTE FUNCTION enforce_active_data_owner('account_id');
 
@@ -83,8 +86,14 @@ BEGIN
     END IF;
 
     IF account_row.deleted_at IS NULL THEN
-        INSERT INTO account_deletion_ledger (account_id, identity_hash, request_id, deleted_at)
-        VALUES (target, account_identity_hash(account_row.oidc_issuer, account_row.oidc_subject), confirmation, erased_at)
+        INSERT INTO account_deletion_ledger (account_id, identity_hash, request_id, successor_memberships, deleted_at)
+        SELECT target, account_identity_hash(account_row.oidc_issuer, account_row.oidc_subject), confirmation,
+            COALESCE(jsonb_object_agg(leader.team_id, leader.id), '{}'), erased_at
+        FROM memberships leader
+        WHERE leader.role = 'LEADER' AND leader.revoked_at IS NULL AND EXISTS (
+            SELECT 1 FROM team_audit_events handoff WHERE handoff.team_id = leader.team_id
+                AND handoff.actor_id = target AND handoff.kind = 'LEADER_TRANSFERRED'
+        )
         ON CONFLICT (account_id) DO NOTHING;
     END IF;
     INSERT INTO data_export_revocations (request_id, revoked_at)
@@ -134,12 +143,34 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION replay_account_deletions() RETURNS void LANGUAGE plpgsql AS $$
+CREATE FUNCTION replay_account_deletions() RETURNS TABLE (unassigned_team_id uuid) LANGUAGE plpgsql AS $$
 DECLARE
     entry record;
 BEGIN
+    -- A snapshot can still show a deleted member as team leader. Apply all revocations before reassigning leadership.
+    UPDATE memberships stale SET revoked_at = ledger.deleted_at
+    FROM account_deletion_ledger ledger
+    WHERE stale.account_id = ledger.account_id AND stale.role = 'LEADER' AND stale.revoked_at IS NULL;
+
     FOR entry IN SELECT account_id, deleted_at, request_id FROM account_deletion_ledger ORDER BY deleted_at, account_id LOOP
         PERFORM erase_account_data(entry.account_id, entry.deleted_at, entry.request_id);
     END LOOP;
+
+    WITH successors AS (
+        SELECT DISTINCT ON (handoff.key) handoff.key::uuid AS team_id, handoff.value::uuid AS membership_id
+        FROM account_deletion_ledger ledger CROSS JOIN LATERAL jsonb_each_text(ledger.successor_memberships) handoff
+        ORDER BY handoff.key, ledger.deleted_at DESC, ledger.account_id DESC
+    )
+    UPDATE memberships candidate SET role = 'LEADER'
+    FROM successors
+    WHERE candidate.team_id = successors.team_id AND candidate.id = successors.membership_id
+        AND candidate.revoked_at IS NULL
+        AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = candidate.account_id AND a.deleted_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM account_deletion_ledger d WHERE d.account_id = candidate.account_id)
+        AND NOT EXISTS (SELECT 1 FROM memberships leader WHERE leader.team_id = candidate.team_id
+            AND leader.role = 'LEADER' AND leader.revoked_at IS NULL);
+
+    RETURN QUERY SELECT t.id FROM teams t WHERE NOT EXISTS (SELECT 1 FROM memberships leader
+        WHERE leader.team_id = t.id AND leader.role = 'LEADER' AND leader.revoked_at IS NULL) ORDER BY t.id;
 END;
 $$;
