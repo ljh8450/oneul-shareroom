@@ -42,7 +42,7 @@ import static org.mockito.Mockito.when;
 
 @Testcontainers
 @SpringBootTest(classes = ShareroomApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"google.client.id=false", "shareroom.push.worker.enabled=false"})
+        properties = {"google.client.id=false", "shareroom.push.worker.enabled=false", "shareroom.notices.scheduler.enabled=false"})
 class ReminderWorkerIntegrationTest {
     private static final Instant NOW = Instant.parse("2030-01-01T10:00:00Z");
     private static final String ENDPOINT = "https://fcm.googleapis.com/fcm/send/opaque-test-subscription";
@@ -283,6 +283,213 @@ class ReminderWorkerIntegrationTest {
 
     private String noticeStatus(UUID id) {
         return jdbc.queryForObject("SELECT status FROM notice_delivery_attempts WHERE id = ?", String.class, id);
+    }
+
+    @Autowired private PersonalReminders personal;
+    @Autowired private MeetingReminders locks;
+    @Autowired private org.springframework.transaction.support.TransactionTemplate transactions;
+    @Autowired private PushSubscriptions subscriptions;
+
+    @Test
+    void personalDeliveryFollowsEditsSnoozeCancellationAndDeviceRevocation() {
+        var device = fixture(NOW.plusSeconds(300));
+        UUID owner = device.account();
+        UUID event = UUID.randomUUID();
+        var kind = PersonalReminders.Kind.PERSONAL_EVENT;
+        jdbc.update("INSERT INTO personal_events(id,owner_id,title,starts_at) VALUES(?,?,'개인 약속',?)",
+                event, owner, Timestamp.from(NOW.plusSeconds(100)));
+        var preferences = personal.set(owner,kind,event,true,NOW.plusSeconds(10));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> personal.open(UUID.randomUUID(),preferences.id()))
+                .isInstanceOf(com.oneul.shareroom.api.ApiFailure.class);
+        jdbc.update("UPDATE personal_events SET starts_at=? WHERE id=?",Timestamp.from(NOW.plusSeconds(120)),event);
+        assertThat(personal.open(owner,preferences.id()).reminder().remindAt()).isEqualTo(NOW.plusSeconds(30));
+        AtomicInteger calls = new AtomicInteger();
+        var sender = new WebPushSender(PUBLIC_KEY,PRIVATE_KEY,SUBJECT,json,clock,request -> {
+            assertThat(request.uri().toString()).endsWith(device.subscription().toString());
+            calls.incrementAndGet();
+            return new WebPushSender.Response(201,null);
+        });
+        var worker = new PersonalPushWorker(jdbc,transactions,clock,locks,sender);
+        when(clock.instant()).thenReturn(NOW.plusSeconds(10));
+        worker.poll();
+        assertThat(calls).hasValue(0);
+        personal.set(owner,kind,event,true,NOW.plusSeconds(45));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(30));
+        worker.poll();
+        assertThat(calls).hasValue(0);
+        when(clock.instant()).thenReturn(NOW.plusSeconds(45));
+        worker.poll();
+        worker.poll();
+        assertThat(calls).hasValue(1);
+        assertThat(personal.open(owner,preferences.id()).reminder().status()).isEqualTo("DELIVERED");
+        personal.set(owner,kind,event,false,null);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> personal.open(owner,preferences.id()))
+                .isInstanceOf(com.oneul.shareroom.api.ApiFailure.class);
+        personal.set(owner,kind,event,true,NOW.plusSeconds(60));
+        subscriptions.revoke(owner,device.subscription());
+        when(clock.instant()).thenReturn(NOW.plusSeconds(60));
+        worker.poll();
+        assertThat(calls).hasValue(1);
+        jdbc.update("DELETE FROM personal_events WHERE id=?",event);
+        assertThat(personal.list(owner)).isEmpty();
+    }
+
+    @Test
+    void completingTasksAndSkippingRoutineEntriesCancelsPersonalReminders() {
+        UUID owner=fixture(NOW.plusSeconds(300)).account(), task=UUID.randomUUID();
+        jdbc.update("INSERT INTO personal_tasks(id,owner_id,title,due_at) VALUES(?,?,'할 일',?)",task,owner,Timestamp.from(NOW.plusSeconds(180)));
+        personal.set(owner,PersonalReminders.Kind.TASK,task,true,NOW.plusSeconds(60));
+        jdbc.update("UPDATE personal_tasks SET completed_at=? WHERE id=?",Timestamp.from(NOW),task);
+        jdbc.update("UPDATE personal_tasks SET completed_at=NULL WHERE id=?",task);
+        assertThat(personal.list(owner)).isEmpty();
+        UUID template=UUID.randomUUID(),entry=UUID.randomUUID();
+        jdbc.update("INSERT INTO routine_templates(id,owner_id,title,items) VALUES(?,?,'루틴','[]')",template,owner);
+        jdbc.update("INSERT INTO routine_snapshots VALUES(?,'2030-01-01',?)",owner,template);
+        jdbc.update("INSERT INTO routine_days VALUES(?,'2030-01-01',?)",owner,template);
+        jdbc.update("""
+                INSERT INTO routine_entries(id,owner_id,routine_date,template_id,routine_item_id,title,position,starts_local_time)
+                VALUES(?,?,'2030-01-01',?,gen_random_uuid(),'운동',0,'21:00')
+                """,entry,owner,template);
+        var routine=personal.target(owner,PersonalReminders.Kind.ROUTINE_ENTRY,entry);
+        assertThat(routine.anchor()).isEqualTo(Instant.parse("2030-01-01T12:00:00Z"));
+        personal.set(owner,PersonalReminders.Kind.ROUTINE_ENTRY,entry,true,NOW.plusSeconds(60));
+        jdbc.update("UPDATE routine_entries SET status='SKIPPED' WHERE id=?",entry);
+        assertThat(personal.list(owner)).isEmpty();
+    }
+
+    @Autowired private com.oneul.shareroom.notice.TeamNoticeAutomation automation;
+
+    @Test
+    void optionalNoticesCoalesceChangesAndRecheckConsentBeforeProviderAcceptance() {
+        var f = fixture(NOW.plusSeconds(1200));
+        UUID team = jdbc.queryForObject("SELECT team_id FROM meetings WHERE id=?", UUID.class, f.meeting());
+        jdbc.update("INSERT INTO team_notice_policies VALUES(?,'MEMBER',nextval('team_notice_generation'),nextval('team_notice_generation'),NULL)", team);
+        jdbc.update("INSERT INTO team_notice_choices VALUES(?,nextval('team_notice_generation'),nextval('team_notice_generation'),NULL)", f.membership());
+        assertThat(automation.publishNext()).isFalse();
+        for (int seconds : new int[]{1000, 900}) {
+            jdbc.update("UPDATE meetings SET starts_at=?,updated_at=?,schedule_revision=schedule_revision+1 WHERE id=?",
+                    Timestamp.from(NOW.plusSeconds(seconds)),Timestamp.from(NOW),f.meeting());
+        }
+        assertThat(automation.publishNext()).isTrue();
+        assertThat(automation.publishNext()).isFalse();
+        UUID first=noticeJobs.claim().orElseThrow();
+        assertThat(noticeJobs.device(first)).isPresent();
+        jdbc.update("UPDATE team_notice_choices SET schedule_since=NULL WHERE membership_id=?",f.membership());
+        assertThat(noticeJobs.authorized(first)).isFalse();
+        jdbc.update("UPDATE team_notice_choices SET schedule_since=nextval('team_notice_generation') WHERE membership_id=?",f.membership());
+        assertThat(noticeJobs.authorized(first)).isFalse();
+        assertThat(automation.publishNext()).isFalse();
+
+        when(clock.instant()).thenReturn(NOW.plusSeconds(300));
+        jdbc.update("INSERT INTO preparations(id,team_id,meeting_id,title,assignee_membership_id,due_kind,position) VALUES(gen_random_uuid(),?,?,?,?,'MEETING_START',0)",
+                team,f.meeting(),"역할별 읽기",f.membership());
+        assertThat(automation.publishNext()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT body FROM current_team_notice_publications WHERE body LIKE '%역할별 읽기%'",String.class))
+                .contains("멤버","역할별 읽기");
+        var calls = new AtomicInteger();
+        var sender = new WebPushSender(PUBLIC_KEY,PRIVATE_KEY,SUBJECT,json,clock,request -> {
+            calls.incrementAndGet();
+            return new WebPushSender.Response(201,null);
+        });
+        var worker = new NoticePushWorker(noticeJobs,sender);
+        worker.poll();
+        worker.poll();
+        assertThat(calls).hasValue(1);
+        jdbc.update("UPDATE meetings SET status='CANCELED',updated_at=?,schedule_revision=schedule_revision+1 WHERE id=?",
+                Timestamp.from(clock.instant()),f.meeting());
+        assertThat(automation.publishNext()).isTrue();
+        assertThat(automation.publishNext()).isFalse();
+        jdbc.update("UPDATE memberships SET revoked_at=? WHERE id=?", Timestamp.from(clock.instant()),f.membership());
+        worker.poll();
+        assertThat(calls).hasValue(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM team_notice_choices WHERE membership_id=?",Integer.class,f.membership())).isZero();
+    }
+
+    @Test
+    void roleNoticeSharesAnExistingBasicDeviceJobWithoutAnAdditionalPush() throws InterruptedException {
+        var f=fixture(NOW.plusSeconds(600));
+        UUID team=jdbc.queryForObject("SELECT team_id FROM meetings WHERE id=?",UUID.class,f.meeting());
+        jdbc.update("INSERT INTO team_notice_policies(team_id,scope,role_since) VALUES(?,'ALL',nextval('team_notice_generation'))",team);
+        jdbc.update("INSERT INTO team_notice_choices(membership_id,role_since) VALUES(?,nextval('team_notice_generation'))",f.membership());
+        assertThat(automation.publishNext()).isTrue();
+        assertThat(automation.publishNext()).isFalse();
+        assertThat(noticeJobs.claim()).isEmpty();
+        var claim=jobs.claimNext().orElseThrow();
+        var delivery=jobs.beginAttempt(claim).orElseThrow();
+        assertThat(jobs.preparationRole(delivery)).isEqualTo("MEMBER");
+        jdbc.update("UPDATE memberships SET role='LEADER' WHERE id=?",f.membership());
+        assertThat(jobs.preparationRole(delivery)).isEqualTo("LEADER");
+        jdbc.update("UPDATE team_notice_policies SET scope='MEMBER' WHERE team_id=?",team);
+        assertThat(jobs.preparationRole(delivery)).isNull();
+        worker(request -> new WebPushSender.Response(201,null)).process(claim);
+        assertThat(job(f).status()).isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    void roleNoticeFallsBackWhenTheBasicReminderIsTurnedOff() {
+        var f = fixture(NOW.plusSeconds(600));
+        UUID team = jdbc.queryForObject("SELECT team_id FROM meetings WHERE id=?", UUID.class, f.meeting());
+        jdbc.update("INSERT INTO team_notice_policies(team_id,scope,role_since) VALUES(?,'ALL',nextval('team_notice_generation'))", team);
+        jdbc.update("INSERT INTO team_notice_choices(membership_id,role_since) VALUES(?,nextval('team_notice_generation'))", f.membership());
+        assertThat(automation.publishNext()).isTrue();
+        assertThat(noticeJobs.claim()).isEmpty();
+
+        transactions.executeWithoutResult(status ->
+                locks.setPreference(team, f.meeting(), f.membership(), f.account(), false, NOW));
+        var calls = new AtomicInteger();
+        var sender = new WebPushSender(PUBLIC_KEY, PRIVATE_KEY, SUBJECT, json, clock, request -> {
+            calls.incrementAndGet();
+            return new WebPushSender.Response(201, null);
+        });
+        var worker = new NoticePushWorker(noticeJobs, sender);
+        worker.poll();
+        worker.poll();
+        assertThat(job(f).status()).isEqualTo("CANCELED");
+        assertThat(calls).hasValue(1);
+    }
+
+    @Test
+    void closeoutAssignmentsFollowTheLatestPreparationAndPublishedMinutes() {
+        var f=fixture(NOW.plusSeconds(7200));
+        UUID team=jdbc.queryForObject("SELECT team_id FROM meetings WHERE id=?",UUID.class,f.meeting());
+        var second=fixture(NOW.plusSeconds(7200));
+        UUID replacement=UUID.randomUUID(), next=UUID.randomUUID(), prep=UUID.randomUUID(), draft=UUID.randomUUID();
+        jdbc.update("INSERT INTO memberships(id,team_id,account_id,role,joined_at) VALUES(?,?,?,'MEMBER',CURRENT_TIMESTAMP)",replacement,team,second.account());
+        jdbc.update("INSERT INTO team_notice_policies(team_id,scope,assignment_since) VALUES(?,'ALL',nextval('team_notice_generation'))",team);
+        for (UUID member: java.util.List.of(f.membership(),replacement)) {
+            jdbc.update("INSERT INTO team_notice_choices(membership_id,assignment_since) VALUES(?,nextval('team_notice_generation'))",member);
+        }
+        Instant now=Instant.now().plusSeconds(5);
+        when(clock.instant()).thenReturn(now);
+        jdbc.update("UPDATE meetings SET status='COMPLETED',completed_at=?,completed_by=?,summary='완료' WHERE id=?",
+                Timestamp.from(now),f.account(),f.meeting());
+        jdbc.update("INSERT INTO meetings(id,team_id,previous_meeting_id,title,status) VALUES(?,?,?,'후속 회차','UNSCHEDULED')",
+                next,team,f.meeting());
+        jdbc.update("""
+                INSERT INTO preparations(id,team_id,meeting_id,title,assignee_membership_id,due_kind,position)
+                VALUES(?,?,?,'회고 자료',?,'MEETING_START',0)
+                """,prep,team,next,f.membership());
+        jdbc.update("UPDATE preparations SET assignee_membership_id=?,version=version+1 WHERE id=?",replacement,prep);
+        assertThat(automation.publishNext()).isTrue();
+        assertThat(automation.publishNext()).isFalse();
+        UUID attempt=noticeJobs.claim().orElseThrow();
+        assertThat(noticeJobs.device(attempt).orElseThrow().subscription().endpoint()).endsWith(second.subscription().toString());
+        jdbc.update("UPDATE preparations SET revoked_at=? WHERE id=?",Timestamp.from(now),prep);
+        assertThat(noticeJobs.authorized(attempt)).isFalse();
+
+        jdbc.update("INSERT INTO meeting_minutes_drafts(id,team_id,meeting_id,version,content) VALUES(?,?,?,2,'{}')",draft,team,f.meeting());
+        for (int version:new int[]{2,3}) {
+            jdbc.update("""
+                    INSERT INTO minutes_publications(id,team_id,meeting_id,draft_id,draft_version,content,published_at)
+                    VALUES(gen_random_uuid(),?,?,?,?,jsonb_build_object('title','회의록','assigneeMembershipId',?::text),?)
+                    """,team,f.meeting(),draft,version,version==2?f.membership():replacement,Timestamp.from(now));
+        }
+        assertThat(automation.publishNext()).isTrue();
+        assertThat(automation.publishNext()).isFalse();
+        assertThat(noticeJobs.device(noticeJobs.claim().orElseThrow()).orElseThrow().subscription().endpoint())
+                .endsWith(second.subscription().toString());
+        assertThat(jdbc.queryForObject("SELECT publication_id FROM current_team_notice_publications WHERE body LIKE '%회의록%' LIMIT 1",UUID.class))
+                .isEqualTo(jdbc.queryForObject("SELECT id FROM minutes_publications WHERE draft_id=? AND draft_version=3",UUID.class,draft));
     }
 
     private Fixture fixture(Instant startsAt) {

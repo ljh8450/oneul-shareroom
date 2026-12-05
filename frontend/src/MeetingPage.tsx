@@ -1,3 +1,4 @@
+import { AiPanel } from './AiPanel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeviceKind } from './devicePush';
 import { cancelMeeting, getMaterials, getMeeting, hasErrorStatus, isOpenMeeting, isUncertainWrite, revokeMaterial, updateSchedule } from './meetingApi';
@@ -248,7 +249,9 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
         verified={verified} checkSession={checkSession} recheck={recheck} dataRevision={coordinationRevision}
         linkedId={minutesFragment.exec(fragment)?.[1] ?? null} />
     </div>}
-    {myMembership && <MeetingDraftPanel teamId={teamId} meetingId={id} accountId={accountId}
+    {verified && myMembership && meeting.status !== 'CANCELED' && <AiPanel key={accountId+id} accountId={accountId} teamId={teamId} meetingId={id} memberId={myMembership.membershipId} previousMeetingId={meeting.previousMeetingId} leader={leader} materials={materials}
+      onApplied={()=>setCoordinationRevision(v=>v+1)}/>}
+    {myMembership && <MeetingDraftPanel key={coordinationRevision} teamId={teamId} meetingId={id} accountId={accountId}
       membershipId={myMembership.membershipId} verified={verified} checkSession={checkSession}
       canWrite={meeting.status !== 'CANCELED'} linkedMaterials={materials} />}
     {myMembership && <LiveMeeting teamId={teamId} meetingId={id} accountId={accountId} membershipId={myMembership.membershipId}

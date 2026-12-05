@@ -19,7 +19,9 @@ class NoticePushJobs {
             JOIN memberships m ON m.id = r.membership_id AND m.revoked_at IS NULL
             JOIN push_subscriptions s ON s.id = a.subscription_id AND s.account_id = m.account_id
                 AND s.revoked_at IS NULL AND s.updated_at = a.subscription_updated_at
-            WHERE a.id = ? AND a.status = 'SENDING'
+            LEFT JOIN team_notice_publications auto ON auto.dispatch_id=r.dispatch_id
+            LEFT JOIN current_team_notice_publications live ON live.dispatch_id=auto.dispatch_id
+            WHERE a.id = ? AND a.status = 'SENDING' AND (auto.dispatch_id IS NULL OR live.expires_at>?)
             """;
     private final JdbcTemplate jdbc;
     private final Clock clock;
@@ -40,25 +42,40 @@ class NoticePushJobs {
                 UPDATE notice_delivery_attempts SET status = 'FAILED', finished_at = ?, error_code = 'NOTICE_EXPIRED'
                 WHERE status = 'PENDING' AND queued_at <= ?
                 """, Timestamp.from(now), Timestamp.from(now.minus(LIFETIME)));
+        jdbc.update("""
+                UPDATE notice_delivery_attempts a SET status='CANCELED',finished_at=?,error_code='BASIC_REMINDER_ACCEPTED'
+                FROM team_notice_basic_deliveries b WHERE a.id=b.id AND b.status='ACCEPTED' AND a.status='PENDING'
+                """,Timestamp.from(now));
         return jdbc.queryForList("""
                 UPDATE notice_delivery_attempts SET status = 'SENDING', attempted_at = ?,
                     attempt_count = attempt_count + 1 WHERE id = (
-                    SELECT id FROM notice_delivery_attempts WHERE status = 'PENDING'
+                    SELECT a.id FROM notice_delivery_attempts a WHERE a.status = 'PENDING'
+                    AND NOT EXISTS (SELECT 1 FROM team_notice_basic_deliveries b
+                        WHERE b.id=a.id AND b.status IN ('PENDING','SENDING','ACCEPTED'))
                     ORDER BY queued_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
                 ) RETURNING id
                 """, UUID.class, Timestamp.from(now)).stream().findFirst();
     }
 
     Optional<Delivery> device(UUID id) {
-        return jdbc.query("SELECT r.id, a.queued_at, s.endpoint, s.p256dh, s.auth " + ACTIVE_DEVICE,
+        return jdbc.query("""
+                SELECT r.id, least(a.queued_at + interval '1 day', live.expires_at) AS expires_at,
+                    CASE WHEN auto.kind='ROLE' THEN m.role END AS role, s.endpoint, s.p256dh, s.auth
+                """ + ACTIVE_DEVICE,
                 (row, index) -> new Delivery(row.getObject("id", UUID.class),
-                        row.getTimestamp("queued_at").toInstant().plus(LIFETIME),
+                        row.getTimestamp("expires_at").toInstant(), row.getString("role"),
                         new WebPushSender.Subscription(row.getString("endpoint"), row.getString("p256dh"),
-                                row.getString("auth"))), id).stream().findFirst();
+                                row.getString("auth"))), id, Timestamp.from(clock.instant())).stream().findFirst();
+    }
+
+    boolean authorized(UUID id, String role) {
+        if (role == null) return authorized(id);
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 " + ACTIVE_DEVICE + " AND m.role=?)",
+                Boolean.class, id, Timestamp.from(clock.instant()), role));
     }
 
     boolean authorized(UUID id) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 " + ACTIVE_DEVICE + ")", Boolean.class, id));
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 " + ACTIVE_DEVICE + ")", Boolean.class, id, Timestamp.from(clock.instant())));
     }
 
     void finish(UUID id, Status status, String error) {
@@ -69,5 +86,5 @@ class NoticePushJobs {
     }
 
     enum Status { ACCEPTED, FAILED, CANCELED }
-    record Delivery(UUID recipientId, Instant expiresAt, WebPushSender.Subscription subscription) {}
+    record Delivery(UUID recipientId, Instant expiresAt, String role, WebPushSender.Subscription subscription) {}
 }

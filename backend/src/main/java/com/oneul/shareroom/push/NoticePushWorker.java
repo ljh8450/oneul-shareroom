@@ -40,8 +40,12 @@ class NoticePushWorker {
             return;
         }
         var delivery = pending.get();
-        var result = sender.sendNotice(delivery.subscription(), "notice-" + delivery.recipientId(), delivery.expiresAt(),
-                () -> jobs.authorized(id));
+        var result = sender.sendNotice(delivery.subscription(), "notice-" + delivery.recipientId(), delivery.expiresAt(), delivery.role(),
+                () -> jobs.authorized(id, delivery.role()));
+        if (result.outcome() == WebPushSender.Outcome.CLAIM_LOST && delivery.role() != null && jobs.authorized(id)) {
+            result = sender.sendNotice(delivery.subscription(), "notice-" + delivery.recipientId(), delivery.expiresAt(),
+                    () -> jobs.authorized(id));
+        }
         switch (result.outcome()) {
             case ACCEPTED -> jobs.finish(id, ACCEPTED, null);
             case CLAIM_LOST -> jobs.finish(id, CANCELED, "ACCESS_CHANGED");

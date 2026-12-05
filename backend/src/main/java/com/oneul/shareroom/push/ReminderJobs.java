@@ -81,6 +81,13 @@ class ReminderJobs {
         return delivery;
     }
 
+    String preparationRole(Delivery delivery) {
+        return jdbc.queryForList("""
+                SELECT a.role FROM team_notice_audience a JOIN meetings m ON m.team_id=a.team_id
+                WHERE a.role_on AND a.account_id=? AND m.id=? AND m.schedule_revision=? AND m.status='SCHEDULED'
+                """,String.class,delivery.accountId(),delivery.meetingId(),delivery.revision()).stream().findFirst().orElse(null);
+    }
+
     boolean holdsLease(Claim claim) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS (

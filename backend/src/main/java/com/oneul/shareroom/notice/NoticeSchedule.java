@@ -10,9 +10,18 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(name = "shareroom.notices.scheduler.enabled", matchIfMissing = true)
 class NoticeSchedule {
     private final Notices notices;
+    private final TeamNoticeAutomation automation;
 
-    NoticeSchedule(Notices notices) {
+    NoticeSchedule(Notices notices, TeamNoticeAutomation automation) {
+        this.automation = automation;
         this.notices = notices;
+    }
+
+    @Scheduled(fixedDelay = 1_000)
+    void publishAutomatic() {
+        for (int count = 0; count < 12 && automation.publishNext(); count++) {
+            // Commit each recipient together with its device attempts.
+        }
     }
 
     @Scheduled(fixedDelay = 1_000)

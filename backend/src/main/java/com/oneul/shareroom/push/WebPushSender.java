@@ -60,16 +60,37 @@ final class WebPushSender {
     }
 
     Result send(Delivery delivery, BooleanSupplier holdsLease) throws InterruptedException {
+        return send(delivery, null, holdsLease);
+    }
+
+    private static String roleMessage(String role, String fallback) {
+        if ("LEADER".equals(role)) return "팀장 준비 · 진행 순서와 준비 상태를 확인하세요.";
+        if ("MEMBER".equals(role)) return "멤버 준비 · 회차 자료와 내 담당 항목을 확인하세요.";
+        return fallback;
+    }
+
+    Result send(Delivery delivery, String role, BooleanSupplier holdsLease) throws InterruptedException {
         String tag = "meeting-" + delivery.meetingId() + "-" + delivery.revision();
         String url = "/teams/" + delivery.teamId() + "/meetings/" + delivery.meetingId();
         return send(new Subscription(delivery.endpoint(), delivery.p256dh(), delivery.auth()),
-                new Payload("오늘, 공유함", "회차가 곧 시작돼요.", tag, url), delivery.startsAt(), "MEETING_STARTED",
+                new Payload("오늘, 공유함", roleMessage(role, "회차가 곧 시작돼요."), tag, url), delivery.startsAt(), "MEETING_STARTED",
                 holdsLease);
+    }
+
+    Result sendPersonal(Subscription subscription, java.util.UUID id, Instant expiresAt, BooleanSupplier authorized)
+            throws InterruptedException {
+        return send(subscription, new Payload("오늘, 공유함", "개인 일정 알림이에요.", "personal-"+id,
+                "/personal-reminders/"+id), expiresAt, "EXPIRED", authorized);
     }
 
     Result sendNotice(Subscription subscription, String tag, Instant expiresAt, BooleanSupplier authorized)
             throws InterruptedException {
-        return send(subscription, new Payload("오늘, 공유함", "새 알림이 도착했어요.", tag, "/inbox"), expiresAt,
+        return sendNotice(subscription, tag, expiresAt, null, authorized);
+    }
+
+    Result sendNotice(Subscription subscription, String tag, Instant expiresAt, String role, BooleanSupplier authorized)
+            throws InterruptedException {
+        return send(subscription, new Payload("오늘, 공유함", roleMessage(role, "새 알림이 도착했어요."), tag, "/inbox"), expiresAt,
                 "NOTICE_EXPIRED", authorized);
     }
 

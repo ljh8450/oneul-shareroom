@@ -114,9 +114,9 @@ class Routines {
             for (var item : template.items()) {
                 if (item.repeat() == Repeat.DAILY || weekday) {
                     jdbc.update("""
-                            INSERT INTO routine_entries (id, owner_id, routine_date, template_id, routine_item_id, title, position, quantity)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                            """, UUID.randomUUID(), owner, date, chosen, item.id(), item.title(), position++, item.quantity());
+                            INSERT INTO routine_entries (id, owner_id, routine_date, template_id, routine_item_id, title, position, quantity, starts_local_time)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::time)
+                            """, UUID.randomUUID(), owner, date, chosen, item.id(), item.title(), position++, item.quantity(), item.startsLocalTime());
                 }
             }
         }
@@ -148,9 +148,9 @@ class Routines {
                     """, delta, owner, date, active, entryId, Math.min(position, current.position()), Math.max(position, current.position()));
         }
         jdbc.update("""
-                UPDATE routine_entries SET position = ?, status = ?, quantity = ?, progress_memo = ?, version = version + 1
+                UPDATE routine_entries SET title = ?, position = ?, status = ?, quantity = ?, progress_memo = ?, version = version + 1
                 WHERE id = ?
-                """, position, (change.status() == null ? current.status() : change.status()).name(),
+                """, change.title() == null ? current.title() : change.title(), position, (change.status() == null ? current.status() : change.status()).name(),
                 change.hasQuantity() ? change.quantity() : current.quantity(),
                 change.hasMemo() ? change.memo() : current.progressMemo(), entryId);
         return day(owner, date, active).entries().stream().filter(entry -> entry.id().equals(entryId)).findFirst().orElseThrow();
@@ -194,7 +194,7 @@ class Routines {
     private static Entry entry(ResultSet row, int index) throws SQLException {
         return new Entry(row.getObject("id", UUID.class), row.getObject("routine_item_id", UUID.class), row.getString("title"),
                 Status.valueOf(row.getString("status")), row.getInt("position"), row.getString("quantity"),
-                row.getString("progress_memo"), row.getObject("recent_date", LocalDate.class), row.getString("recent_memo"), row.getInt("version"));
+                row.getString("progress_memo"), row.getObject("recent_date", LocalDate.class), row.getString("recent_memo"), row.getInt("version"), row.getString("starts_local_time"));
     }
 
     enum Repeat { DAILY, WEEKDAYS }
@@ -206,6 +206,6 @@ class Routines {
     record Selection(UUID templateId) {}
     record Day(LocalDate date, UUID templateId, List<Entry> entries) {}
     record Entry(UUID id, UUID routineItemId, String title, Status status, int position, String quantity,
-                 String progressMemo, LocalDate recentDate, String recentMemo, int version) {}
-    record Change(int version, Status status, Integer position, boolean hasQuantity, String quantity, boolean hasMemo, String memo) {}
+                 String progressMemo, LocalDate recentDate, String recentMemo, int version, String startsLocalTime) {}
+    record Change(int version, String title, Status status, Integer position, boolean hasQuantity, String quantity, boolean hasMemo, String memo) {}
 }

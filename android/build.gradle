@@ -1,0 +1,18 @@
+plugins { id 'com.android.application' version '8.6.1' }
+
+def hostName = providers.gradleProperty('appHost').getOrElse('oneul-shareroom-pilot.onrender.com')
+if (!(hostName ==~ /[a-z0-9]+([.-][a-z0-9]+)*/)) throw new GradleException('Expected an HTTPS host name')
+android {
+    namespace 'com.oneul.shareroom.mobile'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.oneul.shareroom.mobile'
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName '0.1'
+        manifestPlaceholders = [appHost: hostName, launchUrl: "https://${hostName}/today?source=android"]
+        resValue 'string', 'asset_statements', """[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://${hostName}\"}}]""".replace('"', '\\"')
+    }
+}
+dependencies { implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0' }

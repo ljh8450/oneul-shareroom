@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
+import { mockBrowserPush, deliverPush, verifyWorkerClickPaths } from './push-browser-smoke.mjs';
+
+export async function exerciseConnectedPlanner({ page, signIn, address, output }) {
+  console.log('START connected planner acceptance');
+  const tab = await page({ width: 390, height: 844 });
+  const other = await page({ width: 390, height: 844 });
+  await mockBrowserPush(tab);
+  await tab.context().grantPermissions(['notifications'], { origin: address });
+  await tab.goto(address + '/today?source=android');
+  await signIn(tab, 'repeat-e');
+  await tab.getByRole('button', { name: 'Google 캘린더 연결' }).waitFor();
+  console.log('PASS app launch and existing account login');
+  await tab.route('https://accounts.google.com/o/oauth2/v2/auth?**', async route => {
+    const consent = new URL(route.request().url());
+    assert.equal(consent.searchParams.get('scope'), 'https://www.googleapis.com/auth/calendar.events.readonly');
+    await route.fulfill({ status: 302, headers: { Location: address + '/api/calendar/oauth/callback?error=access_denied&state=' + consent.searchParams.get('state') } });
+  });
+  await tab.getByRole('button', { name: 'Google 캘린더 연결' }).click();
+  await tab.getByText(/연결이 완료되지 않았어요/).waitFor();
+
+  console.log('PASS calendar consent denial returns to planner');
+  await tab.goto(address + '/notifications');
+  await tab.evaluate(() => localStorage.setItem('qa:notification-choice', 'denied'));
+  await tab.getByRole('button', { name: '이 기기 알림 켜기' }).click();
+  await tab.getByText(/알림이 차단됐어요/).waitFor();
+  await tab.evaluate(() => localStorage.setItem('qa:notification-permission', 'granted'));
+  await tab.getByRole('button', { name: '다시 확인' }).click();
+  const bind = tab.waitForResponse(r => r.url().includes('/api/push/native-devices/') && r.request().method() === 'PUT', { timeout: 12000 });
+  await tab.getByRole('button', { name: '이 기기 알림 켜기' }).click();
+  console.log('Registering Android delivery');
+  const binding = await bind;
+  assert.equal(binding.status(), 200);
+  await tab.getByRole('button', { name: '이 기기 알림 끄기' }).waitFor();
+  const device = await tab.evaluate(() => JSON.parse(localStorage.getItem('shareroom:push-device')).id);
+  assert.equal(new URL(binding.url()).pathname, '/api/push/native-devices/' + device);
+  console.log('PASS native subscription after denied permission recovery');
+  const { token } = await (await tab.request.get(address + '/api/csrf')).json();
+  const headers = { 'X-CSRF-TOKEN': token, 'Idempotency-Key': randomUUID() };
+  const day = '2090-06-12';
+  const saved = await tab.request.post(address + '/api/planner/events', { headers,
+    data: { title: '외래 진료', startsAt: day + 'T09:00:00+09:00', endsAt: null, memo: null } });
+  assert.equal(saved.status(), 201);
+  const event = await saved.json();
+  console.log('Opening scheduled event');
+  await tab.goto(address + '/today#date-' + day);
+  await tab.getByRole('button', { name: '개인 알림 설정' }).click();
+  await tab.getByRole('button', { name: '알림 켜기', exact: true }).click();
+  await tab.getByRole('button', { name: '10분 미루기' }).click();
+  await tab.locator('time[datetime="2090-06-12T00:10:00Z"]').waitFor();
+  const reminder = (await (await tab.request.get(address + '/api/planner/reminders')).json()).items.find(r => r.targetId === event.id);
+  const url = '/personal-reminders/' + reminder.id;
+  console.log('PASS schedule and snooze through the planner');
+  const data = await deliverPush(tab, address, { url, tag: 'personal-' + reminder.id }, '개인 일정 알림이에요.');
+  await verifyWorkerClickPaths(address, data, tab);
+  await tab.getByRole('heading', { name: event.title }).waitFor();
+  assert.equal(await tab.getByRole('navigation').getByRole('link', { name: '오늘', exact: true }).getAttribute('aria-current'), 'location');
+  await tab.screenshot({ path: resolve(output, '55-personal-reminder-mobile.png') });
+  await tab.getByRole('link', { name: '플래너에서 항목 열기' }).click();
+  await tab.waitForURL(address + '/today#date-' + day + '-event-' + event.id);
+  await tab.getByRole('button', { name: event.title + ' 편집' }).waitFor();
+  await other.goto(address + url);
+  await signIn(other, 'repeat-f');
+  await other.getByText(/이 계정에서 항목을 열 수 없어요/).waitFor();
+  assert.equal(await other.getByText(event.title).count(), 0);
+  const otherCsrf = (await (await other.request.get(address + '/api/csrf')).json()).token;
+  const deviceUrl = address + '/api/push/native-devices/' + device;
+  assert.equal((await other.request.delete(deviceUrl, { headers: { 'X-CSRF-TOKEN': otherCsrf } })).status(), 404);
+  assert.equal((await other.request.put(deviceUrl, { headers: { 'X-CSRF-TOKEN': otherCsrf },
+    data: { platform: 'ANDROID', deliveryToken: device } })).status(), 404);
+  await tab.goto(address + url);
+  await tab.getByRole('button', { name: '이 항목 알림 끄기' }).click();
+  await tab.getByText('알림을 껐어요.', { exact: true }).waitFor();
+  await tab.reload();
+  await tab.getByText(/이 계정에서 항목을 열 수 없어요/).waitFor();
+  await tab.goto(address + '/notifications');
+  await tab.getByRole('button', { name: '이 기기 알림 끄기' }).click();
+  await tab.getByRole('button', { name: '이 기기 알림 켜기' }).waitFor();
+  assert.equal((await tab.request.get(address + '/api/push/subscriptions/' + device)).status(), 404);
+  assert.equal((await tab.request.put(deviceUrl, { headers, data: { platform: 'ANDROID', deliveryToken: device } })).status(), 404);
+  console.log('PASS personal push opens its item; another account, disabled reminder and revoked device are blocked');
+  await other.context().close();
+  await tab.context().close();
+}

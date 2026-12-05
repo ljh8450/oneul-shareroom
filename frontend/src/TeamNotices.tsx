@@ -9,7 +9,8 @@ import type { TeamMember } from './teamApi';
 import { useCatalog } from './useCatalog';
 import { useTeamAction } from './useTeamRequests';
 
-const kindLabels = { DIRECT: '선택 멤버', TEAM: '팀 전체', ABSENT_MINUTES: '불참 안내' };
+const kindLabels = { DIRECT: '선택 멤버', TEAM: '팀 전체', ABSENT_MINUTES: '불참 안내',
+  SCHEDULE_UPDATE: '일정 자동 안내', PREPARATION: '준비·담당 자동 안내' };
 
 export function TeamNotices({ teamId, accountId, members, verified, checkSession }: {
   teamId: string; accountId: string; members: TeamMember[]; verified: boolean; checkSession: () => void;

@@ -35,7 +35,11 @@ class SecurityConfiguration {
         var pilot = pilotAccounts.getIfAvailable();
         var registration = registrations.getIfAvailable();
         Assert.state(pilot == null || registration != null, "Google OAuth must be configured for the pilot");
-        http.authorizeHttpRequests(auth -> {
+        var billingWebhook = org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher
+                .withDefaults().matcher(org.springframework.http.HttpMethod.POST, "/api/billing/events");
+        http.csrf(csrf -> csrf.ignoringRequestMatchers(billingWebhook))
+                .authorizeHttpRequests(auth -> {
+                    auth.requestMatchers(billingWebhook).permitAll();
                     if (pilot == null) {
                         auth.requestMatchers("/api/**").authenticated();
                     } else {

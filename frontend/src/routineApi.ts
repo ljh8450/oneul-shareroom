@@ -7,7 +7,7 @@ export type RoutineItem = {
 export type RoutineTemplate = { id: string; title: string; items: RoutineItem[]; version: number; isDefault: boolean };
 export type RoutineEntry = {
   id: string; title: string; position: number; status: 'PENDING' | 'DONE' | 'SKIPPED'; version: number;
-  quantity: string | null; progressMemo: string | null; recentDate: string | null; recentMemo: string | null;
+  startsLocalTime: string | null; quantity: string | null; progressMemo: string | null; recentDate: string | null; recentMemo: string | null;
 };
 export type RoutineDay = { date: string; templateId: string | null; entries: RoutineEntry[] };
 export type Reflection = { note: string | null; targetDate: string; movedTaskIds: string[] };

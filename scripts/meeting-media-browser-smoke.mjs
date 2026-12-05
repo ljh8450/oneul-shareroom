@@ -1,0 +1,231 @@
+import assert from 'node:assert/strict';
+import { createHmac, randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
+
+const panel = tab => tab.getByRole('region', { name: '회차 통화', exact: true });
+const click = (tab, label) => panel(tab).getByRole('button', { name: label, exact: true }).click();
+
+async function instrument(tab, address) {
+  await tab.context().grantPermissions(['camera', 'microphone'], { origin: address });
+  await tab.addInitScript(origin => {
+    if (window.location.origin !== origin) return;
+    window.testMedia = { tracks: [], pcs: [], iceErrors: [] };
+    const state = window.testMedia;
+    const devices = navigator.mediaDevices;
+    const native = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = async constraints => {
+      if (constraints.video && state.cameraError) throw new DOMException('fixture', state.cameraError);
+      const stream = await native(constraints);
+      state.tracks.push(...stream.getTracks());
+      if (constraints.video && state.delayCamera) await new Promise(resolve => { state.releaseCamera = resolve; });
+      return stream;
+    };
+    devices.getDisplayMedia = async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 640; canvas.height = 360;
+      const ctx = canvas.getContext('2d');
+      let frame = 0;
+      const draw = () => {
+        ctx.fillStyle = '#294064'; ctx.fillRect(0, 0, 640, 360);
+        ctx.fillStyle = 'white'; ctx.font = '32px sans-serif'; ctx.fillText('공유 화면 ' + frame++, 64, 160);
+      };
+      draw();
+      const stream = canvas.captureStream(10);
+      const [track] = stream.getVideoTracks();
+      const timer = setInterval(() => { if (track.readyState === 'ended') clearInterval(timer); else draw(); }, 100);
+      state.tracks.push(track);
+      return stream;
+    };
+    const RTC = window.RTCPeerConnection;
+    window.RTCPeerConnection = class extends RTC {
+      constructor(config) {
+        super(config);
+        state.pcs.push(this);
+        this.addEventListener('icecandidateerror', event => state.iceErrors.push([event.errorCode, event.errorText]));
+      }
+    };
+  }, address);
+}
+
+async function packets(tab, source) {
+  return tab.evaluate(async source => {
+    const pc = window.testMedia.pcs.findLast(p => p.connectionState === 'connected');
+    if (!pc) return 0;
+    const receiver = pc.getTransceivers()[['microphone', 'camera', 'screen'].indexOf(source)]?.receiver;
+    if (!receiver) return 0;
+    for (const stat of (await receiver.getStats()).values()) {
+      if (stat.type === 'inbound-rtp') return source === 'microphone' ? (stat.totalSamplesReceived || 0) : (stat.framesDecoded || 0);
+    }
+    return 0;
+  }, source);
+}
+
+async function flowing(tab, source) {
+  const before = await packets(tab, source);
+  // Packet counters must advance after each media change.
+  const deadline = Date.now() + 32000;
+  while (Date.now() < deadline) {
+    if (await packets(tab, source) > before) return;
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+  const state = await tab.evaluate(() => ({ room: document.querySelector('[aria-label="회차 통화"]')?.textContent,
+    iceErrors: window.testMedia.iceErrors,
+    links: window.testMedia.pcs.map(p => [p.connectionState, p.signalingState, p.iceConnectionState,
+      p.iceGatheringState, p.localDescription?.sdp.includes('typ relay'), p.remoteDescription?.sdp.includes('typ relay')]) }));
+  assert.fail('No new inbound ' + source + ' packets/frames: ' + JSON.stringify(state));
+}
+
+async function stopped(tab) {
+  await tab.waitForFunction(() => window.testMedia.tracks.every(track => track.readyState === 'ended')
+    && window.testMedia.pcs.every(pc => pc.connectionState === 'closed'));
+}
+
+export async function exerciseMeetingMedia({ page, signIn, address, output }) {
+  const accounts = await Promise.all(['repeat-a', 'repeat-b', 'repeat-f'].map(async (account, n) => {
+    const tab = await page(n ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+    await instrument(tab, address);
+    await tab.goto(address);
+    await signIn(tab, account);
+    await tab.getByRole('heading', { name: '내 팀', exact: true }).waitFor();
+    return tab;
+  }));
+  const [a, b, outsider] = accounts;
+  async function api(tab, path, method, data, status, key) {
+    const csrf = await (await tab.request.get(address + '/api/csrf')).json();
+    const headers = { 'X-CSRF-TOKEN': csrf.token };
+    if (key) headers['Idempotency-Key'] = key;
+    const response = await tab.request.fetch(address + path, { method, headers, data });
+    assert.equal(response.status(), status, method + ' ' + path + ' ' + (await response.text()).slice(0, 120));
+    return status === 204 ? null : response.json();
+  }
+  const team = await api(a, '/api/teams', 'POST', { name: '미디어 인수 팀' }, 201, randomUUID());
+  const teamPath = '/api/teams/' + team.id;
+  async function invite() {
+    const { inviteUrl } = await api(a, teamPath + '/invitations', 'POST', undefined, 201);
+    await api(b, '/api/invitations/accept', 'POST', { token: new URLSearchParams(new URL(inviteUrl).hash.slice(1)).get('token') }, 200);
+  }
+  await invite();
+  const { id } = await api(a, teamPath + '/meetings', 'POST', { title: '통화 검증', startsAt: null, callUrl: null, preparations: [] }, 201);
+  const room = teamPath + '/meetings/' + id;
+  await api(a, room + '/materials', 'POST', { title: '통화 중 회차 자료', kind: 'REFERENCE',
+    url: 'https://example.org/media-fixture' }, 201, randomUUID());
+  const media = room + '/media-session';
+  await api(outsider, media, 'POST', undefined, 404, randomUUID());
+  const memberId = (await (await b.request.get(address + '/api/me')).json()).id;
+  const membership = (await (await b.request.get(address + teamPath)).json()).members.find(m => m.accountId === memberId);
+
+  const ids = new Map();
+  for (const tab of [a, b]) {
+    tab.on('response', async response => {
+      if (response.ok() && response.request().method() === 'POST' && new URL(response.url()).pathname === media)
+        ids.set(tab, (await response.json()).selfId);
+    });
+    await tab.goto(address + room.slice(4) + '#live-stage');
+    const admission = tab.waitForResponse(response => new URL(response.url()).pathname === media && response.request().method() === 'POST');
+    await click(tab, '통화 입장');
+    const { ice } = await (await admission).json();
+    if (process.env.SHAREROOM_MEDIA_RELAY_ONLY === 'true') {
+      assert.equal(ice.iceTransportPolicy, 'relay');
+      const server = ice.iceServers.find(s => s.urls.includes(process.env.SHAREROOM_MEDIA_TURN_URLS));
+      assert.ok(server, 'configured fixture TURN URI');
+      const expected = createHmac('sha1', process.env.SHAREROOM_MEDIA_TURN_SECRET).update(server.username).digest('base64');
+      assert.ok(server.credential === expected, 'TURN credential signature');
+      assert.ok(Number(server.username.split(':')[0]) > Date.now() / 1000, 'TURN credential lifetime');
+    }
+    await panel(tab).getByText(/내 카메라 꺼짐/).waitFor();
+    assert.equal(await tab.evaluate(() => window.testMedia.tracks.length), 0);
+  }
+  const aLease = media + '/' + ids.get(a);
+  await api(b, aLease + '/sync', 'POST', undefined, 404);
+  await api(outsider, aLease + '/sources/CAMERA', 'PUT', { enabled: true }, 404);
+  await Promise.all([click(a, '마이크 켜기'), click(b, '마이크 켜기')]);
+  await Promise.all([flowing(a, 'microphone'), flowing(b, 'microphone')]);
+  const candidates = await Promise.all([a, b].map(tab => tab.evaluate(async () => {
+    const pc = window.testMedia.pcs.find(p => p.connectionState === 'connected');
+    const stats = await pc.getStats();
+    const transport = [...stats.values()].find(s => s.type === 'transport' && s.selectedCandidatePairId);
+    const pair = stats.get(transport.selectedCandidatePairId);
+    return [stats.get(pair.localCandidateId).candidateType, stats.get(pair.remoteCandidateId).candidateType];
+  })));
+  if (process.env.SHAREROOM_MEDIA_RELAY_ONLY === 'true') assert.deepEqual(candidates, [['relay', 'relay'], ['relay', 'relay']]);
+  console.log('PASS #54 selected ICE routes ' + JSON.stringify(candidates));
+  await click(b, '마이크 끄기');
+  await panel(a).getByText(/마이크 꺼짐/).waitFor();
+  await click(b, '마이크 켜기');
+  await flowing(a, 'microphone');
+  console.log('PASS #54 silent entry, bidirectional WebRTC audio and mic control, session-bound media access');
+
+  for (const [error, advice] of [['NotAllowedError', /권한을 허용/], ['NotFoundError', /장치를 찾을 수 없어요/]]) {
+    await b.evaluate(error => { window.testMedia.cameraError = error; }, error);
+    await click(b, '카메라 켜기');
+    await panel(b).getByRole('status').filter({ hasText: advice }).waitFor();
+    await flowing(a, 'microphone');
+    await b.getByRole('link', { name: '통화 중 회차 자료 원문 열기 (새 탭)' }).waitFor();
+    const chat = b.getByRole('region', { name: '회차 채팅' });
+    const message = '카메라 없이 대화 · ' + error;
+    await chat.getByLabel('채팅 메시지').fill(message);
+    await chat.getByRole('button', { name: '채팅 보내기' }).click();
+    await a.getByRole('region', { name: '회차 채팅' }).getByText(message, { exact: true }).waitFor();
+  }
+  await b.evaluate(() => { window.testMedia.cameraError = null; });
+  await Promise.all([click(a, '카메라 켜기'), click(b, '카메라 켜기')]);
+  await Promise.all([flowing(a, 'camera'), flowing(b, 'camera')]);
+  await click(a, '화면 공유 시작');
+  await flowing(b, 'screen');
+  await api(b, media + '/' + ids.get(b) + '/sources/SCREEN', 'PUT', { enabled: true }, 409);
+  await panel(b).locator('video[aria-label$="공유 화면"]').waitFor();
+  await panel(b).screenshot({ path: resolve(output, '54-camera-and-screen-mobile.png') });
+  await click(a, '카메라 끄기');
+  await panel(b).locator('video[aria-label$=" 카메라"]').waitFor({ state: 'detached' });
+  await Promise.all([flowing(b, 'screen'), flowing(b, 'microphone')]);
+  await b.evaluate(() => {
+    const track = window.testMedia.tracks.find(t => t.kind === 'video' && t.readyState === 'live');
+    track.stop(); track.dispatchEvent(new Event('ended'));
+  });
+  await panel(b).getByRole('status').filter({ hasText: /카메라 송출이 중단/ }).waitFor();
+  await click(b, '카메라 켜기');
+  await flowing(a, 'camera');
+  await click(a, '화면 공유 중지');
+  await panel(b).locator('video[aria-label$="공유 화면"]').waitFor({ state: 'detached' });
+  await click(b, '화면 공유 시작');
+  await flowing(a, 'screen');
+  console.log('PASS #54 permission and missing-device recovery, dual cameras, single presenter, independent screen/audio and device loss');
+
+  await b.context().setOffline(true);
+  await stopped(b);
+  await b.context().setOffline(false);
+  await click(b, '통화 입장');
+  await panel(b).getByText(/내 카메라 꺼짐/).waitFor();
+  await click(b, '카메라 켜기');
+  await flowing(a, 'camera');
+  await click(b, '통화 나가기');
+  await stopped(b);
+  await click(b, '통화 입장');
+  await b.evaluate(() => { window.testMedia.delayCamera = true; });
+  await click(b, '카메라 켜기');
+  await b.waitForFunction(() => !!window.testMedia.releaseCamera);
+  await click(b, '통화 나가기');
+  await b.evaluate(() => { window.testMedia.releaseCamera(); window.testMedia.delayCamera = false; });
+  await stopped(b);
+  await click(b, '통화 입장');
+  await click(b, '카메라 켜기');
+  await flowing(a, 'camera');
+  const revokedLease = media + '/' + ids.get(b);
+  await api(a, teamPath + '/members/' + membership.membershipId, 'DELETE', undefined, 204);
+  await stopped(b);
+  await panel(a).getByText(/참가자 1명/).waitFor();
+  await api(b, revokedLease + '/sync', 'POST', undefined, 404);
+  await invite();
+  await api(b, revokedLease + '/sync', 'POST', undefined, 404);
+  await b.reload();
+  await click(b, '통화 입장');
+  await panel(b).getByText(/내 카메라 꺼짐/).waitFor();
+  await click(b, '카메라 켜기');
+  await flowing(a, 'camera');
+  await api(a, room + '/finalize', 'POST', { expectedVersion: 1, summary: '통화 검증 완료',
+    nextMeeting: { title: '다음 통화', startsAt: null, callUrl: null, materialIds: [], preparations: [] } }, 201, randomUUID());
+  await Promise.all([stopped(a), stopped(b)]);
+  await api(a, media, 'POST', undefined, 404, randomUUID());
+  console.log('PASS #54 offline, re-entry camera off, late device permission, leave, revoked membership and finalized room stop media');
+  await Promise.all(accounts.map(tab => tab.close()));
+}

@@ -57,7 +57,7 @@ const server = createServer(async (request, response) => {
   }
   const path = resolve(dist, pathname === '/' || pathname === '/today' || pathname === '/invite'
     || pathname === '/notifications' || pathname === '/inbox' || pathname === '/support' || pathname === '/operations'
-    || pathname === '/profile'
+    || pathname === '/profile' || pathname.startsWith('/personal-reminders/')
     || pathname.startsWith('/teams/')
     ? 'index.html' : '.' + pathname);
   try {
@@ -74,8 +74,11 @@ const server = createServer(async (request, response) => {
 await mkdir(output, { recursive: true });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const address = 'http://127.0.0.1:' + server.address().port;
-const browser = await chromium.launch(process.env.SHAREROOM_CHROME_PATH
-  ? { executablePath: process.env.SHAREROOM_CHROME_PATH } : { channel: 'chrome' });
+const mediaSmoke = process.env.SHAREROOM_MEDIA_SMOKE === '1';
+const browser = await chromium.launch({
+  ...(process.env.SHAREROOM_CHROME_PATH ? { executablePath: process.env.SHAREROOM_CHROME_PATH } : { channel: 'chrome' }),
+  args: (mediaSmoke || process.env.SHAREROOM_AI_BROWSER_SMOKE==='1') ? ['--use-fake-device-for-media-stream'] : [],
+});
 const errors = [];
 const unexpectedTabs = [];
 const externalPopups = new WeakSet();
@@ -414,6 +417,26 @@ try {
     const { exerciseLiveMeeting } = await import('./live-meeting-browser-smoke.mjs');
     await exerciseLiveMeeting({ page, signIn, address, output });
   }
+  if (process.env.SHAREROOM_CONNECTED_PLANNER_SMOKE === '1') {
+    const { exerciseConnectedPlanner } = await import('./connected-planner-browser-smoke.mjs');
+    await exerciseConnectedPlanner({ page, signIn, address, output });
+  }
+  if (mediaSmoke) {
+    const { exerciseMeetingMedia } = await import('./meeting-media-browser-smoke.mjs');
+    await exerciseMeetingMedia({ page, signIn, address, output });
+  }
+  if (process.env.SHAREROOM_BILLING_BROWSER_SMOKE === '1') {
+    const { exerciseBilling } = await import('./billing-browser-smoke.mjs');
+    await exerciseBilling({ page, signIn, address, output });
+  }
+  if (process.env.SHAREROOM_AI_BROWSER_SMOKE === '1') {
+    const { exerciseAiReview }=await import('./ai-review-browser-smoke.mjs');
+    await exerciseAiReview({page,signIn,address,output});
+  }
+  if (process.env.SHAREROOM_TEAM_NOTICE_SMOKE === '1') {
+    const { exerciseTeamNoticePolicy } = await import('./team-notice-policy-browser-smoke.mjs');
+    await exerciseTeamNoticePolicy({ page, signIn, address, oidc, output });
+  }
   if (process.env.SHAREROOM_NOTICE_BROWSER_SMOKE === '1') {
     const { exerciseNotices } = await import('./notice-browser-smoke.mjs');
     await exerciseNotices({ page, signIn, address, output });
@@ -434,7 +457,11 @@ try {
   assert.deepEqual(unexpectedTabs, [], 'Team navigation must stay in each existing browser tab.');
   console.log('PASS rejoin, self-leave, session expiry and OIDC account switch denying the prior team address');
   console.log('PASS team navigation did not open extra tabs in the desktop or mobile browser contexts');
+} catch (error) {
+  console.error(error);
+  throw error;
 } finally {
   await browser.close();
+  server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));
 }

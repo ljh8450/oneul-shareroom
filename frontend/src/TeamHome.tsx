@@ -9,10 +9,12 @@ import { MeetingOverview } from './MeetingOverview';
 import { AttachmentPanel } from './AttachmentPanel';
 import { TeamHistory } from './TeamHistory';
 import { TeamTemplateLibrary } from './TeamTemplates';
+import { TeamNoticeSettings } from './TeamNoticeSettings';
 import { TeamNotices } from './TeamNotices';
 import { LeaderReviews } from './LeaderReviews';
 import { getEntitlement } from './entitlementApi';
 import { EntitlementSummary, TeamAudit } from './TeamEntitlement';
+import { TeamBillingPanel } from './TeamBillingPanel';
 import { MeetingError } from './MeetingFields';
 
 type Confirmation =
@@ -239,8 +241,12 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         {access.result.kind === 'error' && <><MeetingError error={access.result.error} />
           <button className="team-secondary" type="button" onClick={access.reload}>다시 시도</button></>}
       </section>}
+      {team.role === 'LEADER' && teamVisible && <TeamBillingPanel key={teamId + accountId} teamId={teamId}
+        accountId={accountId} checkSession={checkSession} refreshAccess={access.reload} />}
       {team.role === 'LEADER' && entitlement?.auditHistoryEnabled && <TeamAudit teamId={teamId}
         active={teamVisible && !checking && !access.checking} checkSession={checkSession} />}
+      <TeamNoticeSettings key={team.id + team.role} teamId={teamId} accountId={accountId} role={team.role}
+        active={teamVisible} checkSession={checkSession} />
       {team.role === 'LEADER' && <TeamNotices teamId={teamId} accountId={accountId} members={members}
         verified={teamVisible && !checking} checkSession={checkSession} />}
       {team.role === 'LEADER' && <LeaderReviews teamId={teamId} accountId={accountId}

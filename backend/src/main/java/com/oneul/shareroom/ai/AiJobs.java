@@ -1,0 +1,616 @@
+package com.oneul.shareroom.ai;
+
+import static com.oneul.shareroom.api.ApiFailure.Reason.*;
+import static com.oneul.shareroom.api.ApiRequest.*;
+
+import com.oneul.shareroom.api.*;
+import com.oneul.shareroom.meeting.AiMeetingEdits;
+import com.oneul.shareroom.today.AiPlannerEdits;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import tools.jackson.databind.*;
+import tools.jackson.databind.node.*;
+
+import java.time.*;
+import java.util.*;
+
+@Service
+public class AiJobs {
+    private final JdbcTemplate db;
+    private final ObjectMapper json;
+    private final WriteRequests writes;
+    private final AiSources sources;
+    private final AiPlannerEdits planner;
+    private final AiMeetingEdits meetings;
+
+    AiJobs(
+            JdbcTemplate db,
+            ObjectMapper json,
+            WriteRequests writes,
+            AiSources sources,
+            AiPlannerEdits planner,
+            AiMeetingEdits meetings) {
+        this.db = db;
+        this.json = json;
+        this.writes = writes;
+        this.sources = sources;
+        this.planner = planner;
+        this.meetings = meetings;
+    }
+
+    record Job(
+            UUID id,
+            UUID owner,
+            UUID team,
+            UUID meeting,
+            String kind,
+            String status,
+            JsonNode input,
+            JsonNode result,
+            String errorCode,
+            Instant createdAt) {}
+
+    record View(
+            UUID id,
+            String kind,
+            String status,
+            JsonNode result,
+            String errorCode,
+            Instant createdAt,
+            JsonNode input,
+            List<Application> applications) {}
+
+    record Application(
+            UUID id,
+            UUID jobId,
+            List<UUID> changedResourceIds,
+            List<UUID> appliedChangeIds,
+            Instant appliedAt,
+            Instant undoneAt) {}
+
+    record Applied(Application application, boolean created) {}
+
+    record Work(Job job, UUID token, List<Map<String, Object>> sources) {}
+
+    static final Set<String> MINUTES = Set.of("TEAM_MINUTES", "MEETING_TRANSCRIPT");
+
+    @Transactional
+    public View start(UUID actor, UUID key, JsonNode request) {
+        var kind = enumValue(AiInput.Kind.class, request.path("kind").asString(""));
+        UUID team = AiInput.id(request, "teamId"), meeting = AiInput.id(request, "meetingId");
+        if ((team == null) != (meeting == null)) throw new ApiFailure(VALIDATION_FAILED);
+        UUID member = team == null ? null : sources.member(team, meeting, actor);
+        UUID id = UUID.randomUUID();
+        var prior = writes.claimSingle(actor, "startAiJob", key, request.toString(), id);
+        if (prior.isPresent()) return get(actor, prior.get());
+        AiInput.validate(request, kind, team != null);
+        var original = json.createObjectNode();
+        for (String field :
+                List.of(
+                        "text",
+                        "audio",
+                        "ink",
+                        "image",
+                        "photo",
+                        "area",
+                        "sourceMaterialIds",
+                        "assetIds",
+                        "feedbackIds",
+                        "previousDecisionId",
+                        "recordingEpoch",
+                        "sketchTarget"))
+            if (request.hasNonNull(field)) original.set(field, request.get(field));
+        String sketch = AiInput.field(original, "sketchTarget", 20);
+        if (sketch != null
+                && (kind != AiInput.Kind.INK_OR_SKETCH
+                        || team == null
+                        || !Set.of("TEAM_MINUTES", "TEAM_SLIDES").contains(sketch)))
+            throw new ApiFailure(VALIDATION_FAILED);
+        String docKind = sketch == null ? kind.name() : sketch;
+        if (team != null && MINUTES.contains(docKind))
+            original.put("minutesVersion", meetings.minutesVersion(team, meeting, actor));
+        if (kind == AiInput.Kind.MEETING_TRANSCRIPT)
+            sources.checkRecording(actor, team, meeting, original);
+        UUID target = AiInput.id(request, "targetId");
+        if (target != null) {
+            if (team != null) throw new ApiFailure(VALIDATION_FAILED);
+            original.set(
+                    "target",
+                    planner.target(actor, request.path("targetResource").asString(""), target));
+        }
+        original.put("date", LocalDate.now(ZoneId.of("Asia/Seoul")).toString());
+        original.set(
+                "sources",
+                json.valueToTree(sources.resolve(actor, team, meeting, original, false)));
+        db.update(
+                "INSERT INTO ai_jobs(id,owner_id,team_id,meeting_id,member_id,kind,input,status) VALUES(?,?,?,?,?,?,?::jsonb,'PENDING')",
+                id,
+                actor,
+                team,
+                meeting,
+                member,
+                kind.name(),
+                original.toString());
+        return get(actor, id);
+    }
+
+    Job locked(UUID actor, UUID id) {
+        // Team writes, including consent withdrawal, lock the team before touching a job.
+        var scope =
+                db.queryForList(
+                        "SELECT team_id,meeting_id FROM ai_jobs WHERE id=? AND owner_id=?",
+                        id,
+                        actor);
+        if (scope.isEmpty()) throw new ApiFailure(NOT_FOUND);
+        UUID team = (UUID) scope.getFirst().get("team_id");
+        if (team != null) sources.member(team, (UUID) scope.getFirst().get("meeting_id"), actor);
+        return db
+                .query(
+                        """
+                        SELECT * FROM ai_jobs WHERE id=? AND owner_id=? AND created_at>now()-interval '30 days' FOR UPDATE
+                        """,
+                        (r, n) ->
+                                new Job(
+                                        id,
+                                        actor,
+                                        team,
+                                        r.getObject("meeting_id", UUID.class),
+                                        r.getString("kind"),
+                                        r.getString("status"),
+                                        tree(r.getString("input")),
+                                        tree(r.getString("result")),
+                                        r.getString("error_code"),
+                                        r.getTimestamp("created_at").toInstant()),
+                        id,
+                        actor)
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new ApiFailure(NOT_FOUND));
+    }
+
+    private JsonNode tree(String value) {
+        return value == null ? json.nullNode() : json.readTree(value);
+    }
+
+    void authorize(Job job) {
+        if (job.input.isNull()) return;
+        var references =
+                json.valueToTree(
+                        sources.resolve(job.owner, job.team, job.meeting, job.input, false));
+        if (job.input.has("sources") && !references.equals(job.input.get("sources")))
+            throw new ApiFailure(DRAFT_SOURCE_UNAVAILABLE);
+        if (job.kind.equals("MEETING_TRANSCRIPT"))
+            sources.checkRecording(job.owner, job.team, job.meeting, job.input);
+    }
+
+    @Transactional
+    public View get(UUID actor, UUID id) {
+        var job = locked(actor, id);
+        authorize(job);
+        return new View(
+                id,
+                job.kind,
+                job.status,
+                job.result,
+                job.errorCode,
+                job.createdAt,
+                job.input,
+                applications(id));
+    }
+
+    @Transactional
+    public List<Map<String, Object>> list(UUID actor, UUID team, UUID meeting) {
+        if ((team == null) != (meeting == null)) throw new ApiFailure(VALIDATION_FAILED);
+        if (team != null) sources.member(team, meeting, actor);
+        return db.queryForList(
+                """
+                SELECT id,kind,status FROM ai_jobs WHERE owner_id=? AND meeting_id IS NOT DISTINCT FROM ? AND created_at>now()-interval '30 days'
+                ORDER BY created_at DESC LIMIT 50
+                """,
+                actor,
+                meeting);
+    }
+
+    @Transactional
+    public JsonNode current(UUID actor, UUID id) {
+        var job = locked(actor, id);
+        authorize(job);
+        var target = job.input.path("target");
+        if (target.isObject())
+            return planner.target(
+                    actor, target.get("resource").asString(), AiInput.id(target, "id"));
+        if (job.team != null && MINUTES.contains(job.input.path("sketchTarget").asString(job.kind)))
+            return meetings.currentMinutes(job.team, job.meeting, actor);
+        return json.nullNode();
+    }
+
+    @Transactional
+    public View retry(UUID actor, UUID id, JsonNode body) {
+        var job = locked(actor, id);
+        authorize(job);
+        if (!Set.of("REVIEW", "FAILED").contains(job.status)
+                || job.input.path("deleted").asBoolean(false)
+                || !applications(id).isEmpty()) throw new ApiFailure(VERSION_CONFLICT);
+        var input = (ObjectNode) job.input.deepCopy();
+        if (body.path("refreshTarget").asBoolean(false)) {
+            var current = current(actor, id);
+            if (input.has("target") && current.isObject()) input.set("target", current);
+            else if (input.has("minutesVersion"))
+                input.put("minutesVersion", current.path("version").asInt(1));
+        }
+        if (body.has("correctedTranscript")) {
+            String text = AiInput.required(body, "correctedTranscript", 12000);
+            if (!Set.of("PERSONAL_AUDIO", "MEETING_TRANSCRIPT").contains(job.kind))
+                throw new ApiFailure(VALIDATION_FAILED);
+            input.put("correctedTranscript", text);
+        }
+        db.update(
+                "UPDATE ai_jobs SET status='PENDING',input=?::jsonb,result=NULL,error_code=NULL,attempt=NULL WHERE id=?",
+                input.toString(),
+                id);
+        return get(actor, id);
+    }
+
+    @Transactional
+    public void delete(UUID actor, UUID id, boolean original) {
+        var job = locked(actor, id);
+        if (original) {
+            // Keep only access references required by a retained review.
+            var refs = json.createObjectNode().put("deleted", true);
+            for (var key :
+                    List.of(
+                            "sourceMaterialIds",
+                            "feedbackIds",
+                            "assetIds",
+                            "previousDecisionId",
+                            "recordingEpoch",
+                            "sketchTarget",
+                            "minutesVersion"))
+                if (job.input.has(key)) refs.set(key, job.input.get(key));
+            db.update(
+                    "UPDATE ai_jobs SET input=?::jsonb,attempt=NULL,status=CASE WHEN result IS NULL THEN 'CANCELED' ELSE status END WHERE id=?",
+                    refs.toString(),
+                    id);
+        } else
+            db.update(
+                    "UPDATE ai_jobs SET result=NULL,status='CANCELED',attempt=NULL,error_code=NULL WHERE id=?",
+                    id);
+    }
+
+    @Transactional
+    public Work claim() {
+        var candidates =
+                db.queryForList(
+                        """
+                        SELECT id,owner_id FROM ai_jobs WHERE created_at>now()-interval '30 days' AND
+                        (status='PENDING' OR (status='RUNNING' AND leased_at<now()-interval '3 minutes')) ORDER BY created_at LIMIT 1
+                        """);
+        if (candidates.isEmpty()) return null;
+        UUID id = (UUID) candidates.getFirst().get("id"),
+                actor = (UUID) candidates.getFirst().get("owner_id"),
+                token = UUID.randomUUID();
+        Job job;
+        try {
+            job = locked(actor, id);
+        } catch (ApiFailure denied) {
+            db.update(
+                    "UPDATE ai_jobs SET status='FAILED',error_code='SOURCE_UNAVAILABLE',attempt=NULL WHERE id=? AND status IN ('PENDING','RUNNING')",
+                    id);
+            return null;
+        }
+        if (db.update(
+                        """
+                        UPDATE ai_jobs SET status='RUNNING',leased_at=now(),attempt=? WHERE id=? AND
+                        (status='PENDING' OR (status='RUNNING' AND leased_at<now()-interval '3 minutes'))
+                        """,
+                        token,
+                        id)
+                != 1) return null;
+        try {
+            authorize(job);
+            return new Work(
+                    job, token, sources.resolve(actor, job.team, job.meeting, job.input, true));
+        } catch (ApiFailure denied) {
+            db.update(
+                    "UPDATE ai_jobs SET status='FAILED',error_code='SOURCE_UNAVAILABLE',attempt=NULL WHERE id=?",
+                    id);
+            return null;
+        }
+    }
+
+    @Transactional
+    public void checkBeforeTransfer(Work work) {
+        var job = locked(work.job.owner, work.job.id);
+        if (!job.status.equals("RUNNING") || !Boolean.TRUE.equals(db.queryForObject(
+                "SELECT attempt=? FROM ai_jobs WHERE id=?", Boolean.class, work.token, job.id))) {
+            throw new ApiFailure(FORBIDDEN);
+        }
+        authorize(job);
+    }
+
+    @Transactional
+    public void finish(Work work, JsonNode response, String error) {
+        var job = locked(work.job.owner, work.job.id);
+        if (!job.status.equals("RUNNING")) return;
+        JsonNode result = null;
+        if (error == null) {
+            try {
+                authorize(job);
+                result = review(job, response);
+            } catch (RuntimeException invalid) {
+                error = "SOURCE_OR_RESULT_INVALID";
+            }
+        }
+        db.update(
+                "UPDATE ai_jobs SET result=?::jsonb,status=?,error_code=?,attempt=NULL WHERE id=? AND attempt=?",
+                result == null ? null : result.toString(),
+                error == null ? "REVIEW" : "FAILED",
+                error,
+                job.id,
+                work.token);
+    }
+
+    private ObjectNode review(Job job, JsonNode response) {
+        var result = json.createObjectNode();
+        result.putNull("draftId");
+        var changes = result.putArray("proposals");
+        var blocks = result.putArray("blocks");
+        var segments = result.putArray("transcript");
+        String transcript = AiInput.field(response, "transcriptText", 12000);
+        if (transcript != null) {
+            result.put("transcriptText", transcript);
+            for (var segment : response.path("segments")) {
+                String part = AiInput.field(segment, "text", 4000);
+                long start = Math.round(segment.path("start").asDouble(-1) * 1000),
+                        end = Math.round(segment.path("end").asDouble(-1) * 1000);
+                if (part != null
+                        && !part.isBlank()
+                        && start >= 0
+                        && end >= start
+                        && segments.size() < 2000)
+                    segments.addObject()
+                            .put("startMs", start)
+                            .put("endMs", end)
+                            .putNull("speaker")
+                            .put("text", part);
+            }
+        }
+        var clusters = result.putArray("clusters");
+        var feedback = AiInput.ids(job.input, "feedbackIds", 100);
+        for (var group : response.path("clusters")) {
+            var ids = AiInput.ids(group, "feedbackIds", 50);
+            if (!ids.isEmpty() && feedback.containsAll(ids) && clusters.size() < 30) {
+                var cluster =
+                        clusters.addObject().put("label", AiInput.required(group, "label", 120));
+                cluster.set("feedbackIds", json.valueToTree(ids));
+            }
+        }
+        result.set(
+                "sourceMaterialIds",
+                json.valueToTree(AiInput.ids(job.input, "sourceMaterialIds", 30)));
+        JsonNode target = job.input.path("target");
+        for (var item : response.path("items")) {
+            if (target.isObject() && !changes.isEmpty()) break;
+            String resource =
+                    job.team != null
+                            ? "MEETING_DRAFT"
+                            : target.path("resource").asString(item.path("resource").asString(""));
+            if (!Set.of("TASK", "EVENT", "ROUTINE", "REFLECTION", "MEETING_DRAFT")
+                            .contains(resource)
+                    || (job.team == null && resource.equals("MEETING_DRAFT")))
+                throw new ApiFailure(VALIDATION_FAILED);
+            var after = json.createObjectNode();
+            for (String k :
+                    List.of(
+                            "note",
+                            "plannedDate",
+                            "dueAt",
+                            "startsAt",
+                            "repeat",
+                            "isCompleted",
+                            "routineStatus")) {
+                if (item.hasNonNull(k)
+                        && (!item.path(k).isString() || !item.path(k).asString("").isBlank()))
+                    after.set(k, item.get(k));
+                else if (target.hasNonNull(k)) after.set(k, target.get(k));
+                else after.putNull(k);
+            }
+            if (after.path("note").isNull() && target.hasNonNull("memo"))
+                after.set("note", target.get("memo"));
+            after.put("title", AiInput.required(item, "title", 120));
+            if (MINUTES.contains(job.input.path("sketchTarget").asString(job.kind))) {
+                after.put("decision", AiInput.field(item, "decision", 1000));
+            }
+            boolean remove =
+                    target.isObject()
+                            && Set.of("TASK", "EVENT").contains(resource)
+                            && item.path("action").asString("").equals("REMOVE");
+            var proposal =
+                    changes.addObject()
+                            .put("id", UUID.randomUUID().toString())
+                            .put("resource", resource)
+                            .put(
+                                    "action",
+                                    remove ? "REMOVE" : target.isObject() ? "UPDATE" : "CREATE");
+            String quote=AiInput.field(item,"evidence",400);
+            if (quote!=null && !quote.isBlank() && (job.input.path("text").asString("").contains(quote)
+                    || (transcript!=null && transcript.contains(quote))
+                    || job.input.path("sources").valueStream().anyMatch(s->s.path("body").asString("").contains(quote))))
+                proposal.put("evidence",quote);
+            proposal.set("before", target.isObject() ? target : json.nullNode());
+            proposal.set("after", after);
+            proposal.set("resourceId", target.has("id") ? target.get("id") : json.nullNode());
+            proposal.set(
+                    "expectedVersion",
+                    target.has("version")
+                            ? target.get("version")
+                            : job.input.has("minutesVersion")
+                                    ? job.input.get("minutesVersion")
+                                    : json.nullNode());
+            var needs = proposal.putArray("needsConfirmation");
+            if (remove) needs.add("SCOPE");
+            for (var flag : item.path("needsConfirmation"))
+                if (Set.of("DATE", "TIME", "SCOPE", "ASSIGNEE", "CONFLICT")
+                        .contains(flag.asString(""))) needs.add(flag.asString());
+            if (resource.equals("EVENT") && !after.hasNonNull("startsAt")) needs.add("TIME");
+            if (resource.equals("REFLECTION") && !after.hasNonNull("plannedDate"))
+                needs.add("DATE");
+            if (job.team != null)
+                blocks.addObject()
+                        .put("title", after.get("title").asString())
+                        .put("body", after.path("note").asString(""))
+                        .putNull("speakerNotes");
+        }
+        if (changes.isEmpty() && clusters.isEmpty()) throw new ApiFailure(VALIDATION_FAILED);
+        return result;
+    }
+
+    private List<Application> applications(UUID job) {
+        return db.query(
+                "SELECT * FROM ai_applications WHERE job_id=? ORDER BY applied_at",
+                (r, n) -> {
+                    UUID id = r.getObject("id", UUID.class);
+                    return new Application(
+                            id,
+                            job,
+                            db.queryForList(
+                                    "SELECT resource_id FROM ai_applied_changes WHERE application_id=? ORDER BY resource_id",
+                                    UUID.class,
+                                    id),
+                            db.queryForList(
+                                    "SELECT change_id FROM ai_applied_changes WHERE application_id=?",
+                                    UUID.class,
+                                    id),
+                            r.getTimestamp("applied_at").toInstant(),
+                            r.getTimestamp("undone_at") == null
+                                    ? null
+                                    : r.getTimestamp("undone_at").toInstant());
+                },
+                job);
+    }
+
+    @Transactional
+    public Applied apply(UUID actor, UUID jobId, UUID key, JsonNode body) {
+        var job = locked(actor, jobId);
+        authorize(job);
+        UUID application = UUID.randomUUID();
+        var replay =
+                writes.claimSingle(actor, "applyAiSelection", key, jobId + "/" + body, application);
+        if (replay.isPresent()) return new Applied(findApplication(jobId, replay.get()), false);
+        var items = body.path("items");
+        if (!job.status.equals("REVIEW")
+                || !items.isArray()
+                || items.isEmpty()
+                || items.size() > 50) throw new ApiFailure(VALIDATION_FAILED);
+        db.update("INSERT INTO ai_applications(id,job_id) VALUES(?,?)", application, jobId);
+        String docKind = job.input.path("sketchTarget").asString(job.kind);
+        int minutesVersion = MINUTES.contains(docKind) ? db.queryForObject(
+                "SELECT coalesce(minutes_head,?) FROM ai_jobs WHERE id=?",Integer.class,job.input.path("minutesVersion").asInt(1),jobId) : 0;
+        for (var selection : items) {
+            UUID change = AiInput.id(selection, "changeId");
+            var p =
+                    job.result
+                            .path("proposals")
+                            .valueStream()
+                            .filter(v -> v.path("id").asString().equals(String.valueOf(change)))
+                            .findFirst()
+                            .orElseThrow(() -> new ApiFailure(VALIDATION_FAILED));
+            if (!Objects.equals(
+                            p.path("expectedVersion").asInt(0),
+                            selection.path("expectedVersion").asInt(0))
+                    || !db.queryForList(
+                                    "SELECT change_id FROM ai_applied_changes WHERE job_id=? AND change_id=?",
+                                    jobId,
+                                    change)
+                            .isEmpty()) throw new ApiFailure(VERSION_CONFLICT);
+            var value = p.path("after").deepCopy();
+            var edited = selection.path("editedValue");
+            if (!p.path("needsConfirmation").isEmpty() && (!edited.isObject() || !selection.path("confirmed").asBoolean(false)))
+                throw new ApiFailure(VALIDATION_FAILED);
+            if (edited.isObject()) ((ObjectNode) value).setAll((ObjectNode) edited);
+            if (!value.hasNonNull("title")) throw new ApiFailure(VALIDATION_FAILED);
+            String resource = p.get("resource").asString();
+            var edit =
+                    p.path("action").asString().equals("REMOVE")
+                            ? planner.remove(actor, resource, p.path("before"))
+                            : job.team == null
+                                    ? planner.apply(
+                                            actor, resource, value, p.path("before"), change)
+                                    : meetings.apply(
+                                            job.team,
+                                            job.meeting,
+                                            actor,
+                                            docKind,
+                                            value,
+                                            minutesVersion,
+                                            change,
+                                            AiInput.ids(job.input, "sourceMaterialIds", 30));
+            if (MINUTES.contains(docKind)) minutesVersion = edit.version();
+            db.update(
+                    "INSERT INTO ai_applied_changes VALUES(?,?,?,?,?,?,?::jsonb)",
+                    jobId,
+                    change,
+                    application,
+                    resource,
+                    edit.id(),
+                    edit.version(),
+                    edit.previous().toString());
+        }
+        if(MINUTES.contains(docKind)) db.update("UPDATE ai_jobs SET minutes_head=? WHERE id=?",minutesVersion,jobId);
+        return new Applied(findApplication(jobId, application), true);
+    }
+
+    private Application findApplication(UUID job, UUID id) {
+        return applications(job).stream()
+                .filter(v -> v.id.equals(id))
+                .findFirst()
+                .orElseThrow(() -> new ApiFailure(NOT_FOUND));
+    }
+
+    @Transactional
+    public Application undo(UUID actor, UUID id, UUID app, UUID key) {
+        var job = locked(actor, id);
+        var application = findApplication(id, app);
+        writes.claimSingle(actor, "undoAiApplication", key, id + "/" + app, app);
+        if (application.undoneAt != null) return application;
+        var rows =
+                db.queryForList(
+                        "SELECT * FROM ai_applied_changes WHERE application_id=? ORDER BY after_version DESC",
+                        app);
+        int restoredVersion = 0;
+        String kind = job.input.path("sketchTarget").asString(job.kind);
+        if(MINUTES.contains(kind)) {
+            UUID latest=db.queryForObject("""
+                    SELECT c.application_id FROM ai_applied_changes c JOIN ai_applications a ON a.id=c.application_id
+                    WHERE c.job_id=? AND a.undone_at IS NULL ORDER BY c.after_version DESC LIMIT 1
+                    """,UUID.class,id);
+            if(!app.equals(latest)) throw new ApiFailure(VERSION_CONFLICT);
+            restoredVersion=db.queryForObject("SELECT minutes_head FROM ai_jobs WHERE id=?",Integer.class,id);
+        }
+        for (var row : rows) {
+            UUID resource = (UUID) row.get("resource_id");
+            int version = (int) row.get("after_version");
+            var before = tree(row.get("previous").toString());
+            if (job.team == null)
+                planner.undo(actor, (String) row.get("resource"), resource, version, before);
+            else {
+                meetings.undo(
+                        job.team,
+                        job.meeting,
+                        actor,
+                        kind,
+                        resource,
+                        restoredVersion == 0 ? version : restoredVersion,
+                        before);
+                if (MINUTES.contains(kind) && !before.isNull())
+                    restoredVersion = meetings.minutesVersion(job.team, job.meeting, actor);
+            }
+        }
+        if(MINUTES.contains(kind)) db.update("UPDATE ai_jobs SET minutes_head=? WHERE id=?",meetings.minutesVersion(job.team,job.meeting,actor),id);
+        db.update("UPDATE ai_applications SET undone_at=now() WHERE id=?", app);
+        return findApplication(id, app);
+    }
+}

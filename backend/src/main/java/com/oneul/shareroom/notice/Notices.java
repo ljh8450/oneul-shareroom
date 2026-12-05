@@ -27,21 +27,25 @@ import static com.oneul.shareroom.api.ApiRequest.*;
 public class Notices {
     private static final String DISPATCH = """
             SELECT d.id, d.sequence, d.meeting_id, d.source_message_id, d.publication_id,
-                d.kind, d.title, d.deliver_at, d.status,
+                CASE WHEN auto.kind='SCHEDULE' THEN 'SCHEDULE_UPDATE' WHEN auto.kind IS NOT NULL THEN 'PREPARATION'
+                     ELSE d.kind END AS kind, d.title, d.deliver_at, d.status,
                 (SELECT count(*) FROM notice_recipients r WHERE r.dispatch_id = d.id) AS recipient_count
-            FROM notice_dispatches d WHERE d.team_id = ?
+            FROM notice_dispatches d LEFT JOIN team_notice_publications auto ON auto.dispatch_id=d.id WHERE d.team_id = ?
+            """;
+    private static final String CURRENT_AUTOMATION = """
+            LEFT JOIN team_notice_publications auto ON auto.dispatch_id=r.dispatch_id
+            LEFT JOIN current_team_notice_publications live ON live.dispatch_id=auto.dispatch_id
+            WHERE m.account_id=? AND m.revoked_at IS NULL AND (auto.dispatch_id IS NULL OR live.dispatch_id IS NOT NULL)
             """;
     private static final String ACTIVE_RECIPIENT = """
             FROM notice_recipients r JOIN memberships m ON m.id = r.membership_id
-            WHERE m.account_id = ? AND m.revoked_at IS NULL
-            """;
+            """ + CURRENT_AUTOMATION;
     private static final String INBOX = """
-            SELECT r.id, r.sequence, r.dispatch_id, r.team_id, d.meeting_id, d.publication_id,
-                d.title, d.body, r.created_at, r.read_at
+            SELECT r.id, r.sequence, r.dispatch_id, r.team_id, d.meeting_id, coalesce(live.publication_id,d.publication_id) AS publication_id,
+                d.title, coalesce(live.body,d.body) AS body, r.created_at, r.read_at
             FROM notice_recipients r JOIN memberships m ON m.id = r.membership_id
             JOIN notice_dispatches d ON d.id = r.dispatch_id
-            WHERE m.account_id = ? AND m.revoked_at IS NULL
-            """;
+            """ + CURRENT_AUTOMATION;
 
     private final JdbcTemplate jdbc;
     private final TeamService teams;

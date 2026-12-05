@@ -50,6 +50,15 @@ public class TeamEntitlements {
 
     @Transactional
     public View apply(UUID teamId, UUID actor, Settings request) {
+        return apply(teamId, actor, null, request);
+    }
+
+    @Transactional
+    public View applyBilling(UUID teamId, String eventId, Instant paidUntil) {
+        return apply(teamId, null, eventId, new Settings(Plan.PAID, paidUntil, null, true, true, true, null));
+    }
+
+    private View apply(UUID teamId, UUID actor, String billingEventId, Settings request) {
         jdbc.queryForObject("SELECT id FROM teams WHERE id = ? FOR UPDATE", UUID.class, teamId);
         var previous = configured(teamId);
         if (request.metricsEnabled() == null) request = new Settings(request.plan(), request.validUntil(), request.historyDepth(),
@@ -67,9 +76,9 @@ public class TeamEntitlements {
                 request.historyDepth(), request.searchEnabled(), request.versionHistoryEnabled(), request.auditHistoryEnabled(),
                 request.metricsEnabled());
         jdbc.update("""
-                INSERT INTO team_entitlement_changes (id, team_id, actor_id, before_state, after_state, changed_at)
-                VALUES (?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), ?)
-                """, UUID.randomUUID(), teamId, actor, json.writeValueAsString(previous), json.writeValueAsString(request),
+                INSERT INTO team_entitlement_changes (id, team_id, actor_id, billing_event_id, before_state, after_state, changed_at)
+                VALUES (?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), ?)
+                """, UUID.randomUUID(), teamId, actor, billingEventId, json.writeValueAsString(previous), json.writeValueAsString(request),
                 Timestamp.from(clock.instant()));
         return current(teamId);
     }

@@ -1,3 +1,4 @@
+import { AiPanel } from './AiPanel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MeetingDate } from './MeetingFields';
 import { recordUsage } from './entitlementApi';
@@ -12,9 +13,9 @@ import { TeamApiError, teamErrorMessage } from './teamApi';
 import { meetingPath, navigateTo } from './teamEntry';
 import { getPersonalTask, getPlannerDay, getToday, updatePersonalTask } from './todayApi';
 import type { PersonalTask, PlannerItem, PlannerKind } from './todayApi';
+import { ExternalCalendar, ItemReminder } from './ConnectedPlanner';
 import { TodayTask } from './TodayTask';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
-import './today.css';
 
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
@@ -102,7 +103,8 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
 }) {
   const editingIds = useRef(new Set<string>());
   const read = useCallback((signal: AbortSignal) => readTodayPage(date, taskId, editingIds.current, signal), [date, taskId]);
-  const query = useTeamQuery(read, active, checkSession, true);
+  const [aiRevision,setAiRevision]=useState(0);
+  const query = useTeamQuery(read, active, checkSession, true, aiRevision);
   const data = query.result.kind === 'ready' ? query.result.data : null;
   const error = query.result.kind === 'error' ? query.result.error :
     query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
@@ -175,6 +177,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     return <div className="today-item" key={task.id}>
       <ManualTask task={task} accountId={accountId} checkSession={checkSession} onUpdate={replaceTask}
         edit={() => setEditor({ kind: 'task', item: task })} share={() => setSharingTaskId(task.id)} reload={query.reload} />
+      {task.dueAt && !task.completedAt && <ItemReminder kind="TASK" id={task.id}/>}
     </div>;
   }
 
@@ -228,9 +231,10 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
             {schedule.map(entry => <li key={entry.type + entry.item.id}>
               <span className="team-role">{entry.type === 'meeting' ? '팀 회차' : '개인 약속'}</span>
               {entry.type === 'meeting' ? <a className="team-text-link" href={meetingPath(entry.item.teamId, entry.item.id)}>{entry.item.title}</a>
-                : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'}
+                : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'} autoFocus={location.hash.endsWith('-event-' + entry.item.id)}
                   onClick={() => setEditor({ kind: 'event', item: entry.item })}>{entry.item.title}</button>}
               <MeetingDate value={entry.item.startsAt} />
+              {entry.type === 'event' && <ItemReminder kind="PERSONAL_EVENT" id={entry.item.id}/>}
               {entry.type === 'event' && entry.item.endsAt && <span className="team-meta">종료 <MeetingDate value={entry.item.endsAt} /></span>}
               {entry.type === 'event' && entry.item.memo && <p className="planner-memo">{entry.item.memo}</p>}
             </li>)}
@@ -256,17 +260,22 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
               {index === capturedTasks.length && <h2 className="today-selected">지난 완료</h2>}
               <TodayTask task={task} accountId={accountId} checkSession={checkSession}
                 onUpdate={replaceTask} trackEditing={trackEditing} reload={query.reload} share={() => setSharingTaskId(task.id)} />
+              {task.dueAt && !task.completedAt && <ItemReminder kind="TASK" id={task.id}/>}
             </div>)}
           </section>
           {data.extra.filter(task => !task.capturedDate).map(manualRow)}
         </div>
       </div>
       <div className="planner-day-sections" key={data.date}>
+        {visible && <ExternalCalendar date={data.date}/>}
         <RoutinePanel date={data.date} editable={!date || data.date === accountToday} accountId={accountId} checkSession={checkSession}
-          onChange={refreshReflection} />
+          onChange={refreshReflection} dataRevision={aiRevision} />
         <ReflectionPanel date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}
           accountId={accountId} checkSession={checkSession} reloadToday={query.reload} dataRevision={reflectionRevision} />
       </div>
+      {visible && <AiPanel key={accountId} accountId={accountId} date={data.date} dataRevision={reflectionRevision} targets={[
+        ...[...data.tasks,...data.unplannedTasks].filter((t,i,a)=>!t.source && a.findIndex(x=>x.id===t.id)===i).map(t=>({...t,resource:'TASK' as const})),
+        ...data.events.map(e=>({...e,resource:'EVENT' as const}))]} onApplied={()=>{setAiRevision(v=>v+1);refreshReflection();}}/>}
       <AttachmentPanel context={{ kind: 'personal' }} accountId={accountId} verified={visible && !query.checking}
         checkSession={checkSession} />
     </div>}

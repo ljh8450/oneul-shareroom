@@ -1,10 +1,11 @@
-import type { MouseEvent } from 'react';
+import { lazy, Suspense, type MouseEvent } from 'react';
 import type { Account } from './session';
 import { useDevicePush } from './devicePush';
 import { TeamHome, TeamUnavailable } from './TeamHome';
 import { TeamList } from './TeamList';
 import { MeetingPage } from './MeetingPage';
-import { TodayPage } from './TodayPage';
+import { PlannerSession, ReminderDestination } from './ConnectedPlanner';
+
 import { NotificationSettings } from './NotificationSettings';
 import { NoticeInbox } from './NoticeInbox';
 import { ProfileSettings } from './ProfileSettings';
@@ -18,6 +19,8 @@ import './teams.css';
 import './meetings.css';
 import './notices.css';
 import './support.css';
+
+const TodayPage = lazy(() => import('./TodayPage').then(module => ({ default: module.TodayPage })));
 
 const seoulDate = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
@@ -118,9 +121,9 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
       </header>
       <div className="workspace-layout">
         <nav className="workspace-nav" aria-label="주요 탐색">
-          <a href="/today" aria-current={entry.kind === 'today' ? 'page' : undefined}>오늘</a>
+          <a href="/today" aria-current={entry.kind === 'today' ? 'page' : entry.kind === 'personal-reminder' ? 'location' : undefined}>오늘</a>
           <a href="/" aria-current={entry.kind === 'list' ? 'page'
-            : ['today', 'inbox', 'notifications', 'profile', 'support', 'operations'].includes(entry.kind) ? undefined : 'location'}>팀</a>
+            : ['today', 'personal-reminder', 'inbox', 'notifications', 'profile', 'support', 'operations'].includes(entry.kind) ? undefined : 'location'}>팀</a>
           <a href={inboxPath} aria-current={entry.kind === 'inbox' ? 'page' : undefined}>알림함</a>
           <a href={notificationsPath} aria-current={entry.kind === 'notifications' ? 'page' : undefined}>알림 설정</a>
           {account.operator && <a href={operationsPath} aria-current={entry.kind === 'operations' ? 'page' : undefined}>운영</a>}
@@ -129,7 +132,8 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
           {!active && <p className="loading" role="status">
             <span className="spinner" aria-hidden="true" />화면을 준비하고 있어요.
           </p>}
-          <div hidden={!active}>
+          <PlannerSession.Provider value={{ accountId: account.id, checkSession }}><div hidden={!active}>
+            {active && entry.kind === 'personal-reminder' && <ReminderDestination key={entry.id} id={entry.id}/>}
             {logoutFailed && <p className="team-message team-error" role="alert">로그아웃을 완료하지 못했어요. 다시 시도해 주세요.</p>}
             {entry.kind === 'invite' && <Invite key={entry.token} token={entry.token} account={account} checkSession={checkSession} />}
             {entry.kind === 'detail' && <TeamHome key={entry.id} teamId={entry.id} accountId={account.id}
@@ -145,10 +149,10 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {entry.kind === 'profile' && <ProfileSettings account={account} active={active} checkSession={checkSession}
               accountDeleted={accountDeleted} />}
             {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
-            {entry.kind === 'today' && <TodayPage accountId={account.id} accountToday={account.today} active={active} checkSession={checkSession}
-              taskId={entry.taskId} date={entry.date} />}
+            {entry.kind === 'today' && <Suspense fallback={<p role="status">오늘 목록을 불러오고 있어요.</p>}><TodayPage accountId={account.id} accountToday={account.today} active={active} checkSession={checkSession}
+              taskId={entry.taskId} date={entry.date} /></Suspense>}
             {entry.kind === 'not-found' && <TeamUnavailable />}
-          </div>
+          </div></PlannerSession.Provider>
         </main>
       </div>
     </div>
