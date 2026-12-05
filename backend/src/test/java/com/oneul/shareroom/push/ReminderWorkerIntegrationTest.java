@@ -54,12 +54,14 @@ class ReminderWorkerIntegrationTest {
 
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ReminderJobs jobs;
+    @Autowired private NoticePushJobs noticeJobs;
     @Autowired private ObjectMapper json;
     @MockitoBean private Clock clock;
 
     @BeforeEach
     void resetQueue() {
         jdbc.update("DELETE FROM reminder_jobs");
+        jdbc.update("DELETE FROM notice_delivery_attempts");
         when(clock.instant()).thenReturn(NOW);
     }
 
@@ -225,6 +227,62 @@ class ReminderWorkerIntegrationTest {
     private ReminderWorker worker(WebPushSender.Transport transport) {
         return new ReminderWorker(jobs, new WebPushSender(PUBLIC_KEY, PRIVATE_KEY, SUBJECT, json, clock, transport),
                 clock);
+    }
+
+    @Test
+    void recordsNoticeProviderAcceptanceIndependentlyOfReadAndSkipsRevokedRecipients() {
+        var active = fixture(NOW.plusSeconds(120));
+        var revoked = fixture(NOW.plusSeconds(120));
+        UUID activeAttempt = noticeAttempt(active);
+        UUID revokedAttempt = noticeAttempt(revoked);
+        jdbc.update("UPDATE memberships SET revoked_at = ? WHERE id = ?", Timestamp.from(NOW), revoked.membership());
+        var calls = new AtomicInteger();
+        var sender = new WebPushSender(PUBLIC_KEY, PRIVATE_KEY, SUBJECT, json, clock, request -> {
+            calls.incrementAndGet();
+            assertThat(request.uri().getPath()).endsWith(active.subscription().toString());
+            assertThat(request.headers().firstValue("Content-Encoding")).contains("aes128gcm");
+            return new WebPushSender.Response(201, null);
+        });
+        var worker = new NoticePushWorker(noticeJobs, sender);
+        worker.poll();
+        worker.poll();
+        assertThat(calls.get()).isEqualTo(1);
+        assertThat(noticeStatus(activeAttempt)).isEqualTo("ACCEPTED");
+        assertThat(noticeStatus(revokedAttempt)).isEqualTo("CANCELED");
+        assertThat(jdbc.queryForObject("""
+                SELECT r.read_at FROM notice_recipients r JOIN notice_delivery_attempts a ON a.recipient_id = r.id
+                WHERE a.id = ?
+                """, Timestamp.class, activeAttempt)).isNull();
+    }
+
+    @Test
+    void recordsUncertainNoticeDeliveryWithoutSendingAgain() {
+        UUID attempt = noticeAttempt(fixture(NOW.plusSeconds(120)));
+        assertThat(noticeJobs.claim()).contains(attempt);
+        when(clock.instant()).thenReturn(NOW.plusSeconds(61));
+        assertThat(noticeJobs.claim()).isEmpty();
+        assertThat(noticeStatus(attempt)).isEqualTo("UNKNOWN");
+    }
+
+    private UUID noticeAttempt(Fixture fixture) {
+        UUID team = jdbc.queryForObject("SELECT team_id FROM meetings WHERE id = ?", UUID.class, fixture.meeting());
+        UUID dispatch = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO notice_dispatches (id, team_id, meeting_id, kind, title, body, deliver_at, status)
+                VALUES (?, ?, ?, 'TEAM', '제목', '비공개 내용', ?, 'PUBLISHED')
+                """, dispatch, team, fixture.meeting(), Timestamp.from(NOW));
+        UUID recipient = jdbc.queryForObject("""
+                INSERT INTO notice_recipients (team_id, dispatch_id, membership_id, created_at)
+                VALUES (?, ?, ?, ?) RETURNING id
+                """, UUID.class, team, dispatch, fixture.membership(), Timestamp.from(NOW));
+        return jdbc.queryForObject("""
+                INSERT INTO notice_delivery_attempts (recipient_id, subscription_id, subscription_updated_at, queued_at)
+                SELECT ?, s.id, s.updated_at, ? FROM push_subscriptions s WHERE s.id = ? RETURNING id
+                """, UUID.class, recipient, Timestamp.from(NOW), fixture.subscription());
+    }
+
+    private String noticeStatus(UUID id) {
+        return jdbc.queryForObject("SELECT status FROM notice_delivery_attempts WHERE id = ?", String.class, id);
     }
 
     private Fixture fixture(Instant startsAt) {

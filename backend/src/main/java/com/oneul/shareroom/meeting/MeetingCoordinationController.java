@@ -85,6 +85,13 @@ class MeetingCoordinationController {
                 .header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).body(result.publication());
     }
 
+    @GetMapping("/minutes/{publicationId}")
+    ResponseEntity<MeetingMinutes.Publication> publicationById(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String meetingId, @PathVariable String publicationId) {
+        return privateResponse(minutes.publicationById(parseUuid(teamId), parseUuid(meetingId), accountId(user),
+                parseUuid(publicationId)));
+    }
+
     private static <T> ResponseEntity<T> privateResponse(T data) {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).body(data);
     }

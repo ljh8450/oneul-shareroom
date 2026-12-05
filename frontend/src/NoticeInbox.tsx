@@ -1,0 +1,65 @@
+import { useCallback } from 'react';
+import { MeetingDate, MeetingError } from './MeetingFields';
+import { getInbox, markNoticeRead } from './noticeApi';
+import type { InboxNotice } from './noticeApi';
+import { meetingPath, navigateTo, notificationsPath, supportPath, teamPath } from './teamEntry';
+import { TeamApiError } from './teamApi';
+import { useTeamAction, useTeamQuery } from './useTeamRequests';
+
+export function NoticeInbox({ accountId, active, checkSession }: {
+  accountId: string; active: boolean; checkSession: () => void;
+}) {
+  const read = useCallback((signal: AbortSignal) => getInbox(null, signal), []);
+  const query = useTeamQuery(read, active, checkSession, true);
+  const action = useTeamAction(checkSession);
+  const data = query.result.kind === 'ready' && !query.result.refreshFailure ? query.result.data : null;
+  const error = query.result.kind === 'error' ? query.result.error
+    : query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
+  const busy = !active || query.checking || action.busy;
+
+  async function open(item: InboxNotice, signal: AbortSignal) {
+    try {
+      const latest = await markNoticeRead(item.id, accountId, signal);
+      if (signal.aborted) return;
+      const path = latest.meetingId ? meetingPath(latest.teamId, latest.meetingId) : teamPath(latest.teamId);
+      navigateTo(path + (latest.publicationId ? '#minutes-' + latest.publicationId : ''));
+    } catch (error) {
+      if (!signal.aborted && error instanceof TeamApiError && [403, 404].includes(error.status)) query.reload();
+      throw error;
+    }
+  }
+
+  return <section className="team-card catalog-panel" aria-labelledby="inbox-heading">
+    <div className="notice-heading">
+      <div><h1 id="inbox-heading">알림함</h1>
+        {data && <p className="team-meta" role="status">읽지 않은 알림 {data.unreadCount}건</p>}
+      </div>
+      <a className="team-text-link" href={notificationsPath}>알림 설정</a>
+    </div>
+    {!data && query.checking && <p role="status">알림을 확인하고 있어요.</p>}
+    <MeetingError error={error ?? action.error} />
+    {data && (data.items.length ? <ul className="meeting-preparations catalog-items">
+      {data.items.map(item => <li key={item.id} className={'notice-row' + (item.readAt ? '' : ' notice-unread')}>
+        <div className="notice-heading"><strong>{item.title}</strong>
+          <span className="team-meta">{item.readAt ? '읽음' : '읽지 않음'}</span></div>
+        <p className="meeting-summary">{item.body}</p>
+        <p className="team-meta"><MeetingDate value={item.createdAt} /></p>
+        <button type="button" className="team-text-button" disabled={busy}
+          onClick={() => void action.run(signal => open(item, signal))}>
+          {item.publicationId ? '회의록 열기' : item.meetingId ? '회차 열기' : '팀 열기'}
+        </button>
+      </li>)}
+    </ul> : <p>받은 알림이 없어요.</p>)}
+    <div className="team-actions">
+      {data?.nextCursor && <button type="button" className="team-secondary" disabled={busy}
+        onClick={() => void action.run(async signal => {
+          const cursor = data.nextCursor;
+          const older = await getInbox(cursor, signal);
+          if (!signal.aborted) query.update(previous => previous.nextCursor === cursor
+            ? { ...older, items: [...previous.items, ...older.items] } : previous);
+        })}>지난 알림 더 보기</button>}
+      <button type="button" className="team-text-button" disabled={busy} onClick={query.reload}>알림함 새로고침</button>
+      <a className="team-text-link" href={supportPath}>알림 문의하기</a>
+    </div>
+  </section>;
+}

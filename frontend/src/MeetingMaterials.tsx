@@ -4,9 +4,11 @@ import type { Material, MaterialKind, MaterialWrite } from './meetingApi';
 import { ConfirmationDialog, MeetingError } from './MeetingFields';
 import { meetingPath } from './teamEntry';
 import { useTeamAction } from './useTeamRequests';
+import { recordUsage } from './entitlementApi';
 
-export function MaterialsPanel({ title, teamId, items, revoke, canConfirm, checkSession }: {
-  title: string; teamId: string; items: Material[]; canConfirm: boolean; checkSession: () => void;
+export function MaterialsPanel({ title, teamId, meetingId, accountId, items, revoke, canConfirm, checkSession }: {
+  title: string; teamId: string; meetingId?: string; accountId: string; items: Material[];
+  canConfirm: boolean; checkSession: () => void;
   revoke?: (id: string, signal: AbortSignal) => Promise<void>;
 }) {
   const heading = useId();
@@ -57,11 +59,15 @@ export function MaterialsPanel({ title, teamId, items, revoke, canConfirm, check
             </label>
             <span className="team-role">{materialKinds[item.kind]}</span>
           </div>
-          <p className="team-meta">최초 출처 · <a href={meetingPath(teamId, item.sourceMeetingId)}>{item.sourceMeetingTitle}</a></p>
+          {item.sourceMeetingId && <p className="team-meta">최초 출처 · <a href={meetingPath(teamId, item.sourceMeetingId)}>
+            {item.sourceMeetingTitle}</a></p>}
           {item.authorDisplayName && <p className="team-meta">작성자 · {item.authorDisplayName}</p>}
           <div className="meeting-inline-actions">
             <a className="team-text-link" href={item.url} target="_blank" rel="noopener noreferrer"
-              aria-label={item.title + ' 원문 열기 (새 탭)'}>원문 열기 ↗</a>
+              aria-label={item.title + ' 원문 열기 (새 탭)'} onClick={() => {
+                const context = meetingId ?? item.sourceMeetingId;
+                if (canConfirm) recordUsage(accountId, 'SOURCE_OPENED', teamId, context);
+              }}>원문 열기 ↗</a>
             {revoke && <button type="button" className="team-text-button team-danger-text"
               aria-label={item.title + ' 공개 철회'} onClick={() => { action.setError(null); setAskingId(item.id); }}>
               공개 철회

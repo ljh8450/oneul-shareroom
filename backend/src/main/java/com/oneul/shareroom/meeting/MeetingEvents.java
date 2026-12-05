@@ -68,7 +68,7 @@ class MeetingEvents {
     SseEmitter subscribe(UUID teamId, UUID meetingId, UUID actor, String sessionId) {
         UUID membership = teams.requireMember(teamId, actor);
         var joined = jdbc.queryForList("""
-                SELECT m.joined_at FROM memberships m JOIN meetings r ON r.team_id = m.team_id
+                SELECT m.joined_at FROM memberships m JOIN visible_team_meetings r ON r.team_id = m.team_id
                 WHERE m.id = ? AND r.id = ? AND m.revoked_at IS NULL
                 """, Timestamp.class, membership, meetingId).stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
         long cursor = jdbc.queryForObject("SELECT COALESCE(MAX(id), 0) FROM meeting_events WHERE meeting_id = ?",

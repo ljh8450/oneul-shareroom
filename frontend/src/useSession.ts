@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { endSession, readAccount } from './session';
 import type { Account } from './session';
 
-type SignedOutReason = 'signed-out' | 'expired' | 'login-failed';
+type SignedOutReason = 'signed-out' | 'expired' | 'login-failed' | 'account-deleted';
 
 type SessionState =
   | { kind: 'checking' | 'unavailable'; account?: Account }
@@ -153,10 +153,7 @@ export function useSession() {
     try {
       const reason = await endSession(controller.signal, accountId, subscriptionId);
       if (controller.signal.aborted) return false;
-      signedIn.current = false;
-      rememberSession(false);
-      setState({ kind: 'signed-out', reason });
-      notifySessionChange();
+      finishSession(reason);
       return true;
     } catch {
       endingSession.current = false;
@@ -168,5 +165,15 @@ export function useSession() {
     }
   }
 
-  return { state, refresh, signOut, workspaceRevision, checkingSession };
+  function finishSession(reason: SignedOutReason) {
+    request.current?.abort();
+    request.current = null;
+    signedIn.current = false;
+    rememberSession(false);
+    setCheckingSession(false);
+    setState({ kind: 'signed-out', reason });
+    notifySessionChange();
+  }
+
+  return { state, refresh, signOut, finishSession, workspaceRevision, checkingSession };
 }

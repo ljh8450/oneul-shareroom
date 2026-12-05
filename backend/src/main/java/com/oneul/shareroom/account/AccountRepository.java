@@ -11,8 +11,20 @@ import org.springframework.data.repository.query.Param;
 public interface AccountRepository extends JpaRepository<Account, UUID> {
     Optional<Account> findByOidcIssuerAndOidcSubject(String oidcIssuer, String oidcSubject);
 
+    @Query(value = """
+            SELECT EXISTS (SELECT 1 FROM accounts a WHERE a.id = :id AND a.deleted_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM account_deletion_ledger d WHERE d.account_id = a.id))
+            """, nativeQuery = true)
+    boolean isActive(@Param("id") UUID id);
+
+    @Query(value = """
+            SELECT EXISTS (SELECT 1 FROM account_deletion_ledger
+                WHERE identity_hash = account_identity_hash(:issuer, :subject))
+            """, nativeQuery = true)
+    boolean isDeletedIdentity(@Param("issuer") String issuer, @Param("subject") String subject);
+
     @Modifying
-    @Query("update Account a set a.displayName = :displayName where a.id = :id")
+    @Query(value = "UPDATE accounts SET display_name = :displayName WHERE id = :id AND deleted_at IS NULL", nativeQuery = true)
     int updateDisplayName(@Param("id") UUID id, @Param("displayName") String displayName);
 
     @Modifying

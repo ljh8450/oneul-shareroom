@@ -1,15 +1,19 @@
 import { useState } from 'react';
 import type { Account } from './session';
 import { teamErrorMessage, write } from './teamApi';
+import { supportPath } from './teamEntry';
 import { useTeamAction } from './useTeamRequests';
+import { DataSettings } from './DataSettings';
 
-export function ProfileSettings({ account, checkSession }: { account: Account; checkSession: () => void }) {
+export function ProfileSettings({ account, active, checkSession, accountDeleted }: {
+  account: Account; active: boolean; checkSession: () => void; accountDeleted: () => void;
+}) {
   const action = useTeamAction(checkSession);
   const [draft, setDraft] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const displayName = (draft ?? account.displayName).trim();
 
-  return <section className="team-card team-settings" aria-labelledby="profile-heading">
+  return <><section className="team-card team-settings" aria-labelledby="profile-heading">
     <h1 id="profile-heading">프로필 설정</h1>
     <form onSubmit={event => {
       event.preventDefault();
@@ -38,5 +42,8 @@ export function ProfileSettings({ account, checkSession }: { account: Account; c
     </form>
     {saved && <p className="team-message" role="status">표시 이름을 저장했어요.</p>}
     {action.error != null && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
-  </section>;
+    <a className="team-text-link" href={supportPath}>내 문의</a>
+  </section>
+    <DataSettings accountId={account.id} active={active} checkSession={checkSession} accountDeleted={accountDeleted} />
+  </>;
 }

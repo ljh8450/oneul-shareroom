@@ -1255,6 +1255,30 @@ paths:
       x-feature-ids: [TEAM-03]
       x-design-status: "구현 계약"
   /api/me/data-requests:
+    get:
+      tags: ["계정"]
+      summary: "최근 내 데이터 요청 목록"
+      operationId: listDataRequests
+      x-access: "본인 또는 현재 세션"
+      responses:
+        "200":
+          description: "최근 요청 50건"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 50
+                    items:
+                      $ref: "#/components/schemas/DataRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+      x-priority: "중"
+      x-feature-ids: [DATA-01]
+      x-design-status: "구현 계약"
     post:
       tags: ["계정"]
       summary: "내 데이터 내보내기·삭제 요청"
@@ -1290,10 +1314,10 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "세션 계정의 요청을 접수한다. 활성 팀장이나 미완료 정산이 있는 삭제는 사유를 표시하고 후속 확인한다."
+      description: "세션 계정의 요청을 접수한다. 삭제 요청에는 별도 확인이 필요하다. 활성 팀장은 위임 대상 팀을 안내받는다. 내보내기는 24시간 동안 열 수 있다."
       x-priority: "중"
       x-feature-ids: [DATA-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/me/data-requests/{requestId}:
     get:
       tags: ["계정"]
@@ -1322,7 +1346,37 @@ paths:
       description: "요청 소유자에게 처리·다운로드 만료 상태를 제공한다."
       x-priority: "중"
       x-feature-ids: [DATA-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
+  /api/me/data-requests/{requestId}/confirm:
+    post:
+      tags: ["계정"]
+      summary: "본인 계정 삭제 확인"
+      operationId: confirmDataDeletion
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      x-access: "삭제 요청을 만든 본인"
+      description: "활성 팀장 역할이 있으면 차단 사유를 반환한다. 완료하면 현재 응답으로 처리 상태를 알리고 기존 세션, 다운로드, 개인 첨부와 알림 구독의 접근을 회수한다."
+      responses:
+        "200":
+          description: "차단 또는 삭제 완료 상태"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataRequest"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      x-priority: "중"
+      x-feature-ids: [DATA-01]
+      x-design-status: "구현 계약"
   /api/me/data-requests/{requestId}/download:
     get:
       tags: ["계정"]
@@ -1351,10 +1405,34 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "완료한 내보내기를 현재 소유자에게 기한 안에 제공한다."
+      description: "소유자에게 기한 안에 ZIP을 제공한다. 현재 열람할 수 있는 본인 첨부와 개인 기록을 포함한다. 만료되거나 회수된 요청은 404를 반환한다."
       x-priority: "중"
       x-feature-ids: [DATA-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
+    delete:
+      tags: ["계정"]
+      summary: "본인 내보내기 다운로드 회수"
+      operationId: revokeDataExport
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      x-access: "내보내기를 요청한 본인"
+      responses:
+        "204":
+          description: "다운로드 접근 회수"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      x-priority: "중"
+      x-feature-ids: [DATA-01]
+      x-design-status: "구현 계약"
   /api/planner/days/{date}:
     get:
       tags: ["오늘"]
@@ -2536,9 +2614,37 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "팀장이 마무리된 회차의 최신 초안으로 게시한다. 같은 초안 버전으로 재시도하면 기존 게시본을 반환한다."
+      description: "팀장이 마무리된 회차의 최신 초안으로 게시한다. 같은 초안 버전으로 재시도하면 기존 게시본을 반환한다. 불참 안내를 선택하면 확정 상태를 확인하고 게시와 안내 생성을 한 트랜잭션으로 처리한다."
       x-priority: "중"
-      x-feature-ids: [MEET-05]
+      x-feature-ids: [MEET-05, NOTICE-03]
+      x-design-status: "구현 계약"
+  /api/teams/{teamId}/meetings/{meetingId}/minutes/{publicationId}:
+    get:
+      tags: ["회차"]
+      summary: "지정한 회의록 게시본 조회"
+      operationId: getMinutesPublicationById
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+        - $ref: "#/components/parameters/PublicationId"
+      x-access: "활성 팀 멤버"
+      responses:
+        "200":
+          description: "알림에 연결한 회의록 게시본"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MinutesPublication"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      x-priority: "중"
+      x-feature-ids: [MEET-05, NOTICE-03]
       x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/minutes/{publicationId}/absent-notice:
     post:
@@ -2576,7 +2682,7 @@ paths:
       description: "팀장이 기존 게시본을 지정한다. 확정한 불참자만 대상으로 추가하고 이미 있는 게시본·수신자의 안내를 유지한다."
       x-priority: "중"
       x-feature-ids: [NOTICE-03, MEET-04]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/templates:
     get:
       tags: ["자료"]
@@ -3914,10 +4020,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "현재 계정이 수신한 알림만 반환하고 회차 접근을 다시 확인한다."
+      description: "현재 계정이 받은 알림 중 활성 멤버십에 해당하는 항목만 반환한다. 회차나 회의록을 열 때 해당 API에서 현재 권한을 다시 확인한다."
       x-priority: "중"
       x-feature-ids: [NOTICE-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/notices/{noticeId}/read:
     put:
       tags: ["알림과 공지"]
@@ -3951,7 +4057,7 @@ paths:
       description: "현재 수신자가 최초 읽은 시각을 보존한다."
       x-priority: "중"
       x-feature-ids: [NOTICE-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/notices:
     get:
       tags: ["알림과 공지"]
@@ -3982,7 +4088,7 @@ paths:
       description: "현재 팀장이 해당 팀의 예약과 게시 결과를 읽는다."
       x-priority: "중"
       x-feature-ids: [NOTICE-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
     post:
       tags: ["알림과 공지"]
       summary: "팀 홈에서 개인 안내·팀 공지 작성"
@@ -4022,7 +4128,7 @@ paths:
       description: "팀장이 회차를 고르지 않고 해당 팀의 멤버나 전체 대상으로 공지를 만든다. 이 경로에서는 sourceMessageId를 null로 보낸다."
       x-priority: "중"
       x-feature-ids: [NOTICE-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/notices:
     post:
       tags: ["알림과 공지"]
@@ -4068,10 +4174,10 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "팀장이 현재 팀 대상으로 작성한다. 예약 시간이 비면 즉시 처리하고, 현재 회차 채팅 ID를 출처로 지정할 수 있다."
+      description: "팀장이 현재 팀 대상으로 작성한다. 예약 시간이 비면 즉시 처리하고, 현재 회차 채팅 ID를 출처로 지정할 수 있다. 팀 전체는 발송 시점의 활성 멤버를 뜻한다."
       x-priority: "중"
       x-feature-ids: [NOTICE-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/notices/{noticeId}:
     delete:
       tags: ["알림과 공지"]
@@ -4102,7 +4208,7 @@ paths:
       description: "팀장이 아직 게시하지 않은 작업을 취소한다. 이미 게시를 마친 건은 409다."
       x-priority: "중"
       x-feature-ids: [NOTICE-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/support/tickets:
     get:
       tags: ["서비스 운영"]
@@ -4132,7 +4238,7 @@ paths:
       description: "작성자 계정의 문의·답변만 반환한다."
       x-priority: "중"
       x-feature-ids: [OPS-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
     post:
       tags: ["서비스 운영"]
       summary: "지원 문의 접수"
@@ -4177,7 +4283,7 @@ paths:
       description: "활성 멤버가 회차 또는 현재 팀과 연결해 문의를 남긴다."
       x-priority: "중"
       x-feature-ids: [OPS-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/operator/tickets:
     get:
       tags: ["서비스 운영"]
@@ -4187,7 +4293,7 @@ paths:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/TicketStatus"
-      x-access: "서비스 운영자"
+      x-access: "해당 팀에 부여된 서비스 운영자"
       responses:
         "200":
           description: "조회 또는 갱신 결과"
@@ -4208,7 +4314,7 @@ paths:
       description: "승인된 서비스 운영자에게 유형·처리 상태별 문의를 제공한다."
       x-priority: "중"
       x-feature-ids: [OPS-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/operator/tickets/{ticketId}:
     get:
       tags: ["서비스 운영"]
@@ -4216,7 +4322,7 @@ paths:
       operationId: getOperatorTicket
       parameters:
         - $ref: "#/components/parameters/TicketId"
-      x-access: "서비스 운영자"
+      x-access: "해당 팀에 부여된 서비스 운영자"
       responses:
         "200":
           description: "조회 또는 갱신 결과"
@@ -4237,7 +4343,7 @@ paths:
       description: "서비스 운영자가 접수 건의 제한된 내용을 조회하고 열람 이력을 남긴다."
       x-priority: "중"
       x-feature-ids: [OPS-01, OPS-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/operator/tickets/{ticketId}/replies:
     post:
       tags: ["서비스 운영"]
@@ -4249,7 +4355,7 @@ paths:
       security:
         - sessionCookie: []
           csrfHeader: []
-      x-access: "서비스 운영자"
+      x-access: "해당 팀에 부여된 서비스 운영자"
       requestBody:
         required: true
         content:
@@ -4278,7 +4384,7 @@ paths:
       description: "서비스 운영자가 작성한 답변을 저장하고 선택한 경우 문의를 완료한다."
       x-priority: "중"
       x-feature-ids: [OPS-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/operator/tickets/{ticketId}/timeline:
     get:
       tags: ["서비스 운영"]
@@ -4286,7 +4392,7 @@ paths:
       operationId: getSupportTimeline
       parameters:
         - $ref: "#/components/parameters/TicketId"
-      x-access: "서비스 운영자"
+      x-access: "해당 팀에 부여된 서비스 운영자"
       responses:
         "200":
           description: "조회 또는 갱신 결과"
@@ -4307,7 +4413,7 @@ paths:
       description: "해당 문의와 연관된 일정, 처리 시각, 기기 상태 요약을 제공한다. 푸시 주소와 기기 키는 보호한다."
       x-priority: "중"
       x-feature-ids: [OPS-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/operator/tickets/{ticketId}/deliveries/{deliveryId}/retry:
     post:
       tags: ["서비스 운영"]
@@ -4320,7 +4426,7 @@ paths:
       security:
         - sessionCookie: []
           csrfHeader: []
-      x-access: "서비스 운영자"
+      x-access: "해당 팀에 부여된 서비스 운영자"
       responses:
         "202":
           description: "접수한 처리 상태"
@@ -4343,7 +4449,7 @@ paths:
       description: "대상과 일정 버전, 기존 접수 결과를 확인한 뒤 허용된 발송만 다시 예약하고 운영 이력을 남긴다."
       x-priority: "중"
       x-feature-ids: [OPS-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/operator/runs:
     get:
       tags: ["서비스 운영"]
@@ -4353,7 +4459,7 @@ paths:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/RunStatus"
-      x-access: "서비스 운영자"
+      x-access: "해당 팀에 부여된 서비스 운영자"
       responses:
         "200":
           description: "조회 또는 갱신 결과"
@@ -4374,7 +4480,7 @@ paths:
       description: "운영 확인, 팀장 확인, 완료와 실행 결과를 상태별로 조회한다."
       x-priority: "중"
       x-feature-ids: [OPS-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/operator/runs/{runId}:
     get:
       tags: ["서비스 운영"]
@@ -4382,14 +4488,14 @@ paths:
       operationId: getAutomationRun
       parameters:
         - $ref: "#/components/parameters/RunId"
-      x-access: "서비스 운영자"
+      x-access: "해당 팀에 부여된 서비스 운영자"
       responses:
         "200":
           description: "조회 또는 갱신 결과"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AutomationRun"
+                $ref: "#/components/schemas/AutomationRunDetail"
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -4403,7 +4509,7 @@ paths:
       description: "작업의 상태, 재시도 횟수, 처리·보류 이유를 확인한다."
       x-priority: "중"
       x-feature-ids: [OPS-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/operator/runs/{runId}/retry:
     post:
       tags: ["서비스 운영"]
@@ -4415,7 +4521,7 @@ paths:
       security:
         - sessionCookie: []
           csrfHeader: []
-      x-access: "서비스 운영자"
+      x-access: "해당 팀에 부여된 서비스 운영자"
       responses:
         "202":
           description: "접수한 처리 상태"
@@ -4437,8 +4543,8 @@ paths:
           $ref: "#/components/responses/ServerError"
       description: "운영자가 기존 실행의 재시도가 허용된 경우 새 시도를 예약한다. 이전 실행·결과와 연결한다."
       x-priority: "중"
-      x-feature-ids: [OPS-03, AI-01]
-      x-design-status: "확장 설계 초안"
+      x-feature-ids: [OPS-03]
+      x-design-status: "구현 계약"
   /api/operator/runs/{runId}/review-requests:
     post:
       tags: ["서비스 운영"]
@@ -4450,7 +4556,7 @@ paths:
       security:
         - sessionCookie: []
           csrfHeader: []
-      x-access: "서비스 운영자"
+      x-access: "해당 팀에 부여된 서비스 운영자"
       requestBody:
         required: true
         content:
@@ -4485,7 +4591,7 @@ paths:
       description: "운영자는 팀장 판단이 필요한 항목과 이유를 보낸다. 참석이나 게시를 대신 확정하지 않는다."
       x-priority: "중"
       x-feature-ids: [OPS-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/review-requests:
     get:
       tags: ["서비스 운영"]
@@ -4516,7 +4622,7 @@ paths:
       description: "현재 팀장에게 열어야 하는 회차와 확인 사유를 표시한다."
       x-priority: "중"
       x-feature-ids: [OPS-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/review-requests/{reviewId}/resolved:
     put:
       tags: ["서비스 운영"]
@@ -4551,7 +4657,7 @@ paths:
       description: "팀장이 원래 회차의 참석 또는 공유 상태를 확정했는지 확인한 뒤 처리한다."
       x-priority: "중"
       x-feature-ids: [OPS-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/entitlement:
     get:
       tags: ["사용 지표와 구독"]
@@ -4580,8 +4686,69 @@ paths:
       description: "활성 멤버가 현재 팀의 이용 기능과 이력 한도를 조회한다."
       x-priority: "중"
       x-feature-ids: [BIZ-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
+  /api/operator/entitlements:
+    get:
+      tags: ["사용 지표와 구독"]
+      summary: "이용 범위를 설정할 수 있는 팀 조회"
+      operationId: listOperatorEntitlementTeams
+      x-access: "활성 운영 권한을 부여받은 계정"
+      responses:
+        "200":
+          description: "담당 팀 목록"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [teamId, name]
+                      properties:
+                        teamId: { type: string, format: uuid }
+                        name: { type: string }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      x-priority: "중"
+      x-feature-ids: [BIZ-01]
+      x-design-status: "구현 계약"
   /api/operator/teams/{teamId}/entitlement:
+    get:
+      tags: ["사용 지표와 구독"]
+      summary: "팀에 설정한 이용 범위와 현재 적용 범위 조회"
+      operationId: getOperatorTeamEntitlement
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+      x-access: "대상 팀의 활성 운영자"
+      responses:
+        "200":
+          description: "설정값과 현재 적용값"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [configured, effective]
+                properties:
+                  configured:
+                    $ref: "#/components/schemas/EntitlementWrite"
+                  effective:
+                    $ref: "#/components/schemas/EntitlementView"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      x-priority: "중"
+      x-feature-ids: [BIZ-01]
+      x-design-status: "구현 계약"
     put:
       tags: ["사용 지표와 구독"]
       summary: "파일럿 이용 범위 적용"
@@ -4617,10 +4784,10 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "운영자가 파일럿이나 수동 수납에 따라 팀별 기능 범위를 기록한다. 변경 이력을 남긴다."
+      description: "담당 운영자가 팀별 기능 범위를 변경하고 변경 이력을 남긴다. 만료되면 무료 범위로 전환해 마무리·취소 회차 최근 3개를 표시하고 검색, 이전 버전, 팀 운영 이력, 사용 지표 수집을 끈다."
       x-priority: "중"
       x-feature-ids: [BIZ-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/usage/events:
     post:
       tags: ["사용 지표와 구독"]
@@ -4651,18 +4818,25 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "허용된 사건만 기록한다. 동일 eventId를 중복 집계하지 않는다. 본문, 링크, 사용자 입력은 받지 않는다."
+      description: "지표 수집에 동의한 활성 팀에서만 기록한다. 서울 날짜, 사건 종류와 중복을 확인할 UUID를 저장한다. 본문, 링크, 사용자 입력은 받지 않는다. teamId가 없는 TODAY_OPENED는 참여 중인 수집 동의 팀에 집계한다."
       x-priority: "중"
       x-feature-ids: [BIZ-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/operator/usage:
     get:
       tags: ["사용 지표와 구독"]
       summary: "파일럿 사용 지표 조회"
       operationId: getUsageReport
       parameters:
-        - $ref: "#/components/parameters/FromDate"
-        - $ref: "#/components/parameters/ToDate"
+        - name: teamId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
       x-access: "서비스 운영자"
       responses:
         "200":
@@ -4681,10 +4855,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "동의한 집계 범위의 발생일별 사용 수를 제공한다. 서비스 내 확정·담기 성공 사건도 함께 집계한다."
+      description: "담당 팀의 서울 날짜별 집계다. 날짜를 생략하면 최근 14일을 조회하며 최대 20일까지 지정할 수 있다. 회차 마무리·다음 회차 원문 재사용·준비 담기 성공도 집계한다."
       x-priority: "중"
       x-feature-ids: [BIZ-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/media-session:
     post:
       tags: ["음성과 참여"]
@@ -5773,7 +5947,37 @@ paths:
       description: "팀장이 이용 범위 안에서 회차 확정·변경, 공지, 팀장 위임, 이용 권한의 변경 이력을 조회한다."
       x-priority: "중"
       x-feature-ids: [BIZ-01, TEAM-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
+  /api/teams/{teamId}/audit/{eventId}:
+    get:
+      tags: ["팀"]
+      summary: "팀 변경 이력 한 건 조회"
+      operationId: getTeamAuditEvent
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - name: eventId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      x-access: "팀 변경 이력 조회가 허용된 현재 팀장"
+      responses:
+        "200":
+          description: "변경 이력"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamAuditEvent"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      x-priority: "중"
+      x-feature-ids: [BIZ-01, TEAM-03]
+      x-design-status: "구현 계약"
 components:
   securitySchemes:
     sessionCookie:
@@ -6236,14 +6440,14 @@ components:
     TeamAuditEvent:
       type: object
       additionalProperties: false
-      required: [id, kind, occurredAt, actorMembershipId, meetingId]
+      required: [id, kind, occurredAt, actorMembershipId, meetingId, actorName, before, after, previousName, newName]
       properties:
         id:
           type: string
           format: uuid
         kind:
           type: string
-          enum: [LEADER_TRANSFERRED, SCHEDULE_CONFIRMED, SCHEDULE_CHANGED, MEETING_FINALIZED, MEETING_CANCELED, MINUTES_PUBLISHED, NOTICE_CREATED, NOTICE_CANCELED, ENTITLEMENT_CHANGED]
+          enum: [NAME_CHANGED, LEADER_TRANSFERRED, SCHEDULE_CONFIRMED, SCHEDULE_CHANGED, MEETING_FINALIZED, MEETING_CANCELED, MINUTES_PUBLISHED, NOTICE_CREATED, NOTICE_CANCELED, ENTITLEMENT_CHANGED]
         occurredAt:
           type: string
           format: date-time
@@ -6253,6 +6457,20 @@ components:
         meetingId:
           type: [string, "null"]
           format: uuid
+        actorName:
+          type: [string, "null"]
+        before:
+          oneOf:
+            - $ref: "#/components/schemas/EntitlementWrite"
+            - type: "null"
+        after:
+          oneOf:
+            - $ref: "#/components/schemas/EntitlementWrite"
+            - type: "null"
+        previousName:
+          type: [string, "null"]
+        newName:
+          type: [string, "null"]
     TeamAuditHistory:
       type: object
       additionalProperties: false
@@ -6304,7 +6522,7 @@ components:
     Me:
       type: object
       additionalProperties: false
-      required: [id, displayName, today, timeZone]
+      required: [id, displayName, today, timeZone, operator]
       properties:
         id:
           type: string
@@ -6319,6 +6537,9 @@ components:
         timeZone:
           type: string
           const: Asia/Seoul
+        operator:
+          type: boolean
+          description: "현재 계정에 활성 팀별 운영 권한이 있는지 표시한다."
     CsrfToken:
       type: object
       additionalProperties: false
@@ -6715,10 +6936,10 @@ components:
           pattern: "^https://"
           description: "호스트가 있는 HTTPS 주소. 사용자 이름·비밀번호가 내장된 주소는 거절한다."
         sourceMeetingId:
-          type: string
+          type: [string, "null"]
           format: uuid
         sourceMeetingTitle:
-          type: string
+          type: [string, "null"]
           minLength: 1
           maxLength: 120
           description: "앞뒤 공백을 제외한 제목"
@@ -6949,7 +7170,7 @@ components:
     DataRequest:
       type: object
       additionalProperties: false
-      required: [id, kind, status, requestedAt, downloadExpiresAt, reason]
+      required: [id, kind, status, requestedAt, updatedAt, downloadExpiresAt, reason, blockingTeams]
       properties:
         id:
           type: string
@@ -6959,8 +7180,11 @@ components:
           enum: [EXPORT, DELETE]
         status:
           type: string
-          enum: [PENDING, PROCESSING, READY, COMPLETED, BLOCKED, FAILED]
+          enum: [PENDING, READY, COMPLETED, BLOCKED, EXPIRED, REVOKED]
         requestedAt:
+          type: string
+          format: date-time
+        updatedAt:
           type: string
           format: date-time
         downloadExpiresAt:
@@ -6971,9 +7195,16 @@ components:
         reason:
           oneOf:
             - type: string
-              minLength: 1
-              maxLength: 200
+              enum: [LEADERSHIP_TRANSFER_REQUIRED]
             - type: "null"
+        blockingTeams:
+          type: array
+          items:
+            type: object
+            required: [teamId, name]
+            properties:
+              teamId: { type: string, format: uuid }
+              name: { type: string }
     TaskPlanFields:
       type: object
       additionalProperties: false
@@ -8150,8 +8381,7 @@ components:
           minimum: 1
         notifyAbsent:
           type: boolean
-          const: false
-          description: "불참 안내는 게시본과 확정 참석에 연결하는 별도 작업에서 지원한다."
+          description: "true이면 확정된 불참자에게 게시본별 안내를 생성한다. 참석이 확정되지 않았으면 409를 반환한다."
     StageWrite:
       type: object
       additionalProperties: false
@@ -8585,7 +8815,7 @@ components:
     NoticeDispatch:
       type: object
       additionalProperties: false
-      required: [id, kind, title, deliverAt, status, recipientCount]
+      required: [id, kind, title, deliverAt, status, recipientCount, meetingId, sourceMessageId, publicationId]
       properties:
         id:
           type: string
@@ -8606,6 +8836,15 @@ components:
         recipientCount:
           type: integer
           minimum: 0
+        meetingId:
+          type: [string, "null"]
+          format: uuid
+        sourceMessageId:
+          type: [string, "null"]
+          format: uuid
+        publicationId:
+          type: [string, "null"]
+          format: uuid
     NoticeDispatchList:
       type: object
       additionalProperties: false
@@ -8625,7 +8864,7 @@ components:
     InboxNotice:
       type: object
       additionalProperties: false
-      required: [id, dispatchId, teamId, meetingId, title, body, createdAt, readAt]
+      required: [id, dispatchId, teamId, meetingId, publicationId, title, body, createdAt, readAt]
       properties:
         id:
           type: string
@@ -8641,6 +8880,9 @@ components:
             - type: string
               format: uuid
             - type: "null"
+        publicationId:
+          type: [string, "null"]
+          format: uuid
         title:
           type: string
           minLength: 1
@@ -8780,11 +9022,11 @@ components:
     OperatorTimelineItem:
       type: object
       additionalProperties: false
-      required: [type, at, meetingId, deliveryId, reasonCode]
+      required: [type, at, meetingId, deliveryId, reasonCode, startsAt, scheduleRevision, actorName]
       properties:
         type:
           type: string
-          enum: [MEETING_UPDATED, MEETING_CANCELED, DELIVERY_QUEUED, DELIVERY_CANCELED, DELIVERY_ATTEMPTED, OPERATOR_ACTION]
+          enum: [MEETING_UPDATED, MEETING_CANCELED, MEETING_SNAPSHOT, DELIVERY_QUEUED, DELIVERY_CANCELED, DELIVERY_ATTEMPTED, DELIVERY_SNAPSHOT, OPERATOR_ACTION]
         at:
           type: string
           format: date-time
@@ -8804,10 +9046,17 @@ components:
               minLength: 1
               maxLength: 80
             - type: "null"
+        startsAt:
+          type: [string, "null"]
+          format: date-time
+        scheduleRevision:
+          type: [integer, "null"]
+        actorName:
+          type: [string, "null"]
     OperatorDelivery:
       type: object
       additionalProperties: false
-      required: [id, attempts, state, dueAt, acceptedAt, lastErrorCode, subscriptionState, deviceDisplayState]
+      required: [id, attempts, state, dueAt, acceptedAt, lastErrorCode, subscriptionState, deviceDisplayState, retryable]
       properties:
         id:
           type: string
@@ -8817,7 +9066,7 @@ components:
           minimum: 0
         state:
           type: string
-          enum: [PENDING, SENDING, ACCEPTED, CANCELED, EXPIRED, FAILED]
+          enum: [PENDING, SENDING, ACCEPTED, CANCELED, EXPIRED, FAILED, UNKNOWN]
         dueAt:
           type: string
           format: date-time
@@ -8840,6 +9089,9 @@ components:
           type: string
           enum: [UNKNOWN, CONFIRMED]
           description: "공급자 접수와 별도로 기록하는 단말 표시 확인 상태"
+        retryable:
+          type: boolean
+          description: "현재 실패 상태, 활성 수신 대상과 발송 가능 시각을 대조한 값이다."
     OperatorTicketTimeline:
       type: object
       additionalProperties: false
@@ -8861,7 +9113,7 @@ components:
     AutomationRun:
       type: object
       additionalProperties: false
-      required: [id, teamId, meetingId, kind, status, attempts, reasonCode, updatedAt]
+      required: [id, teamId, meetingId, kind, status, attempts, reasonCode, updatedAt, delivery]
       properties:
         id:
           type: string
@@ -8894,6 +9146,32 @@ components:
         updatedAt:
           type: string
           format: date-time
+        delivery:
+          $ref: "#/components/schemas/OperatorDelivery"
+    AutomationRunDetail:
+      type: object
+      additionalProperties: false
+      required: [run, events]
+      properties:
+        run:
+          $ref: "#/components/schemas/AutomationRun"
+        events:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [at, event, attempt, actorName]
+            properties:
+              at:
+                type: string
+                format: date-time
+              event:
+                type: string
+              attempt:
+                type: [integer, "null"]
+              actorName:
+                type: [string, "null"]
     AutomationRunList:
       type: object
       additionalProperties: false
@@ -8925,7 +9203,7 @@ components:
     LeaderReview:
       type: object
       additionalProperties: false
-      required: [id, runId, teamId, meetingId, reason, status, message, createdAt]
+      required: [id, runId, teamId, meetingId, reason, status, message, createdAt, resolvedAt]
       properties:
         id:
           type: string
@@ -8953,6 +9231,9 @@ components:
           maxLength: 500
         createdAt:
           type: string
+          format: date-time
+        resolvedAt:
+          type: [string, "null"]
           format: date-time
     LeaderReviewList:
       type: object
@@ -8994,14 +9275,22 @@ components:
           type: boolean
         auditHistoryEnabled:
           type: boolean
+        metricsEnabled:
+          type: boolean
+          description: "팀과 수집에 합의했을 때 설정한다. 생략하면 기존 설정을 유지한다."
     EntitlementView:
       type: object
       additionalProperties: false
-      required: [teamId, plan, validUntil, historyDepth, searchEnabled, versionHistoryEnabled, auditHistoryEnabled]
+      required: [teamId, plan, configuredPlan, expired, validUntil, historyDepth, searchEnabled, versionHistoryEnabled, auditHistoryEnabled, metricsEnabled]
       properties:
         teamId:
           type: string
           format: uuid
+        configuredPlan:
+          type: string
+          enum: [FREE, PAID, PILOT]
+        expired:
+          type: boolean
         plan:
           type: string
           enum: [FREE, PAID, PILOT]
@@ -9020,6 +9309,8 @@ components:
         versionHistoryEnabled:
           type: boolean
         auditHistoryEnabled:
+          type: boolean
+        metricsEnabled:
           type: boolean
     UsageEventWrite:
       type: object
@@ -9049,7 +9340,7 @@ components:
       properties:
         metric:
           type: string
-          enum: [TODAY_OPENED, SOURCE_OPENED, PREPARATION_STARTED, MEETING_FINALIZED, PREPARATION_CAPTURED]
+          enum: [TODAY_OPENED, SOURCE_OPENED, PREPARATION_STARTED, MEETING_FINALIZED, PREPARATION_CAPTURED, MATERIAL_REUSED]
         date:
           type: string
           format: date
@@ -9065,7 +9356,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/UsageCount"
-          maxItems: 100
+          maxItems: 120
     MediaSessionWrite:
       type: object
       additionalProperties: false
