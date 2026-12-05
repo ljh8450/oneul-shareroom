@@ -83,6 +83,49 @@ class ShareroomApplicationTest {
     }
 
     @Test
+    void upgradesFromV16PreservingExistingTeamAccessAndSchedule() {
+        Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").target("16").load().migrate();
+        UUID account = UUID.randomUUID();
+        UUID team = UUID.randomUUID();
+        UUID meeting = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO upgrade_v16.accounts (id, oidc_issuer, oidc_subject, display_name)
+                VALUES (?, 'https://issuer.example', 'v16-existing', '기존 계정')
+                """, account);
+        jdbc.update("INSERT INTO upgrade_v16.teams (id, name) VALUES (?, '기존 팀')", team);
+        jdbc.update("""
+                INSERT INTO upgrade_v16.memberships (id, team_id, account_id, role, joined_at)
+                VALUES (?, ?, ?, 'LEADER', CURRENT_TIMESTAMP)
+                """, UUID.randomUUID(), team, account);
+        jdbc.update("""
+                INSERT INTO upgrade_v16.meetings (id, team_id, title, status, starts_at)
+                VALUES (?, ?, '기존 회차', 'SCHEDULED', CURRENT_TIMESTAMP + INTERVAL '1 day')
+                """, meeting, team);
+
+        var upgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").load().migrate();
+
+        assertThat(upgrade.migrationsExecuted).isEqualTo(4);
+        assertThat(jdbc.queryForList("""
+                SELECT version FROM upgrade_v16.flyway_schema_history
+                WHERE success AND installed_rank > (SELECT installed_rank FROM upgrade_v16.flyway_schema_history WHERE version = '16')
+                ORDER BY installed_rank
+                """, String.class)).containsExactly("17", "18", "20", "21");
+        assertThat(jdbc.queryForMap("""
+                SELECT a.display_name, a.deleted_at, m.role, e.plan, e.metrics_enabled
+                FROM upgrade_v16.accounts a JOIN upgrade_v16.memberships m ON m.account_id = a.id
+                JOIN upgrade_v16.effective_team_entitlements e ON e.team_id = m.team_id
+                WHERE a.id = ? AND m.team_id = ? AND m.revoked_at IS NULL
+                """, account, team)).containsEntry("display_name", "기존 계정").containsEntry("deleted_at", null)
+                .containsEntry("role", "LEADER").containsEntry("plan", "PILOT").containsEntry("metrics_enabled", false);
+        assertThat(jdbc.queryForObject("""
+                SELECT status FROM upgrade_v16.visible_team_meetings WHERE team_id = ? AND id = ?
+                """, String.class, team, meeting)).isEqualTo("SCHEDULED");
+        assertThat(jdbc.queryForObject("""
+                SELECT imported FROM upgrade_v16.meeting_schedule_events WHERE team_id = ? AND meeting_id = ?
+                """, Boolean.class, team, meeting)).isTrue();
+    }
+
+    @Test
     void upgradesFromV8WithoutRewritingExistingProfilesOrLeaders() {
         Flyway.configure().dataSource(dataSource).schemas("upgrade_v8").target("8").load().migrate();
         UUID account = UUID.randomUUID();
