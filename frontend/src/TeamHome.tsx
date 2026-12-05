@@ -9,6 +9,11 @@ import { MeetingOverview } from './MeetingOverview';
 import { AttachmentPanel } from './AttachmentPanel';
 import { TeamHistory } from './TeamHistory';
 import { TeamTemplateLibrary } from './TeamTemplates';
+import { TeamNotices } from './TeamNotices';
+import { LeaderReviews } from './LeaderReviews';
+import { getEntitlement } from './entitlementApi';
+import { EntitlementSummary, TeamAudit } from './TeamEntitlement';
+import { MeetingError } from './MeetingFields';
 
 type Confirmation =
   | { kind: 'replace' }
@@ -73,6 +78,9 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   const linkField = useRef<HTMLInputElement>(null);
   const membersHeading = useRef<HTMLHeadingElement>(null);
   const teamVisible = active && !loading && result.kind === 'ready' && !result.refreshFailure;
+  const readEntitlement = useCallback((signal: AbortSignal) => getEntitlement(teamId, signal), [teamId]);
+  const access = useTeamQuery(readEntitlement, teamVisible, checkSession, true);
+  const entitlement = access.result.kind === 'ready' ? access.result.data : null;
   const transferTarget = confirmation?.kind === 'transfer' && result.kind === 'ready'
     ? result.data.members.find(member => member.membershipId === confirmation.member.membershipId && member.role === 'MEMBER')
     : undefined;
@@ -221,7 +229,22 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
       {action.error != null && !confirmation && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
       <MeetingOverview key={team.role} data={result.data} accountId={accountId} active={teamVisible}
         checkSession={checkSession} reloadTeam={reload} />
-      <TeamHistory teamId={teamId} verified={teamVisible && !checking} checkSession={checkSession} />
+      {entitlement?.searchEnabled ? <TeamHistory teamId={teamId} verified={teamVisible && !checking && !access.checking}
+        checkSession={checkSession} /> : entitlement && <section className="team-card">
+        <h2>팀 자료 검색</h2><p className="team-meta">현재 이용 범위에서는 자료 검색을 사용할 수 없어요.</p>
+      </section>}
+      {team.role === 'LEADER' && <section className="team-card">
+        <h2>팀 이용 범위</h2>
+        {entitlement && <EntitlementSummary access={entitlement} />}
+        {access.result.kind === 'error' && <><MeetingError error={access.result.error} />
+          <button className="team-secondary" type="button" onClick={access.reload}>다시 시도</button></>}
+      </section>}
+      {team.role === 'LEADER' && entitlement?.auditHistoryEnabled && <TeamAudit teamId={teamId}
+        active={teamVisible && !checking && !access.checking} checkSession={checkSession} />}
+      {team.role === 'LEADER' && <TeamNotices teamId={teamId} accountId={accountId} members={members}
+        verified={teamVisible && !checking} checkSession={checkSession} />}
+      {team.role === 'LEADER' && <LeaderReviews teamId={teamId} accountId={accountId}
+        verified={teamVisible && !checking} checkSession={checkSession} />}
       <TeamTemplateLibrary key={'templates-' + team.role} teamId={teamId} leader={team.role === 'LEADER'}
         accountId={accountId} verified={teamVisible && !checking} checkSession={checkSession} />
       <AttachmentPanel key={'files-' + team.role} context={{ kind: 'team', teamId }} accountId={accountId}

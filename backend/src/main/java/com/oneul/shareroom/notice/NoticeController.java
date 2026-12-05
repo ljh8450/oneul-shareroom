@@ -1,0 +1,76 @@
+package com.oneul.shareroom.notice;
+
+import com.oneul.shareroom.auth.AccountOidcUser;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
+
+import static com.oneul.shareroom.api.ApiRequest.accountId;
+import static com.oneul.shareroom.api.ApiRequest.optionalUuid;
+import static com.oneul.shareroom.api.ApiRequest.parseUuid;
+import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
+
+@RestController
+class NoticeController {
+    private final Notices notices;
+
+    NoticeController(Notices notices) {
+        this.notices = notices;
+    }
+
+    @GetMapping("/api/notices")
+    ResponseEntity<Notices.Inbox> inbox(@AuthenticationPrincipal AccountOidcUser user,
+            @RequestParam(required = false) String cursor, @RequestParam(defaultValue = "30") String limit) {
+        return respond(HttpStatus.OK, notices.inbox(accountId(user), Notices.Page.parse(cursor, limit)));
+    }
+
+    @PutMapping("/api/notices/{noticeId}/read")
+    ResponseEntity<Notices.InboxNotice> read(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String noticeId) {
+        return respond(HttpStatus.OK, notices.markRead(accountId(user), parseUuid(noticeId)));
+    }
+
+    @GetMapping("/api/teams/{teamId}/notices")
+    ResponseEntity<Notices.DispatchList> history(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "30") String limit) {
+        return respond(HttpStatus.OK, notices.history(parseUuid(teamId), accountId(user), Notices.Page.parse(cursor, limit)));
+    }
+
+    @PostMapping({"/api/teams/{teamId}/notices", "/api/teams/{teamId}/meetings/{meetingId}/notices"})
+    ResponseEntity<Notices.Dispatch> compose(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable(required = false) String meetingId,
+            @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
+        return respond(HttpStatus.ACCEPTED, notices.compose(parseUuid(teamId), optionalUuid(meetingId), accountId(user),
+                parseUuid(key), Notices.parseCompose(body)));
+    }
+
+    @DeleteMapping("/api/teams/{teamId}/notices/{noticeId}")
+    ResponseEntity<Void> cancel(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String teamId,
+            @PathVariable String noticeId) {
+        notices.cancel(parseUuid(teamId), parseUuid(noticeId), accountId(user));
+        return ResponseEntity.noContent().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).build();
+    }
+
+    @PostMapping("/api/teams/{teamId}/meetings/{meetingId}/minutes/{publicationId}/absent-notice")
+    ResponseEntity<Notices.Dispatch> notifyAbsent(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String meetingId, @PathVariable String publicationId,
+            @RequestHeader("Idempotency-Key") String key) {
+        return respond(HttpStatus.ACCEPTED, notices.notifyAbsent(parseUuid(teamId), parseUuid(meetingId),
+                parseUuid(publicationId), accountId(user), parseUuid(key)));
+    }
+
+    private static <T> ResponseEntity<T> respond(HttpStatus status, T data) {
+        return ResponseEntity.status(status).header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).body(data);
+    }
+}

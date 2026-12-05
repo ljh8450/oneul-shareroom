@@ -105,7 +105,7 @@ class TaskShares {
     }
 
     private void requireMeeting(UUID team, UUID meeting) {
-        if (jdbc.queryForList("SELECT id FROM meetings WHERE team_id = ? AND id = ?", UUID.class, team, meeting).isEmpty()) {
+        if (jdbc.queryForList("SELECT id FROM visible_team_meetings WHERE team_id = ? AND id = ?", UUID.class, team, meeting).isEmpty()) {
             throw new ApiFailure(NOT_FOUND);
         }
     }

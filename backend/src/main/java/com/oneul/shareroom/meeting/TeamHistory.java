@@ -3,6 +3,7 @@ package com.oneul.shareroom.meeting;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.entitlement.TeamEntitlements;
 import com.oneul.shareroom.team.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -20,15 +21,21 @@ class TeamHistory {
             WITH hits AS (
                 SELECT 'MEETING' AS kind, m.id, m.title, m.id AS meeting_id, m.summary AS body,
                        'MEETING' AS source, CAST(NULL AS uuid) AS template_id, CAST(NULL AS int) AS version
-                FROM meetings m WHERE m.team_id = :teamId
+                FROM visible_team_meetings m WHERE m.team_id = :teamId
                 UNION ALL
                 SELECT CASE WHEN m.kind = 'DECISION' THEN 'DECISION'
                             WHEN m.kind = 'TEMPLATE' THEN 'TEMPLATE' ELSE 'MATERIAL' END,
-                       m.id, m.title, m.source_meeting_id, NULL, 'LINK', NULL, NULL
-                FROM materials m WHERE m.team_id = :teamId AND m.revoked_at IS NULL
+                       m.id, m.title, COALESCE(allowed_source.id, fallback.meeting_id), NULL, 'LINK', NULL, NULL
+                FROM visible_team_materials m
+                LEFT JOIN visible_team_meetings allowed_source ON allowed_source.team_id = m.team_id AND allowed_source.id = m.source_meeting_id
+                LEFT JOIN LATERAL (SELECT link.meeting_id FROM meeting_materials link
+                    JOIN visible_team_meetings allowed ON allowed.id = link.meeting_id AND allowed.team_id = link.team_id
+                    WHERE link.team_id = m.team_id AND link.material_id = m.id ORDER BY allowed.updated_at DESC, allowed.id LIMIT 1
+                ) fallback ON allowed_source.id IS NULL
+                WHERE m.team_id = :teamId
                 UNION ALL
                 SELECT 'DECISION', p.id, p.content->>'title', p.meeting_id, p.content->'blocks'->0->>'body', 'MINUTES', NULL, p.draft_version
-                FROM minutes_publications p
+                FROM minutes_publications p JOIN visible_team_meetings allowed ON allowed.team_id = p.team_id AND allowed.id = p.meeting_id
                 WHERE p.team_id = :teamId AND NOT EXISTS (
                     SELECT 1 FROM minutes_publications newer
                     WHERE newer.meeting_id = p.meeting_id AND newer.draft_version > p.draft_version
@@ -38,9 +45,9 @@ class TeamHistory {
             """ + TeamTemplates.LATEST + """
                 WHERE t.team_id = :teamId AND t.archived_at IS NULL
                 UNION ALL
-                SELECT 'MATERIAL', f.id, f.name, f.meeting_id, NULL, 'FILE', NULL, f.version
-                FROM file_assets f WHERE f.team_id = :teamId AND
-            """ + FileAssets.PUBLISHED + """
+                SELECT 'MATERIAL', f.id, f.name, allowed.id, NULL, 'FILE', NULL, f.version
+                FROM visible_team_files f LEFT JOIN visible_team_meetings allowed ON allowed.team_id = f.team_id AND allowed.id = f.meeting_id
+                WHERE f.team_id = :teamId
 
             )
             SELECT kind, id, title, meeting_id, left(body, 160) AS snippet, source, template_id, version FROM hits
@@ -52,15 +59,18 @@ class TeamHistory {
 
     private final JdbcClient queries;
     private final TeamService teams;
+    private final TeamEntitlements entitlements;
 
-    TeamHistory(JdbcTemplate jdbc, TeamService teams) {
+    TeamHistory(JdbcTemplate jdbc, TeamService teams, TeamEntitlements entitlements) {
         this.queries = JdbcClient.create(jdbc);
         this.teams = teams;
+        this.entitlements = entitlements;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public CatalogPage<Hit> search(UUID teamId, UUID actor, String term, Kind kind, Cursor cursor, int limit) {
         teams.requireMember(teamId, actor);
+        entitlements.requireSearch(teamId);
         var rows = queries.sql(SEARCH).param("teamId", teamId).param("term", term)
                 .param("kind", kind == null ? null : kind.name()).param("afterKind", cursor == null ? null : cursor.kind().name())
                 .param("afterId", cursor == null ? null : cursor.id()).param("limit", limit + 1)

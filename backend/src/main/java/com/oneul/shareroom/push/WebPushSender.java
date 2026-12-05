@@ -9,6 +9,7 @@ import java.security.PrivateKey;
 import java.security.Signature;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Locale;
@@ -59,27 +60,37 @@ final class WebPushSender {
     }
 
     Result send(Delivery delivery, BooleanSupplier holdsLease) throws InterruptedException {
-        URI endpoint = providerEndpoint(delivery.endpoint());
-        if (endpoint == null) {
-            return new Result(Outcome.REJECTED, "PROVIDER_NOT_ALLOWED", null);
-        }
         String tag = "meeting-" + delivery.meetingId() + "-" + delivery.revision();
         String url = "/teams/" + delivery.teamId() + "/meetings/" + delivery.meetingId();
-        byte[] payload = json.writeValueAsBytes(new Payload("오늘, 공유함", "회차가 곧 시작돼요.", tag, url));
+        return send(new Subscription(delivery.endpoint(), delivery.p256dh(), delivery.auth()),
+                new Payload("오늘, 공유함", "회차가 곧 시작돼요.", tag, url), delivery.startsAt(), "MEETING_STARTED",
+                holdsLease);
+    }
+
+    Result sendNotice(Subscription subscription, String tag, Instant expiresAt, BooleanSupplier authorized)
+            throws InterruptedException {
+        return send(subscription, new Payload("오늘, 공유함", "새 알림이 도착했어요.", tag, "/inbox"), expiresAt,
+                "NOTICE_EXPIRED", authorized);
+    }
+
+    private Result send(Subscription subscription, Payload message, Instant expiresAt, String expiredCode,
+            BooleanSupplier authorized) throws InterruptedException {
+        URI endpoint = providerEndpoint(subscription.endpoint());
+        if (endpoint == null) return new Result(Outcome.REJECTED, "PROVIDER_NOT_ALLOWED", null);
+        byte[] payload = json.writeValueAsBytes(message);
         try {
-            byte[] encrypted = encoding.encrypt(PushWrite.decode(delivery.p256dh()), PushWrite.decode(delivery.auth()),
+            byte[] encrypted = encoding.encrypt(PushWrite.decode(subscription.p256dh()), PushWrite.decode(subscription.auth()),
                     payload);
             String authorization = authorization(endpoint);
-            // Schedule and access writes clear the token when canceling a reservation.
-            if (!holdsLease.getAsBoolean()) {
+            if (!authorized.getAsBoolean()) {
                 return new Result(Outcome.CLAIM_LOST, null, null);
             }
-            Duration remaining = Duration.between(clock.instant(), delivery.startsAt());
+            Duration remaining = Duration.between(clock.instant(), expiresAt);
             if (remaining.isNegative() || remaining.isZero()) {
-                return new Result(Outcome.EXPIRED, "MEETING_STARTED", null);
+                return new Result(Outcome.EXPIRED, expiredCode, null);
             }
             // Topic has a 32-character limit. The payload also carries the stable browser notification tag.
-            String topic = BASE64.encodeToString(Arrays.copyOf(ApiRequest.sha256(tag), 24));
+            String topic = BASE64.encodeToString(Arrays.copyOf(ApiRequest.sha256(message.tag()), 24));
             Duration timeout = remaining.compareTo(REQUEST_TIMEOUT) < 0 ? remaining : REQUEST_TIMEOUT;
             var request = HttpRequest.newBuilder(endpoint).timeout(timeout)
                     .header("Authorization", authorization)
@@ -166,6 +177,10 @@ final class WebPushSender {
     enum Outcome { ACCEPTED, RETRY, GONE, REJECTED, EXPIRED, CLAIM_LOST }
 
     record Result(Outcome outcome, String error, String retryAfter) {
+    }
+
+    record Subscription(String endpoint, String p256dh, String auth) {
+        @Override public String toString() { return "Subscription[redacted]"; }
     }
 
     private record Payload(String title, String body, String tag, String url) {

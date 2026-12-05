@@ -104,7 +104,8 @@ export function MeetingOverview({ data, accountId, active, checkSession, reloadT
         </ul> : <p>마무리되거나 취소된 회차가 여기에 표시돼요.</p>}
       </section>
     </div>
-    <MaterialsPanel title="팀 자료" teamId={teamId} items={catalog} canConfirm={active && !checking} checkSession={checkSession}
+    <MaterialsPanel title="팀 자료" teamId={teamId} accountId={accountId} items={catalog}
+      canConfirm={active && !checking} checkSession={checkSession}
       revoke={leader ? async (id, signal) => {
         try {
           await revokeMaterial(teamId, id, accountId, signal);

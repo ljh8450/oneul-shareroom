@@ -13,6 +13,7 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
+import com.oneul.shareroom.entitlement.UsageMetrics;
 import com.oneul.shareroom.team.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -40,7 +41,7 @@ public class TodayService {
                        CASE WHEN p.due_kind = 'FIXED' THEN p.fixed_due_at
                             WHEN m.status <> 'CANCELED' THEN m.starts_at END AS due_at
                 FROM preparations p
-                JOIN meetings m ON m.team_id = p.team_id AND m.id = p.meeting_id
+                JOIN visible_team_meetings m ON m.team_id = p.team_id AND m.id = p.meeting_id
                 JOIN memberships member ON member.team_id = p.team_id AND member.revoked_at IS NULL
                 WHERE p.revoked_at IS NULL
             ) source ON source.preparation_id = t.preparation_id AND source.account_id = t.owner_id
@@ -52,14 +53,17 @@ public class TodayService {
     private final WriteRequests writes;
     private final JdbcClient queries;
     private final Clock clock;
+    private final UsageMetrics metrics;
 
-    TodayService(JdbcTemplate jdbc, TeamService teams, PersonalEvents events, WriteRequests writes, Clock clock) {
+    TodayService(JdbcTemplate jdbc, TeamService teams, PersonalEvents events, WriteRequests writes, Clock clock,
+            UsageMetrics metrics) {
         this.jdbc = jdbc;
         this.teams = teams;
         this.events = events;
         this.writes = writes;
         this.queries = JdbcClient.create(jdbc);
         this.clock = clock;
+        this.metrics = metrics;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -181,7 +185,7 @@ public class TodayService {
         UUID membershipId = teams.lockForMember(teamId, ownerId);
         var preparation = jdbc.query("""
                 SELECT p.title, p.assignee_membership_id, m.status IN ('UNSCHEDULED', 'SCHEDULED') AS meeting_open
-                FROM preparations p JOIN meetings m ON m.team_id = p.team_id AND m.id = p.meeting_id
+                FROM preparations p JOIN visible_team_meetings m ON m.team_id = p.team_id AND m.id = p.meeting_id
                 WHERE p.team_id = ? AND p.meeting_id = ? AND p.id = ? AND p.revoked_at IS NULL
                 """, (row, index) -> new Preparation(row.getString("title"),
                 row.getObject("assignee_membership_id", UUID.class), row.getBoolean("meeting_open")),
@@ -203,6 +207,7 @@ public class TodayService {
         var task = jdbc.query(SELECT_PERSONAL_TASK + "WHERE t.owner_id = ? AND t.preparation_id = ?",
                 TodayService::personalTask, ownerId, preparationId).stream().findFirst().orElseThrow(
                 () -> new ApiFailure(INVALID_MEETING_STATE, "마무리되거나 취소된 회차의 준비는 새로 담을 수 없어요."));
+        if (created) metrics.captured(teamId, task.id());
         return new CapturedTask(task, created);
     }
 

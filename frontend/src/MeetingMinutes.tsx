@@ -1,7 +1,9 @@
-import { useCallback, useId, useRef, useState } from 'react';
-import { getMaterials, getMinutes, getMinutesDraft, hasErrorStatus, publishMinutes, saveMinutesDraft } from './meetingApi';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { getAttendance, getMaterials, getMinutes, getMinutesById, getMinutesDraft, hasErrorStatus, publishMinutes, saveMinutesDraft } from './meetingApi';
 import type { Meeting, MinutesDraft, MinutesFields, MinutesPublication } from './meetingApi';
-import { fromInputTime, MeetingDate, MeetingError, toInputTime } from './MeetingFields';
+import { ConfirmationDialog, fromInputTime, MeetingDate, MeetingError, toInputTime } from './MeetingFields';
+import { notifyAbsent } from './noticeApi';
+import { meetingPath } from './teamEntry';
 import type { TeamMember } from './teamApi';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 
@@ -13,9 +15,10 @@ function initialFields(meeting: Meeting, draft: MinutesDraft | null): MinutesFie
   };
 }
 
-export function MeetingMinutes({ meeting, accountId, leader, members, verified, checkSession, recheck, dataRevision }: {
+export function MeetingMinutes({ meeting, accountId, leader, members, verified, checkSession, recheck, dataRevision, linkedId }: {
   meeting: Meeting; accountId: string; leader: boolean; members: TeamMember[]; verified: boolean;
   checkSession: () => void; recheck: (error: unknown, signal: AbortSignal) => Promise<void>; dataRevision: number;
+  linkedId: string | null;
 }) {
   const { teamId, id } = meeting;
   const read = useCallback(async (signal: AbortSignal) => {
@@ -27,13 +30,23 @@ export function MeetingMinutes({ meeting, accountId, leader, members, verified, 
     return { publication, draft, templates: items.filter(item => item.kind === 'TEMPLATE') };
   }, [teamId, id, leader]);
   const { result, checking, reload, update } = useTeamQuery(read, true, checkSession, true, dataRevision);
+  const attendanceRead = useCallback((signal: AbortSignal) => getAttendance(teamId, id, signal), [teamId, id]);
+  const attendance = useTeamQuery(attendanceRead, leader && meeting.status === 'COMPLETED', checkSession, true, dataRevision);
   const action = useTeamAction(checkSession);
   const [editing, setEditing] = useState<{ version: number; fields: MinutesFields } | null>(null);
   const [notice, setNotice] = useState('');
-  const pending = useRef<{ version: number; id: string; key: string } | null>(null);
+  const [includeAbsence, setIncludeAbsence] = useState(false);
+  const [absenceReview, setAbsenceReview] = useState<{ publicationId: string; key: string } | null>(null);
+  const [sentPublication, setSentPublication] = useState<string | null>(null);
+  const pending = useRef<{ version: number; id: string; notify: boolean; key: string } | null>(null);
   const editTrigger = useRef<HTMLButtonElement>(null);
   const fieldsId = useId();
   const enabled = verified && !checking && !action.busy;
+  const canNotify = !attendance.checking && attendance.result.kind === 'ready' && !attendance.result.refreshFailure
+    && !!attendance.result.data.confirmedAt;
+
+  if (linkedId) return <LinkedMinutes key={linkedId} teamId={teamId} meetingId={id}
+    publicationId={linkedId} checkSession={checkSession} verified={verified} />;
 
   if (result.kind === 'loading') return <section className="team-card" aria-label="회의록">
     <h2>회의록</h2><p role="status">회의록을 불러오고 있어요.</p>
@@ -82,16 +95,22 @@ export function MeetingMinutes({ meeting, accountId, leader, members, verified, 
 
   async function publish(signal: AbortSignal) {
     if (!draft) return;
-    if (pending.current?.id !== draft.id || pending.current.version !== draft.version) {
-      pending.current = { id: draft.id, version: draft.version, key: crypto.randomUUID() };
+    if (pending.current?.id !== draft.id || pending.current.version !== draft.version || pending.current.notify !== includeAbsence) {
+      pending.current = { id: draft.id, version: draft.version, notify: includeAbsence, key: crypto.randomUUID() };
     }
     try {
-      const saved = await publishMinutes(teamId, id, accountId, draft, pending.current.key, signal);
+      const saved = await publishMinutes(teamId, id, accountId, draft, includeAbsence, pending.current.key, signal);
       if (signal.aborted) return;
       update(previous => ({ ...previous, publication: saved }));
-      setNotice('팀 회의록을 게시했어요.');
+      if (includeAbsence) setSentPublication(saved.id);
+      setNotice(includeAbsence ? '팀 회의록을 게시했어요. 불참 안내 결과는 팀 공지 내역에서 확인할 수 있어요.'
+        : '팀 회의록을 게시했어요.');
+      setIncludeAbsence(false);
     } catch (error) {
-      if (!signal.aborted && hasErrorStatus(error, 409)) reload();
+      if (!signal.aborted && hasErrorStatus(error, 409)) {
+        attendance.reload();
+        reload();
+      }
       await recheck(error, signal);
       throw error;
     }
@@ -108,13 +127,26 @@ export function MeetingMinutes({ meeting, accountId, leader, members, verified, 
           {draft.content.fields.decision && <p className="meeting-summary">{draft.content.fields.decision}</p>}
           {meeting.status !== 'COMPLETED' && <p className="team-meta">회차 마무리 후 게시할 수 있어요.</p>}
         </div>}
+        {canPublish && <div className="meeting-fields notice-check">
+          <label><input type="checkbox" checked={includeAbsence} disabled={!enabled || !canNotify}
+            onChange={event => setIncludeAbsence(event.target.checked)} />확정된 불참자에게 회의록 안내</label>
+          {!canNotify && !attendance.checking && <p className="team-meta">참석을 확정한 뒤 불참 안내를 보낼 수 있어요.</p>}
+        </div>}
         <div className="team-actions">
           <button ref={editTrigger} type="button" className="team-secondary" disabled={!enabled} onClick={beginEdit}>
             {draft ? '회의록 초안 편집' : '회의록 초안 작성'}
           </button>
-          {canPublish && <button type="button" className="team-primary" disabled={!enabled}
+          {canPublish && <button type="button" className="team-primary" disabled={!enabled || (includeAbsence && !canNotify)}
             onClick={() => void action.run(publish)}>팀에 회의록 게시</button>}
+          {publication && publication.id !== sentPublication && <button type="button" className="team-secondary"
+            disabled={!enabled || !canNotify} onClick={() => {
+              setNotice('');
+              action.setError(null);
+              setAbsenceReview({ publicationId: publication.id, key: crypto.randomUUID() });
+            }}>게시된 회의록 불참 안내</button>}
         </div>
+        {publication && !canPublish && !canNotify && !attendance.checking
+          && <p className="team-meta">참석을 확정한 뒤 불참 안내를 보낼 수 있어요.</p>}
       </>}
       {fields && <form className="meeting-editor" aria-label="회의록 초안" onSubmit={event => {
         event.preventDefault();
@@ -165,8 +197,47 @@ export function MeetingMinutes({ meeting, accountId, leader, members, verified, 
         </fieldset>
       </form>}
     </>}
-    <MeetingError error={action.error} />
+    {leader && absenceReview && <ConfirmationDialog title="불참자에게 회의록을 안내할까요?"
+      description="확정된 불참자 중 이 게시본의 안내를 받지 않은 멤버의 알림함에 보냅니다."
+      button="불참 안내 보내기" destructive={false} busy={!enabled} error={action.error} close={() => setAbsenceReview(null)}
+      confirm={event => {
+        event.preventDefault();
+        void action.run(async signal => {
+          try {
+            const dispatch = await notifyAbsent(teamId, id, absenceReview.publicationId, accountId, absenceReview.key, signal);
+            if (signal.aborted) return;
+            setSentPublication(absenceReview.publicationId);
+            setAbsenceReview(null);
+            setNotice(dispatch.recipientCount ? `이 회의록의 불참 안내를 받은 멤버는 ${dispatch.recipientCount}명이에요.`
+              : '안내를 받을 확정 불참자가 없어요.');
+          } catch (error) {
+            await recheck(error, signal);
+            throw error;
+          }
+        });
+      }} />}
+    {!absenceReview && <MeetingError error={action.error} />}
     {notice && <p className="team-message" role="status">{notice}</p>}
+  </section>;
+}
+
+function LinkedMinutes({ teamId, meetingId, publicationId, verified, checkSession }: {
+  teamId: string; meetingId: string; publicationId: string; verified: boolean; checkSession: () => void;
+}) {
+  const read = useCallback((signal: AbortSignal) => getMinutesById(teamId, meetingId, publicationId, signal),
+    [teamId, meetingId, publicationId]);
+  const query = useTeamQuery(read, verified, checkSession, true);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const ready = verified && query.result.kind === 'ready' && !query.result.refreshFailure && !query.checking;
+  useEffect(() => { if (ready) heading.current?.focus(); }, [ready]);
+
+  return <section className="team-card" aria-label="알림의 회의록">
+    <h2 ref={heading} tabIndex={-1}>알림의 회의록</h2>
+    {query.checking && <p role="status">회의록을 확인하고 있어요.</p>}
+    {ready && query.result.kind === 'ready' && <PublishedMinutes publication={query.result.data} />}
+    {query.result.kind === 'error' && <MeetingError error={query.result.error} />}
+    {query.result.kind === 'ready' && query.result.refreshFailure && <MeetingError error={query.result.refreshFailure.error} />}
+    <a className="team-text-link" href={meetingPath(teamId, meetingId)}>최신 회의록 보기</a>
   </section>;
 }
 

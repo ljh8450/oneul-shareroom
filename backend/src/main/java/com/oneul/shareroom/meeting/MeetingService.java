@@ -14,6 +14,7 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
+import com.oneul.shareroom.entitlement.UsageMetrics;
 import com.oneul.shareroom.meeting.MaterialService.Material;
 import com.oneul.shareroom.meeting.MeetingWrite.DueKind;
 import com.oneul.shareroom.meeting.MeetingWrite.FinalizeWrite;
@@ -40,8 +41,9 @@ class MeetingService {
     private static final String ADD_PREPARATION = "addMeetingPreparation";
     private static final String SELECT_MEETING = """
             SELECT m.id, m.team_id, m.title, m.starts_at, m.call_url, m.status, m.summary, m.completed_at,
-                   m.previous_meeting_id, m.version,
-                   (SELECT n.id FROM meetings n WHERE n.previous_meeting_id = m.id AND n.team_id = m.team_id)
+                   (SELECT p.id FROM visible_team_meetings p WHERE p.id = m.previous_meeting_id AND p.team_id = m.team_id)
+                       AS previous_meeting_id, m.version,
+                   (SELECT n.id FROM visible_team_meetings n WHERE n.previous_meeting_id = m.id AND n.team_id = m.team_id)
                        AS next_meeting_id
             FROM meetings m
             """;
@@ -64,9 +66,10 @@ class MeetingService {
     private final Clock clock;
     private final MeetingReminders reminders;
     private final MeetingEvents events;
+    private final UsageMetrics metrics;
 
     MeetingService(JdbcTemplate jdbc, TeamService teams, MaterialService materials, WriteRequests writes,
-            ObjectMapper json, Clock clock, MeetingReminders reminders, MeetingEvents events) {
+            ObjectMapper json, Clock clock, MeetingReminders reminders, MeetingEvents events, UsageMetrics metrics) {
         this.jdbc = jdbc;
         this.queries = JdbcClient.create(jdbc);
         this.teams = teams;
@@ -76,6 +79,7 @@ class MeetingService {
         this.clock = clock;
         this.reminders = reminders;
         this.events = events;
+        this.metrics = metrics;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -180,7 +184,6 @@ class MeetingService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public FinalizedMeeting finalizeMeeting(UUID teamId, UUID meetingId, UUID actor, UUID key, FinalizeWrite request) {
         teams.lockForLeader(teamId, actor);
-        Meeting current = findMeeting(teamId, meetingId);
         UUID nextId = UUID.randomUUID();
         String path = "/api/teams/" + teamId + "/meetings/" + meetingId + "/finalize";
         String normalized = path + "\n" + json.writeValueAsString(request);
@@ -190,6 +193,7 @@ class MeetingService {
             return new FinalizedMeeting(finalizationResult(teamId, ids.get(0), ids.get(1)), false);
         }
 
+        Meeting current = findMeeting(teamId, meetingId);
         requireOpenVersion(current, request.expectedVersion());
         Instant now = now();
         MeetingWrite next = request.nextMeeting();
@@ -213,6 +217,8 @@ class MeetingService {
         insertMeeting(teamId, nextId, meetingId, next, now);
         materials.linkToNewMeeting(teamId, nextId, request.materialIds());
         insertPreparations(teamId, nextId, next.preparations());
+        metrics.finalized(teamId, meetingId);
+        metrics.materialsReused(teamId, nextId, request.materialIds());
         return new FinalizedMeeting(finalizationResult(teamId, meetingId, nextId), true);
     }
 
@@ -223,6 +229,7 @@ class MeetingService {
                 WHERE m.team_id = ? AND m.status IN ('UNSCHEDULED', 'SCHEDULED')
                 """, MeetingService::meeting, teamId).stream().findFirst().orElse(null);
         var recent = jdbc.query(SELECT_MEETING + """
+                JOIN visible_team_meetings allowed ON allowed.id = m.id AND allowed.team_id = m.team_id
                 WHERE m.team_id = ? AND m.status IN ('COMPLETED', 'CANCELED')
                 ORDER BY m.updated_at DESC, m.id
                 LIMIT 20
@@ -300,7 +307,7 @@ class MeetingService {
     }
 
     private FinalizeResult finalizationResult(UUID teamId, UUID completedId, UUID nextId) {
-        return new FinalizeResult(findMeeting(teamId, completedId), findMeeting(teamId, nextId));
+        return new FinalizeResult(writtenMeeting(teamId, completedId), writtenMeeting(teamId, nextId));
     }
 
     private Meeting saveSchedule(Meeting meeting, Instant startsAt, String callUrl, Status status, Instant now) {
@@ -321,7 +328,7 @@ class MeetingService {
         if (scheduleChanged) {
             reminders.replaceForMeeting(meeting.id());
         }
-        return findMeeting(meeting.teamId(), meeting.id());
+        return writtenMeeting(meeting.teamId(), meeting.id());
     }
 
     private Instant now() {
@@ -357,6 +364,13 @@ class MeetingService {
     }
 
     Meeting findMeeting(UUID teamId, UUID meetingId) {
+        return jdbc.query(SELECT_MEETING + """
+                JOIN visible_team_meetings allowed ON allowed.id = m.id AND allowed.team_id = m.team_id
+                WHERE m.team_id = ? AND m.id = ?
+                """, MeetingService::meeting, teamId, meetingId).stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+    }
+
+    private Meeting writtenMeeting(UUID teamId, UUID meetingId) {
         return jdbc.query(SELECT_MEETING + "WHERE m.team_id = ? AND m.id = ?", MeetingService::meeting,
                 teamId, meetingId).stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }

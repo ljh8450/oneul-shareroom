@@ -3,6 +3,7 @@ package com.oneul.shareroom.account;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,13 +21,19 @@ public class AccountService {
 
     @Transactional
     public UUID linkOidcAccount(String issuer, String subject, String fullName) {
+        requireAvailableIdentity(issuer, subject);
         String displayName = fullName == null || fullName.isBlank()
                 ? "공유함 멤버" : fullName.strip();
         if (displayName.codePointCount(0, displayName.length()) > DISPLAY_NAME_LIMIT) {
             displayName = displayName.substring(0, displayName.offsetByCodePoints(0, DISPLAY_NAME_LIMIT));
         }
         accounts.insertIfAbsent(UUID.randomUUID(), issuer, subject, displayName);
+        requireAvailableIdentity(issuer, subject);
         return accounts.findByOidcIssuerAndOidcSubject(issuer, subject).orElseThrow().getId();
+    }
+
+    private void requireAvailableIdentity(String issuer, String subject) {
+        if (accounts.isDeletedIdentity(issuer, subject)) throw new OAuth2AuthenticationException("account_deleted");
     }
 
     @Transactional

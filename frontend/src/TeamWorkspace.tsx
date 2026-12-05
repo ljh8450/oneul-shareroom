@@ -6,13 +6,18 @@ import { TeamList } from './TeamList';
 import { MeetingPage } from './MeetingPage';
 import { TodayPage } from './TodayPage';
 import { NotificationSettings } from './NotificationSettings';
+import { NoticeInbox } from './NoticeInbox';
 import { ProfileSettings } from './ProfileSettings';
+import { SupportPage } from './SupportPage';
+import { OperationsPage } from './OperationsPage';
 import { acceptInvite, TeamApiError, teamErrorMessage } from './teamApi';
-import { clearInvite, clearTeamReturn, navigateTo, notificationsPath, profilePath, teamPath, workspaceLink } from './teamEntry';
+import { clearInvite, clearTeamReturn, navigateTo, inboxPath, notificationsPath, operationsPath, profilePath, teamPath, workspaceLink } from './teamEntry';
 import type { readTeamEntry } from './teamEntry';
 import { useTeamAction } from './useTeamRequests';
 import './teams.css';
 import './meetings.css';
+import './notices.css';
+import './support.css';
 
 const seoulDate = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
@@ -68,13 +73,14 @@ function Invite({ token, account, checkSession }: {
   );
 }
 
-export function TeamWorkspace({ account, active, entry, logoutFailed, checkSession, signOut }: {
+export function TeamWorkspace({ account, active, entry, logoutFailed, checkSession, signOut, accountDeleted }: {
   account: Account;
   active: boolean;
   entry: ReturnType<typeof readTeamEntry>;
   logoutFailed: boolean;
   checkSession: () => void;
   signOut: () => void;
+  accountDeleted: () => void;
 }) {
   const device = useDevicePush(account.id, active, checkSession);
 
@@ -114,8 +120,10 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
         <nav className="workspace-nav" aria-label="주요 탐색">
           <a href="/today" aria-current={entry.kind === 'today' ? 'page' : undefined}>오늘</a>
           <a href="/" aria-current={entry.kind === 'list' ? 'page'
-            : ['today', 'notifications', 'profile'].includes(entry.kind) ? undefined : 'location'}>팀</a>
+            : ['today', 'inbox', 'notifications', 'profile', 'support', 'operations'].includes(entry.kind) ? undefined : 'location'}>팀</a>
+          <a href={inboxPath} aria-current={entry.kind === 'inbox' ? 'page' : undefined}>알림함</a>
           <a href={notificationsPath} aria-current={entry.kind === 'notifications' ? 'page' : undefined}>알림 설정</a>
+          {account.operator && <a href={operationsPath} aria-current={entry.kind === 'operations' ? 'page' : undefined}>운영</a>}
         </nav>
         <main className="team-main">
           {!active && <p className="loading" role="status">
@@ -130,7 +138,12 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
               teamId={entry.id} meetingId={entry.meetingId} finalize={entry.finalize} accountId={account.id}
               device={device.state} active={active} checkSession={checkSession} />}
             {entry.kind === 'notifications' && <NotificationSettings device={device} active={active} />}
-            {entry.kind === 'profile' && <ProfileSettings account={account} checkSession={checkSession} />}
+            {entry.kind === 'inbox' && <NoticeInbox accountId={account.id} active={active} checkSession={checkSession} />}
+            {entry.kind === 'support' && <SupportPage accountId={account.id} active={active} checkSession={checkSession} />}
+            {entry.kind === 'operations' && <OperationsPage accountId={account.id} active={active}
+              checkSession={checkSession} permitted={account.operator === true} />}
+            {entry.kind === 'profile' && <ProfileSettings account={account} active={active} checkSession={checkSession}
+              accountDeleted={accountDeleted} />}
             {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'today' && <TodayPage accountId={account.id} accountToday={account.today} active={active} checkSession={checkSession}
               taskId={entry.taskId} date={entry.date} />}

@@ -11,10 +11,11 @@ const signedOutMessages = {
   'signed-out': '로그아웃했어요.',
   expired: '로그인 시간이 만료됐어요. 다시 로그인해 주세요.',
   'login-failed': 'Google 로그인을 완료하지 못했어요. 다시 시도해 주세요.',
+  'account-deleted': '계정을 삭제했어요. 모든 기기에서 로그아웃했어요.',
 };
 
 export function App() {
-  const { state, refresh, signOut, workspaceRevision, checkingSession } = useSession();
+  const { state, refresh, signOut, finishSession, workspaceRevision, checkingSession } = useSession();
   const isBusy = state.kind === 'checking' || state.kind === 'signing-out';
   const active = state.kind === 'signed-in';
   const account = 'account' in state ? state.account : undefined;
@@ -47,6 +48,10 @@ export function App() {
     if (!account) return;
     const device = receiptFor(account.id);
     if (!await signOut(account.id, device?.id)) return;
+    resetWorkspace(device);
+  }
+
+  function resetWorkspace(device: ReturnType<typeof receiptFor>) {
     if (device) void clearDeviceAfterLogout(device).catch(() => {});
     clearInvite();
     clearTeamReturn();
@@ -89,7 +94,7 @@ export function App() {
                 {entry.kind === 'invite' && <p>로그인한 뒤 팀 초대를 수락하세요.</p>}
                 {entry.kind === 'meeting' && <p>로그인한 뒤 회차를 볼 수 있어요.</p>}
                 {state.reason && (
-                  <p className="notice" role={state.reason === 'signed-out' ? 'status' : 'alert'}>
+                  <p className="notice" role={state.reason === 'signed-out' || state.reason === 'account-deleted' ? 'status' : 'alert'}>
                     {signedOutMessages[state.reason]}
                   </p>
                 )}
@@ -118,7 +123,12 @@ export function App() {
         <div hidden={!active && !checkingWorkspace}>
           <WorkspaceRefresh.Provider value={{ workspaceRevision, checkingSession }}>
             <TeamWorkspace key={account.id} account={account} active={active} entry={entry} checkSession={checkSession}
-              logoutFailed={state.kind === 'signed-in' && state.logoutFailed} signOut={() => void leaveAccount()} />
+              logoutFailed={state.kind === 'signed-in' && state.logoutFailed} signOut={() => void leaveAccount()}
+              accountDeleted={() => {
+                finishSession('account-deleted');
+                try { localStorage.removeItem('shareroom.today-visited.' + account.id); } catch { /* Storage can be blocked. */ }
+                resetWorkspace(receiptFor(account.id));
+              }} />
           </WorkspaceRefresh.Provider>
         </div>
       )}

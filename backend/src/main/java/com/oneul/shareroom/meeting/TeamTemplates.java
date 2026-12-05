@@ -105,7 +105,7 @@ class TeamTemplates {
         teams.requireMember(teamId, actor);
         requireDocument(teamId, id);
         var rows = jdbc.query("""
-                SELECT id, number, title, body, created_at FROM template_versions
+                SELECT id, number, title, body, created_at FROM visible_template_versions
                 WHERE team_id = ? AND template_id = ? AND (CAST(? AS int) IS NULL OR number < ?)
                 ORDER BY number DESC LIMIT ?
                 """, TeamTemplates::version, teamId, id, before, before, limit + 1);
@@ -116,7 +116,7 @@ class TeamTemplates {
     public Version original(UUID teamId, UUID id, UUID versionId, UUID actor) {
         teams.requireMember(teamId, actor);
         return jdbc.query("""
-                SELECT id, number, title, body, created_at FROM template_versions
+                SELECT id, number, title, body, created_at FROM visible_template_versions
                 WHERE team_id = ? AND template_id = ? AND id = ?
                 """, TeamTemplates::version, teamId, id, versionId).stream().findFirst()
                 .orElseThrow(() -> new ApiFailure(NOT_FOUND));
@@ -125,7 +125,7 @@ class TeamTemplates {
     Selection findSelection(UUID teamId, UUID versionId) {
         return jdbc.query("""
                 SELECT t.id AS template_id, t.kind, v.id, v.number, v.title, v.body, v.created_at
-                FROM template_versions v JOIN team_templates t ON t.team_id = v.team_id AND t.id = v.template_id
+                FROM visible_template_versions v JOIN team_templates t ON t.team_id = v.team_id AND t.id = v.template_id
                 WHERE v.team_id = ? AND v.id = ?
                 """, (row, index) -> new Selection(row.getObject("template_id", UUID.class),
                 Kind.valueOf(row.getString("kind")), version(row, index)), teamId, versionId)
@@ -139,7 +139,7 @@ class TeamTemplates {
         var rows = jdbc.query("""
                 SELECT t.id AS template_id, t.kind, v.id, v.number, v.title, v.body, v.created_at
                 FROM meeting_template_versions chosen
-                JOIN template_versions v ON v.team_id = chosen.team_id AND v.id = chosen.template_version_id
+                JOIN visible_template_versions v ON v.team_id = chosen.team_id AND v.id = chosen.template_version_id
                 JOIN team_templates t ON t.team_id = v.team_id AND t.id = v.template_id
                 WHERE chosen.team_id = ? AND chosen.meeting_id = ? AND (CAST(? AS uuid) IS NULL OR v.id > ?)
                 ORDER BY v.id LIMIT ?
@@ -155,12 +155,13 @@ class TeamTemplates {
             throw new ApiFailure(INVALID_MEETING_STATE);
         }
         if (jdbc.queryForObject("""
-                SELECT EXISTS (SELECT 1 FROM meeting_template_versions
-                    WHERE team_id = ? AND meeting_id = ? AND template_version_id = ?)
+                SELECT EXISTS (SELECT 1 FROM meeting_template_versions linked
+                    JOIN visible_template_versions v ON v.team_id = linked.team_id AND v.id = linked.template_version_id
+                    WHERE linked.team_id = ? AND linked.meeting_id = ? AND linked.template_version_id = ?)
                 """, Boolean.class, teamId, meetingId, versionId)) return;
         var updated = jdbc.update("""
                 INSERT INTO meeting_template_versions (team_id, meeting_id, template_version_id)
-                SELECT v.team_id, ?, v.id FROM template_versions v
+                SELECT v.team_id, ?, v.id FROM visible_template_versions v
                 JOIN team_templates t ON t.team_id = v.team_id AND t.id = v.template_id
                 WHERE v.team_id = ? AND v.id = ? AND t.archived_at IS NULL
                 """, meetingId, teamId, versionId);

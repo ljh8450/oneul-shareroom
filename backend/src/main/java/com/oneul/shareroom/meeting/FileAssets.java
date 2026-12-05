@@ -58,8 +58,10 @@ class FileAssets {
         }
         UUID teamId = meetingTeam(meetingId);
         boolean leader = teams.isLeader(teamId, actor);
+        meetings.findMeeting(teamId, meetingId);
         var rows = jdbc.query(SELECT_FILE + """
                 JOIN meeting_file_versions linked ON linked.team_id = f.team_id AND linked.file_id = f.id
+                JOIN visible_team_files allowed ON allowed.team_id = f.team_id AND allowed.id = f.id
                 WHERE linked.team_id = ? AND linked.meeting_id = ? AND
                 """ + PUBLISHED + " AND (CAST(? AS uuid) IS NULL OR f.id > ?) ORDER BY f.id LIMIT ?",
                 FileAssets::stored, teamId, meetingId, after, after, limit + 1);
@@ -71,6 +73,7 @@ class FileAssets {
         boolean leader = teams.isLeader(teamId, actor);
         var rows = jdbc.query(SELECT_FILE + "WHERE " + PUBLISHED + """
                  AND f.team_id = ? AND (CAST(? AS uuid) IS NULL OR f.id > ?)
+                 AND EXISTS (SELECT 1 FROM visible_team_files allowed WHERE allowed.team_id = f.team_id AND allowed.id = f.id)
                  AND NOT EXISTS (SELECT 1 FROM file_assets newer WHERE newer.root_id = f.root_id AND newer.version > f.version)
                  ORDER BY f.id LIMIT ?
                 """, FileAssets::stored, teamId, after, after, limit + 1);
@@ -91,15 +94,17 @@ class FileAssets {
 
     @Transactional
     public Written replace(UUID actor, UUID sourceId, UUID key, AttachmentUpload request) {
-        var source = findReadable(sourceId, actor);
+        var source = find(sourceId);
         lockScope(source.teamId(), actor);
-        source = findReadable(sourceId, actor);
+        source = find(sourceId);
+        if (source.revoked()) throw new ApiFailure(NOT_FOUND);
         boolean leader = requireManager(source, actor);
         if (source.scope() != request.scope() || !Objects.equals(source.meetingId(), request.meetingId())
                 || source.kind() != request.kind()) throw new ApiFailure(VALIDATION_FAILED);
         UUID id = UUID.randomUUID();
         var previous = writes.claimSingle(actor, "replaceFileVersion", key, fingerprint(sourceId, request), id);
         if (previous.isPresent()) return new Written(findReadable(previous.get(), actor).info(actor, leader), false);
+        findReadable(sourceId, actor);
         if (jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM file_assets WHERE source_file_id = ?)",
                 Boolean.class, sourceId)) throw new ApiFailure(VERSION_CONFLICT);
         var saved = insert(id, source.rootId(), sourceId, source.version() + 1, source.ownerId(), source.teamId(), request);
@@ -184,7 +189,11 @@ class FileAssets {
     private Stored findReadable(UUID id, UUID actor) {
         var file = find(id);
         if (file.revoked() || (file.teamId() == null && !file.ownerId().equals(actor))) throw new ApiFailure(NOT_FOUND);
-        if (file.teamId() != null) teams.requireMember(file.teamId(), actor);
+        if (file.teamId() != null) {
+            teams.requireMember(file.teamId(), actor);
+            if (jdbc.queryForList("SELECT id FROM visible_team_files WHERE id = ? AND team_id = ?", UUID.class,
+                    id, file.teamId()).isEmpty()) throw new ApiFailure(NOT_FOUND);
+        }
         return file;
     }
 
