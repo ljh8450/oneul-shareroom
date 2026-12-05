@@ -1255,6 +1255,30 @@ paths:
       x-feature-ids: [TEAM-03]
       x-design-status: "구현 계약"
   /api/me/data-requests:
+    get:
+      tags: ["계정"]
+      summary: "최근 내 데이터 요청 목록"
+      operationId: listDataRequests
+      x-access: "본인 또는 현재 세션"
+      responses:
+        "200":
+          description: "최근 요청 50건"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 50
+                    items:
+                      $ref: "#/components/schemas/DataRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+      x-priority: "중"
+      x-feature-ids: [DATA-01]
+      x-design-status: "구현 계약"
     post:
       tags: ["계정"]
       summary: "내 데이터 내보내기·삭제 요청"
@@ -1290,10 +1314,10 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "세션 계정의 요청을 접수한다. 활성 팀장이나 미완료 정산이 있는 삭제는 사유를 표시하고 후속 확인한다."
+      description: "세션 계정의 요청을 접수한다. 삭제 요청에는 별도 확인이 필요하다. 활성 팀장은 위임 대상 팀을 안내받는다. 내보내기는 24시간 동안 열 수 있다."
       x-priority: "중"
       x-feature-ids: [DATA-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/me/data-requests/{requestId}:
     get:
       tags: ["계정"]
@@ -1322,7 +1346,37 @@ paths:
       description: "요청 소유자에게 처리·다운로드 만료 상태를 제공한다."
       x-priority: "중"
       x-feature-ids: [DATA-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
+  /api/me/data-requests/{requestId}/confirm:
+    post:
+      tags: ["계정"]
+      summary: "본인 계정 삭제 확인"
+      operationId: confirmDataDeletion
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      x-access: "삭제 요청을 만든 본인"
+      description: "활성 팀장 역할이 있으면 차단 사유를 반환한다. 완료하면 현재 응답으로 처리 상태를 알리고 기존 세션, 다운로드, 개인 첨부와 알림 구독의 접근을 회수한다."
+      responses:
+        "200":
+          description: "차단 또는 삭제 완료 상태"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataRequest"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      x-priority: "중"
+      x-feature-ids: [DATA-01]
+      x-design-status: "구현 계약"
   /api/me/data-requests/{requestId}/download:
     get:
       tags: ["계정"]
@@ -1351,10 +1405,34 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "완료한 내보내기를 현재 소유자에게 기한 안에 제공한다."
+      description: "소유자에게 기한 안에 ZIP을 제공한다. 현재 열람할 수 있는 본인 첨부와 개인 기록을 포함한다. 만료되거나 회수된 요청은 404를 반환한다."
       x-priority: "중"
       x-feature-ids: [DATA-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
+    delete:
+      tags: ["계정"]
+      summary: "본인 내보내기 다운로드 회수"
+      operationId: revokeDataExport
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      x-access: "내보내기를 요청한 본인"
+      responses:
+        "204":
+          description: "다운로드 접근 회수"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      x-priority: "중"
+      x-feature-ids: [DATA-01]
+      x-design-status: "구현 계약"
   /api/planner/days/{date}:
     get:
       tags: ["오늘"]
@@ -7092,7 +7170,7 @@ components:
     DataRequest:
       type: object
       additionalProperties: false
-      required: [id, kind, status, requestedAt, downloadExpiresAt, reason]
+      required: [id, kind, status, requestedAt, updatedAt, downloadExpiresAt, reason, blockingTeams]
       properties:
         id:
           type: string
@@ -7102,8 +7180,11 @@ components:
           enum: [EXPORT, DELETE]
         status:
           type: string
-          enum: [PENDING, PROCESSING, READY, COMPLETED, BLOCKED, FAILED]
+          enum: [PENDING, READY, COMPLETED, BLOCKED, EXPIRED, REVOKED]
         requestedAt:
+          type: string
+          format: date-time
+        updatedAt:
           type: string
           format: date-time
         downloadExpiresAt:
@@ -7114,9 +7195,16 @@ components:
         reason:
           oneOf:
             - type: string
-              minLength: 1
-              maxLength: 200
+              enum: [LEADERSHIP_TRANSFER_REQUIRED]
             - type: "null"
+        blockingTeams:
+          type: array
+          items:
+            type: object
+            required: [teamId, name]
+            properties:
+              teamId: { type: string, format: uuid }
+              name: { type: string }
     TaskPlanFields:
       type: object
       additionalProperties: false

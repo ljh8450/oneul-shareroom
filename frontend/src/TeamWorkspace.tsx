@@ -73,13 +73,14 @@ function Invite({ token, account, checkSession }: {
   );
 }
 
-export function TeamWorkspace({ account, active, entry, logoutFailed, checkSession, signOut }: {
+export function TeamWorkspace({ account, active, entry, logoutFailed, checkSession, signOut, accountDeleted }: {
   account: Account;
   active: boolean;
   entry: ReturnType<typeof readTeamEntry>;
   logoutFailed: boolean;
   checkSession: () => void;
   signOut: () => void;
+  accountDeleted: () => void;
 }) {
   const device = useDevicePush(account.id, active, checkSession);
 
@@ -141,7 +142,8 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {entry.kind === 'support' && <SupportPage accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'operations' && <OperationsPage accountId={account.id} active={active}
               checkSession={checkSession} permitted={account.operator === true} />}
-            {entry.kind === 'profile' && <ProfileSettings account={account} checkSession={checkSession} />}
+            {entry.kind === 'profile' && <ProfileSettings account={account} active={active} checkSession={checkSession}
+              accountDeleted={accountDeleted} />}
             {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'today' && <TodayPage accountId={account.id} accountToday={account.today} active={active} checkSession={checkSession}
               taskId={entry.taskId} date={entry.date} />}
