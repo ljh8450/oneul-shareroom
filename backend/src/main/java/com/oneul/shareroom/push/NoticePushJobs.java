@@ -41,7 +41,8 @@ class NoticePushJobs {
                 WHERE status = 'PENDING' AND queued_at <= ?
                 """, Timestamp.from(now), Timestamp.from(now.minus(LIFETIME)));
         return jdbc.queryForList("""
-                UPDATE notice_delivery_attempts SET status = 'SENDING', attempted_at = ? WHERE id = (
+                UPDATE notice_delivery_attempts SET status = 'SENDING', attempted_at = ?,
+                    attempt_count = attempt_count + 1 WHERE id = (
                     SELECT id FROM notice_delivery_attempts WHERE status = 'PENDING'
                     ORDER BY queued_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
                 ) RETURNING id

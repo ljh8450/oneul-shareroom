@@ -1,6 +1,8 @@
 const invitePath = '/invite';
 export const notificationsPath = '/notifications';
 export const inboxPath = '/inbox';
+export const supportPath = '/support';
+export const operationsPath = '/operations';
 export const profilePath = '/profile';
 const inviteKey = 'shareroom:pending-invite';
 const returnKey = 'shareroom:team-return';
@@ -15,6 +17,7 @@ const todayReturn = (path: string) => path === '/today' || (path.startsWith('/to
 const teamReturn = (path: string) => {
   const [pathname, hash] = path.split('#');
   return path === invitePath || path === notificationsPath || path === profilePath || path === inboxPath
+    || path === supportPath || path === operationsPath
     || todayReturn(path) || (teamRoute.test(pathname) && (!hash || hash === 'team-notices'))
     || (meetingRoute.test(pathname) && (!hash || minutesFragment.test('#' + hash)));
 };
@@ -26,6 +29,7 @@ export const teamNavigation = 'shareroom:navigate';
 export function workspaceLink(url: URL) {
   return url.origin === window.location.origin && !url.search
     && (url.pathname === '/' || url.pathname === notificationsPath || url.pathname === profilePath || url.pathname === inboxPath
+      || url.pathname === supportPath || url.pathname === operationsPath
       || todayReturn(url.pathname + url.hash)
       || teamRoute.test(url.pathname) || meetingRoute.test(url.pathname));
 }
@@ -105,6 +109,8 @@ export function readTeamEntry() {
   const path = window.location.pathname;
   if (path === notificationsPath) return { kind: 'notifications' } as const;
   if (path === inboxPath) return { kind: 'inbox' } as const;
+  if (path === supportPath) return { kind: 'support' } as const;
+  if (path === operationsPath) return { kind: 'operations' } as const;
   if (path === profilePath) return { kind: 'profile' } as const;
   if (path === '/today') {
     const hash = window.location.hash;

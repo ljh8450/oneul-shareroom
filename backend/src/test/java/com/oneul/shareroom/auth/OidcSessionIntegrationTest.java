@@ -3248,6 +3248,130 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void investigatesScopedSupportTicketsAndKeepsDeliveryAndLeaderReviewHistory() throws Exception {
+        var leader = signIn("ops-leader", "운영 검증 팀장");
+        var member = signIn("ops-customer", "문의 멤버");
+        var operator = signIn("ops-operator", "서비스 운영자");
+        var otherLeader = signIn("ops-foreign-leader", "다른 팀장");
+        String leadCsrf = csrfToken(leader);
+        String memberCsrf = csrfToken(member);
+        String opsCsrf = csrfToken(operator);
+        String foreignCsrf = csrfToken(otherLeader);
+        String team = createTeamPath(leader, leadCsrf);
+        String otherTeam = createTeamPath(otherLeader, foreignCsrf);
+        UUID teamId = pathId(team);
+        UUID account = UUID.fromString(json.readTree(operator.get("/api/me").body()).path("id").asString());
+        jdbc.update("INSERT INTO operator_roles (account_id, team_id) VALUES (?, ?)", account, teamId);
+        assertThat(json.readTree(operator.get("/api/me").body()).path("operator").asBoolean()).isTrue();
+        for (String join : List.of(team, otherTeam)) {
+            var invite = join.equals(team) ? issue(leader, join + "/invitations", leadCsrf)
+                    : issue(otherLeader, join + "/invitations", foreignCsrf);
+            assertThat(member.acceptInvitation(invite.token(), memberCsrf).statusCode()).isEqualTo(200);
+        }
+        String meeting = createMeetingPath(leader, leadCsrf, team, UNSCHEDULED_MEETING);
+        String foreignMeeting = createMeetingPath(otherLeader, foreignCsrf, otherTeam, UNSCHEDULED_MEETING);
+        var time = Instant.now().plusSeconds(7200).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        updateSchedule(leader, leadCsrf, meeting, scheduleWrite(time.toString(), null, 1));
+        updateSchedule(leader, leadCsrf, meeting, scheduleWrite(time.plusSeconds(1800).toString(), null, 2));
+        registerPush(member, memberCsrf, pushBody("https://push.example.test/operations-customer"));
+        assertThat(member.write(meeting + "/reminder", "PUT", memberCsrf, REMINDER_ON).statusCode()).isEqualTo(200);
+        UUID reminder = jdbc.queryForObject("SELECT id FROM reminder_jobs WHERE meeting_id = ?", UUID.class, pathId(meeting));
+        jdbc.update("UPDATE reminder_jobs SET status = 'FAILED', attempt_count = 1, last_error_code = 'HTTP_503' WHERE id = ?", reminder);
+        UUID foreignDelivery = failNoticeDelivery(otherLeader, foreignCsrf, foreignMeeting);
+        UUID notice = failNoticeDelivery(leader, leadCsrf, meeting);
+
+        String customerPath = "/api/support/tickets";
+        var draft = json.createObjectNode().put("teamId", teamId.toString()).put("meetingId", pathId(meeting).toString())
+                .put("category", "PUSH_MISSING").put("title", "시작 알림을 못 받았어요").put("body", "예약 시간에 표시되지 않았어요");
+        String key = UUID.randomUUID().toString();
+        assertError(member.postWithKey(customerPath, key, memberCsrf,
+                draft.deepCopy().put("meetingId", pathId(foreignMeeting).toString()).toString()), 404, "NOT_FOUND");
+        var created = member.postWithKey(customerPath, key, memberCsrf, draft.toString());
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertThat(member.postWithKey(customerPath, key, memberCsrf, draft.toString()).statusCode()).isEqualTo(200);
+        UUID ticket = UUID.fromString(json.readTree(created.body()).path("id").asString());
+        String ops = "/api/operator/tickets/" + ticket;
+        var foreignTicket = member.postWithKey(customerPath, UUID.randomUUID().toString(), memberCsrf,
+                draft.deepCopy().put("teamId", pathId(otherTeam).toString()).put("meetingId", pathId(foreignMeeting).toString()).toString());
+        assertThat(foreignTicket.statusCode()).isEqualTo(201);
+        assertThat(json.readTree(leader.get(customerPath).body()).path("items")).isEmpty();
+        assertError(leader.get("/api/operator/tickets"), 403, "FORBIDDEN");
+        assertError(operator.get("/api/operator/tickets/" + json.readTree(foreignTicket.body()).path("id").asString()), 404, "NOT_FOUND");
+        assertError(operator.get("/api/operator/runs/" + foreignDelivery), 404, "NOT_FOUND");
+        assertError(operator.postWithKey(ops + "/deliveries/" + foreignDelivery + "/retry", UUID.randomUUID().toString(), opsCsrf, null),
+                404, "NOT_FOUND");
+        assertPrivateNoStore(operator.get(ops));
+        var timeline = operator.get(ops + "/timeline");
+        assertThat(timeline.statusCode()).isEqualTo(200);
+        assertThat(timeline.body()).contains("MEETING_UPDATED", "scheduleRevision", "HTTP_503", "UNKNOWN")
+                .doesNotContain("operations-customer", PUSH_AUTH, foreignDelivery.toString());
+        assertThat(json.readTree(timeline.body()).path("deliveries")).hasSize(2);
+
+        String retry = ops + "/deliveries/" + reminder + "/retry";
+        String retryKey = UUID.randomUUID().toString();
+        var requeued = operator.postWithKey(retry, retryKey, opsCsrf, null);
+        assertThat(requeued.statusCode()).isEqualTo(202);
+        assertThat(json.readTree(requeued.body()).path("state").asString()).isEqualTo("PENDING");
+        assertThat(operator.postWithKey(retry, retryKey, opsCsrf, null).statusCode()).isEqualTo(202);
+        assertError(operator.postWithKey(retry, UUID.randomUUID().toString(), opsCsrf, null), 409, "DELIVERY_NOT_RETRYABLE");
+        String runPath = "/api/operator/runs/" + notice;
+        var review = operator.postWithKey(runPath + "/review-requests", UUID.randomUUID().toString(), opsCsrf,
+                "{\"reason\":\"ATTENDANCE_UNCONFIRMED\",\"message\":\"참석 기록을 확인해 주세요\"}");
+        assertThat(review.statusCode()).isEqualTo(201);
+        String reviewId = json.readTree(review.body()).path("id").asString();
+        assertThat(json.readTree(operator.get("/api/operator/runs?status=WAITING_LEADER").body()).path("items")).hasSize(1);
+        String reviewPath = team + "/review-requests/" + reviewId + "/resolved";
+        assertError(member.write(reviewPath, "PUT", memberCsrf, null), 403, "FORBIDDEN");
+        assertError(leader.write(reviewPath, "PUT", leadCsrf, null), 409, "REVIEW_NOT_READY");
+        assertThat(json.readTree(leader.get(team + "/review-requests").body()).path("items")).hasSize(1);
+        var attendance = json.createObjectNode().put("expectedVersion", 1).put("confirmed", true);
+        attendance.putArray("entries").addObject().put("membershipId", ownMembershipId(member, team)).put("status", "PRESENT");
+        assertThat(leader.write(meeting + "/attendance", "PUT", leadCsrf, attendance.toString()).statusCode()).isEqualTo(200);
+        assertThat(leader.write(reviewPath, "PUT", leadCsrf, null).statusCode()).isEqualTo(200);
+        var history = operator.get(runPath);
+        assertThat(history.statusCode()).isEqualTo(200);
+        assertThat(history.body()).contains("REVIEW_REQUESTED", "REVIEW_RESOLVED", "HTTP_503", "서비스 운영자");
+        assertThat(operator.postWithKey(runPath + "/retry", UUID.randomUUID().toString(), opsCsrf, null).statusCode()).isEqualTo(202);
+        jdbc.update("UPDATE notice_delivery_attempts SET status = 'ACCEPTED', finished_at = CURRENT_TIMESTAMP WHERE id = ?", notice);
+        assertError(operator.postWithKey(runPath + "/retry", UUID.randomUUID().toString(), opsCsrf, null), 409, "DELIVERY_NOT_RETRYABLE");
+
+        UUID revoked = failNoticeDelivery(leader, leadCsrf, meeting);
+        String membership = ownMembershipId(member, team);
+        assertThat(leader.write(team + "/members/" + membership, "DELETE", leadCsrf, null).statusCode()).isEqualTo(204);
+        assertError(operator.postWithKey(ops + "/deliveries/" + revoked + "/retry", UUID.randomUUID().toString(), opsCsrf, null),
+                409, "DELIVERY_NOT_RETRYABLE");
+        var answered = operator.postWithKey(ops + "/replies", UUID.randomUUID().toString(), opsCsrf,
+                "{\"body\":\"공급자 접수를 확인했어요.\",\"close\":true}");
+        assertThat(answered.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(answered.body()).path("status").asString()).isEqualTo("CLOSED");
+        assertThat(member.get(customerPath).body()).contains("공급자 접수를 확인했어요.");
+        assertThat(jdbc.queryForList("SELECT kind FROM operator_audit_events WHERE ticket_id = ?", String.class, ticket))
+                .contains("TICKET_VIEWED", "TIMELINE_VIEWED", "DELIVERY_REQUEUED", "CLOSED");
+        assertThat(jdbc.queryForList("SELECT status FROM delivery_status_events WHERE delivery_id = ? ORDER BY id",
+                String.class, reminder)).containsSubsequence("PENDING", "FAILED", "PENDING");
+        jdbc.update("UPDATE operator_roles SET revoked_at = CURRENT_TIMESTAMP WHERE account_id = ? AND team_id = ?", account, teamId);
+        assertError(operator.get(ops), 403, "FORBIDDEN");
+    }
+
+    private UUID failNoticeDelivery(Browser leader, String csrf, String meeting) throws Exception {
+        var sent = leader.postWithKey(meeting + "/notices", UUID.randomUUID().toString(), csrf, """
+                {"title":"문의에 연결한 공지","body":"자료를 확인해 주세요","audience":"TEAM",
+                 "membershipIds":[],"deliverAt":null,"sourceMessageId":null}
+                """);
+        assertThat(sent.statusCode()).isEqualTo(202);
+        UUID dispatch = UUID.fromString(json.readTree(sent.body()).path("id").asString());
+        return jdbc.queryForObject("""
+                UPDATE notice_delivery_attempts a SET status = 'FAILED', attempt_count = 1, attempted_at = CURRENT_TIMESTAMP,
+                    finished_at = CURRENT_TIMESTAMP, error_code = 'HTTP_503'
+                FROM notice_recipients r WHERE r.id = a.recipient_id AND r.dispatch_id = ? RETURNING a.id
+                """, UUID.class, dispatch);
+    }
+
+    private static UUID pathId(String path) {
+        return UUID.fromString(path.substring(path.lastIndexOf('/') + 1));
+    }
+
+    @Test
     void editsAndRevokesCapturedPreparationWithoutRewritingPersonalProgress() throws Exception {
         var leader = signIn("coordination-preparation-leader", "팀장");
         var member = signIn("coordination-preparation-member", "팀원");
@@ -3993,6 +4117,24 @@ class OidcSessionIntegrationTest {
             };
             MockOidcProvider.respond(request, 200, result);
         });
+        boolean verifySupport = "1".equals(System.getenv("SHAREROOM_SUPPORT_BROWSER_SMOKE"));
+        var supportFixture = verifySupport ? provider.server.createContext("/browser-fixture/support", request -> {
+            if (!request.getRequestMethod().equals("POST")) {
+                MockOidcProvider.respond(request, 405, "{}");
+                return;
+            }
+            var fixture = json.readTree(request.getRequestBody());
+            UUID team = UUID.fromString(fixture.path("teamId").asString());
+            UUID operator = UUID.fromString(fixture.path("operatorId").asString());
+            UUID dispatch = UUID.fromString(fixture.path("dispatchId").asString());
+            jdbc.update("INSERT INTO operator_roles (account_id, team_id) VALUES (?, ?)", operator, team);
+            jdbc.update("""
+                    UPDATE notice_delivery_attempts a SET status = 'FAILED', attempt_count = 1,
+                        attempted_at = CURRENT_TIMESTAMP, finished_at = CURRENT_TIMESTAMP, error_code = 'HTTP_503'
+                    FROM notice_recipients r WHERE r.id = a.recipient_id AND r.dispatch_id = ? AND r.team_id = ?
+                    """, dispatch, team);
+            MockOidcProvider.respond(request, 200, "{}");
+        }) : null;
         var command = new ProcessBuilder("node", System.getenv("SHAREROOM_TEAM_BROWSER_SMOKE"));
         command.environment().put("SHAREROOM_BROWSER_BACKEND", app("/").toString());
         command.environment().put("SHAREROOM_BROWSER_OIDC", provider.origin());
@@ -4013,6 +4155,7 @@ class OidcSessionIntegrationTest {
             if ("1".equals(System.getenv("SHAREROOM_MEETING_DRAFTS_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_LIVE_MEETING_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_NOTICE_BROWSER_SMOKE"))) timeout += 150;
+            if (verifySupport) timeout += 150;
             assertThat(browser.waitFor(timeout, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
             assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
         } finally {
@@ -4020,6 +4163,7 @@ class OidcSessionIntegrationTest {
             provider.server.removeContext(expiry);
             provider.server.removeContext(browserClock);
             provider.server.removeContext(pushState);
+            if (supportFixture != null) provider.server.removeContext(supportFixture);
         }
     }
 

@@ -10,6 +10,7 @@ import { AttachmentPanel } from './AttachmentPanel';
 import { TeamHistory } from './TeamHistory';
 import { TeamTemplateLibrary } from './TeamTemplates';
 import { TeamNotices } from './TeamNotices';
+import { LeaderReviews } from './LeaderReviews';
 
 type Confirmation =
   | { kind: 'replace' }
@@ -224,6 +225,8 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         checkSession={checkSession} reloadTeam={reload} />
       <TeamHistory teamId={teamId} verified={teamVisible && !checking} checkSession={checkSession} />
       {team.role === 'LEADER' && <TeamNotices teamId={teamId} accountId={accountId} members={members}
+        verified={teamVisible && !checking} checkSession={checkSession} />}
+      {team.role === 'LEADER' && <LeaderReviews teamId={teamId} accountId={accountId}
         verified={teamVisible && !checking} checkSession={checkSession} />}
       <TeamTemplateLibrary key={'templates-' + team.role} teamId={teamId} leader={team.role === 'LEADER'}
         accountId={accountId} verified={teamVisible && !checking} checkSession={checkSession} />

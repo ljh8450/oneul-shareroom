@@ -28,6 +28,9 @@ export function teamErrorMessage(error: unknown): string {
       case 'VERSION_CONFLICT': return '팀 정보가 바뀌었어요. 최신 멤버 목록을 확인해 주세요.';
       case 'ATTENDANCE_NOT_CONFIRMED': return '참석 상태를 확정한 뒤 불참 안내를 보낼 수 있어요.';
       case 'NOTICE_ALREADY_PUBLISHED': return '이미 발송된 공지예요.';
+      case 'SUPPORT_TICKET_CLOSED': return '이미 완료된 문의예요. 문의 상태를 다시 확인해 주세요.';
+      case 'DELIVERY_NOT_RETRYABLE': return '현재 발송 상태에서는 다시 보낼 수 없어요. 실행 이력을 확인해 주세요.';
+      case 'REVIEW_NOT_READY': return '관련 회차에서 요청된 참석이나 회의록을 먼저 확정해 주세요.';
       case 'PLANNER_VERSION_CONFLICT': return '다른 기기에서 이 할 일을 바꿨어요. 최신 값을 확인해 주세요.';
       case 'INVITE_UNAVAILABLE': return '초대가 만료됐거나 취소됐어요. 팀장에게 새 초대를 요청해 주세요.';
     }

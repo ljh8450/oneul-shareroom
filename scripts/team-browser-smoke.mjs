@@ -56,7 +56,8 @@ const server = createServer(async (request, response) => {
     return relay(request, response);
   }
   const path = resolve(dist, pathname === '/' || pathname === '/today' || pathname === '/invite'
-    || pathname === '/notifications' || pathname === '/inbox' || pathname.startsWith('/teams/')
+    || pathname === '/notifications' || pathname === '/inbox' || pathname === '/support' || pathname === '/operations'
+    || pathname.startsWith('/teams/')
     ? 'index.html' : '.' + pathname);
   try {
     if (!path.startsWith(dist + sep)) throw new Error('Invalid path.');
@@ -415,6 +416,10 @@ try {
   if (process.env.SHAREROOM_NOTICE_BROWSER_SMOKE === '1') {
     const { exerciseNotices } = await import('./notice-browser-smoke.mjs');
     await exerciseNotices({ page, signIn, address, output });
+  }
+  if (process.env.SHAREROOM_SUPPORT_BROWSER_SMOKE === '1') {
+    const { exerciseSupport } = await import('./support-browser-smoke.mjs');
+    await exerciseSupport({ page, signIn, address, oidc, output });
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpectedTabs, [], 'Team navigation must stay in each existing browser tab.');

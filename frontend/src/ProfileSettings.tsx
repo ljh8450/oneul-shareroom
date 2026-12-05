@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Account } from './session';
 import { teamErrorMessage, write } from './teamApi';
+import { supportPath } from './teamEntry';
 import { useTeamAction } from './useTeamRequests';
 
 export function ProfileSettings({ account, checkSession }: { account: Account; checkSession: () => void }) {
@@ -38,5 +39,6 @@ export function ProfileSettings({ account, checkSession }: { account: Account; c
     </form>
     {saved && <p className="team-message" role="status">표시 이름을 저장했어요.</p>}
     {action.error != null && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
+    <a className="team-text-link" href={supportPath}>내 문의</a>
   </section>;
 }

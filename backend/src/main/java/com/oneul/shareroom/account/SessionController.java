@@ -9,6 +9,7 @@ import com.oneul.shareroom.api.ApiRequest;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.auth.ApiSecurityErrors;
 import com.oneul.shareroom.push.PushSubscriptions;
+import com.oneul.shareroom.support.OperatorScope;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
@@ -37,14 +38,16 @@ class SessionController {
     private final AccountService accountService;
     private final ApiSecurityErrors errors;
     private final PushSubscriptions pushSubscriptions;
+    private final OperatorScope operators;
     private final SecurityContextLogoutHandler logoutHandler = new SecurityContextLogoutHandler();
 
     SessionController(AccountRepository accounts, AccountService accountService, ApiSecurityErrors errors,
-            PushSubscriptions pushSubscriptions) {
+            PushSubscriptions pushSubscriptions, OperatorScope operators) {
         this.accounts = accounts;
         this.accountService = accountService;
         this.errors = errors;
         this.pushSubscriptions = pushSubscriptions;
+        this.operators = operators;
     }
 
     @GetMapping("/me")
@@ -71,9 +74,9 @@ class SessionController {
         return meResponse(id, displayName);
     }
 
-    private static ResponseEntity<Me> meResponse(UUID id, String displayName) {
+    private ResponseEntity<Me> meResponse(UUID id, String displayName) {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
-                .body(new Me(id, displayName, LocalDate.now(SEOUL), SEOUL.getId()));
+                .body(new Me(id, displayName, LocalDate.now(SEOUL), SEOUL.getId(), operators.hasAccess(id)));
     }
 
     @GetMapping("/csrf")
@@ -96,7 +99,7 @@ class SessionController {
         response.setHeader(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE);
     }
 
-    private record Me(UUID id, String displayName, LocalDate today, String timeZone) {
+    private record Me(UUID id, String displayName, LocalDate today, String timeZone, boolean operator) {
     }
 
     private record Csrf(String headerName, String token) {

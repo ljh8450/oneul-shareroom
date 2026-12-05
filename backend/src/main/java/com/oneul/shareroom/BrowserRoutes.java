@@ -5,7 +5,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 
 @Controller
 class BrowserRoutes {
-    @GetMapping({"/invite", "/today", "/notifications", "/inbox", "/profile", "/teams/{teamId}",
+    @GetMapping({"/invite", "/today", "/notifications", "/inbox", "/profile", "/support", "/operations", "/teams/{teamId}",
             "/teams/{teamId}/meetings/{meetingId}", "/teams/{teamId}/meetings/{meetingId}/finalize"})
     String openApp() {
         return "forward:/index.html";

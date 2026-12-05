@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import { MeetingDate, MeetingError } from './MeetingFields';
 import { getInbox, markNoticeRead } from './noticeApi';
 import type { InboxNotice } from './noticeApi';
-import { meetingPath, navigateTo, notificationsPath, teamPath } from './teamEntry';
+import { meetingPath, navigateTo, notificationsPath, supportPath, teamPath } from './teamEntry';
 import { TeamApiError } from './teamApi';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 
@@ -59,6 +59,7 @@ export function NoticeInbox({ accountId, active, checkSession }: {
             ? { ...older, items: [...previous.items, ...older.items] } : previous);
         })}>지난 알림 더 보기</button>}
       <button type="button" className="team-text-button" disabled={busy} onClick={query.reload}>알림함 새로고침</button>
+      <a className="team-text-link" href={supportPath}>알림 문의하기</a>
     </div>
   </section>;
 }

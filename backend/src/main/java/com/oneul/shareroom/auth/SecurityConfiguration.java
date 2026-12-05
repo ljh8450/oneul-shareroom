@@ -32,7 +32,7 @@ class SecurityConfiguration {
                         auth.requestMatchers("/api/**").authenticated();
                     } else {
                         auth.requestMatchers("/actuator/health").permitAll()
-                                .requestMatchers("/actuator/**", "/api/operator/**").denyAll()
+                                .requestMatchers("/actuator/**").denyAll()
                                 .requestMatchers("/api/**").access((authentication, context) -> {
                                     var current = authentication.get();
                                     return new AuthorizationDecision(trustResolver.isAuthenticated(current)
