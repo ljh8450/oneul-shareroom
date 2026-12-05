@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
@@ -55,6 +56,37 @@ export async function exerciseLiveMeeting({ page, signIn, address, output }) {
   }, 201, true);
   await write(member, room + '/drafts/' + draft.id + '/share', 'PUT', { expectedVersion: 1 }, 200);
   const host = region(leader, liveName);
+  await host.getByText('현장 참여 QR', { exact: true }).click();
+  const qr = host.getByRole('img', { name: '회차 참여 QR 코드' });
+  const screenshot = await qr.screenshot({ path: resolve(output, '54-meeting-qr.png') });
+  const frontendRequire = createRequire(new URL('../frontend/package.json', import.meta.url));
+  await leader.addScriptTag({ path: frontendRequire.resolve('jsqr') });
+  const joinUrl = await leader.evaluate(async png => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + png;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    return window.jsQR(pixels.data, pixels.width, pixels.height)?.data;
+  }, screenshot.toString('base64'));
+  assert.equal(joinUrl, detail + '#live-stage');
+  assert.equal(await host.getByRole('link', { name: '같은 회차 링크 열기' }).getAttribute('href'), joinUrl);
+  await host.getByText('현장 참여 QR', { exact: true }).click();
+  const outsider = await page({ width: 390, height: 844 });
+  await outsider.goto(joinUrl);
+  await signIn(outsider, 'repeat-f');
+  await outsider.getByRole('heading', { name: '회차를 열 수 없어요', exact: true }).waitFor();
+  assert.equal((await outsider.request.get(address + room + '/stage')).status(), 404);
+  await outsider.close();
+  const onsite = await page({ width: 390, height: 844 });
+  await onsite.goto(joinUrl);
+  await signIn(onsite, 'repeat-c');
+  await onsite.waitForURL(joinUrl);
+  await status(region(onsite, liveName), '실시간 연결됨').waitFor();
   await field(host, '발표할 팀 공유본').selectOption(draft.id);
   await button(host, '발표 시작').click();
   await region(leader, '현재 발표').getByText(/v1 · 1\/3장/).waitFor();
@@ -67,6 +99,8 @@ export async function exerciseLiveMeeting({ page, signIn, address, output }) {
   assert.equal(await button(viewer, '다음 슬라이드').count(), 0);
   await button(host, '다음 슬라이드').click();
   await viewer.getByText(/v1 · 2\/3장/).waitFor();
+  await region(onsite, '현재 발표').getByText(/v1 · 2\/3장/).waitFor();
+  await onsite.close();
   await member.context().setOffline(true);
   await status(viewer, '다시 연결하는 중').waitFor();
   await field(host, '발표 화면 모드').selectOption('DISCUSSION');
@@ -160,7 +194,11 @@ export async function exerciseLiveMeeting({ page, signIn, address, output }) {
   await member.getByRole('heading', { name: '회차를 열 수 없어요', exact: true }).waitFor();
   assert.equal(await viewer.count(), 0);
   assert.equal((await member.request.get(address + nextRoom + '/events')).status(), 404);
+  await member.goto(joinUrl);
+  await member.getByRole('heading', { name: '회차를 열 수 없어요', exact: true }).waitFor();
+  assert.equal(await viewer.count(), 0);
   await member.screenshot({ path: resolve(output, '48-revoked-mobile.png') });
+  console.log('PASS #54 decoded QR and remote link reach the same stage after sign-in; outsider and revoked member denied');
   await Promise.all([leader.close(), member.close()]);
   console.log('PASS #48 desktop/mobile stage sync, reconnect, feedback anchors, chat, deduplicated agenda and access revocation');
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import { CatalogMore, CatalogStatus } from './AttachmentPanel';
 import { useCatalog } from './useCatalog';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
@@ -126,6 +127,7 @@ export function LiveMeeting({ meeting, materials, recheck, ...access }: LiveAcce
     : query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
   const state = query.result.kind === 'ready' && !query.result.refreshFailure ? query.result.data : null;
   const loaded = !!state;
+  const joinUrl = new URL(meetingPath(teamId, meetingId) + '#live-stage', window.location.origin).href;
   const fragment = window.location.hash;
   useEffect(() => {
     if (verified && (fragment === '#live-stage' || (loaded && (fragment === '#meeting-feedback' || fragment.startsWith('#agenda-'))))) {
@@ -140,6 +142,12 @@ export function LiveMeeting({ meeting, materials, recheck, ...access }: LiveAcce
       : connection === 'denied' ? '회차 접근 권한을 확인해 주세요.'
       : connection === 'retrying' ? '연결이 끊겼어요. 다시 연결하는 중이에요.' : '실시간 연결을 확인하는 중이에요.'}</p>
     {connection !== 'denied' && <>
+      {state && (meeting.status === 'UNSCHEDULED' || meeting.status === 'SCHEDULED') && <details className="meeting-summary-block">
+        <summary>현장 참여 QR</summary>
+        <p className="team-meta">휴대폰으로 스캔하고 팀 계정으로 로그인하면 이 회차의 발표와 대화를 열 수 있어요.</p>
+        <QRCodeSVG value={joinUrl} size={224} level="M" marginSize={4} role="img" title="회차 참여 QR 코드" style={{ maxWidth: '100%', height: 'auto' }} />
+        <p><a className="team-text-link" href={joinUrl}>같은 회차 링크 열기</a></p>
+      </details>}
       {error != null && <>
         <MeetingError error={error} />
         <button className="team-secondary" type="button" onClick={query.reload}>발표 다시 불러오기</button>

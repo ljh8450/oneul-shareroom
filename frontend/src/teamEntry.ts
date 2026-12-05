@@ -19,7 +19,8 @@ const teamReturn = (path: string) => {
   return path === invitePath || path === notificationsPath || path === profilePath || path === inboxPath
     || path === supportPath || path === operationsPath
     || todayReturn(path) || (teamRoute.test(pathname) && (!hash || hash === 'team-notices'))
-    || (meetingRoute.test(pathname) && (!hash || minutesFragment.test('#' + hash)));
+    || (meetingRoute.test(pathname) && (!hash || minutesFragment.test('#' + hash)
+      || (hash === 'live-stage' && !pathname.endsWith('/finalize'))));
 };
 const tokenPattern = /^[A-Za-z0-9_-]{32,256}$/;
 let pageInvite: string | null = null;
