@@ -67,7 +67,7 @@ class ShareroomApplicationTest {
                 ORDER BY installed_rank
                 """, String.class);
 
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22", "23");
         assertThat(jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()
                 """, String.class)).contains("accounts", "spring_session", "spring_session_attributes",
@@ -104,12 +104,12 @@ class ShareroomApplicationTest {
 
         var upgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").load().migrate();
 
-        assertThat(upgrade.migrationsExecuted).isEqualTo(5);
+        assertThat(upgrade.migrationsExecuted).isEqualTo(6);
         assertThat(jdbc.queryForList("""
                 SELECT version FROM upgrade_v16.flyway_schema_history
                 WHERE success AND installed_rank > (SELECT installed_rank FROM upgrade_v16.flyway_schema_history WHERE version = '16')
                 ORDER BY installed_rank
-                """, String.class)).containsExactly("17", "18", "20", "21", "22");
+                """, String.class)).containsExactly("17", "18", "20", "21", "22", "23");
         assertThat(jdbc.queryForMap("""
                 SELECT a.display_name, a.deleted_at, m.role, e.plan, e.metrics_enabled
                 FROM upgrade_v16.accounts a JOIN upgrade_v16.memberships m ON m.account_id = a.id

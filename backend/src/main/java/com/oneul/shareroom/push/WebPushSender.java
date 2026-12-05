@@ -67,6 +67,12 @@ final class WebPushSender {
                 holdsLease);
     }
 
+    Result sendPersonal(Subscription subscription, java.util.UUID id, Instant expiresAt, BooleanSupplier authorized)
+            throws InterruptedException {
+        return send(subscription, new Payload("오늘, 공유함", "개인 일정 알림이에요.", "personal-"+id,
+                "/personal-reminders/"+id), expiresAt, "EXPIRED", authorized);
+    }
+
     Result sendNotice(Subscription subscription, String tag, Instant expiresAt, BooleanSupplier authorized)
             throws InterruptedException {
         return send(subscription, new Payload("오늘, 공유함", "새 알림이 도착했어요.", tag, "/inbox"), expiresAt,

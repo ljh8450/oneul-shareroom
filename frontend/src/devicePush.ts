@@ -5,6 +5,14 @@ import { readAccount, sessionRequest } from './session';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 
 const receiptKey = 'shareroom:push-device';
+function nativeAndroid() {
+  try {
+    if (new URLSearchParams(location.search).get('source') === 'android'
+      || document.referrer.startsWith('android-app://com.oneul.shareroom.mobile/')) sessionStorage.setItem('shareroom:android', '1');
+    return sessionStorage.getItem('shareroom:android') === '1';
+  } catch { return false; }
+}
+const android = nativeAndroid();
 const subscriptions = '/api/push/subscriptions';
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 type DeviceReceipt = { accountId: string; id: string; digest: string };
@@ -82,6 +90,12 @@ export async function clearDeviceAfterLogout(receipt: DeviceReceipt) {
 
 async function revokeReceipt(receipt: DeviceReceipt, signal: AbortSignal) {
   try {
+    if (android) {
+      try {
+        await write('/api/push/native-devices/' + receipt.id, receipt.accountId, signal, { method: 'DELETE' });
+        return;
+      } catch (error) { if (!(error instanceof TeamApiError) || error.status !== 404) throw error; }
+    }
     await write(subscriptions + '/' + receipt.id, receipt.accountId, signal, { method: 'DELETE' });
   } catch (error) {
     if (!(error instanceof TeamApiError) || error.status !== 404) throw error;
@@ -135,6 +149,15 @@ async function register(accountId: string, subscription: PushSubscription, signa
   if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Invalid Web Push subscription ID.');
   signal.throwIfAborted();
   storeReceipt({ accountId, id, digest: fingerprint });
+  if (android) {
+    const registration = await write('/api/push/native-devices/' + id, accountId, signal, {
+      method: 'PUT', body: JSON.stringify({ platform: 'ANDROID', deliveryToken: id }),
+    });
+    const device = await registration.json();
+    if (device.id !== id || device.active !== true || device.platform !== 'ANDROID') {
+      throw new Error('Invalid Android registration.');
+    }
+  }
 }
 
 async function enableDevice(accountId: string, signal: AbortSignal) {

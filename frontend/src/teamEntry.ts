@@ -11,14 +11,15 @@ const teamRoute = new RegExp('^/teams/' + routeId + '$', 'i');
 const meetingRoute = new RegExp('^/teams/' + routeId + '/meetings/' + routeId + '(/finalize)?$', 'i');
 export const minutesFragment = new RegExp('^#minutes-' + routeId + '$', 'i');
 const todayTask = new RegExp('^#task-' + routeId + '$', 'i');
-const todayDate = /^#date-((?!0000)\d{4}-\d{2}-\d{2})$/;
+const todayDate = new RegExp('^#date-((?!0000)\\d{4}-\\d{2}-\\d{2})(?:-(event|routine)-' + routeId + ')?$', 'i');
+const personalRoute = new RegExp('^/personal-reminders/' + routeId + '$', 'i');
 const todayReturn = (path: string) => path === '/today' || (path.startsWith('/today#')
   && (todayTask.test(path.slice(6)) || todayDate.test(path.slice(6))));
 const teamReturn = (path: string) => {
   const [pathname, hash] = path.split('#');
   return path === invitePath || path === notificationsPath || path === profilePath || path === inboxPath
     || path === supportPath || path === operationsPath
-    || todayReturn(path) || (teamRoute.test(pathname) && (!hash || hash === 'team-notices'))
+    || personalRoute.test(path) || todayReturn(path) || (teamRoute.test(pathname) && (!hash || hash === 'team-notices'))
     || (meetingRoute.test(pathname) && (!hash || minutesFragment.test('#' + hash)
       || (hash === 'live-stage' && !pathname.endsWith('/finalize'))));
 };
@@ -31,7 +32,7 @@ export function workspaceLink(url: URL) {
   return url.origin === window.location.origin && !url.search
     && (url.pathname === '/' || url.pathname === notificationsPath || url.pathname === profilePath || url.pathname === inboxPath
       || url.pathname === supportPath || url.pathname === operationsPath
-      || todayReturn(url.pathname + url.hash)
+      || personalRoute.test(url.pathname) || todayReturn(url.pathname + url.hash)
       || teamRoute.test(url.pathname) || meetingRoute.test(url.pathname));
 }
 
@@ -108,6 +109,8 @@ export function meetingPath(teamId: string, meetingId: string) {
 
 export function readTeamEntry() {
   const path = window.location.pathname;
+  const personal = personalRoute.exec(path);
+  if (personal) return { kind: 'personal-reminder', id: personal[1] } as const;
   if (path === notificationsPath) return { kind: 'notifications' } as const;
   if (path === inboxPath) return { kind: 'inbox' } as const;
   if (path === supportPath) return { kind: 'support' } as const;

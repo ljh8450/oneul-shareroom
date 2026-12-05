@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { ItemReminder } from './ConnectedPlanner';
 import { chooseDefault, createTemplate, getRoutine, getTemplates, prepareRoutine, updateRoutine } from './routineApi';
 import type { RoutineEntry, RoutineItem } from './routineApi';
 import { TeamApiError, teamErrorMessage } from './teamApi';
@@ -165,10 +166,11 @@ function RoutineRow({ entry, editable, disabled, save }: {
   const quantityConflict = changedQuantity && quantity.basis !== entry.quantity;
   const memoConflict = changedMemo && memo.basis !== entry.progressMemo;
   const conflict = quantityConflict || memoConflict;
-  return <li className="planner-routine-row">
+  return <li className="planner-routine-row" tabIndex={-1} ref={node => { if (node && location.hash.endsWith('-routine-' + entry.id)) node.focus(); }}>
     <div className="today-task-heading"><strong>{entry.title}</strong>
       <span className="team-role">{entry.status === 'DONE' ? '완료' : entry.status === 'SKIPPED' ? '건너뜀' : '미완료'}</span>
     </div>
+    {entry.startsLocalTime && entry.status === 'PENDING' && <ItemReminder kind="ROUTINE_ENTRY" id={entry.id}/>}
     {entry.recentMemo && <p className="team-meta planner-memo">이전 기록 · {entry.recentDate} · {entry.recentMemo}</p>}
     {editable ? <>
       <div className="team-actions">

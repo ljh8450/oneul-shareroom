@@ -57,7 +57,7 @@ const server = createServer(async (request, response) => {
   }
   const path = resolve(dist, pathname === '/' || pathname === '/today' || pathname === '/invite'
     || pathname === '/notifications' || pathname === '/inbox' || pathname === '/support' || pathname === '/operations'
-    || pathname === '/profile'
+    || pathname === '/profile' || pathname.startsWith('/personal-reminders/')
     || pathname.startsWith('/teams/')
     ? 'index.html' : '.' + pathname);
   try {
@@ -417,6 +417,10 @@ try {
     const { exerciseLiveMeeting } = await import('./live-meeting-browser-smoke.mjs');
     await exerciseLiveMeeting({ page, signIn, address, output });
   }
+  if (process.env.SHAREROOM_CONNECTED_PLANNER_SMOKE === '1') {
+    const { exerciseConnectedPlanner } = await import('./connected-planner-browser-smoke.mjs');
+    await exerciseConnectedPlanner({ page, signIn, address, output });
+  }
   if (mediaSmoke) {
     const { exerciseMeetingMedia } = await import('./meeting-media-browser-smoke.mjs');
     await exerciseMeetingMedia({ page, signIn, address, output });
@@ -441,7 +445,11 @@ try {
   assert.deepEqual(unexpectedTabs, [], 'Team navigation must stay in each existing browser tab.');
   console.log('PASS rejoin, self-leave, session expiry and OIDC account switch denying the prior team address');
   console.log('PASS team navigation did not open extra tabs in the desktop or mobile browser contexts');
+} catch (error) {
+  console.error(error);
+  throw error;
 } finally {
   await browser.close();
+  server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));
 }

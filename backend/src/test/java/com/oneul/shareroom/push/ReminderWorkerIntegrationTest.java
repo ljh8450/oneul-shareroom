@@ -285,6 +285,78 @@ class ReminderWorkerIntegrationTest {
         return jdbc.queryForObject("SELECT status FROM notice_delivery_attempts WHERE id = ?", String.class, id);
     }
 
+    @Autowired private PersonalReminders personal;
+    @Autowired private MeetingReminders locks;
+    @Autowired private org.springframework.transaction.support.TransactionTemplate transactions;
+    @Autowired private PushSubscriptions subscriptions;
+
+    @Test
+    void personalDeliveryFollowsEditsSnoozeCancellationAndDeviceRevocation() {
+        var device = fixture(NOW.plusSeconds(300));
+        UUID owner = device.account();
+        UUID event = UUID.randomUUID();
+        var kind = PersonalReminders.Kind.PERSONAL_EVENT;
+        jdbc.update("INSERT INTO personal_events(id,owner_id,title,starts_at) VALUES(?,?,'개인 약속',?)",
+                event, owner, Timestamp.from(NOW.plusSeconds(100)));
+        var preferences = personal.set(owner,kind,event,true,NOW.plusSeconds(10));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> personal.open(UUID.randomUUID(),preferences.id()))
+                .isInstanceOf(com.oneul.shareroom.api.ApiFailure.class);
+        jdbc.update("UPDATE personal_events SET starts_at=? WHERE id=?",Timestamp.from(NOW.plusSeconds(120)),event);
+        assertThat(personal.open(owner,preferences.id()).reminder().remindAt()).isEqualTo(NOW.plusSeconds(30));
+        AtomicInteger calls = new AtomicInteger();
+        var sender = new WebPushSender(PUBLIC_KEY,PRIVATE_KEY,SUBJECT,json,clock,request -> {
+            assertThat(request.uri().toString()).endsWith(device.subscription().toString());
+            calls.incrementAndGet();
+            return new WebPushSender.Response(201,null);
+        });
+        var worker = new PersonalPushWorker(jdbc,transactions,clock,locks,sender);
+        when(clock.instant()).thenReturn(NOW.plusSeconds(10));
+        worker.poll();
+        assertThat(calls).hasValue(0);
+        personal.set(owner,kind,event,true,NOW.plusSeconds(45));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(30));
+        worker.poll();
+        assertThat(calls).hasValue(0);
+        when(clock.instant()).thenReturn(NOW.plusSeconds(45));
+        worker.poll();
+        worker.poll();
+        assertThat(calls).hasValue(1);
+        assertThat(personal.open(owner,preferences.id()).reminder().status()).isEqualTo("DELIVERED");
+        personal.set(owner,kind,event,false,null);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> personal.open(owner,preferences.id()))
+                .isInstanceOf(com.oneul.shareroom.api.ApiFailure.class);
+        personal.set(owner,kind,event,true,NOW.plusSeconds(60));
+        subscriptions.revoke(owner,device.subscription());
+        when(clock.instant()).thenReturn(NOW.plusSeconds(60));
+        worker.poll();
+        assertThat(calls).hasValue(1);
+        jdbc.update("DELETE FROM personal_events WHERE id=?",event);
+        assertThat(personal.list(owner)).isEmpty();
+    }
+
+    @Test
+    void completingTasksAndSkippingRoutineEntriesCancelsPersonalReminders() {
+        UUID owner=fixture(NOW.plusSeconds(300)).account(), task=UUID.randomUUID();
+        jdbc.update("INSERT INTO personal_tasks(id,owner_id,title,due_at) VALUES(?,?,'할 일',?)",task,owner,Timestamp.from(NOW.plusSeconds(180)));
+        personal.set(owner,PersonalReminders.Kind.TASK,task,true,NOW.plusSeconds(60));
+        jdbc.update("UPDATE personal_tasks SET completed_at=? WHERE id=?",Timestamp.from(NOW),task);
+        jdbc.update("UPDATE personal_tasks SET completed_at=NULL WHERE id=?",task);
+        assertThat(personal.list(owner)).isEmpty();
+        UUID template=UUID.randomUUID(),entry=UUID.randomUUID();
+        jdbc.update("INSERT INTO routine_templates(id,owner_id,title,items) VALUES(?,?,'루틴','[]')",template,owner);
+        jdbc.update("INSERT INTO routine_snapshots VALUES(?,'2030-01-01',?)",owner,template);
+        jdbc.update("INSERT INTO routine_days VALUES(?,'2030-01-01',?)",owner,template);
+        jdbc.update("""
+                INSERT INTO routine_entries(id,owner_id,routine_date,template_id,routine_item_id,title,position,starts_local_time)
+                VALUES(?,?,'2030-01-01',?,gen_random_uuid(),'운동',0,'21:00')
+                """,entry,owner,template);
+        var routine=personal.target(owner,PersonalReminders.Kind.ROUTINE_ENTRY,entry);
+        assertThat(routine.anchor()).isEqualTo(Instant.parse("2030-01-01T12:00:00Z"));
+        personal.set(owner,PersonalReminders.Kind.ROUTINE_ENTRY,entry,true,NOW.plusSeconds(60));
+        jdbc.update("UPDATE routine_entries SET status='SKIPPED' WHERE id=?",entry);
+        assertThat(personal.list(owner)).isEmpty();
+    }
+
     private Fixture fixture(Instant startsAt) {
         UUID account = UUID.randomUUID();
         UUID subscription = UUID.randomUUID();

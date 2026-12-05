@@ -12,9 +12,9 @@ import { TeamApiError, teamErrorMessage } from './teamApi';
 import { meetingPath, navigateTo } from './teamEntry';
 import { getPersonalTask, getPlannerDay, getToday, updatePersonalTask } from './todayApi';
 import type { PersonalTask, PlannerItem, PlannerKind } from './todayApi';
+import { ExternalCalendar, ItemReminder } from './ConnectedPlanner';
 import { TodayTask } from './TodayTask';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
-import './today.css';
 
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
@@ -175,6 +175,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     return <div className="today-item" key={task.id}>
       <ManualTask task={task} accountId={accountId} checkSession={checkSession} onUpdate={replaceTask}
         edit={() => setEditor({ kind: 'task', item: task })} share={() => setSharingTaskId(task.id)} reload={query.reload} />
+      {task.dueAt && !task.completedAt && <ItemReminder kind="TASK" id={task.id}/>}
     </div>;
   }
 
@@ -228,9 +229,10 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
             {schedule.map(entry => <li key={entry.type + entry.item.id}>
               <span className="team-role">{entry.type === 'meeting' ? '팀 회차' : '개인 약속'}</span>
               {entry.type === 'meeting' ? <a className="team-text-link" href={meetingPath(entry.item.teamId, entry.item.id)}>{entry.item.title}</a>
-                : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'}
+                : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'} autoFocus={location.hash.endsWith('-event-' + entry.item.id)}
                   onClick={() => setEditor({ kind: 'event', item: entry.item })}>{entry.item.title}</button>}
               <MeetingDate value={entry.item.startsAt} />
+              {entry.type === 'event' && <ItemReminder kind="PERSONAL_EVENT" id={entry.item.id}/>}
               {entry.type === 'event' && entry.item.endsAt && <span className="team-meta">종료 <MeetingDate value={entry.item.endsAt} /></span>}
               {entry.type === 'event' && entry.item.memo && <p className="planner-memo">{entry.item.memo}</p>}
             </li>)}
@@ -256,12 +258,14 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
               {index === capturedTasks.length && <h2 className="today-selected">지난 완료</h2>}
               <TodayTask task={task} accountId={accountId} checkSession={checkSession}
                 onUpdate={replaceTask} trackEditing={trackEditing} reload={query.reload} share={() => setSharingTaskId(task.id)} />
+              {task.dueAt && !task.completedAt && <ItemReminder kind="TASK" id={task.id}/>}
             </div>)}
           </section>
           {data.extra.filter(task => !task.capturedDate).map(manualRow)}
         </div>
       </div>
       <div className="planner-day-sections" key={data.date}>
+        {visible && <ExternalCalendar date={data.date}/>}
         <RoutinePanel date={data.date} editable={!date || data.date === accountToday} accountId={accountId} checkSession={checkSession}
           onChange={refreshReflection} />
         <ReflectionPanel date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}

@@ -1,5 +1,6 @@
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const meetingRoute = new RegExp('^/teams/' + uuid + '/meetings/(' + uuid + ')$', 'i');
+const personalRoute = new RegExp('^/personal-reminders/(' + uuid + ')$', 'i');
 const noticeTag = new RegExp('^notice-' + uuid + '$', 'i');
 
 self.addEventListener('push', event => {
@@ -12,19 +13,21 @@ self.addEventListener('push', event => {
   const meeting = typeof payload?.url === 'string' && meetingRoute.exec(payload.url);
   if (typeof payload?.tag !== 'string') return;
   const inbox = payload.url === '/inbox' && noticeTag.test(payload.tag);
-  if (!inbox && (!meeting || !new RegExp('^meeting-' + meeting[1] + '-[1-9][0-9]*$', 'i').test(payload.tag))) return;
+  const personal = typeof payload.url === 'string' && personalRoute.exec(payload.url);
+  const validPersonal = personal && payload.tag === 'personal-' + personal[1];
+  if (!validPersonal && !inbox && (!meeting || !new RegExp('^meeting-' + meeting[1] + '-[1-9][0-9]*$', 'i').test(payload.tag))) return;
   event.waitUntil(self.registration.showNotification('오늘, 공유함', {
-    body: inbox ? '새 알림이 도착했어요.' : '회차가 곧 시작돼요.',
+    body: validPersonal ? '개인 일정 알림이에요.' : inbox ? '새 알림이 도착했어요.' : '회차가 곧 시작돼요.',
     icon: '/icons/icon-192.png',
     tag: payload.tag,
-    data: { url: inbox ? '/inbox' : meeting[0] },
+    data: { url: validPersonal ? personal[0] : inbox ? '/inbox' : meeting[0] },
   }));
 });
 
 self.addEventListener('notificationclick', event => {
   const path = event.notification.data?.url;
   event.notification.close();
-  if (typeof path !== 'string' || (path !== '/inbox' && !meetingRoute.test(path))) return;
+  if (typeof path !== 'string' || (path !== '/inbox' && !meetingRoute.test(path) && !personalRoute.test(path))) return;
   event.waitUntil(openWorkspace(path));
 });
 

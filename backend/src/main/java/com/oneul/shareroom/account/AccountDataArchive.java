@@ -39,6 +39,13 @@ class AccountDataArchive {
                     FROM personal_tasks WHERE owner_id = ? AND deleted_at IS NULL ORDER BY id
                     """),
             new Dataset("events", "SELECT id, title, memo, starts_at, ends_at FROM personal_events WHERE owner_id = ? ORDER BY id"),
+            new Dataset("external-calendar-items", """
+                    SELECT i.id,i.title,i.starts_at,i.ends_at,i.all_day FROM calendar_items i
+                    JOIN calendar_connections c ON c.id=i.connection_id WHERE c.owner_id=? ORDER BY i.id
+                    """),
+            new Dataset("personal-reminders", """
+                    SELECT target_type,target_id,enabled,remind_at FROM personal_reminder_schedule WHERE owner_id=? ORDER BY id
+                    """),
             new Dataset("routine-templates", "SELECT id, title, items FROM routine_templates WHERE owner_id = ? ORDER BY id"),
             new Dataset("routine-days", "SELECT routine_date, template_id FROM routine_days WHERE owner_id = ? ORDER BY routine_date"),
             new Dataset("routine-entries", """

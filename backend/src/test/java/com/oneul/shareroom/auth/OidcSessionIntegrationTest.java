@@ -81,7 +81,8 @@ import static org.mockito.Mockito.when;
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"google.client.id=false", "spring.session.jdbc.cleanup-cron=-", "shareroom.notices.scheduler.enabled=false",
-                "SHAREROOM_PUBLIC_ORIGIN=http://localhost:5174",
+                "SHAREROOM_PUBLIC_ORIGIN=http://localhost:5174", "google.client.secret=test-fixture",
+                "SHAREROOM_CALENDAR_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                 "SHAREROOM_VAPID_PUBLIC_KEY=" + OidcSessionIntegrationTest.VAPID_PUBLIC_KEY})
 @Import(OidcSessionIntegrationTest.ProviderConfiguration.class)
 class OidcSessionIntegrationTest {
@@ -4501,6 +4502,7 @@ class OidcSessionIntegrationTest {
             if ("1".equals(System.getenv("SHAREROOM_VERSIONED_MATERIALS_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_MEETING_DRAFTS_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_LIVE_MEETING_SMOKE"))) timeout += 150;
+            if ("1".equals(System.getenv("SHAREROOM_CONNECTED_PLANNER_SMOKE"))) timeout += 120;
             if ("1".equals(System.getenv("SHAREROOM_MEDIA_SMOKE"))) timeout += 180;
             if ("1".equals(System.getenv("SHAREROOM_NOTICE_BROWSER_SMOKE"))) timeout += 150;
             if (verifySupport) timeout += 150;

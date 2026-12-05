@@ -22,7 +22,7 @@ const subscriptionKey = 'qa:browser-push-subscription';
 const receiptKey = 'shareroom:push-device';
 const focused = locator => locator.evaluate(element => element === document.activeElement);
 
-async function mockBrowserPush(tab) {
+export async function mockBrowserPush(tab) {
   await tab.addInitScript(({ keys, storageKey }) => {
     Object.defineProperty(Notification, 'permission', {
       configurable: true,
@@ -67,7 +67,7 @@ async function fixtureState(oidc, kind, id) {
   return response.json();
 }
 
-async function deliverPush(tab, address, payload) {
+export async function deliverPush(tab, address, payload, body = '회차가 곧 시작돼요.') {
   const cdp = await tab.context().newCDPSession(tab);
   const registrations = new Map();
   cdp.on('ServiceWorker.workerRegistrationUpdated', event => {
@@ -98,7 +98,7 @@ async function deliverPush(tab, address, payload) {
       if (!notice) await setTimeout(150);
     }
     assert.deepEqual(notice, {
-      title: '오늘, 공유함', body: '회차가 곧 시작돼요.', data: { url: payload.url }, tag: payload.tag,
+      title: '오늘, 공유함', body, data: { url: payload.url }, tag: payload.tag,
     });
     return notice.data;
   } finally {
@@ -106,7 +106,7 @@ async function deliverPush(tab, address, payload) {
   }
 }
 
-async function verifyWorkerClickPaths(address, data, member) {
+export async function verifyWorkerClickPaths(address, data, member) {
   const script = await readFile(new URL('../frontend/dist/push-worker.js', import.meta.url), 'utf8');
   const handlers = new Map();
   const navigations = [];
