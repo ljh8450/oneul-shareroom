@@ -3567,6 +3567,8 @@ class OidcSessionIntegrationTest {
         String user = POSTGRES.getUsername();
         // This team's successor joins after the backup. Recovery must erase the account without inventing a new leader.
         String laterTeam = createTeamPath(owner, csrf);
+        // An existing leaderless team unrelated to this deletion is outside the recovery result.
+        jdbc.update("INSERT INTO teams (id, name) VALUES (?, ?)", UUID.randomUUID(), "복구 대상이 아닌 기록");
         postgres("pg_dump", "-U", user, "-Fc", "-f", "/tmp/shareroom-data-before.dump", database);
 
         assertThat(successor.acceptInvitation(issue(owner, laterTeam + "/invitations", csrf).token(),

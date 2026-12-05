@@ -146,11 +146,17 @@ $$;
 CREATE FUNCTION replay_account_deletions() RETURNS TABLE (unassigned_team_id uuid) LANGUAGE plpgsql AS $$
 DECLARE
     entry record;
+    affected_teams uuid[];
 BEGIN
     -- A snapshot can still show a deleted member as team leader. Apply all revocations before reassigning leadership.
     UPDATE memberships stale SET revoked_at = ledger.deleted_at
     FROM account_deletion_ledger ledger
     WHERE stale.account_id = ledger.account_id AND stale.role = 'LEADER' AND stale.revoked_at IS NULL;
+
+    SELECT COALESCE(array_agg(DISTINCT former.team_id), ARRAY[]::uuid[]) INTO affected_teams
+    FROM memberships former JOIN account_deletion_ledger ledger
+        ON ledger.account_id = former.account_id AND ledger.deleted_at = former.revoked_at
+    WHERE former.role = 'LEADER';
 
     FOR entry IN SELECT account_id, deleted_at, request_id FROM account_deletion_ledger ORDER BY deleted_at, account_id LOOP
         PERFORM erase_account_data(entry.account_id, entry.deleted_at, entry.request_id);
@@ -164,13 +170,14 @@ BEGIN
     UPDATE memberships candidate SET role = 'LEADER'
     FROM successors
     WHERE candidate.team_id = successors.team_id AND candidate.id = successors.membership_id
+        AND candidate.team_id = ANY(affected_teams)
         AND candidate.revoked_at IS NULL
         AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = candidate.account_id AND a.deleted_at IS NULL)
         AND NOT EXISTS (SELECT 1 FROM account_deletion_ledger d WHERE d.account_id = candidate.account_id)
         AND NOT EXISTS (SELECT 1 FROM memberships leader WHERE leader.team_id = candidate.team_id
             AND leader.role = 'LEADER' AND leader.revoked_at IS NULL);
 
-    RETURN QUERY SELECT t.id FROM teams t WHERE NOT EXISTS (SELECT 1 FROM memberships leader
+    RETURN QUERY SELECT t.id FROM teams t WHERE t.id = ANY(affected_teams) AND NOT EXISTS (SELECT 1 FROM memberships leader
         WHERE leader.team_id = t.id AND leader.role = 'LEADER' AND leader.revoked_at IS NULL) ORDER BY t.id;
 END;
 $$;
