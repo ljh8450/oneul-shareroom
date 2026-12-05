@@ -105,6 +105,7 @@ class MeetingMinutes {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Publication publicationById(UUID teamId, UUID meetingId, UUID actor, UUID publicationId) {
         teams.requireMember(teamId, actor);
+        meetings.findMeeting(teamId, meetingId);
         return jdbc.query(SELECT_PUBLICATION + "AND id = ?", this::readPublication, teamId, meetingId, publicationId)
                 .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }

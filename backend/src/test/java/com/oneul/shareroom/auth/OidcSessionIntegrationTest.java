@@ -3353,6 +3353,143 @@ class OidcSessionIntegrationTest {
         assertError(operator.get(ops), 403, "FORBIDDEN");
     }
 
+    @Test
+    void appliesTeamEntitlementsAcrossListsAndDirectRoutesAndAggregatesOnlyAgreedUsage() throws Exception {
+        var leader = signIn("plans-leader", "이용 범위 팀장");
+        var member = signIn("plans-member", "이용 범위 멤버");
+        var operator = signIn("plans-operator", "이용 범위 운영자");
+        String leadCsrf = csrfToken(leader);
+        String memberCsrf = csrfToken(member);
+        String opsCsrf = csrfToken(operator);
+        String team = createTeamPath(leader, leadCsrf);
+        String other = createTeamPath(leader, leadCsrf);
+        assertThat(member.acceptInvitation(issue(leader, team + "/invitations", leadCsrf).token(), memberCsrf)
+                .statusCode()).isEqualTo(200);
+        assertThat(member.acceptInvitation(issue(leader, other + "/invitations", leadCsrf).token(), memberCsrf)
+                .statusCode()).isEqualTo(200);
+        UUID teamId = pathId(team);
+        UUID account = UUID.fromString(json.readTree(operator.get("/api/me").body()).path("id").asString());
+        jdbc.update("INSERT INTO operator_roles (account_id, team_id) VALUES (?, ?)", account, teamId);
+        String config = "/api/operator/teams/" + teamId + "/entitlement";
+        String foreign = "/api/operator/teams/" + pathId(other) + "/entitlement";
+        var pilot = json.createObjectNode().put("plan", "PAID").putNull("validUntil").putNull("historyDepth")
+                .put("searchEnabled", true).put("versionHistoryEnabled", true).put("auditHistoryEnabled", true)
+                .put("metricsEnabled", true);
+        assertError(leader.write(config, "PUT", leadCsrf, pilot.toString()), 403, "FORBIDDEN");
+        assertError(operator.write(foreign, "PUT", opsCsrf, pilot.toString()), 404, "NOT_FOUND");
+        assertThat(json.readTree(operator.get("/api/operator/entitlements").body()).path("items")).hasSize(1);
+        assertThat(operator.write(config, "PUT", opsCsrf, pilot.toString()).statusCode()).isEqualTo(200);
+        assertThat(operator.write(config, "PUT", opsCsrf, pilot.toString()).statusCode()).isEqualTo(200);
+        assertThat(json.readTree(leader.get(team + "/entitlement").body()).path("plan").asString()).isEqualTo("PAID");
+        assertThat(json.readTree(leader.get(other + "/entitlement").body()).path("metricsEnabled").asBoolean()).isFalse();
+        assertThat(json.readTree(leader.get(team + "/audit").body()).path("items")).hasSize(1);
+        assertError(member.get(team + "/audit"), 403, "FORBIDDEN");
+
+        var template = leader.postWithKey(team + "/templates", UUID.randomUUID().toString(), leadCsrf,
+                "{\"title\":\"공용 양식\",\"kind\":\"REFLECTION\",\"body\":\"첫 양식\"}");
+        assertThat(template.statusCode()).isEqualTo(201);
+        var firstTemplate = json.readTree(template.body());
+        String versions = team + "/templates/" + firstTemplate.path("id").asString() + "/versions";
+        String v1 = versions + "/" + firstTemplate.path("latestVersionId").asString();
+        var secondTemplate = leader.postWithKey(versions, UUID.randomUUID().toString(), leadCsrf,
+                "{\"title\":\"공용 양식\",\"body\":\"최신 양식\",\"expectedVersion\":1}");
+        assertThat(secondTemplate.statusCode()).isEqualTo(201);
+        assertThat(member.get(v1).statusCode()).isEqualTo(200);
+        assertThat(member.get(other + "/history").statusCode()).isEqualTo(200);
+
+        String oldest = createMeetingPath(leader, leadCsrf, team, withPreparations("""
+                {"title":"담는 준비","assigneeMembershipId":null,"dueKind":"MEETING_START","fixedDueAt":null}
+                """));
+        var material = registerMaterial(leader, leadCsrf, oldest, TEMPLATE_MATERIAL);
+        String materialUrl = team + "/materials/" + material.path("id").asString() + "/open";
+        var prep = json.readTree(member.get(oldest).body()).path("preparations").get(0);
+        String capture = capturePath(oldest, prep);
+        assertThat(member.write(capture, "POST", memberCsrf, null).statusCode()).isEqualTo(201);
+        assertThat(member.write(capture, "POST", memberCsrf, null).statusCode()).isEqualTo(200);
+        String events = "/api/usage/events";
+        var source = json.createObjectNode().put("eventId", UUID.randomUUID().toString()).put("kind", "SOURCE_OPENED")
+                .put("teamId", teamId.toString()).put("meetingId", pathId(oldest).toString());
+        var revisit = json.createObjectNode().put("eventId", UUID.randomUUID().toString()).put("kind", "TODAY_OPENED")
+                .putNull("teamId").putNull("meetingId");
+        for (var event : List.of(source, revisit)) {
+            assertThat(member.write(events, "POST", memberCsrf, event.toString()).statusCode()).isEqualTo(204);
+            assertThat(member.write(events, "POST", memberCsrf, event.toString()).statusCode()).isEqualTo(204);
+        }
+        for (String field : List.of("memo", "rawUrl", "chatBody")) {
+            assertError(member.write(events, "POST", memberCsrf, source.deepCopy().put(field, "private").toString()),
+                    400, "VALIDATION_FAILED");
+        }
+        assertError(operator.write(events, "POST", opsCsrf, source.toString()), 404, "NOT_FOUND");
+        String current = oldest;
+        Instant start = clock.instant();
+        for (int i = 0; i < 4; i++) {
+            when(clock.instant()).thenReturn(start.plusSeconds(i + 1));
+            String key = UUID.randomUUID().toString();
+            var reuse = i == 1 ? List.of(registerMaterial(leader, leadCsrf, current, TEMPLATE_MATERIAL).path("id").asString())
+                    : List.<String>of();
+            String body = finalizationWrite(1, "회차 마무리 " + (i + 1), reuse, "");
+            var result = leader.postWithKey(current + "/finalize", key, leadCsrf, body);
+            assertThat(result.statusCode()).isEqualTo(201);
+            assertThat(leader.postWithKey(current + "/finalize", key, leadCsrf, body).statusCode()).isEqualTo(200);
+            current = team + "/meetings/" + json.readTree(result.body()).path("nextMeeting").path("id").asString();
+        }
+        assertThat(json.readTree(member.get(team + "/meetings").body()).path("recent")).hasSize(4);
+        var file = leader.upload("/api/files", UUID.randomUUID().toString(), leadCsrf, "plan.txt",
+                "첫 파일".getBytes(StandardCharsets.UTF_8), pathId(current).toString(), "ATTACHMENT");
+        assertThat(file.statusCode()).isEqualTo(201);
+        String v1File = "/api/files/" + json.readTree(file.body()).path("id").asString();
+        var replacement = leader.upload(v1File + "/versions", UUID.randomUUID().toString(), leadCsrf, "plan.txt",
+                "최신 파일".getBytes(StandardCharsets.UTF_8), pathId(current).toString(), "ATTACHMENT");
+        assertThat(replacement.statusCode()).isEqualTo(201);
+        String v2File = "/api/files/" + json.readTree(replacement.body()).path("id").asString();
+        assertThat(member.get(v1File + "/content").statusCode()).isEqualTo(200);
+        var audit = json.readTree(leader.get(team + "/audit").body()).path("items");
+        assertThat(audit).hasSize(5);
+        String auditId = audit.get(0).path("id").asString();
+        assertThat(leader.get(team + "/audit/" + auditId).body()).contains("MEETING_FINALIZED");
+
+        var expired = pilot.deepCopy().put("validUntil", "2000-01-01T00:00:00Z");
+        assertThat(operator.write(config, "PUT", opsCsrf, expired.toString()).statusCode()).isEqualTo(200);
+        var fallback = json.readTree(leader.get(team + "/entitlement").body());
+        assertThat(fallback.path("plan").asString()).isEqualTo("FREE");
+        assertThat(fallback.path("expired").asBoolean()).isTrue();
+        assertThat(fallback.path("historyDepth").asInt()).isEqualTo(3);
+        assertThat(json.readTree(member.get(team + "/meetings").body()).path("recent")).hasSize(3);
+        assertError(member.get(oldest), 404, "NOT_FOUND");
+        assertError(member.get(materialUrl), 404, "NOT_FOUND");
+        assertThat(member.get(current).statusCode()).isEqualTo(200);
+        assertError(member.get(team + "/history"), 403, "ENTITLEMENT_REQUIRED");
+        assertError(member.get(v1), 404, "NOT_FOUND");
+        assertThat(json.readTree(member.get(versions).body()).path("items")).hasSize(1);
+        assertError(member.get(v1File + "/content"), 404, "NOT_FOUND");
+        assertThat(member.get(v2File + "/content").body()).isEqualTo("최신 파일");
+        assertError(leader.get(team + "/audit"), 403, "ENTITLEMENT_REQUIRED");
+        assertError(leader.get(team + "/audit/" + auditId), 403, "ENTITLEMENT_REQUIRED");
+        assertThat(member.get(other + "/history").statusCode()).isEqualTo(200);
+        assertThat(json.readTree(leader.get(other + "/entitlement").body()).path("expired").asBoolean()).isFalse();
+
+        assertThat(member.write(events, "POST", memberCsrf, revisit.put("eventId", UUID.randomUUID().toString())
+                .toString()).statusCode()).isEqualTo(204);
+        assertError(operator.get("/api/operator/usage?teamId=" + pathId(other)), 404, "NOT_FOUND");
+        assertError(leader.get("/api/operator/usage"), 403, "FORBIDDEN");
+        var report = operator.get("/api/operator/usage?teamId=" + teamId);
+        assertPrivateNoStore(report);
+        var counts = new java.util.HashMap<String, Integer>();
+        json.readTree(report.body()).path("items").forEach(metric -> counts.put(metric.path("metric").asString(),
+                metric.path("count").asInt()));
+        assertThat(counts).containsExactlyInAnyOrderEntriesOf(java.util.Map.of(
+                "MEETING_FINALIZED", 4, "SOURCE_OPENED", 1, "PREPARATION_CAPTURED", 1, "TODAY_OPENED", 1, "MATERIAL_REUSED", 1));
+        assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_name = 'team_usage_events'",
+                String.class)).containsExactlyInAnyOrder("team_id", "kind", "event_id", "event_date");
+        assertThat(jdbc.queryForList("SELECT event_id FROM team_usage_events WHERE team_id = ?", UUID.class, pathId(other))).isEmpty();
+
+        var free = pilot.deepCopy().put("plan", "FREE").put("historyDepth", 0).put("metricsEnabled", false);
+        assertThat(operator.write(config, "PUT", opsCsrf, free.toString()).statusCode()).isEqualTo(200);
+        assertThat(leader.write(current + "/cancel", "POST", leadCsrf, versionWrite(1)).statusCode()).isEqualTo(200);
+        assertThat(json.readTree(member.get(team + "/meetings").body()).path("recent")).isEmpty();
+        assertError(member.get(current), 404, "NOT_FOUND");
+    }
+
     private UUID failNoticeDelivery(Browser leader, String csrf, String meeting) throws Exception {
         var sent = leader.postWithKey(meeting + "/notices", UUID.randomUUID().toString(), csrf, """
                 {"title":"문의에 연결한 공지","body":"자료를 확인해 주세요","audience":"TEAM",
@@ -4118,7 +4255,8 @@ class OidcSessionIntegrationTest {
             MockOidcProvider.respond(request, 200, result);
         });
         boolean verifySupport = "1".equals(System.getenv("SHAREROOM_SUPPORT_BROWSER_SMOKE"));
-        var supportFixture = verifySupport ? provider.server.createContext("/browser-fixture/support", request -> {
+        boolean verifyEntitlements = "1".equals(System.getenv("SHAREROOM_ENTITLEMENTS_BROWSER_SMOKE"));
+        var supportFixture = verifySupport || verifyEntitlements ? provider.server.createContext("/browser-fixture/support", request -> {
             if (!request.getRequestMethod().equals("POST")) {
                 MockOidcProvider.respond(request, 405, "{}");
                 return;
@@ -4126,13 +4264,12 @@ class OidcSessionIntegrationTest {
             var fixture = json.readTree(request.getRequestBody());
             UUID team = UUID.fromString(fixture.path("teamId").asString());
             UUID operator = UUID.fromString(fixture.path("operatorId").asString());
-            UUID dispatch = UUID.fromString(fixture.path("dispatchId").asString());
             jdbc.update("INSERT INTO operator_roles (account_id, team_id) VALUES (?, ?)", operator, team);
-            jdbc.update("""
+            if (fixture.hasNonNull("dispatchId")) jdbc.update("""
                     UPDATE notice_delivery_attempts a SET status = 'FAILED', attempt_count = 1,
                         attempted_at = CURRENT_TIMESTAMP, finished_at = CURRENT_TIMESTAMP, error_code = 'HTTP_503'
                     FROM notice_recipients r WHERE r.id = a.recipient_id AND r.dispatch_id = ? AND r.team_id = ?
-                    """, dispatch, team);
+                    """, UUID.fromString(fixture.path("dispatchId").asString()), team);
             MockOidcProvider.respond(request, 200, "{}");
         }) : null;
         var command = new ProcessBuilder("node", System.getenv("SHAREROOM_TEAM_BROWSER_SMOKE"));
@@ -4156,6 +4293,7 @@ class OidcSessionIntegrationTest {
             if ("1".equals(System.getenv("SHAREROOM_LIVE_MEETING_SMOKE"))) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_NOTICE_BROWSER_SMOKE"))) timeout += 150;
             if (verifySupport) timeout += 150;
+            if (verifyEntitlements) timeout += 150;
             assertThat(browser.waitFor(timeout, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
             assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
         } finally {

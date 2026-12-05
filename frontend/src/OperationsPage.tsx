@@ -1,5 +1,6 @@
 import { useCallback, useId, useState } from 'react';
 import { CatalogMore, CatalogStatus } from './AttachmentPanel';
+import { EntitlementOperations } from './EntitlementOperations';
 import { MeetingDate, MeetingError, MeetingHeading } from './MeetingFields';
 import { TicketDetails } from './SupportPage';
 import { getOperatorTicket, getRun, getTimeline, listOperatorTickets, listRuns, replyTicket, requestReview, retryDelivery,
@@ -231,7 +232,7 @@ function RunPanel({ id, active, accountId, checkSession, onChange }: Props & { i
 }
 
 export function OperationsPage({ permitted, ...props }: Props & { permitted: boolean }) {
-  const [tab, setTab] = useState<'tickets' | 'runs'>('tickets');
+  const [tab, setTab] = useState<'tickets' | 'runs' | 'entitlements'>('tickets');
   if (!permitted) return <section className="team-card"><MeetingHeading>운영 화면을 열 수 없어요</MeetingHeading>
     <p>현재 계정의 운영 권한을 확인해 주세요.</p></section>;
   return <>
@@ -239,7 +240,11 @@ export function OperationsPage({ permitted, ...props }: Props & { permitted: boo
     <div className="team-actions operations-tabs" aria-label="서비스 운영 화면">
       <button type="button" className="team-secondary" aria-pressed={tab === 'tickets'} onClick={() => setTab('tickets')}>운영 문의함</button>
       <button type="button" className="team-secondary" aria-pressed={tab === 'runs'} onClick={() => setTab('runs')}>자동화 현황</button>
+      <button type="button" className="team-secondary" aria-pressed={tab === 'entitlements'}
+        onClick={() => setTab('entitlements')}>팀 이용 범위</button>
     </div>
-    {tab === 'tickets' ? <OperatorTickets {...props} /> : <RunConsole {...props} />}
+    {tab === 'tickets' && <OperatorTickets {...props} />}
+    {tab === 'runs' && <RunConsole {...props} />}
+    {tab === 'entitlements' && <EntitlementOperations {...props} />}
   </>;
 }

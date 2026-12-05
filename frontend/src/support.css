@@ -15,6 +15,18 @@
   flex: none;
 }
 
+.entitlement-fields {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  border: 1px solid var(--team-line);
+  border-radius: 0.7rem;
+}
+
+.entitlement-fields > button {
+  justify-self: start;
+}
+
 .support-filter {
   max-width: 22rem;
 }

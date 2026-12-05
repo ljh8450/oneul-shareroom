@@ -47,9 +47,10 @@ class MeetingDraftSources {
         }
         if (!selection.fileIds().isEmpty()) {
             visible.addAll(queries.sql("""
-                    SELECT f.id, f.name, f.meeting_id, f.version FROM file_assets f
-                    WHERE f.team_id = :teamId AND f.id IN (:ids) AND
-                    """ + FileAssets.PUBLISHED + " ORDER BY f.id")
+                    SELECT f.id, f.name, m.id AS meeting_id, f.version FROM visible_team_files f
+                    LEFT JOIN visible_team_meetings m ON m.team_id = f.team_id AND m.id = f.meeting_id
+                    WHERE f.team_id = :teamId AND f.id IN (:ids) ORDER BY f.id
+                    """)
                     .param("teamId", teamId).param("ids", selection.fileIds())
                     .query((row, index) -> new Source(SourceKind.FILE, row.getObject("id", UUID.class), row.getString("name"),
                             row.getObject("meeting_id", UUID.class), row.getInt("version"))).list());

@@ -21,6 +21,7 @@ export function teamErrorMessage(error: unknown): string {
       case 'DRAFT_SOURCE_UNAVAILABLE': return '접근할 수 없는 참고 자료나 양식이 있어요. 선택을 확인해 주세요.';
       case 'CSRF_INVALID': return '요청을 확인하지 못했어요. 다시 시도해 주세요.';
       case 'FORBIDDEN': return '이 작업을 할 권한이 없어요.';
+      case 'ENTITLEMENT_REQUIRED': return '현재 팀 이용 범위에서 사용할 수 없어요.';
       case 'NOT_FOUND': return '팀이나 항목을 열 수 없어요.';
       case 'IDEMPOTENCY_KEY_REUSED': return '이전 요청과 이름이 달라요. 팀 목록을 확인해 주세요.';
       case 'INVITE_USED': return '이미 사용한 초대예요. 팀장에게 새 초대를 요청해 주세요.';

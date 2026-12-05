@@ -283,7 +283,8 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
       canSelect={leader && meeting.status !== 'CANCELED'} />
     <AttachmentPanel context={{ kind: 'meeting', teamId, meetingId: id, canUpload: canAddMaterial,
       canSelect: leader && meeting.status !== 'CANCELED' }} accountId={accountId} verified={verified} checkSession={checkSession} />
-    <MaterialsPanel title="회차 자료" teamId={teamId} items={materials} canConfirm={verified} checkSession={checkSession}
+    <MaterialsPanel title="회차 자료" teamId={teamId} meetingId={id} accountId={accountId} items={materials}
+      canConfirm={verified} checkSession={checkSession}
       revoke={leader ? async (materialId, signal) => {
         try {
           await revokeMaterial(teamId, materialId, accountId, signal);

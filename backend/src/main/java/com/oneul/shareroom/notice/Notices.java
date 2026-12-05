@@ -65,7 +65,7 @@ public class Notices {
         var previous = writes.claimSingle(actor, "composeNotice", key, normalized, id);
         if (previous.isPresent()) return dispatch(teamId, previous.get());
 
-        if (meetingId != null && !exists("SELECT EXISTS (SELECT 1 FROM meetings WHERE team_id = ? AND id = ?)",
+        if (meetingId != null && !exists("SELECT EXISTS (SELECT 1 FROM visible_team_meetings WHERE team_id = ? AND id = ?)",
                 teamId, meetingId)) throw new ApiFailure(NOT_FOUND);
         if (request.sourceMessageId() != null && (meetingId == null || !exists("""
                 SELECT EXISTS (SELECT 1 FROM meeting_chat_messages WHERE team_id = ? AND meeting_id = ? AND id = ?)
@@ -76,7 +76,7 @@ public class Notices {
         if (request.deliverAt() != null && !deliverAt.isAfter(now)) throw new ApiFailure(VALIDATION_FAILED);
         boolean selected = request.audience() == Audience.SELECTED;
         insertDispatch(id, teamId, meetingId, request.sourceMessageId(), null, selected ? "DIRECT" : "TEAM",
-                request.title(), request.body(), deliverAt);
+                request.title(), request.body(), deliverAt, now);
         for (UUID member : request.membershipIds()) {
             if (jdbc.update("""
                     INSERT INTO notice_targets (team_id, dispatch_id, membership_id)
@@ -98,7 +98,9 @@ public class Notices {
             if (previous.isPresent()) return dispatch(teamId, previous.get());
         }
         String title = jdbc.queryForList("""
-                SELECT content->>'title' FROM minutes_publications WHERE team_id = ? AND meeting_id = ? AND id = ?
+                SELECT p.content->>'title' FROM minutes_publications p
+                JOIN visible_team_meetings m ON m.team_id = p.team_id AND m.id = p.meeting_id
+                WHERE p.team_id = ? AND p.meeting_id = ? AND p.id = ?
                 """, String.class, teamId, meetingId, publicationId).stream().findFirst()
                 .orElseThrow(() -> new ApiFailure(NOT_FOUND));
         if (!exists("""
@@ -108,18 +110,18 @@ public class Notices {
 
         Instant now = now();
         insertDispatch(id, teamId, meetingId, null, publicationId, "ABSENT_MINUTES", title,
-                "게시된 회의록에서 결정 사항을 확인해 주세요.", now);
+                "게시된 회의록에서 결정 사항을 확인해 주세요.", now, now);
         publish(id, teamId, now);
         return dispatch(teamId, id);
     }
 
     private void insertDispatch(UUID id, UUID teamId, UUID meetingId, UUID messageId, UUID publicationId,
-            String kind, String title, String body, Instant deliverAt) {
+            String kind, String title, String body, Instant deliverAt, Instant now) {
         jdbc.update("""
                 INSERT INTO notice_dispatches
-                    (id, team_id, meeting_id, source_message_id, publication_id, kind, title, body, deliver_at, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING') ON CONFLICT (publication_id) DO NOTHING
-                """, id, teamId, meetingId, messageId, publicationId, kind, title, body, Timestamp.from(deliverAt));
+                    (id, team_id, meeting_id, source_message_id, publication_id, kind, title, body, deliver_at, created_at, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING') ON CONFLICT (publication_id) DO NOTHING
+                """, id, teamId, meetingId, messageId, publicationId, kind, title, body, Timestamp.from(deliverAt), Timestamp.from(now));
     }
 
     @Transactional
@@ -128,7 +130,8 @@ public class Notices {
         var existing = dispatch(teamId, id);
         if (existing.status().equals("CANCELED")) return;
         if (!existing.status().equals("PENDING")) throw new ApiFailure(NOTICE_ALREADY_PUBLISHED);
-        jdbc.update("UPDATE notice_dispatches SET status = 'CANCELED' WHERE team_id = ? AND id = ?", teamId, id);
+        jdbc.update("UPDATE notice_dispatches SET status = 'CANCELED', canceled_at = ? WHERE team_id = ? AND id = ?",
+                Timestamp.from(now()), teamId, id);
     }
 
     @Transactional

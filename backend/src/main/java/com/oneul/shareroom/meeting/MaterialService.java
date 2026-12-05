@@ -25,10 +25,10 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
 class MaterialService {
     private static final String CREATE_MATERIAL = "createMeetingMaterial";
     private static final String SELECT_MATERIAL = """
-            SELECT m.id, m.title, m.kind, m.url, m.source_meeting_id, source.title AS source_meeting_title,
+            SELECT m.id, m.title, m.kind, m.url, source.id AS source_meeting_id, source.title AS source_meeting_title,
                    author.display_name AS author_display_name
-            FROM materials m
-            JOIN meetings source ON source.team_id = m.team_id AND source.id = m.source_meeting_id
+            FROM visible_team_materials m
+            LEFT JOIN visible_team_meetings source ON source.team_id = m.team_id AND source.id = m.source_meeting_id
             JOIN accounts author ON author.id = m.created_by
             """;
 
@@ -49,7 +49,7 @@ class MaterialService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CreatedMaterial create(UUID teamId, UUID meetingId, UUID actor, UUID key, MaterialWrite request) {
         teams.lockForMember(teamId, actor);
-        Status status = jdbc.queryForList("SELECT status FROM meetings WHERE team_id = ? AND id = ?",
+        Status status = jdbc.queryForList("SELECT status FROM visible_team_meetings WHERE team_id = ? AND id = ?",
                 String.class, teamId, meetingId).stream().map(Status::valueOf).findFirst()
                 .orElseThrow(() -> new ApiFailure(NOT_FOUND));
 
@@ -109,7 +109,7 @@ class MaterialService {
             return;
         }
         long publicCount = queries.sql("""
-                SELECT count(*) FROM materials
+                SELECT count(*) FROM visible_team_materials
                 WHERE team_id = :teamId AND id IN (:ids) AND revoked_at IS NULL
                 """).param("teamId", teamId).param("ids", materialIds).query(Long.class).single();
         if (publicCount != materialIds.size()) {

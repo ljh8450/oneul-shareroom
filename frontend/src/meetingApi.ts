@@ -8,7 +8,9 @@ export type Meeting = {
 };
 export type MaterialKind = 'TEMPLATE' | 'DECISION' | 'REFERENCE';
 export type MaterialWrite = { title: string; kind: MaterialKind; url: string };
-export type Material = MaterialWrite & { id: string; sourceMeetingId: string; sourceMeetingTitle: string; authorDisplayName: string };
+export type Material = MaterialWrite & {
+  id: string; sourceMeetingId: string | null; sourceMeetingTitle: string | null; authorDisplayName: string;
+};
 export type PreparationWrite = {
   title: string; assigneeMembershipId: string | null; dueKind: 'MEETING_START' | 'FIXED'; fixedDueAt: string | null;
 };

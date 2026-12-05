@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MeetingDate } from './MeetingFields';
+import { recordUsage } from './entitlementApi';
 import { AttachmentPanel } from './AttachmentPanel';
 import { TodayLiveStages } from './LiveMeeting';
 import { PlannerEditor } from './PlannerEditor';
@@ -106,6 +107,18 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   const error = query.result.kind === 'error' ? query.result.error :
     query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
   const visible = active && !query.loading && data?.taskId === taskId && data.selectedDate === date && !error;
+  const countedVisit = useRef(false);
+  useEffect(() => {
+    if (!visible || taskId || date || countedVisit.current) return;
+    countedVisit.current = true;
+    const key = 'shareroom.today-visited.' + accountId;
+    try {
+      if (localStorage.getItem(key)) recordUsage(accountId, 'TODAY_OPENED', null, null);
+      else localStorage.setItem(key, '1');
+    } catch {
+      // Visits still work when this browser blocks local storage.
+    }
+  }, [accountId, date, taskId, visible]);
   const [editor, setEditor] = useState<{ kind: PlannerKind; item: PlannerItem | null } | null>(null);
   const [notice, setNotice] = useState('');
   const [sharingTaskId, setSharingTaskId] = useState<string | null>(null);

@@ -56,7 +56,7 @@ class SupportTickets {
         UUID id = UUID.randomUUID();
         var previous = writes.claimSingle(actor, "createSupportTicket", key, json.writeValueAsString(request), id);
         if (previous.isPresent()) return new Created(find(previous.get()), false);
-        if (request.meetingId() != null && jdbc.queryForList("SELECT id FROM meetings WHERE team_id = ? AND id = ?",
+        if (request.meetingId() != null && jdbc.queryForList("SELECT id FROM visible_team_meetings WHERE team_id = ? AND id = ?",
                 UUID.class, request.teamId(), request.meetingId()).isEmpty()) throw new ApiFailure(NOT_FOUND);
         jdbc.update("""
                 INSERT INTO support_tickets (id, requester_id, membership_id, team_id, meeting_id, category, title, body, created_at)
