@@ -17,8 +17,8 @@ function draftAfterSave(current: DraftField | null, submitted: DraftField | null
   return current === submitted ? null : { ...current, basis: saved };
 }
 
-export function RoutinePanel({ date, editable, accountId, checkSession, onChange }: {
-  date: string; editable: boolean; accountId: string; checkSession: () => void; onChange: () => void;
+export function RoutinePanel({ date, editable, accountId, checkSession, onChange, dataRevision }: {
+  date: string; editable: boolean; accountId: string; checkSession: () => void; onChange: () => void; dataRevision: number;
 }) {
   const read = useCallback(async (signal: AbortSignal) => {
     const [templates, current] = await Promise.all([getTemplates(signal), getRoutine(date, signal)]);
@@ -26,7 +26,7 @@ export function RoutinePanel({ date, editable, accountId, checkSession, onChange
       ? await prepareRoutine(accountId, date, null, signal) : current;
     return { templates: templates.items, day };
   }, [accountId, date, editable]);
-  const query = useTeamQuery(read, true, checkSession, true);
+  const query = useTeamQuery(read, true, checkSession, true, dataRevision);
   const action = useTeamAction(checkSession);
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');

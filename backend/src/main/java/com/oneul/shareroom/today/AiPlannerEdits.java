@@ -145,7 +145,7 @@ public class AiPlannerEdits {
                                     date(before),
                                     id,
                                     new Routines.Change(
-                                            version, status, null, false, null, true, note));
+                                            version, title, status, null, false, null, true, note));
                     yield new Edit(id, entry.version(), before);
                 }
                 var repeat =
@@ -286,6 +286,7 @@ public class AiPlannerEdits {
                             id,
                             new Routines.Change(
                                     version,
+                                    AiInput.required(before, "title", 120),
                                     enumValue(
                                             Routines.Status.class,
                                             before.path("routineStatus").asString()),

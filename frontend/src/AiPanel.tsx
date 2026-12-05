@@ -19,7 +19,7 @@ type Job=Entry & {input: {sources?:{id:string;name?:string;title?:string;body?:s
   feedbackIds?:string[];assetIds?:string[];sourceMaterialIds?:string[];area?:{x:number;y:number;width:number;height:number}} | null;
   result:{proposals:Proposal[];transcriptText?:string;clusters:{label:string;feedbackIds:string[]}[]}|null;errorCode?:string;applications:App[]};
 type Consent={ready:boolean;allowed:boolean;epoch:string;policyVersion:string};
-type Props={previousMeetingId?:string|null;date?:string;accountId:string;meetingId?:string;teamId?:string;memberId?:string;leader?:boolean;materials?:Source[];targets?:Target[];onApplied:()=>void};
+type Props={dataRevision?:number;previousMeetingId?:string|null;date?:string;accountId:string;meetingId?:string;teamId?:string;memberId?:string;leader?:boolean;materials?:Source[];targets?:Target[];onApplied:()=>void};
 const names:Record<string,string>={TASK:'할 일',EVENT:'일정',ROUTINE:'루틴',REFLECTION:'회고',MEETING_DRAFT:'팀 초안',
   DATE:'날짜',TIME:'시각',ASSIGNEE:'담당',SCOPE:'범위',CONFLICT:'충돌',PENDING:'대기',RUNNING:'처리 중',REVIEW:'검토 가능',FAILED:'처리 실패',CANCELED:'결과 없음'};
 
@@ -30,7 +30,7 @@ export function AiPanel(props:Props) {
     {open && <Workbench {...props}/>}</details>;
 }
 
-function Workbench({previousMeetingId,date,accountId,teamId,meetingId,memberId,leader,materials=[],targets=[],onApplied}:Props) {
+function Workbench({dataRevision,previousMeetingId,date,accountId,teamId,meetingId,memberId,leader,materials=[],targets=[],onApplied}:Props) {
   const [kind,setKind]=useState<Kind>(teamId?'TEAM_AGENDA':'PERSONAL_PLAN');
   const [additionalTargets,setAdditionalTargets]=useState<Target[]>([]);
   const allTargets=[...targets,...additionalTargets];
@@ -49,8 +49,16 @@ function Workbench({previousMeetingId,date,accountId,teamId,meetingId,memberId,l
   const scope=teamId?'?'+new URLSearchParams({teamId,meetingId:meetingId!}):'';
   const inkKey=['shareroom.ink',accountId,memberId,meetingId].join('.');
   useEffect(()=>{
+    if (!date) return;
+    const ctrl = new AbortController();
+    void readTeamJson<Target[]>('/api/ai/planner-targets?date='+date,ctrl.signal)
+      .then(items => { if (!ctrl.signal.aborted) setAdditionalTargets(items); })
+      .catch(e => { if (!ctrl.signal.aborted) setError(teamErrorMessage(e)); });
+    return () => ctrl.abort();
+  },[date,dataRevision]);
+  useEffect(()=>{
     const ctrl=new AbortController();life.current=ctrl;
-    void Promise.all([date && readTeamJson<Target[]>('/api/ai/planner-targets?date='+date,ctrl.signal).then(setAdditionalTargets),readTeamJson<Entry[]>(path+scope,ctrl.signal).then(setEntries),
+    void Promise.all([readTeamJson<Entry[]>(path+scope,ctrl.signal).then(setEntries),
       getAttachments(meetingId??null,null,ctrl.signal).then(v=>setFiles(v.items.filter(f=>['text/plain','image/jpeg','image/png'].includes(f.contentType)).map(f=>({id:f.id,title:f.name})))),
       teamId && previousMeetingId && getMinutes(teamId,previousMeetingId,ctrl.signal).then(p=>{
         const decision=p?.blocks.find(b=>b.title==='결정');setDecisions(p && decision?[{id:p.id,title:decision.body}]:[]);}),

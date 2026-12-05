@@ -95,7 +95,7 @@ class RoutineController {
         if (position != null && (!position.isIntegralNumber() || !position.canConvertToInt() || position.asInt() < 0)) {
             throw new ApiFailure(VALIDATION_FAILED);
         }
-        var change = new Routines.Change(expectedVersion(body), body.has("status") ? enumValue(Routines.Status.class, body.get("status")) : null,
+        var change = new Routines.Change(expectedVersion(body), null, body.has("status") ? enumValue(Routines.Status.class, body.get("status")) : null,
                 position == null ? null : position.asInt(), body.has("quantity"), body.has("quantity") ? quantity(body.get("quantity")) : null,
                 body.has("progressMemo"), body.has("progressMemo") ? nullableText(body.get("progressMemo"), 1000) : null);
         return response(OK).body(routines.update(accountId(user), date(day), parseUuid(entryId), change));

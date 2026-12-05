@@ -269,11 +269,11 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       <div className="planner-day-sections" key={data.date}>
         {visible && <ExternalCalendar date={data.date}/>}
         <RoutinePanel date={data.date} editable={!date || data.date === accountToday} accountId={accountId} checkSession={checkSession}
-          onChange={refreshReflection} />
+          onChange={refreshReflection} dataRevision={aiRevision} />
         <ReflectionPanel date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}
           accountId={accountId} checkSession={checkSession} reloadToday={query.reload} dataRevision={reflectionRevision} />
       </div>
-      {visible && <AiPanel key={accountId} accountId={accountId} date={data.date} targets={[
+      {visible && <AiPanel key={accountId} accountId={accountId} date={data.date} dataRevision={reflectionRevision} targets={[
         ...[...data.tasks,...data.unplannedTasks].filter((t,i,a)=>!t.source && a.findIndex(x=>x.id===t.id)===i).map(t=>({...t,resource:'TASK' as const})),
         ...data.events.map(e=>({...e,resource:'EVENT' as const}))]} onApplied={()=>{setAiRevision(v=>v+1);refreshReflection();}}/>}
       <AttachmentPanel context={{ kind: 'personal' }} accountId={accountId} verified={visible && !query.checking}

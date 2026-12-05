@@ -148,9 +148,9 @@ class Routines {
                     """, delta, owner, date, active, entryId, Math.min(position, current.position()), Math.max(position, current.position()));
         }
         jdbc.update("""
-                UPDATE routine_entries SET position = ?, status = ?, quantity = ?, progress_memo = ?, version = version + 1
+                UPDATE routine_entries SET title = ?, position = ?, status = ?, quantity = ?, progress_memo = ?, version = version + 1
                 WHERE id = ?
-                """, position, (change.status() == null ? current.status() : change.status()).name(),
+                """, change.title() == null ? current.title() : change.title(), position, (change.status() == null ? current.status() : change.status()).name(),
                 change.hasQuantity() ? change.quantity() : current.quantity(),
                 change.hasMemo() ? change.memo() : current.progressMemo(), entryId);
         return day(owner, date, active).entries().stream().filter(entry -> entry.id().equals(entryId)).findFirst().orElseThrow();
@@ -207,5 +207,5 @@ class Routines {
     record Day(LocalDate date, UUID templateId, List<Entry> entries) {}
     record Entry(UUID id, UUID routineItemId, String title, Status status, int position, String quantity,
                  String progressMemo, LocalDate recentDate, String recentMemo, int version, String startsLocalTime) {}
-    record Change(int version, Status status, Integer position, boolean hasQuantity, String quantity, boolean hasMemo, String memo) {}
+    record Change(int version, String title, Status status, Integer position, boolean hasQuantity, String quantity, boolean hasMemo, String memo) {}
 }
