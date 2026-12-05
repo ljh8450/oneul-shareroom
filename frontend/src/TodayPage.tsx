@@ -1,3 +1,4 @@
+import { AiPanel } from './AiPanel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MeetingDate } from './MeetingFields';
 import { recordUsage } from './entitlementApi';
@@ -102,7 +103,8 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
 }) {
   const editingIds = useRef(new Set<string>());
   const read = useCallback((signal: AbortSignal) => readTodayPage(date, taskId, editingIds.current, signal), [date, taskId]);
-  const query = useTeamQuery(read, active, checkSession, true);
+  const [aiRevision,setAiRevision]=useState(0);
+  const query = useTeamQuery(read, active, checkSession, true, aiRevision);
   const data = query.result.kind === 'ready' ? query.result.data : null;
   const error = query.result.kind === 'error' ? query.result.error :
     query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
@@ -271,6 +273,9 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         <ReflectionPanel date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}
           accountId={accountId} checkSession={checkSession} reloadToday={query.reload} dataRevision={reflectionRevision} />
       </div>
+      {visible && <AiPanel key={accountId} accountId={accountId} date={data.date} targets={[
+        ...[...data.tasks,...data.unplannedTasks].filter((t,i,a)=>!t.source && a.findIndex(x=>x.id===t.id)===i).map(t=>({...t,resource:'TASK' as const})),
+        ...data.events.map(e=>({...e,resource:'EVENT' as const}))]} onApplied={()=>{setAiRevision(v=>v+1);refreshReflection();}}/>}
       <AttachmentPanel context={{ kind: 'personal' }} accountId={accountId} verified={visible && !query.checking}
         checkSession={checkSession} />
     </div>}

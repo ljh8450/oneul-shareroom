@@ -133,6 +133,192 @@ class OidcSessionIntegrationTest {
         when(clock.instant()).thenAnswer(invocation -> Instant.now());
     }
 
+    private JsonNode aiReady(Browser browser,String job) throws Exception {
+        for(int i=0;i<150;i++) {
+            var response=browser.get(job);
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+            var value=json.readTree(response.body());
+            if(!List.of("PENDING","RUNNING").contains(value.path("status").asString())) return value;
+            Thread.sleep(100);
+        }
+        throw new AssertionError("AI worker did not finish "+job);
+    }
+    private String aiStart(Browser actor,String csrf,ObjectNode body) throws Exception {
+        var response=actor.postWithKey("/api/ai/jobs",UUID.randomUUID().toString(),csrf,body.toString());
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(202);
+        return "/api/ai/jobs/"+json.readTree(response.body()).path("id").asString();
+    }
+    private ObjectNode choose(JsonNode proposal) {
+        var selected=json.createObjectNode();
+        var item=selected.putArray("items").addObject();
+        item.put("confirmed",true);item.set("changeId",proposal.get("id"));item.set("expectedVersion",proposal.get("expectedVersion"));item.set("editedValue",proposal.get("after"));
+        return selected;
+    }
+
+    @Test
+    void aiPersonalReviewReplaysSelectionPreservesDeadlineAndProtectsLaterEdits() throws Exception {
+        var actor=signIn("ai-personal","초안 작성자");var outsider=signIn("ai-other","다른 계정");String csrf=csrfToken(actor);
+        var input=json.createObjectNode().put("kind","PERSONAL_PLAN").put("text","전체유형").put("externalConsent",true);
+        String job=aiStart(actor,csrf,input);
+        assertThat(outsider.get(job).statusCode()).isEqualTo(404);
+        var ready=aiReady(actor,job);assertThat(ready.path("status").asString()).as(ready.toString()).isEqualTo("REVIEW");
+        var proposals=ready.path("result").path("proposals");
+        assertThat(proposals.size()).isEqualTo(4);
+        var selection=choose(proposals.get(0));
+        ((ObjectNode)selection.path("items").get(0).path("editedValue")).put("dueAt","2030-01-10T00:00:00Z");
+        String key=UUID.randomUUID().toString();
+        var response=actor.postWithKey(job+"/applications",key,csrf,selection.toString());
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+        var application=json.readTree(response.body());
+        String task=application.path("changedResourceIds").get(0).asString();
+        var replay=actor.postWithKey(job+"/applications",key,csrf,selection.toString());
+        assertThat(replay.statusCode()).isEqualTo(200);assertThat(json.readTree(replay.body())).isEqualTo(application);
+        String targetJob=aiStart(actor,csrf,input.put("targetId",task).put("targetResource","TASK"));
+        var change=aiReady(actor,targetJob).path("result").path("proposals").get(0);
+        assertThat(change.path("before").path("dueAt").asString()).isEqualTo("2030-01-10T00:00:00Z");
+        assertThat(change.path("after").path("dueAt").asString()).isEqualTo("2030-01-10T00:00:00Z");
+        jdbc.update("UPDATE personal_tasks SET title='다른 화면의 편집',version=version+1 WHERE id=?",UUID.fromString(task));
+        assertError(actor.postWithKey(targetJob+"/applications",UUID.randomUUID().toString(),csrf,choose(change).toString()),409,"VERSION_CONFLICT");
+        assertError(actor.postWithKey(job+"/applications/"+application.path("id").asString()+"/undo",UUID.randomUUID().toString(),csrf,null),409,"VERSION_CONFLICT");
+        var latest=json.readTree(actor.get(targetJob+"/current").body());
+        assertThat(latest.path("title").asString()).isEqualTo("다른 화면의 편집");
+        assertThat(actor.write(targetJob+"/retry","POST",csrf,"{\"refreshTarget\":true}").statusCode()).isEqualTo(202);
+        var revised=aiReady(actor,targetJob).path("result").path("proposals").get(0);
+        assertThat(revised.path("expectedVersion").asInt()).isEqualTo(latest.path("version").asInt());
+        for(int i=1;i<4;i++) {
+            var created=actor.postWithKey(job+"/applications",UUID.randomUUID().toString(),csrf,choose(proposals.get(i)).toString());
+            assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+            var undo=actor.postWithKey(job+"/applications/"+json.readTree(created.body()).path("id").asString()+"/undo",UUID.randomUUID().toString(),csrf,null);
+            assertThat(undo.statusCode()).as(undo.body()).isEqualTo(200);
+        }
+        assertThat(actor.write(job+"/result","DELETE",csrf,null).statusCode()).isEqualTo(204);
+        var deleted=json.readTree(actor.get(job).body());
+        assertThat(deleted.path("result").isNull()).isTrue();assertThat(deleted.path("input").path("text").asString()).isEqualTo("전체유형");
+    }
+
+    @Test
+    void aiMeetingConsentFencesTranscriptionAndPreservesPublishedScope() throws Exception {
+        var lead=signIn("ai-lead","팀장");var member=signIn("ai-member","참가자");
+        String lc=csrfToken(lead),mc=csrfToken(member),team=createTeamPath(lead,lc);
+        var link=issue(lead,team+"/invitations",lc);
+        assertThat(member.acceptInvitation(link.token(),mc).statusCode()).isEqualTo(200);
+        String meeting=createMeetingPath(lead,lc,team,UNSCHEDULED_MEETING),consent=meeting+"/recording-consent/me";
+        var input=json.createObjectNode().put("kind","MEETING_TRANSCRIPT").put("teamId",team.substring(team.lastIndexOf('/')+1))
+            .put("meetingId",meeting.substring(meeting.lastIndexOf('/')+1)).put("externalConsent",true).put("audio","data:audio/webm;base64,AQID");
+        var agree=json.createObjectNode().put("policyVersion","meeting-audio-v1").put("allowed",true);
+        lead.write(consent,"PUT",lc,agree.toString());
+        assertError(lead.postWithKey("/api/ai/jobs",UUID.randomUUID().toString(),lc,input.toString()),403,"FORBIDDEN");
+        var other=member.write(consent,"PUT",mc,agree.toString());
+        input.put("recordingEpoch",json.readTree(other.body()).path("epoch").asString());
+        String job=aiStart(lead,lc,input);
+        var first=aiReady(lead,job);assertThat(first.path("result").path("transcriptText").asString()).as(first.toString()).isEqualTo("음성 원문 검증");
+        assertThat(member.get(job).statusCode()).isEqualTo(404);
+        var correction=lead.write(job+"/retry","POST",lc,"{\"correctedTranscript\":\"참가자가 고친 결정\"}");
+        assertThat(correction.statusCode()).isEqualTo(202);
+        var reviewed=aiReady(lead,job);
+        assertThat(reviewed.path("result").path("transcriptText").asString()).isEqualTo("참가자가 고친 결정");
+        var applied=lead.postWithKey(job+"/applications",UUID.randomUUID().toString(),lc,choose(reviewed.path("result").path("proposals").get(0)).toString());
+        assertThat(applied.statusCode()).as(applied.body()).isEqualTo(201);
+        assertThat(jdbc.queryForObject("SELECT content->'fields'->>'decision' FROM meeting_minutes_drafts WHERE meeting_id=?",String.class,UUID.fromString(input.path("meetingId").asString()))).isEqualTo("다음 실험을 진행");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM minutes_publications WHERE meeting_id=?",Integer.class,UUID.fromString(input.path("meetingId").asString()))).isZero();
+        var second=lead.postWithKey(job+"/applications",UUID.randomUUID().toString(),lc,choose(reviewed.path("result").path("proposals").get(1)).toString());
+        assertThat(second.statusCode()).as(second.body()).isEqualTo(201);
+        String undo=job+"/applications/"+json.readTree(second.body()).get("id").asString()+"/undo";
+        assertThat(lead.postWithKey(undo,UUID.randomUUID().toString(),lc,null).statusCode()).isEqualTo(200);
+        member.write(consent,"PUT",mc,agree.put("allowed",false).toString());
+        var revoked=json.readTree(lead.get(job).body());
+        assertThat(revoked.path("status").asString()).isEqualTo("CANCELED");assertThat(revoked.path("input").isNull()).isTrue();
+        assertThat(revoked.path("result").isNull()).isTrue();
+        member.write(consent,"PUT",mc,agree.put("allowed",true).toString());
+        assertError(lead.postWithKey("/api/ai/jobs",UUID.randomUUID().toString(),lc,input.toString()),403,"FORBIDDEN");
+    }
+
+    @Test
+    void aiConfirmedRemovalAndExistingReflectionEditsCanBeUndone() throws Exception {
+        var actor=signIn("ai-existing","개인 검토자");String csrf=csrfToken(actor);UUID owner=accountId(actor);
+        UUID event=UUID.randomUUID(),reflection=UUID.randomUUID();
+        LocalDate date=LocalDate.now(SEOUL);
+        jdbc.update("INSERT INTO personal_events(id,owner_id,title,starts_at) VALUES(?,?,'원래 일정',now())",event,owner);
+        jdbc.update("INSERT INTO reflections(id,owner_id,reflection_date,target_date,note,updated_at) VALUES(?,?,?,?,'원래 회고',now())",reflection,owner,date,date.plusDays(2));
+        for(String type:List.of("EVENT","REFLECTION")) {
+            boolean remove=type.equals("EVENT");
+            var input=json.createObjectNode().put("kind","PERSONAL_PLAN").put("externalConsent",true).put("targetResource",type)
+                .put("targetId",(remove?event:reflection).toString()).put("text",remove?"선택 항목 삭제":"회고를 수정");
+            String job=aiStart(actor,csrf,input);var p=aiReady(actor,job).path("result").path("proposals").get(0);
+            assertThat(p.path("action").asString()).isEqualTo(remove?"REMOVE":"UPDATE");
+            var applied=actor.postWithKey(job+"/applications",UUID.randomUUID().toString(),csrf,choose(p).toString());
+            assertThat(applied.statusCode()).as(applied.body()).isEqualTo(201);
+            if(remove) assertThat(jdbc.queryForList("SELECT title FROM personal_events WHERE id=?",event)).isEmpty();
+            var undo=actor.postWithKey(job+"/applications/"+json.readTree(applied.body()).path("id").asString()+"/undo",UUID.randomUUID().toString(),csrf,null);
+            assertThat(undo.statusCode()).as(undo.body()).isEqualTo(200);
+        }
+        assertThat(jdbc.queryForObject("SELECT title FROM personal_events WHERE id=?",String.class,event)).isEqualTo("원래 일정");
+        assertThat(jdbc.queryForObject("SELECT note FROM reflections WHERE id=?",String.class,reflection)).isEqualTo("원래 회고");
+    }
+
+    @Test
+    void aiTeamDocumentsUseOnlyReviewedMeetingSourcesAndUndoUnsharedVersions() throws Exception {
+        var actor=signIn("ai-docs","문서 검토자");String csrf=csrfToken(actor);
+        String team=createTeamPath(actor,csrf),room=createMeetingPath(actor,csrf,team,UNSCHEDULED_MEETING);
+        var material=registerMaterial(actor,csrf,room,TEMPLATE_MATERIAL);
+        var feedback=json.createObjectNode().put("kind","FEEDBACK").put("body","실험 조건을 비교");
+        feedback.set("anchor",meetingAnchor("MEETING"));
+        var comment=postPlanner(actor,csrf,room+"/feedback",feedback);
+        var input=json.createObjectNode().put("teamId",team.substring(team.lastIndexOf('/')+1)).put("meetingId",room.substring(room.lastIndexOf('/')+1))
+            .put("text","결정과 의견을 인용").put("externalConsent",true);
+        input.putArray("feedbackIds").add(comment.get("id"));input.putArray("sourceMaterialIds").add(material.get("id"));
+        String last=null;
+        for(String kind:List.of("TEAM_AGENDA","TEAM_SLIDES","SEMANTIC_FEEDBACK")) {
+            last=aiStart(actor,csrf,input.put("kind",kind));var ready=aiReady(actor,last);
+            assertThat(ready.path("status").asString()).as(ready.toString()).isEqualTo("REVIEW");
+            assertThat(ready.path("input").path("sources").size()).isEqualTo(2);
+            if(kind.equals("SEMANTIC_FEEDBACK")) assertThat(ready.path("result").path("clusters").get(0).path("feedbackIds").get(0)).isEqualTo(comment.get("id"));
+            var created=actor.postWithKey(last+"/applications",UUID.randomUUID().toString(),csrf,choose(ready.path("result").path("proposals").get(0)).toString());
+            assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+            var receipt=json.readTree(created.body());
+            UUID draft=UUID.fromString(receipt.path("changedResourceIds").get(0).asString());
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM meeting_document_versions WHERE draft_id=? AND shared_at IS NOT NULL",Integer.class,draft)).isZero();
+            assertThat(actor.postWithKey(last+"/applications/"+receipt.get("id").asString()+"/undo",UUID.randomUUID().toString(),csrf,null).statusCode()).isEqualTo(200);
+        }
+        jdbc.update("UPDATE materials SET revoked_at=now() WHERE id=?",UUID.fromString(material.get("id").asString()));
+        assertError(actor.get(last),404,"DRAFT_SOURCE_UNAVAILABLE");
+    }
+
+    @Test
+    void aiRevocationDiscardsAProviderResponseAlreadyInFlight() throws Exception {
+        var actor=signIn("ai-fence","녹음자");String csrf=csrfToken(actor),team=createTeamPath(actor,csrf);
+        String room=createMeetingPath(actor,csrf,team,UNSCHEDULED_MEETING),consent=room+"/recording-consent/me";
+        var agreement=json.createObjectNode().put("allowed",true).put("policyVersion","meeting-audio-v1");
+        var agreed=json.readTree(actor.write(consent,"PUT",csrf,agreement.toString()).body());
+        var input=json.createObjectNode().put("kind","MEETING_TRANSCRIPT").put("teamId",team.substring(team.lastIndexOf('/')+1))
+            .put("meetingId",room.substring(room.lastIndexOf('/')+1)).put("externalConsent",true)
+            .put("recordingEpoch",agreed.path("epoch").asString()).put("text","응답 대기").put("audio","data:audio/webm;base64,AQID");
+        String job=aiStart(actor,csrf,input);
+        try {
+            assertThat(provider.aiStarted.await(10,TimeUnit.SECONDS)).isTrue();
+            assertThat(actor.write(consent,"PUT",csrf,agreement.put("allowed",false).toString()).statusCode()).isEqualTo(200);
+        } finally {provider.aiRelease.countDown();}
+        assertThat(provider.aiReturned.await(5,TimeUnit.SECONDS)).isTrue();
+        var result=aiReady(actor,job);
+        assertThat(result.path("status").asString()).isEqualTo("CANCELED");assertThat(result.path("result").isNull()).isTrue();
+    }
+
+    @Test
+    void aiFailedJobKeepsOriginalAndRetriesWithSameId() throws Exception {
+        var actor=signIn("ai-retry","입력자");String csrf=csrfToken(actor);
+        var input=json.createObjectNode().put("kind","PERSONAL_AUDIO").put("text","최초 실패").put("externalConsent",true);
+        String job=aiStart(actor,csrf,input);
+        assertThat(aiReady(actor,job).path("status").asString()).isEqualTo("FAILED");
+        assertThat(actor.write(job+"/retry","POST",csrf,"{}").statusCode()).isEqualTo(202);
+        var ready=aiReady(actor,job);assertThat(ready.path("status").asString()).isEqualTo("REVIEW");
+        assertThat(actor.write(job+"/input","DELETE",csrf,null).statusCode()).isEqualTo(204);
+        var retained=json.readTree(actor.get(job).body());assertThat(retained.path("result").isObject()).isTrue();
+        assertThat(retained.path("input").has("text")).isFalse();
+        jdbc.update("UPDATE ai_jobs SET created_at=now()-interval '31 days' WHERE id=?",UUID.fromString(ready.get("id").asString()));
+        assertError(actor.get(job),404,"NOT_FOUND");
+        assertThat(json.readTree(actor.get("/api/ai/jobs").body()).isEmpty()).isTrue();
+    }
+
     @Test
     void linksRepeatedSignInsToOneInternalAccountAndPersistsTheSession() throws Exception {
         var first = signIn("repeat-subject", "스터디 멤버");
@@ -4754,6 +4940,11 @@ class OidcSessionIntegrationTest {
             return new MockOidcProvider();
         }
 
+        @Bean @org.springframework.context.annotation.Primary
+        com.oneul.shareroom.ai.AiProvider localAiProvider(ObjectMapper json,MockOidcProvider server) {
+            return new com.oneul.shareroom.ai.AiProvider(json,server.origin(),"test-only","text-fixture","audio-fixture");
+        }
+
         @Bean
         ClientRegistrationRepository registrations(MockOidcProvider provider) {
             var google = ClientRegistration.withRegistrationId("google")
@@ -4774,12 +4965,42 @@ class OidcSessionIntegrationTest {
     }
 
     static final class MockOidcProvider implements AutoCloseable {
+        private final java.util.concurrent.CountDownLatch aiStarted=new java.util.concurrent.CountDownLatch(1),aiRelease=new java.util.concurrent.CountDownLatch(1),aiReturned=new java.util.concurrent.CountDownLatch(1);
+        private final java.util.concurrent.atomic.AtomicBoolean failFirstAi=new java.util.concurrent.atomic.AtomicBoolean(true);
         private final HttpServer server;
         private final RSAKey key = new RSAKeyGenerator(2048).keyID("test-key").generate();
         private final Map<String, String> tokens = new ConcurrentHashMap<>();
 
         MockOidcProvider() throws IOException, JOSEException {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/audio/transcriptions", request -> {
+                var bytes=request.getRequestBody().readAllBytes();
+                respond(request,new String(bytes,StandardCharsets.ISO_8859_1).contains("recording.webm")?200:400,"{\"text\":\"음성 원문 검증\"}");
+            });
+            server.createContext("/chat/completions", request -> {
+                var mapper=new ObjectMapper();
+                var payload=mapper.readTree(request.getRequestBody().readAllBytes());
+                var parts=payload.path("messages").path(1).path("content");
+                var input=mapper.readTree(parts.path(parts.size()-1).path("text").asString());
+                String memo=input.path("text").asString("");
+                if(memo.contains("최초 실패") && failFirstAi.getAndSet(false)) {respond(request,503,"{}");return;}
+                if(memo.contains("응답 대기")) {
+                    aiStarted.countDown();try {aiRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+                }
+                var result=mapper.createObjectNode();
+                var items=result.putArray("items");
+                for(String resource:memo.contains("전체유형")?List.of("TASK","EVENT","ROUTINE","REFLECTION"):List.of("TASK","TASK")) {
+                    items.addObject().put("resource",resource).put("title",items.size()==1?"보고서 검토":"후속 작업").put("note","승인한 원문에서 작성").put("decision","다음 실험을 진행").put("action",memo.contains("선택 항목 삭제")?"REMOVE":"CREATE")
+                        .put("plannedDate",LocalDate.now(SEOUL).toString()).put("startsAt",Instant.now().plusSeconds(3600).toString()).putArray("needsConfirmation").add("DATE");
+                }
+                var clusters=result.putArray("clusters");
+                if(input.path("kind").asString().equals("SEMANTIC_FEEDBACK")) {
+                    var ids=clusters.addObject().put("label","관련 의견").putArray("feedbackIds");
+                    for(var s:input.path("sources")) if(s.has("body")) ids.add(s.path("id").asString());
+                }
+                respond(request,200,mapper.writeValueAsString(Map.of("choices",List.of(Map.of("message",Map.of("content",result.toString()))))));
+                if(memo.contains("응답 대기")) aiReturned.countDown();
+            });
             server.createContext("/authorize", this::authorizeBrowserAccount);
             server.createContext("/jwks", request -> respond(request, 200, new JWKSet(key.toPublicJWK()).toString()));
             server.createContext("/token", request -> {

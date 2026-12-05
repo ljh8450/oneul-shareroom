@@ -18,7 +18,7 @@ function Playback({ stream, label, sound = false, primary = false }: {
   }, [stream]);
   const attach = (node: HTMLMediaElement | null) => { element.current = node; };
   return <div className={primary ? 'call-screen' : 'call-tile'}>
-    {sound ? <audio ref={attach} autoPlay aria-label={label} />
+    {sound ? <audio data-meeting-audio ref={attach} autoPlay aria-label={label} />
       : <><video ref={attach} muted playsInline autoPlay aria-label={label} /><span>{label}</span></>}
     {blocked && <button className="team-secondary" type="button"
       onClick={() => void element.current?.play().then(() => setBlocked(false)).catch(() => setBlocked(true))}>{label} 재생</button>}

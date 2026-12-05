@@ -5503,6 +5503,19 @@ paths:
       x-feature-ids: [NOTICE-04]
       x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/recording-consent/me:
+    get:
+      tags: ["AI와 입력 원본"]
+      operationId: getRecordingConsent
+      summary: "내 동의와 녹음 가능 상태"
+      parameters:
+        - {"$ref": "#/components/parameters/TeamId"}
+        - {"$ref": "#/components/parameters/MeetingId"}
+      responses:
+        "200":
+          description: "내 동의와 녹음 가능 상태"
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/RecordingConsent"}
     put:
       tags: ["AI와 입력 원본"]
       summary: "내 회의 녹음·전사 동의"
@@ -5542,8 +5555,34 @@ paths:
       description: "현재 회차의 안내 버전을 확인한 뒤 멤버 본인이 허용 또는 철회한다."
       x-priority: "하"
       x-feature-ids: [AI-05]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
+  /api/ai/planner-targets:
+    get:
+      tags: ["AI와 입력 원본"]
+      operationId: getAiPlannerTargets
+      summary: "날짜별 루틴·회고 수정 후보"
+      parameters:
+        - {name: date, in: query, required: true, schema: {type: string, format: date}}
+      responses:
+        "200":
+          description: "날짜별 루틴·회고 수정 후보"
+          content:
+            application/json:
+              schema: {type: array, items: {type: object, required: [id, title, resource], properties: {id: {type: string, format: uuid}, title: {type: string}, resource: {enum: [ROUTINE, REFLECTION]}}}}
   /api/ai/jobs:
+    get:
+      tags: ["AI와 입력 원본"]
+      operationId: listAiJobs
+      summary: "개인 또는 회차의 내 작업"
+      parameters:
+        - {name: teamId, in: query, schema: {type: string, format: uuid}}
+        - {name: meetingId, in: query, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: "개인 또는 회차의 내 작업"
+          content:
+            application/json:
+              schema: {type: array, items: {type: object, required: [id, kind, status], properties: {id: {type: string, format: uuid}, kind: {type: string}, status: {type: string}}}}
     post:
       tags: ["AI와 입력 원본"]
       summary: "원문 기반 초안·전사·정리 작업 요청"
@@ -5561,6 +5600,7 @@ paths:
             schema:
               $ref: "#/components/schemas/AiJobWrite"
             example:
+              externalConsent: true
               kind: PERSONAL_PLAN
               teamId: null
               meetingId: null
@@ -5591,7 +5631,7 @@ paths:
       description: "종류에 따라 소유한 원문, 회차 권한, 동의와 사용 범위를 확인한다. 작업은 검토용 결과를 만든다."
       x-priority: "하"
       x-feature-ids: [AI-01, AI-02, AI-03, AI-04, AI-05]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/ai/jobs/{jobId}:
     get:
       tags: ["AI와 입력 원본"]
@@ -5620,7 +5660,54 @@ paths:
       description: "호출자가 접근할 수 있는 작업에서 진행 상태, 초안, 전사, 원문과 확인 필요 값을 반환한다."
       x-priority: "하"
       x-feature-ids: [AI-01, AI-02, AI-03, AI-04, AI-05]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
+  /api/ai/jobs/{jobId}/current:
+    get:
+      tags: ["AI와 입력 원본"]
+      operationId: getCurrentAiTarget
+      summary: "충돌한 변경 대상의 최신 값과 버전"
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: "현재 편집 값"
+          content:
+            application/json:
+              schema: {type: [object, "null"]}
+  /api/ai/jobs/{jobId}/retry:
+    post:
+      tags: ["AI와 입력 원본"]
+      operationId: retryAiJob
+      summary: "실패 재시도 또는 수정한 전사로 재생성"
+      parameters:
+        - {"$ref": "#/components/parameters/JobId"}
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {correctedTranscript: {type: string, minLength: 1, maxLength: 12000}, refreshTarget: {type: boolean}}}
+      responses:
+        "202":
+          description: "실패 재시도 또는 수정한 전사로 재생성"
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/AiJob"}
+  /api/ai/jobs/{jobId}/input:
+    delete:
+      tags: ["AI와 입력 원본"]
+      operationId: deleteAiInput
+      summary: "작업에 보관한 입력 원본 삭제"
+      parameters:
+        - {"$ref": "#/components/parameters/JobId"}
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      responses:
+        "204":
+          description: "작업에 보관한 입력 원본 삭제"
   /api/ai/jobs/{jobId}/result:
     delete:
       tags: ["AI와 입력 원본"]
@@ -5650,7 +5737,7 @@ paths:
       description: "권한과 보관 정책에 따라 생성 결과를 정리한다. 입력 파일은 해당 파일의 삭제 경로로 처리한다."
       x-priority: "중"
       x-feature-ids: [AI-01, AI-03, AI-04, AI-05, DATA-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/ai/jobs/{jobId}/applications:
     post:
       tags: ["AI와 입력 원본"]
@@ -5697,7 +5784,7 @@ paths:
       description: "호출자가 선택한 항목과 버전, 확인한 값을 정상 편집 규칙으로 검사해 적용한다. 적용과 결과 이력을 함께 저장한다."
       x-priority: "하"
       x-feature-ids: [AI-02, AI-03, AI-04]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/ai/jobs/{jobId}/applications/{applicationId}/undo:
     post:
       tags: ["AI와 입력 원본"]
@@ -5733,7 +5820,7 @@ paths:
       description: "이후 편집과 충돌하면 409다. 원본을 보존하고 되돌린 동작을 기록한다."
       x-priority: "하"
       x-feature-ids: [AI-02, AI-03, AI-04]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/billing:
     get:
       tags: ["사용 지표와 구독"]
@@ -9838,6 +9925,8 @@ components:
       additionalProperties: false
       required: [allowed, policyVersion, updatedAt]
       properties:
+        ready: {type: boolean}
+        epoch: {type: string}
         allowed:
           type: boolean
         policyVersion:
@@ -9845,7 +9934,7 @@ components:
           minLength: 1
           maxLength: 40
         updatedAt:
-          type: string
+          type: [string, "null"]
           format: date-time
     SelectedArea:
       type: object
@@ -9871,8 +9960,18 @@ components:
     AiJobWrite:
       type: object
       additionalProperties: false
-      required: [kind, teamId, meetingId, text, assetIds, sourceMaterialIds, feedbackIds, area]
+      required: [kind, externalConsent]
       properties:
+        externalConsent: {const: true}
+        previousDecisionId: {type: [string, "null"], format: uuid}
+        targetId: {type: [string, "null"], format: uuid}
+        targetResource: {enum: [TASK, EVENT, ROUTINE, REFLECTION, null]}
+        sketchTarget: {enum: [TEAM_MINUTES, TEAM_SLIDES, null]}
+        recordingEpoch: {type: [string, "null"]}
+        audio: {type: [string, "null"], maxLength: 8000000}
+        photo: {type: [string, "null"], maxLength: 4000000}
+        image: {type: [string, "null"], maxLength: 6000000}
+        ink: {type: [string, "null"], maxLength: 400000}
         kind:
           type: string
           enum: [TEAM_AGENDA, TEAM_MINUTES, TEAM_SLIDES, SEMANTIC_FEEDBACK, PERSONAL_PLAN, PERSONAL_AUDIO, INK_OR_SKETCH, MEETING_TRANSCRIPT]
@@ -9922,6 +10021,7 @@ components:
       additionalProperties: false
       required: [title, note, plannedDate, dueAt, startsAt, isCompleted, repeat, routineStatus]
       properties:
+        decision: {type: [string, "null"], maxLength: 1000}
         title:
           oneOf:
             - type: string
@@ -9968,6 +10068,7 @@ components:
       additionalProperties: false
       required: [id, resource, action, resourceId, expectedVersion, before, after, needsConfirmation]
       properties:
+        evidence: {type: string, maxLength: 400}
         id:
           type: string
           format: uuid
@@ -9987,10 +10088,7 @@ components:
             - type: integer
               minimum: 1
             - type: "null"
-        before:
-          oneOf:
-            - $ref: "#/components/schemas/ProposedValue"
-            - type: "null"
+        before: {type: [object, "null"], description: "사용자가 선택한 기존 항목의 버전과 편집 전 값"}
         after:
           oneOf:
             - $ref: "#/components/schemas/ProposedValue"
@@ -10042,6 +10140,7 @@ components:
       additionalProperties: false
       required: [draftId, blocks, transcript, clusters, proposals, sourceMaterialIds]
       properties:
+        transcriptText: {type: string, maxLength: 12000}
         draftId:
           oneOf:
             - type: string
@@ -10078,6 +10177,8 @@ components:
       additionalProperties: false
       required: [id, kind, status, result, errorCode, createdAt]
       properties:
+        input: {type: [object, "null"], description: "본인이 승인한 원본과 당시 자료·변경 대상. 철회 시 삭제."}
+        applications: {type: array, items: {"$ref": "#/components/schemas/AiApplication"}}
         id:
           type: string
           format: uuid
@@ -10105,6 +10206,7 @@ components:
       additionalProperties: false
       required: [changeId, expectedVersion, editedValue]
       properties:
+        confirmed: {type: boolean, description: "모호한 값과 삭제 범위를 검토했을 때 true"}
         changeId:
           type: string
           format: uuid
@@ -10133,6 +10235,7 @@ components:
       additionalProperties: false
       required: [id, jobId, changedResourceIds, appliedAt, undoneAt]
       properties:
+        appliedChangeIds: {type: array, items: {type: string, format: uuid}}
         id:
           type: string
           format: uuid

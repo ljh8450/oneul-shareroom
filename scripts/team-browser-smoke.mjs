@@ -77,7 +77,7 @@ const address = 'http://127.0.0.1:' + server.address().port;
 const mediaSmoke = process.env.SHAREROOM_MEDIA_SMOKE === '1';
 const browser = await chromium.launch({
   ...(process.env.SHAREROOM_CHROME_PATH ? { executablePath: process.env.SHAREROOM_CHROME_PATH } : { channel: 'chrome' }),
-  args: mediaSmoke ? ['--use-fake-device-for-media-stream'] : [],
+  args: (mediaSmoke || process.env.SHAREROOM_AI_BROWSER_SMOKE==='1') ? ['--use-fake-device-for-media-stream'] : [],
 });
 const errors = [];
 const unexpectedTabs = [];
@@ -424,6 +424,10 @@ try {
   if (mediaSmoke) {
     const { exerciseMeetingMedia } = await import('./meeting-media-browser-smoke.mjs');
     await exerciseMeetingMedia({ page, signIn, address, output });
+  }
+  if (process.env.SHAREROOM_AI_BROWSER_SMOKE === '1') {
+    const { exerciseAiReview }=await import('./ai-review-browser-smoke.mjs');
+    await exerciseAiReview({page,signIn,address,output});
   }
   if (process.env.SHAREROOM_TEAM_NOTICE_SMOKE === '1') {
     const { exerciseTeamNoticePolicy } = await import('./team-notice-policy-browser-smoke.mjs');

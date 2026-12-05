@@ -1,0 +1,146 @@
+import { useEffect, useRef, useState } from 'react';
+import type { PointerEvent } from 'react';
+
+type Point = [number, number];
+export type Area = { x: number; y: number; width: number; height: number };
+type Sketch = { strokes: Point[][]; photo: string; area: Area | null };
+export type InkInput = { ink: string; image: string; photo: string | null; area: Area | null };
+export function fileData(blob: Blob): Promise<string> {
+  return new Promise((resolve,reject) => {
+    const reader=new FileReader();
+    reader.onload=()=>resolve(String(reader.result)); reader.onerror=()=>reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+const empty = (): Sketch => ({ strokes: [], photo: '', area: null });
+
+export function InkCapture({ storageKey, onInput }: { storageKey: string; onInput: (input: InkInput | null) => void }) {
+  const [sketch,setSketch]=useState<Sketch>(() => {
+    try { const stored=JSON.parse(localStorage.getItem(storageKey) ?? 'null'); return stored?.expires>Date.now()?stored.sketch:empty(); } catch { return empty(); }
+  });
+  const [mode,setMode]=useState<'draw'|'select'>('draw');
+  const [message,setMessage]=useState('');
+  const canvas=useRef<HTMLCanvasElement>(null);
+  const start=useRef<Point | null>(null);
+  useEffect(()=>{
+    let active=true;
+    try { localStorage.setItem(storageKey,JSON.stringify({sketch,expires:Date.now()+30*86400000})); }
+    catch { setMessage('기기 저장 공간이 부족해요. 작은 이미지를 선택해 주세요.'); }
+    async function render() {
+      const element=canvas.current;
+      if(!element) return;
+      const off=document.createElement('canvas'); off.width=900;off.height=600;
+      const pen=off.getContext('2d')!;
+      pen.fillStyle='white';pen.fillRect(0,0,900,600);
+      if(sketch.photo) {
+        const img=new Image();img.src=sketch.photo;await img.decode();
+        if(!active) return;
+        const scale=Math.min(900/img.width,600/img.height);
+        pen.drawImage(img,(900-img.width*scale)/2,(600-img.height*scale)/2,img.width*scale,img.height*scale);
+      }
+      pen.strokeStyle='#244e3d';pen.lineWidth=3;pen.lineCap='round';
+      for(const stroke of sketch.strokes) {
+        pen.beginPath();stroke.forEach(([x,y],i)=>{if(i===0) pen.moveTo(x*900,y*600);else pen.lineTo(x*900,y*600);});pen.stroke();
+      }
+      const ctx=element.getContext('2d')!;ctx.drawImage(off,0,0);
+      const a=sketch.area;
+      let image=off;
+      if(a) {
+        ctx.strokeStyle='#af4a13';ctx.lineWidth=3;ctx.strokeRect(a.x*900,a.y*600,a.width*900,a.height*600);
+        image=document.createElement('canvas');image.width=Math.max(1,Math.round(a.width*900));image.height=Math.max(1,Math.round(a.height*600));
+        image.getContext('2d')!.drawImage(off,a.x*900,a.y*600,a.width*900,a.height*600,0,0,image.width,image.height);
+      }
+      onInput(sketch.photo || sketch.strokes.length ? { ink: JSON.stringify(sketch.strokes), photo:sketch.photo || null,
+        image:image.toDataURL('image/png'),area:a } : null);
+    }
+    void render().catch(()=>{if(active) setMessage('이미지를 열 수 없어요.');});
+    return ()=>{active=false;};
+  },[sketch,storageKey,onInput]);
+  function point(event:PointerEvent<HTMLCanvasElement>):Point {
+    const rect=event.currentTarget.getBoundingClientRect();
+    return [Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width)),Math.max(0,Math.min(1,(event.clientY-rect.top)/rect.height))];
+  }
+  return <fieldset><legend>필기·스케치 원본</legend>
+    <label>사진 추가 <input type="file" accept="image/png,image/jpeg" onChange={async event=>{
+      const file=event.target.files?.[0];if(!file) return;
+      if(file.size>2_500_000){setMessage('2.5 MB 이하 사진을 선택해 주세요.');return;}
+      const photo=await fileData(file);setSketch(s=>({...s,photo}));
+    }}/></label>
+    <div className="team-actions"><button type="button" aria-pressed={mode==='draw'} onClick={()=>setMode('draw')}>필기</button>
+      <button type="button" aria-pressed={mode==='select'} onClick={()=>setMode('select')}>처리 영역 선택</button>
+      <button type="button" onClick={()=>setSketch(s=>({...s,area:null}))}>전체 영역</button></div>
+    <canvas aria-label="필기 또는 영역 선택" width={900} height={600} ref={canvas}
+      style={{width:'100%',height:'auto',touchAction:'none',border:'1px solid #abb6ac'}}
+      onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);const p=point(e);start.current=p;
+        if(mode==='draw') setSketch(s=>({...s,strokes:[...s.strokes,[p,p]]}));}}
+      onPointerMove={e=>{if(!start.current || mode!=='draw') return;const p=point(e);
+        setSketch(s=>({...s,strokes:[...s.strokes.slice(0,-1),[...s.strokes.at(-1)!,p]]}));}}
+      onPointerUp={e=>{const p=point(e),o=start.current;start.current=null;
+        if(o && mode==='select' && Math.abs(p[0]-o[0])>.01 && Math.abs(p[1]-o[1])>.01)
+          setSketch(s=>({...s,area:{x:Math.min(p[0],o[0]),y:Math.min(p[1],o[1]),width:Math.abs(p[0]-o[0]),height:Math.abs(p[1]-o[1])}}));}}
+      onPointerCancel={()=>{start.current=null;}} />
+    <button type="button" onClick={()=>setSketch(empty())}>기기 필기 원본 지우기</button>
+    {message && <p role="status">{message}</p>}</fieldset>;
+}
+
+export function AudioCapture({ check, onAudio, meeting }: { check: () => Promise<string>; onAudio:(data:string,epoch:string)=>void; meeting:boolean }) {
+  const [recording,setRecording]=useState(false);
+  const [message,setMessage]=useState('');
+  const stop=useRef<((keep:boolean)=>void)|null>(null);
+  const generation=useRef(0);
+  const starting=useRef(false);
+  const checkRef=useRef(check);checkRef.current=check;
+  useEffect(()=>()=>{generation.current++;stop.current?.(false);},[]);
+  async function record() {
+    if(starting.current || stop.current) return;
+    starting.current=true;const serial=++generation.current;
+    let mic:MediaStream|undefined;let mixer:AudioContext|undefined;
+    try {
+      const epoch=await checkRef.current();
+      mic=await navigator.mediaDevices.getUserMedia({audio:true});
+      if(serial!==generation.current || (await checkRef.current())!==epoch) throw Error();
+      let stream=mic;
+      let syncRemote=()=>{};
+      if(meeting) {
+        mixer=new AudioContext();const destination=mixer.createMediaStreamDestination();
+        mixer.createMediaStreamSource(mic).connect(destination);
+        const connected=new Map<MediaStream,MediaStreamAudioSourceNode>();
+        syncRemote=()=>{
+          const current=new Set([...document.querySelectorAll<HTMLAudioElement>('[data-meeting-audio]')].map(el=>el.srcObject)
+            .filter((s):s is MediaStream=>s instanceof MediaStream && s.getAudioTracks().some(t=>t.readyState==='live')));
+          for(const [s,node] of connected) if(!current.has(s)){node.disconnect();connected.delete(s);}
+          for(const s of current) if(!connected.has(s)){const node=mixer!.createMediaStreamSource(s);node.connect(destination);connected.set(s,node);}
+        };
+        syncRemote();
+        stream=destination.stream;await mixer.resume();
+      }
+      if(serial!==generation.current) throw Error();
+      const rec=new MediaRecorder(stream);const chunks:Blob[]=[];let keep=false;let checking=false;
+      const finish=(save:boolean)=>{keep=save;if(rec.state!=='inactive') rec.stop();mic?.getTracks().forEach(t=>t.stop());};
+      stop.current=finish;
+      const timer=window.setTimeout(()=>finish(true),60000);
+      const poll=window.setInterval(async()=>{if(checking) return;checking=true;try {
+        if(await checkRef.current()!==epoch) finish(false);else syncRemote();
+      }catch {finish(false);}finally{checking=false;}},1000);
+      rec.ondataavailable=e=>{if(e.data.size) chunks.push(e.data);};
+      rec.onstop=async()=>{
+        clearInterval(poll);clearTimeout(timer);stop.current=null;mic?.getTracks().forEach(t=>t.stop());void mixer?.close();
+        if(serial!==generation.current) return;
+        setRecording(false);
+        if(!keep){setMessage('녹음을 취소했어요.');return;}
+        try {
+          const data=await fileData(new Blob(chunks,{type:rec.mimeType.split(';')[0]}));
+          if(await checkRef.current()!==epoch || serial!==generation.current) throw Error();
+          onAudio(data,epoch);setMessage('녹음 원본을 준비했어요.');
+        } catch {setMessage('동의 상태가 바뀌어 녹음을 폐기했어요.');}
+      };
+      rec.onerror=()=>finish(false);rec.start();setRecording(true);setMessage('');
+    } catch {
+      mic?.getTracks().forEach(t=>t.stop());void mixer?.close();
+      if(serial===generation.current) setMessage('녹음을 시작할 수 없어요. 마이크 권한과 회의 동의를 확인하거나 텍스트를 입력해 주세요.');
+    } finally {starting.current=false;}
+  }
+  return <fieldset><legend>{meeting?'회의 녹음':'음성 메모'} · 최대 1분</legend>
+    {recording?<><button onClick={()=>stop.current?.(true)}>녹음 마치기</button> <button onClick={()=>stop.current?.(false)}>녹음 취소</button></>
+      :<button onClick={()=>void record()}>녹음 시작</button>}{message && <p role="status">{message}</p>}</fieldset>;
+}
