@@ -20,7 +20,7 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 
 @RestControllerAdvice(basePackages = {"com.oneul.shareroom.team", "com.oneul.shareroom.meeting",
-        "com.oneul.shareroom.today", "com.oneul.shareroom.push", "com.oneul.shareroom.account"})
+        "com.oneul.shareroom.today", "com.oneul.shareroom.push", "com.oneul.shareroom.account", "com.oneul.shareroom.notice"})
 class ApiControllerAdvice {
     private static final Logger LOG = LoggerFactory.getLogger(ApiControllerAdvice.class);
     private final ApiSecurityErrors errors;

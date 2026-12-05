@@ -38,11 +38,20 @@ class ReminderWorkerConfiguration {
     }
 
     @Bean
-    ReminderWorker reminderWorker(ReminderJobs jobs, ObjectMapper json, Clock clock, WebPushSender.Transport transport,
+    WebPushSender webPushSender(ObjectMapper json, Clock clock, WebPushSender.Transport transport,
             @Value("${SHAREROOM_VAPID_PUBLIC_KEY:}") String publicKey,
             @Value("${SHAREROOM_VAPID_PRIVATE_KEY:}") String privateKey,
             @Value("${SHAREROOM_PUSH_SUBJECT:}") String subject) {
-        var sender = new WebPushSender(publicKey, privateKey, subject, json, clock, transport);
+        return new WebPushSender(publicKey, privateKey, subject, json, clock, transport);
+    }
+
+    @Bean
+    ReminderWorker reminderWorker(ReminderJobs jobs, WebPushSender sender, Clock clock) {
         return new ReminderWorker(jobs, sender, clock);
+    }
+
+    @Bean
+    NoticePushWorker noticePushWorker(NoticePushJobs jobs, WebPushSender sender) {
+        return new NoticePushWorker(jobs, sender);
     }
 }

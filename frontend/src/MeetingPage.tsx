@@ -16,12 +16,13 @@ import { MeetingDraftPanel } from './MeetingDraftPanel';
 import { LiveMeeting } from './LiveMeeting';
 import { getTeam } from './teamApi';
 import type { TeamDetail } from './teamApi';
-import { meetingPath, navigateTo, teamPath } from './teamEntry';
+import { meetingPath, minutesFragment, navigateTo, teamPath } from './teamEntry';
 import { capturePreparation } from './todayApi';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 import { getShares, revokeTaskShare } from './taskShareApi';
 import type { SharedTask } from './taskShareApi';
 import { SharedTaskList } from './SharedTaskList';
+import { NoticeComposer } from './NoticeComposer';
 
 type PageData = { team: TeamDetail; detail: MeetingDetail; carryForwardMaterials: Material[]; sharedTasks: SharedTask[] };
 
@@ -196,6 +197,11 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
         <MeetingReminder meeting={meeting} accountId={accountId} enabled={detail.reminderEnabled}
           device={device} verified={verified} checkSession={checkSession} recheck={recheck}
           onSaved={reminderEnabled => updateDetail(previous => ({ ...previous, reminderEnabled }))} />
+        {leader && <div className="meeting-fields">
+          <NoticeComposer teamId={teamId} meetingId={id} accountId={accountId} members={team.members}
+            verified={verified} checkSession={checkSession} />
+          <a className="team-text-link" href={teamPath(teamId) + '#team-notices'}>팀 공지 내역</a>
+        </div>}
         {open && myMembership && <MeetingAvailability {...coordination} membershipId={myMembership.membershipId}
           selectCandidate={leader ? openEditor : undefined} scheduleEditing={scheduleEdit !== null} />}
         {meeting.summary && <div className="meeting-summary-block">
@@ -236,9 +242,11 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
       </section>
     </div>
     {meeting.status !== 'CANCELED' && <div className="meeting-home-grid meeting-coordination-grid">
-      <MeetingAttendance key={'attendance-' + leader} {...coordination} leader={leader} />
+      <MeetingAttendance key={'attendance-' + leader} {...coordination} leader={leader}
+        onSaved={() => setCoordinationRevision(value => value + 1)} />
       <MeetingMinutes key={'minutes-' + leader} meeting={meeting} accountId={accountId} leader={leader} members={team.members}
-        verified={verified} checkSession={checkSession} recheck={recheck} dataRevision={coordinationRevision} />
+        verified={verified} checkSession={checkSession} recheck={recheck} dataRevision={coordinationRevision}
+        linkedId={minutesFragment.exec(fragment)?.[1] ?? null} />
     </div>}
     {myMembership && <MeetingDraftPanel teamId={teamId} meetingId={id} accountId={accountId}
       membershipId={myMembership.membershipId} verified={verified} checkSession={checkSession}

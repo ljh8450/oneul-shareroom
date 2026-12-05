@@ -11,6 +11,7 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
+import com.oneul.shareroom.notice.Notices;
 import com.oneul.shareroom.team.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -45,15 +46,17 @@ class MeetingMinutes {
     private final WriteRequests writes;
     private final ObjectMapper json;
     private final Clock clock;
+    private final Notices notices;
 
     MeetingMinutes(JdbcTemplate jdbc, TeamService teams, MeetingService meetings, WriteRequests writes,
-            ObjectMapper json, Clock clock) {
+            ObjectMapper json, Clock clock, Notices notices) {
         this.jdbc = jdbc;
         this.teams = teams;
         this.meetings = meetings;
         this.writes = writes;
         this.json = json;
         this.clock = clock;
+        this.notices = notices;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -99,6 +102,13 @@ class MeetingMinutes {
                 teamId, meetingId).stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Publication publicationById(UUID teamId, UUID meetingId, UUID actor, UUID publicationId) {
+        teams.requireMember(teamId, actor);
+        return jdbc.query(SELECT_PUBLICATION + "AND id = ?", this::readPublication, teamId, meetingId, publicationId)
+                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+    }
+
     @Transactional
     public Published publish(UUID teamId, UUID meetingId, UUID actor, UUID key, PublishWrite request) {
         teams.lockForLeader(teamId, actor);
@@ -109,8 +119,12 @@ class MeetingMinutes {
                 this::readPublication, teamId, meetingId, request.draftId(), request.version()).stream().findFirst();
         UUID id = existing.isPresent() ? existing.get().id() : UUID.randomUUID();
         String normalized = teamId + "/" + meetingId + "/" + request.draftId() + "/" + request.version();
-        writes.claimSingle(actor, "publishMeetingMinutes", key, normalized, id);
-        if (existing.isPresent()) return new Published(existing.get(), false);
+        var replay = writes.claimSingle(actor, "publishMeetingMinutes", key,
+                request.notifyAbsent() ? normalized + "/notifyAbsent" : normalized, id);
+        if (existing.isPresent()) {
+            if (request.notifyAbsent() && replay.isEmpty()) notices.notifyAbsent(teamId, meetingId, id, actor, null);
+            return new Published(existing.get(), false);
+        }
 
         Draft draft = findDraft(teamId, meetingId);
         if (draft == null || !draft.id().equals(request.draftId())) throw new ApiFailure(NOT_FOUND);
@@ -132,6 +146,7 @@ class MeetingMinutes {
                 Timestamp.from(clock.instant()));
         var publication = jdbc.queryForObject(SELECT_PUBLICATION + "AND id = ?", this::readPublication,
                 teamId, meetingId, id);
+        if (request.notifyAbsent()) notices.notifyAbsent(teamId, meetingId, id, actor, null);
         return new Published(publication, true);
     }
 
@@ -181,10 +196,10 @@ class MeetingMinutes {
         var version = body.path("expectedDraftVersion");
         var notify = body.path("notifyAbsent");
         if (!version.isIntegralNumber() || !version.canConvertToInt() || version.asInt() < 1
-                || !notify.isBoolean() || notify.asBoolean()) {
+                || !notify.isBoolean()) {
             throw new ApiFailure(VALIDATION_FAILED);
         }
-        return new PublishWrite(parseUuid(stringValue(body.path("draftId"))), version.asInt());
+        return new PublishWrite(parseUuid(stringValue(body.path("draftId"))), version.asInt(), notify.asBoolean());
     }
 
     private static UUID nullableId(JsonNode value) {
@@ -197,7 +212,7 @@ class MeetingMinutes {
     record DraftContent(DraftFields fields, String templateTitle) {}
     record Draft(UUID id, int version, DraftContent content) {}
     record DraftResult(Draft draft) {}
-    record PublishWrite(UUID draftId, int version) {}
+    record PublishWrite(UUID draftId, int version, boolean notifyAbsent) {}
     record Block(String title, String body, String speakerNotes) {}
     private record PublicationContent(String title, List<Block> blocks, UUID templateMaterialId, String templateTitle,
             UUID assigneeMembershipId) {}

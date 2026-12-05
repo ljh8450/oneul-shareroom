@@ -10,6 +10,7 @@ import type { TeamMember } from './teamApi';
 import { meetingPath } from './teamEntry';
 import type { Material, Meeting } from './meetingApi';
 import { MeetingFeedbackPanel } from './MeetingFeedback';
+import { NoticeComposer } from './NoticeComposer';
 
 const modes: Record<StageMode, string> = { SLIDES: '슬라이드', DISCUSSION: '토론' };
 
@@ -276,6 +277,8 @@ function ChatPanel({ teamId, meetingId, accountId, members, verified, checkSessi
     </ul>
     <CatalogMore catalog={catalog} />
     {leader && chosen && <p className="team-meta" role="status">선택한 공지 출처 · {chosen.body}</p>}
+    {leader && chosen && <NoticeComposer key={chosen.id} teamId={teamId} meetingId={meetingId} accountId={accountId}
+      members={members} verified={verified} checkSession={checkSession} source={chosen} />}
     {canWrite && <form className="meeting-fields" onSubmit={event => {
       event.preventDefault();
       const body = text.trim();

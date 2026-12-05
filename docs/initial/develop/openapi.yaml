@@ -2536,9 +2536,37 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "팀장이 마무리된 회차의 최신 초안으로 게시한다. 같은 초안 버전으로 재시도하면 기존 게시본을 반환한다."
+      description: "팀장이 마무리된 회차의 최신 초안으로 게시한다. 같은 초안 버전으로 재시도하면 기존 게시본을 반환한다. 불참 안내를 선택하면 확정 상태를 확인하고 게시와 안내 생성을 한 트랜잭션으로 처리한다."
       x-priority: "중"
-      x-feature-ids: [MEET-05]
+      x-feature-ids: [MEET-05, NOTICE-03]
+      x-design-status: "구현 계약"
+  /api/teams/{teamId}/meetings/{meetingId}/minutes/{publicationId}:
+    get:
+      tags: ["회차"]
+      summary: "지정한 회의록 게시본 조회"
+      operationId: getMinutesPublicationById
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+        - $ref: "#/components/parameters/PublicationId"
+      x-access: "활성 팀 멤버"
+      responses:
+        "200":
+          description: "알림에 연결한 회의록 게시본"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MinutesPublication"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      x-priority: "중"
+      x-feature-ids: [MEET-05, NOTICE-03]
       x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/minutes/{publicationId}/absent-notice:
     post:
@@ -2576,7 +2604,7 @@ paths:
       description: "팀장이 기존 게시본을 지정한다. 확정한 불참자만 대상으로 추가하고 이미 있는 게시본·수신자의 안내를 유지한다."
       x-priority: "중"
       x-feature-ids: [NOTICE-03, MEET-04]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/templates:
     get:
       tags: ["자료"]
@@ -3914,10 +3942,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "현재 계정이 수신한 알림만 반환하고 회차 접근을 다시 확인한다."
+      description: "현재 계정이 받은 알림 중 활성 멤버십에 해당하는 항목만 반환한다. 회차나 회의록을 열 때 해당 API에서 현재 권한을 다시 확인한다."
       x-priority: "중"
       x-feature-ids: [NOTICE-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/notices/{noticeId}/read:
     put:
       tags: ["알림과 공지"]
@@ -3951,7 +3979,7 @@ paths:
       description: "현재 수신자가 최초 읽은 시각을 보존한다."
       x-priority: "중"
       x-feature-ids: [NOTICE-01]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/notices:
     get:
       tags: ["알림과 공지"]
@@ -3982,7 +4010,7 @@ paths:
       description: "현재 팀장이 해당 팀의 예약과 게시 결과를 읽는다."
       x-priority: "중"
       x-feature-ids: [NOTICE-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
     post:
       tags: ["알림과 공지"]
       summary: "팀 홈에서 개인 안내·팀 공지 작성"
@@ -4022,7 +4050,7 @@ paths:
       description: "팀장이 회차를 고르지 않고 해당 팀의 멤버나 전체 대상으로 공지를 만든다. 이 경로에서는 sourceMessageId를 null로 보낸다."
       x-priority: "중"
       x-feature-ids: [NOTICE-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/notices:
     post:
       tags: ["알림과 공지"]
@@ -4068,10 +4096,10 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "팀장이 현재 팀 대상으로 작성한다. 예약 시간이 비면 즉시 처리하고, 현재 회차 채팅 ID를 출처로 지정할 수 있다."
+      description: "팀장이 현재 팀 대상으로 작성한다. 예약 시간이 비면 즉시 처리하고, 현재 회차 채팅 ID를 출처로 지정할 수 있다. 팀 전체는 발송 시점의 활성 멤버를 뜻한다."
       x-priority: "중"
       x-feature-ids: [NOTICE-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/notices/{noticeId}:
     delete:
       tags: ["알림과 공지"]
@@ -4102,7 +4130,7 @@ paths:
       description: "팀장이 아직 게시하지 않은 작업을 취소한다. 이미 게시를 마친 건은 409다."
       x-priority: "중"
       x-feature-ids: [NOTICE-02]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/support/tickets:
     get:
       tags: ["서비스 운영"]
@@ -8150,8 +8178,7 @@ components:
           minimum: 1
         notifyAbsent:
           type: boolean
-          const: false
-          description: "불참 안내는 게시본과 확정 참석에 연결하는 별도 작업에서 지원한다."
+          description: "true이면 확정된 불참자에게 게시본별 안내를 생성한다. 참석이 확정되지 않았으면 409를 반환한다."
     StageWrite:
       type: object
       additionalProperties: false
@@ -8585,7 +8612,7 @@ components:
     NoticeDispatch:
       type: object
       additionalProperties: false
-      required: [id, kind, title, deliverAt, status, recipientCount]
+      required: [id, kind, title, deliverAt, status, recipientCount, meetingId, sourceMessageId, publicationId]
       properties:
         id:
           type: string
@@ -8606,6 +8633,15 @@ components:
         recipientCount:
           type: integer
           minimum: 0
+        meetingId:
+          type: [string, "null"]
+          format: uuid
+        sourceMessageId:
+          type: [string, "null"]
+          format: uuid
+        publicationId:
+          type: [string, "null"]
+          format: uuid
     NoticeDispatchList:
       type: object
       additionalProperties: false
@@ -8625,7 +8661,7 @@ components:
     InboxNotice:
       type: object
       additionalProperties: false
-      required: [id, dispatchId, teamId, meetingId, title, body, createdAt, readAt]
+      required: [id, dispatchId, teamId, meetingId, publicationId, title, body, createdAt, readAt]
       properties:
         id:
           type: string
@@ -8641,6 +8677,9 @@ components:
             - type: string
               format: uuid
             - type: "null"
+        publicationId:
+          type: [string, "null"]
+          format: uuid
         title:
           type: string
           minLength: 1

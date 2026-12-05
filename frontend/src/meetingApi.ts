@@ -130,9 +130,12 @@ export async function getMinutes(teamId: string, meetingId: string, signal: Abor
     throw error;
   }
 }
-export const publishMinutes = (teamId: string, meetingId: string, actor: string, draft: MinutesDraft, key: string, signal: AbortSignal) =>
+export const getMinutesById = (teamId: string, meetingId: string, publicationId: string, signal: AbortSignal) =>
+  readTeamJson<MinutesPublication>(detailPath(teamId, meetingId) + '/minutes/' + encodeURIComponent(publicationId), signal);
+export const publishMinutes = (teamId: string, meetingId: string, actor: string, draft: MinutesDraft, notifyAbsent: boolean,
+    key: string, signal: AbortSignal) =>
   send<MinutesPublication>(detailPath(teamId, meetingId) + '/minutes', actor, signal, 'POST',
-    { draftId: draft.id, expectedDraftVersion: draft.version, notifyAbsent: false }, key);
+    { draftId: draft.id, expectedDraftVersion: draft.version, notifyAbsent }, key);
 export const addMaterial = (teamId: string, meetingId: string, actor: string, body: MaterialWrite, key: string, signal: AbortSignal) =>
   send<Material>(detailPath(teamId, meetingId) + '/materials', actor, signal, 'POST', body, key);
 export const finalizeMeeting = (teamId: string, meetingId: string, actor: string, body: FinalizeWrite, key: string, signal: AbortSignal) =>

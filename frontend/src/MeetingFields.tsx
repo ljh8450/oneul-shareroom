@@ -167,11 +167,12 @@ export function MeetingHeading({ children }: { children: ReactNode }) {
   return <h1 ref={heading} tabIndex={-1}>{children}</h1>;
 }
 
-export function ConfirmationDialog({ title, description, confirm, button, close, busy, error }: {
-  title: string; description: string; confirm: (event: FormEvent) => void;
-  button: string; close: () => void; busy: boolean; error: unknown;
+export function ConfirmationDialog({ title, description, confirm, button, close, busy, error, destructive = true }: {
+  title: string; description: ReactNode; confirm: (event: FormEvent) => void;
+  button: string; close: () => void; busy: boolean; error: unknown; destructive?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const dialogTitle = useId();
   useEffect(() => {
     const node = dialog.current;
     const trigger = document.activeElement;
@@ -181,16 +182,16 @@ export function ConfirmationDialog({ title, description, confirm, button, close,
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
     };
   }, []);
-  return <dialog className="team-dialog" ref={dialog} aria-labelledby="meeting-confirmation" onCancel={event => {
+  return <dialog className="team-dialog" ref={dialog} aria-labelledby={dialogTitle} onCancel={event => {
     event.preventDefault();
     if (!busy) close();
   }}>
-    <h2 id="meeting-confirmation">{title}</h2>
+    <h2 id={dialogTitle}>{title}</h2>
     <p>{description}</p>
     <MeetingError error={error} />
     <form className="team-actions" onSubmit={confirm}>
       <button className="team-secondary" type="button" autoFocus disabled={busy} onClick={close}>돌아가기</button>
-      <button className="team-danger" disabled={busy}>{busy ? '처리 중' : button}</button>
+      <button className={destructive ? 'team-danger' : 'team-primary'} disabled={busy}>{busy ? '처리 중' : button}</button>
     </form>
   </dialog>;
 }

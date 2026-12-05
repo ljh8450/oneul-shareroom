@@ -372,7 +372,7 @@
     position: fixed;
     z-index: 2;
     inset: auto 0 0;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: .5rem;
     margin: 0;
     border-top: 1px solid var(--team-line);
@@ -380,7 +380,7 @@
     background: var(--team-surface);
   }
 
-  .workspace-nav a { justify-content: center; }
+  .workspace-nav a { justify-content: center; padding-inline: .25rem; white-space: nowrap; }
   .team-main { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
   html { scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
 

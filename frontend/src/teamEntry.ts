@@ -1,17 +1,23 @@
 const invitePath = '/invite';
 export const notificationsPath = '/notifications';
+export const inboxPath = '/inbox';
 export const profilePath = '/profile';
 const inviteKey = 'shareroom:pending-invite';
 const returnKey = 'shareroom:team-return';
 const routeId = '([\\da-f]{8}-(?:[\\da-f]{4}-){3}[\\da-f]{12})';
 const teamRoute = new RegExp('^/teams/' + routeId + '$', 'i');
 const meetingRoute = new RegExp('^/teams/' + routeId + '/meetings/' + routeId + '(/finalize)?$', 'i');
+export const minutesFragment = new RegExp('^#minutes-' + routeId + '$', 'i');
 const todayTask = new RegExp('^#task-' + routeId + '$', 'i');
 const todayDate = /^#date-((?!0000)\d{4}-\d{2}-\d{2})$/;
 const todayReturn = (path: string) => path === '/today' || (path.startsWith('/today#')
   && (todayTask.test(path.slice(6)) || todayDate.test(path.slice(6))));
-const teamReturn = (path: string) => path === invitePath || path === notificationsPath || path === profilePath
-  || todayReturn(path) || teamRoute.test(path) || meetingRoute.test(path);
+const teamReturn = (path: string) => {
+  const [pathname, hash] = path.split('#');
+  return path === invitePath || path === notificationsPath || path === profilePath || path === inboxPath
+    || todayReturn(path) || (teamRoute.test(pathname) && (!hash || hash === 'team-notices'))
+    || (meetingRoute.test(pathname) && (!hash || minutesFragment.test('#' + hash)));
+};
 const tokenPattern = /^[A-Za-z0-9_-]{32,256}$/;
 let pageInvite: string | null = null;
 
@@ -19,7 +25,7 @@ export const teamNavigation = 'shareroom:navigate';
 
 export function workspaceLink(url: URL) {
   return url.origin === window.location.origin && !url.search
-    && (url.pathname === '/' || url.pathname === notificationsPath || url.pathname === profilePath
+    && (url.pathname === '/' || url.pathname === notificationsPath || url.pathname === profilePath || url.pathname === inboxPath
       || todayReturn(url.pathname + url.hash)
       || teamRoute.test(url.pathname) || meetingRoute.test(url.pathname));
 }
@@ -66,7 +72,7 @@ export function clearInvite() {
 
 export function rememberTeamReturn() {
   const { pathname, hash } = window.location;
-  const path = pathname === '/today' && todayReturn(pathname + hash) ? pathname + hash : pathname;
+  const path = teamReturn(pathname + hash) ? pathname + hash : pathname;
   writeTab(returnKey, teamReturn(path) ? path : null);
 }
 
@@ -98,6 +104,7 @@ export function meetingPath(teamId: string, meetingId: string) {
 export function readTeamEntry() {
   const path = window.location.pathname;
   if (path === notificationsPath) return { kind: 'notifications' } as const;
+  if (path === inboxPath) return { kind: 'inbox' } as const;
   if (path === profilePath) return { kind: 'profile' } as const;
   if (path === '/today') {
     const hash = window.location.hash;

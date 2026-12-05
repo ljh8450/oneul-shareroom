@@ -105,8 +105,8 @@ export function MeetingAvailability({ teamId, meetingId, accountId, members, ver
 
 const attendanceLabels: Record<AttendanceStatus, string> = { PRESENT: '참석', ABSENT: '불참', UNKNOWN: '미확인' };
 
-export function MeetingAttendance({ teamId, meetingId, accountId, members, leader, verified, checkSession, recheck, dataRevision }:
-    CoordinationProps & { leader: boolean }) {
+export function MeetingAttendance({ teamId, meetingId, accountId, members, leader, verified, checkSession, recheck, dataRevision, onSaved }:
+    CoordinationProps & { leader: boolean; onSaved: () => void }) {
   const read = useCallback((signal: AbortSignal) => getAttendance(teamId, meetingId, signal), [teamId, meetingId]);
   const { result, checking, reload, update } = useTeamQuery(read, true, checkSession, true, dataRevision);
   const action = useTeamAction(checkSession);
@@ -136,6 +136,7 @@ export function MeetingAttendance({ teamId, meetingId, accountId, members, leade
             if (signal.aborted) return;
             setDraft(null);
             update(() => saved);
+            onSaved();
             setNotice(confirmed ? '참석 기록을 확정했어요.' : '참석 기록을 임시 저장했어요.');
           } catch (error) {
             if (!signal.aborted && hasErrorStatus(error, 409)) reload();

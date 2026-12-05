@@ -15,6 +15,8 @@ public final class ApiFailure extends RuntimeException {
         PUSH_ENDPOINT_CONFLICT(HttpStatus.CONFLICT, "이 기기에서 새 알림 구독을 만든 뒤 다시 시도해 주세요."),
         ACTIVE_MEETING_EXISTS(HttpStatus.CONFLICT, "진행 중인 회차가 있어요. 회차 목록을 확인해 주세요."),
         VERSION_CONFLICT(HttpStatus.CONFLICT, "다른 화면의 변경 사항을 확인해 주세요."),
+        ATTENDANCE_NOT_CONFIRMED(HttpStatus.CONFLICT, "참석 상태를 확정한 뒤 불참 안내를 보낼 수 있어요."),
+        NOTICE_ALREADY_PUBLISHED(HttpStatus.CONFLICT, "이미 발송된 공지예요."),
         SHARE_ALREADY_PUBLISHED(HttpStatus.CONFLICT, "이 회차의 기존 공개본을 철회한 뒤 다시 공유해 주세요."),
         INVALID_MEETING_STATE(HttpStatus.CONFLICT, "마무리되거나 취소된 회차의 일정은 바꿀 수 없어요."),
         IDEMPOTENCY_KEY_REUSED(HttpStatus.CONFLICT, "이전 요청과 내용이 달라요. 저장 결과를 확인해 주세요."),
