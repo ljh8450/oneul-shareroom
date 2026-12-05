@@ -1,6 +1,12 @@
 package com.oneul.shareroom.auth;
 
 import com.oneul.shareroom.account.AccountService;
+import com.oneul.shareroom.account.AccountRepository;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -14,15 +20,17 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.util.Assert;
+import org.springframework.web.filter.OncePerRequestFilter;
 
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
     @Bean
     SecurityFilterChain applicationSecurity(HttpSecurity http, ApiSecurityErrors errors,
             ObjectProvider<ClientRegistrationRepository> registrations, AccountService accounts,
-            ObjectProvider<PilotAccounts> pilotAccounts) {
+            ObjectProvider<PilotAccounts> pilotAccounts, AccountRepository accountRepository) {
         var trustResolver = new AuthenticationTrustResolverImpl();
         var pilot = pilotAccounts.getIfAvailable();
         var registration = registrations.getIfAvailable();
@@ -43,6 +51,20 @@ class SecurityConfiguration {
                 })
                 .requestCache(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
+                .addFilterBefore(new OncePerRequestFilter() {
+                    @Override
+                    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
+                            FilterChain chain) throws ServletException, IOException {
+                        var authentication = SecurityContextHolder.getContext().getAuthentication();
+                        if (request.getRequestURI().startsWith(request.getContextPath() + "/api/") && authentication != null
+                                && authentication.getPrincipal() instanceof AccountOidcUser user
+                                && !accountRepository.isActive(user.getAccountId())) {
+                            errors.loginRequired(response);
+                            return;
+                        }
+                        chain.doFilter(request, response);
+                    }
+                }, AuthorizationFilter.class)
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint((request, response, cause) -> errors.loginRequired(response))
                         .accessDeniedHandler((request, response, cause) -> {

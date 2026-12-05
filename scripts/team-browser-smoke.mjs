@@ -57,6 +57,7 @@ const server = createServer(async (request, response) => {
   }
   const path = resolve(dist, pathname === '/' || pathname === '/today' || pathname === '/invite'
     || pathname === '/notifications' || pathname === '/inbox' || pathname === '/support' || pathname === '/operations'
+    || pathname === '/profile'
     || pathname.startsWith('/teams/')
     ? 'index.html' : '.' + pathname);
   try {
@@ -424,6 +425,10 @@ try {
   if (process.env.SHAREROOM_ENTITLEMENTS_BROWSER_SMOKE === '1') {
     const { exerciseEntitlements } = await import('./entitlements-browser-smoke.mjs');
     await exerciseEntitlements({ page, signIn, address, oidc, output });
+  }
+  if (process.env.SHAREROOM_DATA_BROWSER_SMOKE === '1') {
+    const { exerciseDataRequests } = await import('./data-browser-smoke.mjs');
+    await exerciseDataRequests({ page, signIn, address, output });
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpectedTabs, [], 'Team navigation must stay in each existing browser tab.');

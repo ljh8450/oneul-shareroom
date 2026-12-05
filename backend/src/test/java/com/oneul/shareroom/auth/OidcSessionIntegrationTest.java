@@ -31,6 +31,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipInputStream;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -3490,6 +3491,166 @@ class OidcSessionIntegrationTest {
         assertError(member.get(current), 404, "NOT_FOUND");
     }
 
+    @Test
+    void protectsDataArchivesAndReappliesErasureAndLinkRevocationAfterRestoringABackup() throws Exception {
+        var owner = signIn("data-owner", "삭제 검증 계정");
+        var sameAccount = signIn("data-owner", "삭제 검증 계정");
+        var successor = signIn("data-successor", "새 팀장");
+        var outside = signIn("data-outsider", "외부 계정");
+        UUID ownerId = accountId(owner);
+        String csrf = csrfToken(owner);
+        String successorCsrf = csrfToken(successor);
+        String team = createTeamPath(owner, csrf);
+        String memberId = json.readTree(successor.acceptInvitation(issue(owner, team + "/invitations", csrf).token(),
+                successorCsrf).body()).path("id").asString();
+        assertThat(memberId).isEqualTo(pathId(team).toString());
+        String meeting = createMeetingPath(owner, csrf, team, UNSCHEDULED_MEETING);
+        String meetingId = pathId(meeting).toString();
+        String mine = uploadDataFixture(owner, csrf, "my-private.txt", "private bytes", null);
+        String teamFile = uploadDataFixture(owner, csrf, "my-team.txt", "shared bytes", meetingId);
+        String otherTeamFile = uploadDataFixture(successor, successorCsrf, "other-team.txt", "other team bytes", meetingId);
+        String theirPrivate = uploadDataFixture(successor, successorCsrf, "other-private.txt", "other private bytes", null);
+        assertThat(successor.get("/api/files/" + teamFile + "/content").statusCode()).isEqualTo(200);
+        assertError(successor.get("/api/files/" + mine + "/content"), 404, "NOT_FOUND");
+        assertError(owner.get("/api/files/" + theirPrivate + "/content"), 404, "NOT_FOUND");
+        String requestPath = "/api/me/data-requests";
+        String exportKey = UUID.randomUUID().toString();
+        var export = owner.postWithKey(requestPath, exportKey, csrf, "{\"kind\":\"EXPORT\"}");
+        assertThat(export.statusCode()).isEqualTo(202);
+        var issued = json.readTree(export.body());
+        String item = requestPath + "/" + issued.path("id").asString();
+        assertThat(json.readTree(owner.postWithKey(requestPath, exportKey, csrf, "{\"kind\":\"EXPORT\"}").body())).isEqualTo(issued);
+        assertError(owner.postWithKey(requestPath, exportKey, csrf, "{\"kind\":\"DELETE\"}"), 409, "IDEMPOTENCY_KEY_REUSED");
+        assertError(outside.get(item), 404, "NOT_FOUND");
+        assertError(successor.get(item + "/download"), 404, "NOT_FOUND");
+        assertError(new Browser().get(item + "/download"), 401, "AUTH_REQUIRED");
+        var archive = owner.client.send(HttpRequest.newBuilder(app(item + "/download")).build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(archive.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(archive);
+        assertThat(archive.headers().firstValue("content-type")).contains("application/zip");
+        var entries = new java.util.HashMap<String, String>();
+        try (var stream = new ZipInputStream(new java.io.ByteArrayInputStream(archive.body()))) {
+            for (var entry = stream.getNextEntry(); entry != null; entry = stream.getNextEntry()) {
+                entries.put(entry.getName(), new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+        assertThat(entries).containsEntry("files/" + mine + ".bin", "private bytes")
+                .containsEntry("files/" + teamFile + ".bin", "shared bytes")
+                .doesNotContainKeys("files/" + theirPrivate + ".bin", "files/" + otherTeamFile + ".bin");
+        assertThat(entries.get("profile.json")).contains("삭제 검증 계정").doesNotContain("data-owner", "oidc_subject", "oidc_issuer");
+
+        var savedTime = clock.instant();
+        when(clock.instant()).thenReturn(Instant.parse(issued.path("downloadExpiresAt").asString()));
+        assertThat(json.readTree(owner.get(item).body()).path("status").asString()).isEqualTo("EXPIRED");
+        assertError(owner.get(item + "/download"), 404, "NOT_FOUND");
+        when(clock.instant()).thenReturn(savedTime);
+
+        var deletion = owner.postWithKey(requestPath, UUID.randomUUID().toString(), csrf, "{\"kind\":\"DELETE\"}");
+        assertThat(deletion.statusCode()).isEqualTo(202);
+        String removal = requestPath + "/" + json.readTree(deletion.body()).path("id").asString();
+        assertThat(json.readTree(deletion.body()).path("status").asString()).isEqualTo("BLOCKED");
+        assertThat(json.readTree(deletion.body()).path("blockingTeams").get(0).path("teamId").asString()).isEqualTo(pathId(team).toString());
+        assertThat(json.readTree(owner.write(removal + "/confirm", "POST", csrf, null).body()).path("status").asString())
+                .isEqualTo("BLOCKED");
+        assertError(successor.write(removal + "/confirm", "POST", successorCsrf, null), 404, "NOT_FOUND");
+        registerPush(owner, csrf, pushBody("https://push.example.test/delete-account-recovery"));
+        jdbc.update("INSERT INTO personal_events (id, owner_id, title, starts_at, memo) VALUES (?, ?, ?, now(), ?)",
+                UUID.randomUUID(), ownerId, "삭제할 개인 일정", "private note");
+
+        UUID survivor = accountId(successor);
+        var survivorExport = successor.postWithKey(requestPath, UUID.randomUUID().toString(), successorCsrf, "{\"kind\":\"EXPORT\"}");
+        UUID revocationId = pathId(requestPath + "/" + json.readTree(survivorExport.body()).path("id").asString());
+        String revoke = requestPath + "/" + revocationId + "/download";
+        String database = POSTGRES.getDatabaseName();
+        String restored = "shareroom_data_restore";
+        String user = POSTGRES.getUsername();
+        // This team's successor joins after the backup. Recovery must erase the account without inventing a new leader.
+        String laterTeam = createTeamPath(owner, csrf);
+        // An existing leaderless team unrelated to this deletion is outside the recovery result.
+        jdbc.update("INSERT INTO teams (id, name) VALUES (?, ?)", UUID.randomUUID(), "복구 대상이 아닌 기록");
+        postgres("pg_dump", "-U", user, "-Fc", "-f", "/tmp/shareroom-data-before.dump", database);
+
+        assertThat(successor.acceptInvitation(issue(owner, laterTeam + "/invitations", csrf).token(),
+                successorCsrf).statusCode()).isEqualTo(200);
+        for (String handedOff : List.of(team, laterTeam)) {
+            var transfer = owner.postWithKey(handedOff + "/leadership/transfer", UUID.randomUUID().toString(), csrf,
+                    json.createObjectNode().put("membershipId", ownMembershipId(successor, handedOff)).toString());
+            assertThat(transfer.statusCode()).isEqualTo(200);
+        }
+        assertThat(json.readTree(owner.get(removal).body()).path("status").asString()).isEqualTo("PENDING");
+        assertThat(successor.write(revoke, "DELETE", successorCsrf, null).statusCode()).isEqualTo(204);
+        assertThat(successor.write(revoke, "DELETE", successorCsrf, null).statusCode()).isEqualTo(204);
+        assertError(successor.get(revoke), 404, "NOT_FOUND");
+        assertError(owner.write(removal + "/confirm", "POST", null, null), 403, "CSRF_INVALID");
+        var completed = owner.write(removal + "/confirm", "POST", csrf, null);
+        assertThat(completed.statusCode()).as(completed.body()).isEqualTo(200);
+        assertThat(json.readTree(completed.body()).path("status").asString()).isEqualTo("COMPLETED");
+        assertError(owner.get(meeting), 401, "AUTH_REQUIRED");
+        assertError(sameAccount.get(item + "/download"), 401, "AUTH_REQUIRED");
+        assertThat(successor.get("/api/files/" + teamFile + "/content").body()).isEqualTo("shared bytes");
+        var revision = successor.upload("/api/files/" + teamFile + "/versions", UUID.randomUUID().toString(),
+                successorCsrf, "my-team-v2.txt", "edited team bytes".getBytes(StandardCharsets.UTF_8), meetingId, "ATTACHMENT");
+        assertThat(revision.statusCode()).as(revision.body()).isEqualTo(201);
+        assertThat(successor.get("/api/files/" + json.readTree(revision.body()).path("id").asString() + "/content").body())
+                .isEqualTo("edited team bytes");
+        assertThat(successor.get("/api/files/" + theirPrivate + "/content").body()).isEqualTo("other private bytes");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session WHERE principal_name = ?", Integer.class, ownerId.toString())).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM personal_events WHERE owner_id = ?", Integer.class, ownerId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM push_subscriptions WHERE account_id = ? AND endpoint <> ''",
+                Integer.class, ownerId)).isZero();
+        assertThat(jdbc.queryForList("SELECT state FROM data_request_events WHERE request_id = ? ORDER BY id",
+                String.class, pathId(removal))).containsExactly("BLOCKED", "COMPLETED");
+
+        var returnAttempt = new Browser();
+        var auth = URI.create(returnAttempt.get("/oauth2/authorization/google").headers().firstValue("location").orElseThrow());
+        var code = provider.issueCode("data-owner", "삭제 검증 계정", formValue(auth.getRawQuery(), "nonce"));
+        assertThat(returnAttempt.get("/login/oauth2/code/google?code=" + code + "&state="
+                + formValue(auth.getRawQuery(), "state")).headers().firstValue("location"))
+                .hasValueSatisfying(value -> assertThat(value).endsWith("/?login=failed"));
+        assertError(returnAttempt.get("/api/me"), 401, "AUTH_REQUIRED");
+
+        postgres("pg_dump", "-U", user, "--data-only", "--inserts", "--on-conflict-do-nothing",
+                "--table=account_deletion_ledger", "--table=data_export_revocations",
+                "-f", "/tmp/shareroom-data-ledgers.sql", database);
+        postgres("createdb", "-U", user, restored);
+        postgres("pg_restore", "-U", user, "--exit-on-error", "-d", restored, "/tmp/shareroom-data-before.dump");
+        assertThat(postgres("psql", "-U", user, "-d", restored, "-Atqc",
+                "SELECT deleted_at IS NULL FROM accounts WHERE id = '" + ownerId + "'")).isEqualTo("t");
+        postgres("psql", "-U", user, "-d", restored, "-v", "ON_ERROR_STOP=1", "-f", "/tmp/shareroom-data-ledgers.sql");
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThat(postgres("psql", "-U", user, "-d", restored, "-v", "ON_ERROR_STOP=1", "-Atqc",
+                    "SELECT * FROM replay_account_deletions()")).isEqualTo(pathId(laterTeam).toString());
+        }
+        assertThat(postgres("psql", "-U", user, "-d", restored, "-Atqc", """
+                SELECT account_id FROM memberships WHERE team_id = '%s' AND role = 'LEADER' AND revoked_at IS NULL
+                """.formatted(pathId(team)))).isEqualTo(survivor.toString());
+        assertThat(postgres("psql", "-U", user, "-d", restored, "-Atqc", """
+                SELECT a.deleted_at IS NOT NULL,
+                    NOT EXISTS (SELECT 1 FROM spring_session WHERE principal_name = a.id::text),
+                    NOT EXISTS (SELECT 1 FROM file_assets WHERE owner_id = a.id AND team_id IS NULL),
+                    NOT EXISTS (SELECT 1 FROM push_subscriptions WHERE account_id = a.id AND revoked_at IS NULL),
+                    EXISTS (SELECT 1 FROM file_assets WHERE id = '%s' AND owner_id = a.id AND revoked_at IS NULL),
+                    EXISTS (SELECT 1 FROM data_requests d JOIN data_export_revocations r ON r.request_id = d.id
+                        WHERE d.id = '%s' AND d.account_id = '%s'),
+                    EXISTS (SELECT 1 FROM data_requests d WHERE d.id = '%s' AND d.status = 'COMPLETED')
+                FROM accounts a WHERE a.id = '%s'
+                """.formatted(teamFile, revocationId, survivor, pathId(removal), ownerId))).isEqualTo("t|t|t|t|t|t|t");
+    }
+
+    private String uploadDataFixture(Browser owner, String csrf, String name, String content, String meetingId) throws Exception {
+        var file = owner.upload("/api/files", UUID.randomUUID().toString(), csrf, name,
+                content.getBytes(StandardCharsets.UTF_8), meetingId, "ATTACHMENT");
+        assertThat(file.statusCode()).as(file.body()).isEqualTo(201);
+        return json.readTree(file.body()).path("id").asString();
+    }
+
+    private static String postgres(String... command) throws Exception {
+        var result = POSTGRES.execInContainer(command);
+        assertThat(result.getExitCode()).as(result.getStderr()).isZero();
+        return result.getStdout().strip();
+    }
+
     private UUID failNoticeDelivery(Browser leader, String csrf, String meeting) throws Exception {
         var sent = leader.postWithKey(meeting + "/notices", UUID.randomUUID().toString(), csrf, """
                 {"title":"문의에 연결한 공지","body":"자료를 확인해 주세요","audience":"TEAM",
@@ -4294,6 +4455,7 @@ class OidcSessionIntegrationTest {
             if ("1".equals(System.getenv("SHAREROOM_NOTICE_BROWSER_SMOKE"))) timeout += 150;
             if (verifySupport) timeout += 150;
             if (verifyEntitlements) timeout += 150;
+            if ("1".equals(System.getenv("SHAREROOM_DATA_BROWSER_SMOKE"))) timeout += 150;
             assertThat(browser.waitFor(timeout, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
             assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
         } finally {
