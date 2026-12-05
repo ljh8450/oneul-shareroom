@@ -122,6 +122,9 @@ class OidcSessionIntegrationTest {
     @Autowired
     private Notices notices;
 
+    @Autowired
+    private com.oneul.shareroom.notice.TeamNoticeAutomation teamNotices;
+
     @MockitoBean
     private Clock clock;
 
@@ -4465,6 +4468,14 @@ class OidcSessionIntegrationTest {
             };
             MockOidcProvider.respond(request, 200, result);
         });
+        var autoNotices = "1".equals(System.getenv("SHAREROOM_TEAM_NOTICE_SMOKE")) ? provider.server.createContext("/browser-fixture/team-notices", request -> {
+            if (!request.getRequestMethod().equals("POST")) {
+                MockOidcProvider.respond(request, 405, "{}");
+                return;
+            }
+            for (int i=0; i<16 && teamNotices.publishNext(); i++) {}
+            MockOidcProvider.respond(request, 200, "{}");
+        }) : null;
         boolean verifySupport = "1".equals(System.getenv("SHAREROOM_SUPPORT_BROWSER_SMOKE"));
         boolean verifyEntitlements = "1".equals(System.getenv("SHAREROOM_ENTITLEMENTS_BROWSER_SMOKE"));
         var supportFixture = verifySupport || verifyEntitlements ? provider.server.createContext("/browser-fixture/support", request -> {
@@ -4505,6 +4516,7 @@ class OidcSessionIntegrationTest {
             if ("1".equals(System.getenv("SHAREROOM_CONNECTED_PLANNER_SMOKE"))) timeout += 120;
             if ("1".equals(System.getenv("SHAREROOM_MEDIA_SMOKE"))) timeout += 180;
             if ("1".equals(System.getenv("SHAREROOM_NOTICE_BROWSER_SMOKE"))) timeout += 150;
+            if (autoNotices != null) timeout += 120;
             if (verifySupport) timeout += 150;
             if (verifyEntitlements) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_DATA_BROWSER_SMOKE"))) timeout += 150;
@@ -4515,6 +4527,7 @@ class OidcSessionIntegrationTest {
             provider.server.removeContext(expiry);
             provider.server.removeContext(browserClock);
             provider.server.removeContext(pushState);
+            if (autoNotices != null) provider.server.removeContext(autoNotices);
             if (supportFixture != null) provider.server.removeContext(supportFixture);
         }
     }

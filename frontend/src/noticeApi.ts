@@ -6,7 +6,7 @@ export type NoticeCompose = {
 };
 
 export type NoticeDispatch = {
-  id: string; kind: 'DIRECT' | 'TEAM' | 'ABSENT_MINUTES'; title: string; deliverAt: string;
+  id: string; kind: 'DIRECT' | 'TEAM' | 'ABSENT_MINUTES' | 'SCHEDULE_UPDATE' | 'PREPARATION'; title: string; deliverAt: string;
   status: 'PENDING' | 'PUBLISHED' | 'CANCELED'; recipientCount: number;
   meetingId: string | null; sourceMessageId: string | null; publicationId: string | null;
 };

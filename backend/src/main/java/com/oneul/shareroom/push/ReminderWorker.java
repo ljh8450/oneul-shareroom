@@ -50,7 +50,13 @@ class ReminderWorker {
             return;
         }
         var delivery = pending.get();
-        var result = sender.send(delivery, () -> jobs.holdsLease(claim));
+        String role = jobs.preparationRole(delivery);
+        var result = sender.send(delivery, role, () -> jobs.holdsLease(claim)
+                && (role == null || role.equals(jobs.preparationRole(delivery))));
+        if (result.outcome() == WebPushSender.Outcome.CLAIM_LOST && role != null && jobs.holdsLease(claim)) {
+            // A last-moment change to optional consent must not consume the basic reminder.
+            result = sender.send(delivery, () -> jobs.holdsLease(claim));
+        }
         Instant now = clock.instant();
         switch (result.outcome()) {
             case ACCEPTED -> jobs.finish(claim, Status.ACCEPTED, null, null, now);

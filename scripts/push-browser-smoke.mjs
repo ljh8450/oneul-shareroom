@@ -224,7 +224,7 @@ export async function exercisePush({ page, signIn, expire, address, oidc, output
   await member.evaluate(() => localStorage.setItem('qa:notification-choice', 'denied'));
   await button(member, deviceOn).focus();
   await member.keyboard.press('Enter');
-  await member.getByRole('status').filter({ hasText: '브라우저의 사이트 설정' }).waitFor();
+  await member.getByRole('status').filter({ hasText: '알림이 차단됐어요' }).waitFor();
   assert.equal(await focused(button(member, '다시 확인')), true);
   await member.screenshot({ path: resolve(output, 'push-02-permission-denied.png'), fullPage: true });
   await nav(member, '오늘').click();

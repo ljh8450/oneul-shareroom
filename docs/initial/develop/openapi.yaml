@@ -5391,10 +5391,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "현재 팀장이 일정 변경, 역할별 준비와 담당자 안내의 선택 정책을 확인한다."
+      description: "팀장이 적용 유형과 팀 전체·팀장·멤버 범위를 확인한다."
       x-priority: "하"
       x-feature-ids: [NOTICE-04]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
     put:
       tags: ["알림과 공지"]
       summary: "팀 자동 안내 켜기·끄기"
@@ -5433,7 +5433,75 @@ paths:
       description: "설정은 이후의 해당 일정 또는 담당 지정에 적용하고 실제 발송 직전에 권한과 구독을 검사한다."
       x-priority: "하"
       x-feature-ids: [NOTICE-04]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
+  /api/teams/{teamId}/notice-preferences/me:
+    get:
+      tags: ["알림과 공지"]
+      summary: "팀 정책과 내 자동 안내 수신 동의 조회"
+      operationId: getMyTeamNoticePreferences
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+      x-access: "활성 팀 멤버"
+      responses:
+        "200":
+          description: "조회 또는 갱신 결과"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyTeamNoticePreferences"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      description: "현재 팀 정책과 본인이 동의한 유형을 함께 조회한다."
+      x-priority: "하"
+      x-feature-ids: [NOTICE-04]
+      x-design-status: "구현 계약"
+    put:
+      tags: ["알림과 공지"]
+      summary: "내 자동 안내 동의·철회"
+      operationId: setMyTeamNoticePreferences
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      x-access: "활성 팀 멤버"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NoticeChoices"
+      responses:
+        "200":
+          description: "조회 또는 갱신 결과"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyTeamNoticePreferences"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      description: "탈퇴하면 동의를 지우며, 수신 철회 뒤 이전 예약은 발송하지 않는다."
+      x-priority: "하"
+      x-feature-ids: [NOTICE-04]
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/recording-consent/me:
     put:
       tags: ["AI와 입력 원본"]
@@ -9719,6 +9787,17 @@ components:
           items:
             $ref: "#/components/schemas/PersonalReminder"
           maxItems: 100
+    NoticeChoices:
+      type: object
+      additionalProperties: false
+      required: [sendScheduleChanges, includeRolePreparationInReminder, notifyAssigneesAfterCloseout]
+      properties:
+        sendScheduleChanges:
+          type: boolean
+        includeRolePreparationInReminder:
+          type: boolean
+        notifyAssigneesAfterCloseout:
+          type: boolean
     NoticePolicy:
       type: object
       additionalProperties: false
@@ -9730,6 +9809,19 @@ components:
           type: boolean
         notifyAssigneesAfterCloseout:
           type: boolean
+        scope:
+          type: string
+          enum: [ALL, LEADER, MEMBER]
+          description: "팀 역할 기준 적용 범위. 쓰기 요청에서 생략하면 기존 범위를 유지한다."
+    MyTeamNoticePreferences:
+      type: object
+      additionalProperties: false
+      required: [policy, preferences]
+      properties:
+        policy:
+          $ref: "#/components/schemas/NoticePolicy"
+        preferences:
+          $ref: "#/components/schemas/NoticeChoices"
     RecordingConsentWrite:
       type: object
       additionalProperties: false

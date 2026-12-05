@@ -9,6 +9,7 @@ import { MeetingOverview } from './MeetingOverview';
 import { AttachmentPanel } from './AttachmentPanel';
 import { TeamHistory } from './TeamHistory';
 import { TeamTemplateLibrary } from './TeamTemplates';
+import { TeamNoticeSettings } from './TeamNoticeSettings';
 import { TeamNotices } from './TeamNotices';
 import { LeaderReviews } from './LeaderReviews';
 import { getEntitlement } from './entitlementApi';
@@ -241,6 +242,8 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
       </section>}
       {team.role === 'LEADER' && entitlement?.auditHistoryEnabled && <TeamAudit teamId={teamId}
         active={teamVisible && !checking && !access.checking} checkSession={checkSession} />}
+      <TeamNoticeSettings key={team.id + team.role} teamId={teamId} accountId={accountId} role={team.role}
+        active={teamVisible} checkSession={checkSession} />
       {team.role === 'LEADER' && <TeamNotices teamId={teamId} accountId={accountId} members={members}
         verified={teamVisible && !checking} checkSession={checkSession} />}
       {team.role === 'LEADER' && <LeaderReviews teamId={teamId} accountId={accountId}

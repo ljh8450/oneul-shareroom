@@ -1,6 +1,7 @@
 package com.oneul.shareroom.notice;
 
 import com.oneul.shareroom.auth.AccountOidcUser;
+import java.util.UUID;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,8 +26,33 @@ import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 class NoticeController {
     private final Notices notices;
 
-    NoticeController(Notices notices) {
+    private final TeamNoticeSettings settings;
+
+    NoticeController(Notices notices, TeamNoticeSettings settings) {
+        this.settings = settings;
         this.notices = notices;
+    }
+
+    @GetMapping("/api/teams/{teamId}/notice-policy")
+    ResponseEntity<TeamNoticeSettings.Policy> policy(@AuthenticationPrincipal AccountOidcUser user, @PathVariable UUID teamId) {
+        return respond(HttpStatus.OK, settings.forLeader(teamId, accountId(user)));
+    }
+
+    @PutMapping("/api/teams/{teamId}/notice-policy")
+    ResponseEntity<TeamNoticeSettings.Policy> policy(@AuthenticationPrincipal AccountOidcUser user, @PathVariable UUID teamId,
+            @RequestBody JsonNode body) {
+        return respond(HttpStatus.OK, settings.setPolicy(teamId, accountId(user), body));
+    }
+
+    @GetMapping("/api/teams/{teamId}/notice-preferences/me")
+    ResponseEntity<TeamNoticeSettings.MySettings> mine(@AuthenticationPrincipal AccountOidcUser user, @PathVariable UUID teamId) {
+        return respond(HttpStatus.OK, settings.mine(teamId, accountId(user)));
+    }
+
+    @PutMapping("/api/teams/{teamId}/notice-preferences/me")
+    ResponseEntity<TeamNoticeSettings.MySettings> mine(@AuthenticationPrincipal AccountOidcUser user, @PathVariable UUID teamId,
+            @RequestBody JsonNode body) {
+        return respond(HttpStatus.OK, settings.setMine(teamId, accountId(user), body));
     }
 
     @GetMapping("/api/notices")
