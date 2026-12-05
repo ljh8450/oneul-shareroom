@@ -133,6 +133,152 @@ class OidcSessionIntegrationTest {
         when(clock.instant()).thenAnswer(invocation -> Instant.now());
     }
 
+    private ObjectNode billingEvent(String type, UUID team, UUID order, long until) {
+        var event = json.createObjectNode().put("id", "evt_" + UUID.randomUUID()).put("type", type)
+                .put("api_version", "2024-06-20").put("livemode", false).put("created", Instant.now().getEpochSecond());
+        var obj = event.putObject("data").putObject("object").put("customer", "cus_" + order);
+        boolean invoice = type.startsWith("invoice.");
+        var metadata = (invoice ? obj.putObject("subscription_details") : obj).putObject("metadata");
+        metadata.put("team", team.toString()).put("order", order.toString()).put("plan", "TEAM_MONTHLY");
+        var line = obj.putObject(invoice ? "lines" : "items").putArray("data").addObject().put("quantity", 1);
+        line.putObject("price").put("id", "price_fixture").put("currency", "krw").put("unit_amount", 14900)
+                .putObject("recurring").put("interval", "month").put("interval_count", 1);
+        if (invoice) {
+            boolean paid = type.equals("invoice.paid");
+            obj.put("id", "in_" + order + until).put("subscription", "sub_" + order).put("currency", "krw")
+                    .put("status", paid ? "paid" : "open").put("amount_due", 14900).put("amount_paid", paid ? 14900 : 0)
+                    .put("amount_remaining", paid ? 0 : 14900);
+            line.put("amount", 14900).put("subscription", "sub_" + order).put("type", "subscription")
+                    .putObject("period").put("start", until - 2592000).put("end", until);
+        } else obj.put("id", "sub_" + order).put("status", "canceled");
+        return event;
+    }
+
+    private HttpRequest signedBilling(JsonNode event, String secret) throws Exception {
+        String body = event.toString(), time = Long.toString(Instant.now().getEpochSecond());
+        var mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        var signature = java.util.HexFormat.of().formatHex(mac.doFinal((time + "." + body).getBytes(StandardCharsets.UTF_8)));
+        return HttpRequest.newBuilder(app("/api/billing/events")).header("Content-Type", "application/json")
+                .header("Stripe-Signature", "t=" + time + ",v1=" + signature).POST(HttpRequest.BodyPublishers.ofString(body)).build();
+    }
+
+    @Test
+    void subscriptionBindsTeamAndPriceAndRetriesAtomicEntitlements() throws Exception {
+        var leader = signIn("billing_leader","구독 팀장");
+        var member = signIn("billing_member","일반 멤버");
+        String csrf = csrfToken(leader), teamPath = createTeamPath(leader,csrf);
+        UUID team = UUID.fromString(teamPath.substring(teamPath.lastIndexOf('/') + 1));
+        String base = teamPath + "/billing", key = UUID.randomUUID().toString(), plan = "{\"planKey\":\"TEAM_MONTHLY\"}";
+        var invite = issue(leader,teamPath + "/invitations",csrf);
+        member.acceptInvitation(invite.token(),csrfToken(member));
+        assertThat(member.get(base).statusCode()).isEqualTo(403);
+        assertThat(member.postWithKey(base + "/checkout",key,csrfToken(member),plan).statusCode()).isEqualTo(403);
+        assertThat(leader.postWithKey(base + "/checkout",key,null,plan).statusCode()).isEqualTo(403);
+        assertThat(leader.postWithKey(base + "/checkout",key,csrf,"{\"planKey\":\"UNKNOWN\"}").statusCode()).isEqualTo(400);
+        var started = leader.postWithKey(base + "/checkout",key,csrf,plan);
+        assertThat(started.statusCode()).as(started.body()).isEqualTo(201);
+        assertThat(leader.postWithKey(base + "/checkout",key,csrf,plan).body()).isEqualTo(started.body());
+        UUID order = dbOrderId(team);
+        long until = Instant.now().plusSeconds(2592000).getEpochSecond();
+        var paid = billingEvent("invoice.paid",team,order,until);
+        var handler = HttpResponse.BodyHandlers.ofString();
+        try (var http = HttpClient.newHttpClient()) {
+            assertThat(http.send(signedBilling(paid,"incorrect"),handler).statusCode()).isEqualTo(401);
+            var wrong = paid.deepCopy();
+            ((ObjectNode) wrong.at("/data/object")).put("amount_due",14901);
+            assertThat(http.send(signedBilling(wrong,"whsec_fixture"),handler).statusCode()).isEqualTo(400);
+            wrong = paid.deepCopy();
+            ((ObjectNode) wrong.at("/data/object/subscription_details/metadata")).put("team",UUID.randomUUID().toString());
+            assertThat(http.send(signedBilling(wrong,"whsec_fixture"),handler).statusCode()).isEqualTo(400);
+            wrong = paid.deepCopy();
+            ((ObjectNode) wrong.at("/data/object/lines/data/0/price")).put("id","price_other");
+            assertThat(http.send(signedBilling(wrong,"whsec_fixture"),handler).statusCode()).isEqualTo(400);
+            assertThat(json.readTree(leader.get(teamPath+"/entitlement").body()).path("plan").asString()).isEqualTo("PILOT");
+
+            // Force a storage error after event insertion and verify that Stripe can redeliver the same ID.
+            jdbc.execute("ALTER TABLE team_entitlement_changes ADD CONSTRAINT billing_retry_fixture CHECK(billing_event_id IS DISTINCT FROM '"
+                    + paid.path("id").asString() + "')");
+            try {
+                assertThat(http.send(signedBilling(paid,"whsec_fixture"),handler).statusCode()).isEqualTo(500);
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM billing_events WHERE order_id=?",Integer.class,order)).isZero();
+            } finally { jdbc.execute("ALTER TABLE team_entitlement_changes DROP CONSTRAINT billing_retry_fixture"); }
+            var request = signedBilling(paid,"whsec_fixture");
+            var first = http.sendAsync(request,handler);
+            var second = http.sendAsync(request,handler);
+            assertThat(first.join().statusCode()).isEqualTo(204);
+            assertThat(second.join().statusCode()).isEqualTo(204);
+            assertThat(json.readTree(leader.get(teamPath+"/entitlement").body()).path("plan").asString()).isEqualTo("PAID");
+            var schedule = billingEvent("customer.subscription.updated",team,order,until);
+            var changed = (ObjectNode) schedule.at("/data/object");
+            changed.put("status","active").put("cancel_at",until);
+            assertThat(http.send(signedBilling(schedule,"whsec_fixture"),handler).statusCode()).isEqualTo(204);
+            assertThat(json.readTree(leader.get(base).body()).path("cancelAt").isString()).isTrue();
+            // A different snapshot in the same second must resolve to the provider's current schedule.
+            changed.putNull("cancel_at");
+            schedule.put("id","evt_"+UUID.randomUUID());
+            assertThat(http.send(signedBilling(schedule,"whsec_fixture"),handler).statusCode()).isEqualTo(204);
+            assertThat(json.readTree(leader.get(base).body()).path("cancelAt").isNull()).isTrue();
+            long renewal = until + 2592000;
+            var failed = billingEvent("invoice.payment_failed",team,order,renewal);
+            assertThat(http.send(signedBilling(failed,"whsec_fixture"),handler).statusCode()).isEqualTo(204);
+            var state = json.readTree(leader.get(base).body());
+            assertThat(state.path("status").asString()).isEqualTo("PAST_DUE");
+            assertThat(Instant.parse(state.path("renewalAt").asString()).getEpochSecond()).isEqualTo(until);
+            assertThat(leader.write(base+"/portal","POST",csrf,null).statusCode()).isEqualTo(200);
+            assertThat(http.send(signedBilling(billingEvent("invoice.paid",team,order,renewal),"whsec_fixture"),handler).statusCode()).isEqualTo(204);
+            failed.put("id","evt_"+UUID.randomUUID());
+            assertThat(http.send(signedBilling(failed,"whsec_fixture"),handler).statusCode()).isEqualTo(204);
+            assertThat(json.readTree(leader.get(base).body()).path("status").asString()).isEqualTo("ACTIVE");
+            assertThat(http.send(signedBilling(billingEvent("customer.subscription.deleted",team,order,renewal),"whsec_fixture"),handler).statusCode()).isEqualTo(204);
+            assertThat(http.send(signedBilling(billingEvent("invoice.paid",team,order,until),"whsec_fixture"),handler).statusCode()).isEqualTo(204);
+            state = json.readTree(leader.get(base).body());
+            assertThat(state.path("status").asString()).isEqualTo("CANCELED");
+            assertThat(state.path("history").size()).isEqualTo(8);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM team_entitlement_changes WHERE team_id=? AND billing_event_id IS NOT NULL",
+                    Integer.class,team)).isEqualTo(2);
+            assertThat(Instant.parse(json.readTree(leader.get(teamPath+"/entitlement").body()).path("validUntil").asString())
+                    .getEpochSecond()).isEqualTo(renewal);
+        }
+    }
+
+    @Test
+    void expiredCheckoutCanRestartAndDelayedApprovalCannotReopenCanceledSubscription() throws Exception {
+        var leader = signIn("billing-restart","재시도 팀장");
+        String csrf = csrfToken(leader), teamPath = createTeamPath(leader,csrf);
+        UUID team = UUID.fromString(teamPath.substring(teamPath.lastIndexOf('/') + 1));
+        String checkout = teamPath + "/billing/checkout", plan = "{\"planKey\":\"TEAM_MONTHLY\"}";
+        String firstKey = UUID.randomUUID().toString();
+        assertThat(leader.postWithKey(checkout,firstKey,csrf,plan).statusCode()).isEqualTo(201);
+        UUID order = dbOrderId(team);
+        var expired = billingEvent("customer.subscription.deleted",team,order,0);
+        expired.put("type","checkout.session.expired");
+        ((ObjectNode) expired.at("/data/object")).put("id","cs_test_"+order).put("status","expired");
+        try (var http = HttpClient.newHttpClient()) {
+            var handler = HttpResponse.BodyHandlers.ofString();
+            assertThat(http.send(signedBilling(expired,"whsec_fixture"),handler).statusCode()).isEqualTo(204);
+            assertThat(leader.postWithKey(checkout,firstKey,csrf,plan).statusCode()).isEqualTo(409);
+            assertThat(leader.postWithKey(checkout,UUID.randomUUID().toString(),csrf,plan).statusCode()).isEqualTo(201);
+            UUID next = jdbc.queryForObject("SELECT id FROM billing_orders WHERE team_id=? AND status='PENDING'",UUID.class,team);
+            long ended = Instant.now().minusSeconds(120).getEpochSecond();
+            var canceled = billingEvent("customer.subscription.deleted",team,next,ended);
+            var paid = billingEvent("invoice.paid",team,next,ended);
+            paid.put("created",ended);
+            assertThat(http.send(signedBilling(canceled,"whsec_fixture"),handler).statusCode()).isEqualTo(204);
+            assertThat(http.send(signedBilling(paid,"whsec_fixture"),handler).statusCode()).isEqualTo(204);
+            var state = json.readTree(leader.get(teamPath + "/billing").body());
+            assertThat(state.path("status").asString()).isEqualTo("CANCELED");
+            var entitlement = json.readTree(leader.get(teamPath + "/entitlement").body());
+            assertThat(entitlement.path("configuredPlan").asString()).isEqualTo("PAID");
+            assertThat(entitlement.path("plan").asString()).isEqualTo("FREE");
+            assertThat(entitlement.path("searchEnabled").asBoolean()).isFalse();
+        }
+    }
+
+    private UUID dbOrderId(UUID team) {
+        return jdbc.queryForObject("SELECT id FROM billing_orders WHERE team_id=?",UUID.class,team);
+    }
+
     private JsonNode aiReady(Browser browser,String job) throws Exception {
         for(int i=0;i<150;i++) {
             var response=browser.get(job);
@@ -4807,7 +4953,7 @@ class OidcSessionIntegrationTest {
     static String formValue(String encoded, String key) {
         for (String item : encoded.split("&")) {
             var pair = item.split("=", 2);
-            if (pair[0].equals(key)) {
+            if (URLDecoder.decode(pair[0], StandardCharsets.UTF_8).equals(key)) {
                 return URLDecoder.decode(pair[1], StandardCharsets.UTF_8);
             }
         }
@@ -4935,6 +5081,12 @@ class OidcSessionIntegrationTest {
 
     @TestConfiguration(proxyBeanMethods = false)
     static class ProviderConfiguration {
+        @Bean @org.springframework.context.annotation.Primary
+        com.oneul.shareroom.billing.StripeBilling localBilling(MockOidcProvider server, Clock clock) {
+            return new com.oneul.shareroom.billing.StripeBilling("sk_test_fixture","whsec_fixture","price_fixture",
+                    "http://localhost:5174","test",14900,clock,URI.create(server.origin()));
+        }
+
         @Bean(destroyMethod = "close")
         MockOidcProvider provider() throws IOException, JOSEException {
             return new MockOidcProvider();
@@ -4973,6 +5125,35 @@ class OidcSessionIntegrationTest {
 
         MockOidcProvider() throws IOException, JOSEException {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/v1/checkout/sessions", request -> {
+                String form = new String(request.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                String order = formValue(form,"subscription_data[metadata][order]");
+                String team = formValue(form,"metadata[team]");
+                boolean valid = "Bearer sk_test_fixture".equals(request.getRequestHeaders().getFirst("Authorization"))
+                        && "2024-06-20".equals(request.getRequestHeaders().getFirst("Stripe-Version"))
+                        && order.equals(request.getRequestHeaders().getFirst("Idempotency-Key"))
+                        && order.equals(formValue(form,"metadata[order]"))
+                        && team.equals(formValue(form,"subscription_data[metadata][team]"))
+                        && "TEAM_MONTHLY".equals(formValue(form,"subscription_data[metadata][plan]"))
+                        && "subscription".equals(formValue(form,"mode"))
+                        && "1".equals(formValue(form,"line_items[0][quantity]"))
+                        && "price_fixture".equals(formValue(form,"line_items[0][price]"))
+                        && formValue(form,"success_url").endsWith("/teams/"+team);
+                respond(request,valid ? 200 : 400,new ObjectMapper().writeValueAsString(Map.of(
+                        "id","cs_test_"+order,"livemode",false,"currency","krw","amount_total",14900,"expires_at",Instant.now().plusSeconds(3600).getEpochSecond(),
+                        "url","https://checkout.stripe.com/c/pay/"+order)));
+            });
+            server.createContext("/v1/subscriptions/", request -> {
+                String id = request.getRequestURI().getPath().substring("/v1/subscriptions/".length());
+                respond(request,200,new ObjectMapper().writeValueAsString(Map.of("id",id,"customer","cus_"+id.substring(4),
+                        "livemode",false,"cancel_at_period_end",false)));
+            });
+            server.createContext("/v1/billing_portal/sessions", request -> {
+                String form = new String(request.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                String customer = formValue(form,"customer");
+                respond(request,customer.startsWith("cus_") ? 200 : 400,new ObjectMapper().writeValueAsString(Map.of(
+                        "livemode",false,"customer",customer,"url","https://billing.stripe.com/p/session/"+customer)));
+            });
             server.createContext("/audio/transcriptions", request -> {
                 var bytes=request.getRequestBody().readAllBytes();
                 respond(request,new String(bytes,StandardCharsets.ISO_8859_1).contains("recording.webm")?200:400,"{\"text\":\"음성 원문 검증\"}");

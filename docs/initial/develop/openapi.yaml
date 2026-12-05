@@ -5849,7 +5849,7 @@ paths:
       description: "현재 팀장이 적용 플랜과 결제·갱신·취소 상태를 확인한다."
       x-priority: "하"
       x-feature-ids: [BIZ-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/billing/checkout:
     post:
       tags: ["사용 지표와 구독"]
@@ -5893,10 +5893,12 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
+        "503":
+          $ref: "#/components/responses/BillingUnavailable"
       description: "권한과 판매 중인 플랜을 확인하고 공급자의 결제 주소를 생성한다."
       x-priority: "하"
       x-feature-ids: [BIZ-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/billing/portal:
     post:
       tags: ["사용 지표와 구독"]
@@ -5927,10 +5929,12 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
+        "503":
+          $ref: "#/components/responses/BillingUnavailable"
       description: "현재 팀장에게 결제 수단, 구독 갱신과 취소를 관리하는 공급자 주소를 발급한다."
       x-priority: "하"
       x-feature-ids: [BIZ-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/billing/events:
     post:
       tags: ["사용 지표와 구독"]
@@ -5956,10 +5960,12 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "공급자가 선택되면 서명과 원본 본문 형식을 연결한다. 검증된 이벤트 ID·팀·금액·플랜을 확인해 중복 없이 갱신한다."
+        "503":
+          $ref: "#/components/responses/BillingUnavailable"
+      description: "설정한 결제 모드에 해당하는 Stripe 2024-06-20 이벤트의 원문 서명을 검증한다. 승인된 청구서만 이용 기간을 연장한다. 일시적 저장 실패는 같은 이벤트를 재전송한다."
       x-priority: "하"
       x-feature-ids: [BIZ-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/today/live-stages:
     get:
       tags: ["발표와 채팅"]
@@ -6112,7 +6118,7 @@ paths:
       description: "표시 가격은 서버가 관리하는 플랜을 따라간다."
       x-priority: "하"
       x-feature-ids: [BIZ-03]
-      x-design-status: "확장 설계 초안"
+      x-design-status: "구현 계약"
   /api/teams/{teamId}/meetings/{meetingId}/preparations:
     post:
       tags: ["회차"]
@@ -6311,8 +6317,8 @@ components:
     billingSignature:
       type: apiKey
       in: header
-      name: X-Provider-Signature
-      description: "설계용 이름. 공급자 선정 후 실제 서명 헤더와 원문 검증 방식을 연결한다."
+      name: Stripe-Signature
+      description: "Stripe의 t와 v1 값으로 원문 HMAC-SHA256 및 5분 유효 시간을 검증한다."
   parameters:
     TeamId:
       in: path
@@ -6714,6 +6720,12 @@ components:
             code: SERVER_ERROR
             message: "잠시 후 다시 시도해 주세요."
             requestId: demo-0001
+    BillingUnavailable:
+      description: "결제 공급자 연결을 사용할 수 없음"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     InvalidProviderSignature:
       description: "공급자 서명 누락 또는 검증 실패"
       content:
@@ -10259,7 +10271,7 @@ components:
     BillingView:
       type: object
       additionalProperties: false
-      required: [teamId, planKey, status, renewalAt, cancelAt]
+      required: [teamId, planKey, status, renewalAt, paidUntil, amountKrw, cancelAt, portalAvailable, history]
       properties:
         teamId:
           type: string
@@ -10283,6 +10295,37 @@ components:
             - type: string
               format: date-time
             - type: "null"
+        paidUntil:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: "null"
+        amountKrw:
+          description: "주문 당시 확정한 월 요금(원)"
+          oneOf:
+            - type: integer
+              minimum: 1
+            - type: "null"
+        portalAvailable:
+          type: boolean
+        history:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            required: [eventId, kind, occurredAt, outcome]
+            additionalProperties: false
+            properties:
+              eventId:
+                type: string
+              kind:
+                type: string
+              occurredAt:
+                type: string
+                format: date-time
+              outcome:
+                type: string
+                enum: [APPLIED, IGNORED]
     CheckoutWrite:
       type: object
       additionalProperties: false
@@ -10302,12 +10345,15 @@ components:
           format: uri
           pattern: "^https://"
         expiresAt:
-          type: string
-          format: date-time
+          description: "Checkout 세션의 만료 시각. 포털은 만료 시각을 제공하지 않는다."
+          oneOf:
+            - type: string
+              format: date-time
+            - type: "null"
     BillingProviderEvent:
       type: object
       additionalProperties: true
-      description: "선정할 공급자가 서명한 원본 이벤트 JSON. 서버 어댑터가 이벤트 식별자·가입·결제 상태를 정규화한다."
+      description: "Stripe가 서명한 원본 이벤트 JSON. 주문 메타데이터와 가입·결제 상태를 확인한다."
     LiveStageCard:
       type: object
       additionalProperties: false
@@ -10377,8 +10423,10 @@ components:
     BillingPlan:
       type: object
       additionalProperties: false
-      required: [key, name, amountMinor, currency, interval, historyDepth]
+      required: [key, name, amountMinor, currency, interval, historyDepth, testMode]
       properties:
+        testMode:
+          type: boolean
         key:
           type: string
           minLength: 1

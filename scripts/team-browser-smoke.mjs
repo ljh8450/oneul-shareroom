@@ -425,6 +425,10 @@ try {
     const { exerciseMeetingMedia } = await import('./meeting-media-browser-smoke.mjs');
     await exerciseMeetingMedia({ page, signIn, address, output });
   }
+  if (process.env.SHAREROOM_BILLING_BROWSER_SMOKE === '1') {
+    const { exerciseBilling } = await import('./billing-browser-smoke.mjs');
+    await exerciseBilling({ page, signIn, address, output });
+  }
   if (process.env.SHAREROOM_AI_BROWSER_SMOKE === '1') {
     const { exerciseAiReview }=await import('./ai-review-browser-smoke.mjs');
     await exerciseAiReview({page,signIn,address,output});
