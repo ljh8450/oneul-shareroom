@@ -160,7 +160,8 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         for (const task of page.items) {
           if ((tasks.get(task.id)?.version ?? -1) <= task.version) tasks.set(task.id, task);
         }
-        return { ...previous, unplannedTasks: [...tasks.values()], unplannedNextCursor: page.nextCursor };
+        return { ...previous, unplannedTasks: [...tasks.values()], unplannedNextCursor: page.nextCursor,
+          extra: previous.extra.filter(task => !tasks.has(task.id)) };
       });
     });
   }
