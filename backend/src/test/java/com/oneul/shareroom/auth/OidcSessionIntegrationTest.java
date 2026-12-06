@@ -5094,17 +5094,21 @@ class OidcSessionIntegrationTest {
         var teamPath = createTeamPath(leader, csrfToken(leader));
         UUID team = UUID.fromString(teamPath.substring(teamPath.lastIndexOf('/') + 1));
         for (int round = 1; round <= 3; round++) {
+            // The publisher uses the application clock. PostgreSQL may run in a VM with a different clock.
+            var due = Timestamp.from(clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+            int earlier = jdbc.queryForObject("SELECT count(*) FROM notice_dispatches WHERE status='PENDING' AND deliver_at<=?",
+                    Integer.class, due);
             jdbc.update("""
                     INSERT INTO notice_dispatches(id,team_id,kind,title,body,deliver_at,status)
-                    SELECT gen_random_uuid(),?,'TEAM','baseline','baseline',statement_timestamp(),'PENDING'
+                    SELECT gen_random_uuid(),?,'TEAM','baseline','baseline',?,'PENDING'
                     FROM generate_series(1,20)
-                    """, team);
-            for (int i = 0; i < 20; i++) assertThat(notices.publishNext()).isTrue();
+                    """, team, due);
+            for (int i = 0; i < earlier + 20; i++) assertThat(notices.publishNext()).isTrue();
             var delays = jdbc.queryForList("""
                     SELECT 1000 * extract(epoch FROM r.created_at-d.deliver_at)
                     FROM notice_dispatches d JOIN notice_recipients r ON r.dispatch_id=d.id
-                    WHERE d.team_id=? ORDER BY d.sequence DESC LIMIT 20
-                    """, Double.class, team);
+                    WHERE d.team_id=? AND d.deliver_at=?
+                    """, Double.class, team, due);
             assertThat(delays).hasSize(20);
             delays.sort(Double::compareTo);
             System.out.printf(java.util.Locale.ROOT,
