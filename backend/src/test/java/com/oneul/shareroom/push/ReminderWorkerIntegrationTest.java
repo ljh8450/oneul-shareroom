@@ -532,6 +532,45 @@ class ReminderWorkerIntegrationTest {
         return new Fixture(account, meeting, membership, preference, subscription, job);
     }
 
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="SHAREROOM_RECOVERY_DRILL",matches="1")
+    void recoversKnownUnsentWorkFromAnIsolatedDump() throws Exception {
+        var pending=fixture(NOW.plusSeconds(90));
+        String user=POSTGRES.getUsername(), database=POSTGRES.getDatabaseName(), recovered="drill_push";
+        for (String[] command : java.util.List.of(
+                new String[]{"pg_dump","-U",user,"-Fc","-f","/tmp/push.dump",database},
+                new String[]{"createdb","-U",user,recovered},
+                new String[]{"pg_restore","-U",user,"--exit-on-error","-d",recovered,"/tmp/push.dump"})) {
+            var result=POSTGRES.execInContainer(command);
+            assertThat(result.getExitCode()).as(result.getStderr()).isZero();
+        }
+        RESTART_REQUESTS.set(0);
+        java.net.URI health;
+        try (var server = new SpringApplicationBuilder(ShareroomApplication.class, RestartProvider.class)
+                .run("--server.port=0","--google.client.id=false","--spring.datasource.url="
+                                +POSTGRES.getJdbcUrl().replace("/"+database,"/"+recovered),
+                        "--spring.datasource.username="+user,"--spring.datasource.password="+POSTGRES.getPassword(),
+                        "--shareroom.push.worker.enabled=true","--SHAREROOM_VAPID_PUBLIC_KEY="+PUBLIC_KEY,
+                        "--SHAREROOM_VAPID_PRIVATE_KEY="+PRIVATE_KEY,"--SHAREROOM_PUSH_SUBJECT="+SUBJECT)) {
+            int port=((org.springframework.boot.web.server.context.WebServerApplicationContext)server).getWebServer().getPort();
+            health=java.net.URI.create("http://127.0.0.1:"+port+"/actuator/health");
+            var restored=server.getBean(JdbcTemplate.class);
+            Instant deadline=Instant.now().plusSeconds(10);
+            while (Instant.now().isBefore(deadline) && !"ACCEPTED".equals(restored.queryForObject(
+                    "SELECT status FROM reminder_jobs WHERE id=?",String.class,pending.job()))) Thread.sleep(30);
+            assertThat(restored.queryForObject("SELECT status FROM reminder_jobs WHERE id=?",String.class,pending.job())).isEqualTo("ACCEPTED");
+            assertThat(RESTART_REQUESTS.get()).isOne();
+            assertThat(job(pending).status()).isEqualTo("PENDING");
+            com.oneul.shareroom.RecoveryDrill.mark("push restored known-unsent job accepted once by test transport");
+        }
+        try(var client=java.net.http.HttpClient.newHttpClient()) {
+            var probe=java.net.http.HttpRequest.newBuilder(health).timeout(java.time.Duration.ofSeconds(3)).build();
+            org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                    ()->client.send(probe,java.net.http.HttpResponse.BodyHandlers.discarding()));
+            com.oneul.shareroom.RecoveryDrill.mark("app closed and loopback health connection unavailable");
+        }
+    }
+
     private JobState job(Fixture fixture) {
         return jdbc.queryForObject("""
                 SELECT status, attempt_count, retry_after, provider_accepted_at, last_error_code

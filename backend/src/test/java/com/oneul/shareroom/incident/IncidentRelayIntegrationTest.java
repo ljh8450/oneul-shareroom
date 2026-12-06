@@ -160,6 +160,7 @@ class IncidentRelayIntegrationTest {
             }
             try (var monitor = new HealthMonitor(state, json, clock, Environment.PILOT, 3, 2)) {
                 monitor.sample(HealthMonitor.healthy(target, client, json));
+                com.oneul.shareroom.RecoveryDrill.mark("monitor third failed health probe recorded");
                 response.set(200);
                 for (int sample = 0; sample < 2; sample++) monitor.sample(HealthMonitor.healthy(target, client, json));
             }
@@ -168,6 +169,7 @@ class IncidentRelayIntegrationTest {
                 monitor.deliverPending(store);
                 monitor.deliverPending(store);
                 assertThat(store.get(onlyIncident()).recoveredAt()).isNotNull();
+                com.oneul.shareroom.RecoveryDrill.mark("monitor incident and recovery persisted after two healthy probes");
                 assertThat(store.history(onlyIncident())).extracting(Action::action)
                         .containsExactly("RECOVERY_CONFIRMED", "MONITOR_RECOVERED", "MONITOR_DETECTED");
             }
