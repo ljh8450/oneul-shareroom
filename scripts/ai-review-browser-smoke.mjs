@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 export async function exerciseAiReview({page,signIn,address,output}) {
   const tab=await page({width:820,height:1040});
-  await tab.goto(address+'/today');await signIn(tab,'repeat-e');await tab.getByRole('button',{name:'Google 캘린더 연결'}).waitFor();
+  await tab.goto(address+'/today');await signIn(tab,'repeat-e');await tab.getByRole('heading',{name:'오늘',exact:true}).waitFor();
   const panel=tab.locator('details.ai-review');
   await panel.locator('summary').first().click();
   const kind=panel.getByLabel('초안 종류');

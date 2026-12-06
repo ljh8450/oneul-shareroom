@@ -11,17 +11,10 @@ export async function exerciseConnectedPlanner({ page, signIn, address, output }
   await tab.context().grantPermissions(['notifications'], { origin: address });
   await tab.goto(address + '/today?source=android');
   await signIn(tab, 'repeat-e');
-  await tab.getByRole('button', { name: 'Google 캘린더 연결' }).waitFor();
-  console.log('PASS app launch and existing account login');
-  await tab.route('https://accounts.google.com/o/oauth2/v2/auth?**', async route => {
-    const consent = new URL(route.request().url());
-    assert.equal(consent.searchParams.get('scope'), 'https://www.googleapis.com/auth/calendar.events.readonly');
-    await route.fulfill({ status: 302, headers: { Location: address + '/api/calendar/oauth/callback?error=access_denied&state=' + consent.searchParams.get('state') } });
-  });
-  await tab.getByRole('button', { name: 'Google 캘린더 연결' }).click();
-  await tab.getByText(/연결이 완료되지 않았어요/).waitFor();
-
-  console.log('PASS calendar consent denial returns to planner');
+  await tab.getByRole('heading', { name: '오늘', exact: true }).waitFor();
+  assert.equal(await tab.getByRole('button', { name: 'Google 캘린더 연결' }).count(), 0);
+  assert.equal((await tab.request.get(address + '/api/calendar/connections')).status(), 404);
+  console.log('PASS native planner opens without external calendar access');
   await tab.goto(address + '/notifications');
   await tab.evaluate(() => localStorage.setItem('qa:notification-choice', 'denied'));
   await tab.getByRole('button', { name: '이 기기 알림 켜기' }).click();

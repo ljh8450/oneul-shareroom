@@ -13,7 +13,7 @@ import { TeamApiError, teamErrorMessage } from './teamApi';
 import { meetingPath, navigateTo } from './teamEntry';
 import { getPersonalTask, getPlannerDay, getToday, updatePersonalTask } from './todayApi';
 import type { PersonalTask, PlannerItem, PlannerKind } from './todayApi';
-import { ExternalCalendar, ItemReminder } from './ConnectedPlanner';
+import { ItemReminder } from './ConnectedPlanner';
 import { TodayTask } from './TodayTask';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 
@@ -267,7 +267,6 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         </div>
       </div>
       <div className="planner-day-sections" key={data.date}>
-        {visible && <ExternalCalendar date={data.date}/>}
         <RoutinePanel date={data.date} editable={!date || data.date === accountToday} accountId={accountId} checkSession={checkSession}
           onChange={refreshReflection} dataRevision={aiRevision} />
         <ReflectionPanel date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}
