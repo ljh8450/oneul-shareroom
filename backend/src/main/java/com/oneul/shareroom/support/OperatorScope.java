@@ -3,6 +3,8 @@ package com.oneul.shareroom.support;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.util.UUID;
+import com.oneul.shareroom.auth.AccountOidcUser;
+import org.springframework.beans.factory.annotation.Value;
 
 import com.oneul.shareroom.api.ApiFailure;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,9 +18,28 @@ public class OperatorScope {
     private final JdbcTemplate jdbc;
     private final Clock clock;
 
-    OperatorScope(JdbcTemplate jdbc, Clock clock) {
+    private final String masterEmail;
+
+    OperatorScope(JdbcTemplate jdbc, Clock clock, @Value("${SHAREROOM_MASTER_EMAIL:}") String masterEmail) {
         this.jdbc = jdbc;
         this.clock = clock;
+        this.masterEmail = masterEmail.strip();
+    }
+
+    public boolean isMaster(AccountOidcUser user) {
+        var token = user.getIdToken();
+        return !masterEmail.isEmpty() && token.getIssuer() != null
+                && "https://accounts.google.com".equals(token.getIssuer().toExternalForm())
+                && Boolean.TRUE.equals(token.getEmailVerified()) && masterEmail.equalsIgnoreCase(token.getEmail());
+    }
+
+    boolean isAiReader(UUID id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM ai_usage_readers WHERE account_id=?)", Boolean.class, id));
+    }
+
+    public boolean canReadAiUsage(AccountOidcUser user) {
+        return isMaster(user) || isAiReader(user.getAccountId());
     }
 
     public boolean hasAccess(UUID actor) {

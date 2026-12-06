@@ -11,12 +11,18 @@ import org.springframework.security.config.oauth2.client.CommonOAuth2Provider;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
 import org.springframework.session.web.http.CookieSerializer;
+import org.springframework.session.jdbc.PostgreSqlJdbcIndexedSessionRepositoryCustomizer;
 import org.springframework.session.web.http.DefaultCookieSerializer;
 import org.springframework.util.Assert;
 
 @Configuration(proxyBeanMethods = false)
 class GoogleOidcConfiguration {
     static final String PUBLIC_ORIGIN = "${SHAREROOM_PUBLIC_ORIGIN:http://localhost:5173}";
+
+    @Bean
+    PostgreSqlJdbcIndexedSessionRepositoryCustomizer postgresSessionAttributes() {
+        return new PostgreSqlJdbcIndexedSessionRepositoryCustomizer();
+    }
 
     @Bean
     @ConditionalOnProperty(name = "google.client.id")

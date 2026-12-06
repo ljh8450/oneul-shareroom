@@ -29,8 +29,8 @@ class PersonalEvents {
     }
 
     List<Event> list(UUID owner, Timestamp start, Timestamp end) {
-        return jdbc.query(SELECT + "WHERE owner_id = ? AND starts_at >= ? AND starts_at < ? ORDER BY starts_at, id",
-                PersonalEvents::event, owner, start, end);
+        return jdbc.query(SELECT + "WHERE owner_id = ? AND starts_at < ? AND (starts_at >= ? OR ends_at > ?) ORDER BY starts_at, id",
+                PersonalEvents::event, owner, end, start, start);
     }
 
     Event get(UUID id, UUID owner) {

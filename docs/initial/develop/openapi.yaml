@@ -72,7 +72,6 @@ x-feature-priorities:
   CALL-01: "하"
   CALL-02: "하"
   CALL-03: "하"
-  SYNC-01: "하"
   SYNC-02: "하"
   SYNC-03: "하"
   NOTICE-04: "하"
@@ -1432,6 +1431,39 @@ paths:
           $ref: "#/components/responses/NotFound"
       x-priority: "중"
       x-feature-ids: [DATA-01]
+      x-design-status: "구현 계약"
+  /api/planner/months/{month}:
+    get:
+      tags: ["오늘"]
+      summary: "서울 기준 월간 캘린더의 날짜별 일정 요약"
+      operationId: getPlannerMonth
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$'}
+      x-access: "본인의 개인 약속과 활성 팀의 확정 회차"
+      responses:
+        "200":
+          description: "일정이 있는 날짜순 목록. 각 날짜의 첫 일정 제목과 전체 개수."
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 31
+                items:
+                  type: object
+                  required: [date, count, firstTitle]
+                  properties:
+                    date: {type: string, format: date}
+                    count: {type: integer, minimum: 1}
+                    firstTitle: {type: string}
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+      x-priority: "중"
+      x-feature-ids: [TODAY-03]
       x-design-status: "구현 계약"
   /api/planner/days/{date}:
     get:
@@ -4284,6 +4316,74 @@ paths:
       x-priority: "중"
       x-feature-ids: [OPS-01]
       x-design-status: "구현 계약"
+  /api/operator/ai-usage:
+    get:
+      tags: ["서비스 운영"]
+      operationId: getAiCallUsage
+      summary: "서울 날짜별 기능·호출 종류별 서비스 합계"
+      parameters:
+        - { name: date, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: "마스터 또는 통계 열람자용 집계"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  day: { type: string, format: date }
+                  currentDailyLimit: { type: integer }
+                  total: { type: integer }
+                  features:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        feature: { type: string }
+                        operation: { type: string, enum: [GENERATION, TRANSCRIPTION] }
+                        calls: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/operator/roles/{target}:
+    parameters:
+      - { name: target, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: ["서비스 운영"]
+      operationId: getAccountServiceRoles
+      summary: "마스터가 대상 계정의 활성 역할 조회"
+      responses:
+        "200":
+          description: "대상 계정의 통계 열람과 담당 팀"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceRoles" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: ["서비스 운영"]
+      operationId: setAccountServiceRole
+      summary: "마스터가 지정한 계정의 역할 부여·회수"
+      parameters:
+        - { name: X-CSRF-TOKEN, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role, enabled]
+              properties:
+                role: { type: string, enum: [AI_USAGE, TEAM_OPERATOR] }
+                teamId: { type: [string, "null"], format: uuid, description: 팀 운영 역할에 필요한 팀 ID }
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: "변경 후 활성 역할"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceRoles" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/operator/tickets:
     get:
       tags: ["서비스 운영"]
@@ -4658,6 +4758,116 @@ paths:
       x-priority: "중"
       x-feature-ids: [OPS-03]
       x-design-status: "구현 계약"
+  /api/operator/tickets/{ticketId}/incident:
+    parameters:
+      - $ref: "#/components/parameters/TicketId"
+    get:
+      tags: ["서비스 운영"]
+      summary: "문의에 연결된 장애 조회"
+      operationId: getTicketIncident
+      x-access: "해당 팀에 부여된 서비스 운영자"
+      responses:
+        "200":
+          description: "문의의 장애 연결 상태"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TicketIncident" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: ["서비스 운영"]
+      summary: "문의의 장애 등록 요청"
+      operationId: promoteTicketIncident
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      x-access: "해당 팀에 부여된 서비스 운영자"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IncidentClassification" }
+      responses:
+        "202":
+          description: "기존 연결 또는 새 장애의 등록 상태"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TicketIncident" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/operator/incidents:
+    get:
+      tags: ["서비스 운영"]
+      summary: "장애와 등록 상태 목록"
+      operationId: listIncidents
+      x-access: "서비스 장애 운영 권한을 부여받은 계정"
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: "장애 목록"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IncidentList" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/operator/incidents/{incidentId}:
+    get:
+      tags: ["서비스 운영"]
+      summary: "장애 상세와 조치 이력"
+      operationId: getIncident
+      x-access: "서비스 장애 운영 권한을 부여받은 계정"
+      parameters:
+        - $ref: "#/components/parameters/IncidentId"
+      responses:
+        "200":
+          description: "장애와 조치 이력"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IncidentDetail" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/operator/incidents/{incidentId}/retry:
+    post:
+      tags: ["서비스 운영"]
+      summary: "등록 재시도 또는 결과 재대조"
+      operationId: retryIncident
+      x-access: "서비스 장애 운영 권한을 부여받은 계정"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/IncidentId"
+      responses:
+        "202":
+          description: "확정된 등록 실패는 재시도하고 생성 여부를 알 수 없으면 읽기 대조를 예약한다."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Incident" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/operator/incidents/{incidentId}/recovered:
+    put:
+      tags: ["서비스 운영"]
+      summary: "장애 복구 확인"
+      operationId: recoverIncident
+      x-access: "서비스 장애 운영 권한을 부여받은 계정"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/IncidentId"
+      responses:
+        "200":
+          description: "복구 시각과 기존 이슈 링크를 유지한 장애 기록"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Incident" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/teams/{teamId}/entitlement:
     get:
       tags: ["사용 지표와 구독"]
@@ -5055,32 +5265,6 @@ paths:
       x-priority: "하"
       x-feature-ids: [CALL-02]
       x-design-status: "확장 설계 초안"
-  /api/calendar/items:
-    get:
-      tags: ["외부 연동과 기기"]
-      summary: "서울 날짜에 겹치는 외부 약속 조회"
-      operationId: readExternalCalendarDay
-      parameters:
-        - {name: date, in: query, required: true, schema: {type: string, format: date}}
-      x-access: "본인 또는 현재 세션"
-      x-priority: "하"
-      x-feature-ids: [SYNC-01]
-      x-design-status: "구현 계약"
-      responses:
-        "200":
-          description: "현재 계정의 조회 결과"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ExternalCalendarItems"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
   /api/planner/reminder-targets/{targetType}/{targetId}:
     get:
       tags: ["외부 연동과 기기"]
@@ -5134,167 +5318,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-  /api/calendar/connections:
-    get:
-      tags: ["외부 연동과 기기"]
-      summary: "내 캘린더 연결 상태 조회"
-      operationId: listCalendarConnections
-      x-access: "본인 또는 현재 세션"
-      responses:
-        "200":
-          description: "조회 또는 갱신 결과"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CalendarConnections"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "500":
-          $ref: "#/components/responses/ServerError"
-      description: "현재 계정의 읽기 전용 연결과 최근 갱신을 조회한다."
-      x-priority: "하"
-      x-feature-ids: [SYNC-01]
-      x-design-status: "구현 계약"
-    post:
-      tags: ["외부 연동과 기기"]
-      summary: "캘린더 연결 동의 시작"
-      operationId: beginCalendarConnection
-      security:
-        - sessionCookie: []
-          csrfHeader: []
-      x-access: "본인 또는 현재 세션"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CalendarConnectionWrite"
-      responses:
-        "202":
-          description: "접수한 처리 상태"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CalendarAuthorization"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
-        "500":
-          $ref: "#/components/responses/ServerError"
-      description: "허용한 공급자의 읽기 권한 동의 주소를 생성한다."
-      x-priority: "하"
-      x-feature-ids: [SYNC-01]
-      x-design-status: "구현 계약"
-  /api/calendar/oauth/callback:
-    get:
-      tags: ["외부 연동과 기기"]
-      summary: "외부 캘린더 동의 처리"
-      operationId: completeCalendarConnection
-      parameters:
-        - $ref: "#/components/parameters/AuthCode"
-        - $ref: "#/components/parameters/OAuthState"
-        - $ref: "#/components/parameters/OAuthError"
-      x-access: "본인 또는 현재 세션"
-      responses:
-        "302":
-          description: "플래너 화면으로 이동"
-          headers:
-            Location:
-              description: "같은 서비스의 고정 플래너 경로"
-              required: true
-              schema:
-                type: string
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "500":
-          $ref: "#/components/responses/ServerError"
-      description: "로그인 세션, 동의 검증 값과 원래 시작한 계정을 확인하고 플래너로 이동한다. 공급자 거절 시 오류 값을 받아 같은 앱 경로에서 연결 취소를 안내한다."
-      x-priority: "하"
-      x-feature-ids: [SYNC-01]
-      x-design-status: "구현 계약"
-  /api/calendar/connections/{connectionId}/sync:
-    post:
-      tags: ["외부 연동과 기기"]
-      summary: "외부 일정 읽기 갱신"
-      operationId: resyncCalendar
-      parameters:
-        - $ref: "#/components/parameters/ConnectionId"
-      security:
-        - sessionCookie: []
-          csrfHeader: []
-      x-access: "본인 또는 현재 세션"
-      responses:
-        "200":
-          description: "갱신 결과"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CalendarConnection"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
-        "500":
-          $ref: "#/components/responses/ServerError"
-      description: "기본 캘린더의 지난 30일과 앞으로 90일을 갱신한다. 공급자 오류는 ERROR와 직전 스냅샷을 반환한다."
-      x-priority: "하"
-      x-feature-ids: [SYNC-01]
-      x-design-status: "구현 계약"
-  /api/calendar/connections/{connectionId}:
-    delete:
-      tags: ["외부 연동과 기기"]
-      summary: "외부 캘린더 연동 해제"
-      operationId: disconnectCalendar
-      parameters:
-        - $ref: "#/components/parameters/ConnectionId"
-      security:
-        - sessionCookie: []
-          csrfHeader: []
-      x-access: "본인 또는 현재 세션"
-      responses:
-        "204":
-          description: "처리 완료"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
-        "500":
-          $ref: "#/components/responses/ServerError"
-      description: "추가 수집을 중지하고 저장한 인증 정보를 처리한다."
-      x-priority: "하"
-      x-feature-ids: [SYNC-01]
-      x-design-status: "구현 계약"
   /api/planner/reminders:
     get:
       tags: ["외부 연동과 기기"]
@@ -6573,6 +6596,11 @@ components:
       schema:
         type: string
         format: uuid
+    IncidentId:
+      name: incidentId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     TicketId:
       name: ticketId
       in: path
@@ -6813,29 +6841,6 @@ components:
           maxItems: 100
         nextCursor:
           type: [string, "null"]
-    ExternalCalendarItem:
-      type: object
-      additionalProperties: false
-      required: [id, connectionId, title, startsAt, endsAt, allDay]
-      properties:
-        id:
-          type: string
-          format: uuid
-        allDay:
-          type: boolean
-        connectionId:
-          type: string
-          format: uuid
-        title:
-          type: string
-          minLength: 1
-          maxLength: 120
-        startsAt:
-          type: string
-          format: date-time
-        endsAt:
-          type: [string, "null"]
-          format: date-time
     Error:
       type: object
       additionalProperties: false
@@ -6854,7 +6859,7 @@ components:
     Me:
       type: object
       additionalProperties: false
-      required: [id, displayName, today, timeZone, operator]
+      required: [id, displayName, today, timeZone, operator, master, aiUsage, incidentOperator]
       properties:
         id:
           type: string
@@ -6872,6 +6877,24 @@ components:
         operator:
           type: boolean
           description: "현재 계정에 활성 팀별 운영 권한이 있는지 표시한다."
+        incidentOperator:
+          type: boolean
+          description: "현재 계정에 서비스 장애 관리 권한이 있는지 표시한다."
+        master: { type: boolean, description: 마스터 역할 관리 권한 }
+        aiUsage: { type: boolean, description: 서비스 전체 AI 호출 집계 열람 권한 }
+    ServiceRoles:
+      type: object
+      required: [displayName, aiUsage, teams]
+      properties:
+        displayName: { type: string }
+        aiUsage: { type: boolean }
+        teams:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
     CsrfToken:
       type: object
       additionalProperties: false
@@ -9253,6 +9276,65 @@ components:
               minLength: 1
               maxLength: 250
             - type: "null"
+    IncidentClassification:
+      type: object
+      additionalProperties: false
+      required: [kind, component, impact]
+      properties:
+        kind: { type: string, enum: [UNAVAILABLE, REQUEST_FAILURE, DELIVERY_DELAY, WORKFLOW_FAILURE] }
+        component: { type: string, enum: [WEB, ACCOUNT, MEETING, PUSH] }
+        impact: { type: string, enum: [SINGLE_CASE, PARTIAL, SERVICE_WIDE] }
+    Incident:
+      type: object
+      additionalProperties: false
+      required: [id, environment, kind, component, impact, detectedAt, recoveredAt, state, attemptCount, githubNumber, githubUrl, errorCode]
+      properties:
+        id: { type: string, format: uuid }
+        environment: { type: string, enum: [LOCAL, PILOT, PRODUCTION] }
+        kind: { $ref: "#/components/schemas/IncidentClassification/properties/kind" }
+        component: { $ref: "#/components/schemas/IncidentClassification/properties/component" }
+        impact: { $ref: "#/components/schemas/IncidentClassification/properties/impact" }
+        detectedAt: { type: string, format: date-time }
+        recoveredAt: { type: [string, "null"], format: date-time }
+        state: { type: string, enum: [READY, CREATING, CHECK, CHECKING, LINKED, BLOCKED, MANUAL] }
+        attemptCount: { type: integer, minimum: 0 }
+        githubNumber: { type: [integer, "null"] }
+        githubUrl: { type: [string, "null"], format: uri }
+        errorCode: { type: [string, "null"] }
+    TicketIncident:
+      type: object
+      additionalProperties: false
+      required: [incident]
+      properties:
+        incident:
+          oneOf:
+            - $ref: "#/components/schemas/Incident"
+            - type: "null"
+    IncidentList:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Incident" }
+        nextCursor: { type: [string, "null"] }
+    IncidentDetail:
+      type: object
+      additionalProperties: false
+      required: [incident, actions]
+      properties:
+        incident: { $ref: "#/components/schemas/Incident" }
+        actions:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [action, at, errorCode]
+            properties:
+              action: { type: string }
+              at: { type: string, format: date-time }
+              errorCode: { type: [string, "null"] }
     SupportTicketWrite:
       type: object
       additionalProperties: false
@@ -9767,14 +9849,6 @@ components:
         version:
           type: integer
           minimum: 1
-    ExternalCalendarItems:
-      type: object
-      required: [items]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/ExternalCalendarItem"
     ReminderTarget:
       type: object
       required: [title, anchor, targetType, targetId, reminder]
@@ -9787,59 +9861,6 @@ components:
           oneOf:
             - $ref: "#/components/schemas/PersonalReminder"
             - type: "null"
-    CalendarConnectionWrite:
-      type: object
-      additionalProperties: false
-      required: [provider]
-      properties:
-        provider:
-          type: string
-          enum: [GOOGLE]
-    CalendarAuthorization:
-      type: object
-      additionalProperties: false
-      required: [requestId, authorizationUrl, expiresAt]
-      properties:
-        requestId:
-          type: string
-          format: uuid
-        authorizationUrl:
-          type: string
-          format: uri
-          pattern: "^https://"
-        expiresAt:
-          type: string
-          format: date-time
-    CalendarConnection:
-      type: object
-      additionalProperties: false
-      required: [id, provider, status, lastSyncedAt]
-      properties:
-        id:
-          type: string
-          format: uuid
-        provider:
-          type: string
-          minLength: 1
-          maxLength: 80
-        status:
-          type: string
-          enum: [PENDING, CONNECTED, SYNCING, ERROR, DISCONNECTED]
-        lastSyncedAt:
-          oneOf:
-            - type: string
-              format: date-time
-            - type: "null"
-    CalendarConnections:
-      type: object
-      additionalProperties: false
-      required: [items]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/CalendarConnection"
-          maxItems: 10
     PersonalReminderWrite:
       type: object
       additionalProperties: false

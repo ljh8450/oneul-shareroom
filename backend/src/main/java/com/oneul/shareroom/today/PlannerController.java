@@ -39,6 +39,12 @@ class PlannerController {
         return response(HttpStatus.OK).body(tasks.day(accountId(user), PlannerWrite.date(date)));
     }
 
+    @GetMapping("/months/{month}")
+    ResponseEntity<java.util.List<TodayService.CalendarDay>> month(
+            @AuthenticationPrincipal AccountOidcUser user, @PathVariable String month) {
+        return response(HttpStatus.OK).body(tasks.month(accountId(user), PlannerWrite.date(month + "-01")));
+    }
+
     @GetMapping("/tasks")
     ResponseEntity<TodayService.TaskList> listTasks(@AuthenticationPrincipal AccountOidcUser user,
             @RequestParam(required = false) String cursor, @RequestParam(defaultValue = "20") String limit,

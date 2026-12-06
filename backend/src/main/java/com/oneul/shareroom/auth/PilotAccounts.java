@@ -16,12 +16,17 @@ import org.springframework.util.Assert;
 class PilotAccounts {
     private final Set<String> emails;
 
-    PilotAccounts(@Value("${SHAREROOM_PILOT_ALLOWED_EMAILS:}") String configuredEmails) {
+    enum Registration { ALLOWLIST, PUBLIC }
+    private final Registration registration;
+
+    PilotAccounts(@Value("${SHAREROOM_REGISTRATION_MODE:ALLOWLIST}") Registration registration,
+            @Value("${SHAREROOM_PILOT_ALLOWED_EMAILS:}") String configuredEmails) {
+        this.registration = registration;
         emails = Arrays.stream(configuredEmails.split(","))
                 .map(PilotAccounts::normalize)
                 .filter(email -> !email.isEmpty())
                 .collect(Collectors.toUnmodifiableSet());
-        Assert.isTrue(!emails.isEmpty(), "SHAREROOM_PILOT_ALLOWED_EMAILS must contain at least one email");
+        Assert.isTrue(registration == Registration.PUBLIC || !emails.isEmpty(), "SHAREROOM_PILOT_ALLOWED_EMAILS must contain at least one email");
     }
 
     boolean allows(Object principal) {
@@ -30,7 +35,8 @@ class PilotAccounts {
         }
         var token = user.getIdToken();
         var email = token.getEmail();
-        return Boolean.TRUE.equals(token.getEmailVerified()) && email != null && emails.contains(normalize(email));
+        return Boolean.TRUE.equals(token.getEmailVerified()) && email != null && !email.isBlank()
+                && (registration == Registration.PUBLIC || emails.contains(normalize(email)));
     }
 
     private static String normalize(String email) {

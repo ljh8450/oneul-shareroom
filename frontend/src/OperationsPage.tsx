@@ -1,7 +1,9 @@
 import { useCallback, useId, useState } from 'react';
+import { AiUsagePanel, ServiceRoles } from './ServiceOperations';
 import { CatalogMore, CatalogStatus } from './AttachmentPanel';
 import { EntitlementOperations } from './EntitlementOperations';
 import { MeetingDate, MeetingError, MeetingHeading } from './MeetingFields';
+import { IncidentConsole, TicketIncidentPanel } from './IncidentConsole';
 import { TicketDetails } from './SupportPage';
 import { getOperatorTicket, getRun, getTimeline, listOperatorTickets, listRuns, replyTicket, requestReview, retryDelivery,
   retryRun, reviewReasons, runStates, ticketStates } from './supportApi';
@@ -88,6 +90,7 @@ function OperatorTicket({ id, onReply, accountId, active, checkSession }: Props 
       ? query.result.refreshFailure?.error : null} />
     {result && <>
       <TicketDetails ticket={result.ticket} />
+      <TicketIncidentPanel id={id} accountId={accountId} active={active} checkSession={checkSession} />
       <section aria-label="발송 이력">
         <h3>발송 이력</h3>
         {result.timeline.deliveries.length ? <ul className="meeting-preparations catalog-items">
@@ -231,20 +234,28 @@ function RunPanel({ id, active, accountId, checkSession, onChange }: Props & { i
   </section>;
 }
 
-export function OperationsPage({ permitted, ...props }: Props & { permitted: boolean }) {
-  const [tab, setTab] = useState<'tickets' | 'runs' | 'entitlements'>('tickets');
-  if (!permitted) return <section className="team-card"><MeetingHeading>운영 화면을 열 수 없어요</MeetingHeading>
+export function OperationsPage({ permitted, master, aiUsage, incidentAccess, ...props }: Props & { permitted: boolean; master: boolean; aiUsage: boolean; incidentAccess: boolean }) {
+  const [tab, setTab] = useState<'tickets' | 'runs' | 'entitlements' | 'usage' | 'roles' | 'incidents'>(permitted ? 'tickets' : incidentAccess ? 'incidents' : 'usage');
+  if (!permitted && !aiUsage && !incidentAccess) return <section className="team-card"><MeetingHeading>운영 화면을 열 수 없어요</MeetingHeading>
     <p>현재 계정의 운영 권한을 확인해 주세요.</p></section>;
   return <>
     <div className="team-page-heading"><MeetingHeading>서비스 운영</MeetingHeading></div>
     <div className="team-actions operations-tabs" aria-label="서비스 운영 화면">
+      {permitted && <>
       <button type="button" className="team-secondary" aria-pressed={tab === 'tickets'} onClick={() => setTab('tickets')}>운영 문의함</button>
       <button type="button" className="team-secondary" aria-pressed={tab === 'runs'} onClick={() => setTab('runs')}>자동화 현황</button>
       <button type="button" className="team-secondary" aria-pressed={tab === 'entitlements'}
-        onClick={() => setTab('entitlements')}>팀 이용 범위</button>
+        onClick={() => setTab('entitlements')}>팀 이용 범위</button></>}
+      {aiUsage && <button type="button" className="team-secondary" aria-pressed={tab === 'usage'} onClick={() => setTab('usage')}>AI 호출 통계</button>}
+      {master && <button type="button" className="team-secondary" aria-pressed={tab === 'roles'} onClick={() => setTab('roles')}>역할 관리</button>}
+      {incidentAccess && <button type="button" className="team-secondary" aria-pressed={tab === 'incidents'}
+        onClick={() => setTab('incidents')}>서비스 장애</button>}
     </div>
-    {tab === 'tickets' && <OperatorTickets {...props} />}
-    {tab === 'runs' && <RunConsole {...props} />}
-    {tab === 'entitlements' && <EntitlementOperations {...props} />}
+    {incidentAccess && tab === 'incidents' && <IncidentConsole {...props} />}
+    {aiUsage && tab === 'usage' && <AiUsagePanel {...props} />}
+    {master && tab === 'roles' && <ServiceRoles {...props} />}
+    {permitted && tab === 'tickets' && <OperatorTickets {...props} />}
+    {permitted && tab === 'runs' && <RunConsole {...props} />}
+    {permitted && tab === 'entitlements' && <EntitlementOperations {...props} />}
   </>;
 }

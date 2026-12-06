@@ -67,7 +67,7 @@ class ShareroomApplicationTest {
                 ORDER BY installed_rank
                 """, String.class);
 
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22", "23", "24", "25", "26");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28");
         assertThat(jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()
                 """, String.class)).contains("accounts", "spring_session", "spring_session_attributes",
@@ -102,14 +102,16 @@ class ShareroomApplicationTest {
                 VALUES (?, ?, '기존 회차', 'SCHEDULED', CURRENT_TIMESTAMP + INTERVAL '1 day')
                 """, meeting, team);
 
-        var upgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").load().migrate();
+        var upgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").target("27").load().migrate();
 
-        assertThat(upgrade.migrationsExecuted).isEqualTo(9);
+        assertThat(upgrade.migrationsExecuted).isEqualTo(10);
+        var pilotUpgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").load().migrate();
+        assertThat(pilotUpgrade.migrationsExecuted).isEqualTo(1);
         assertThat(jdbc.queryForList("""
                 SELECT version FROM upgrade_v16.flyway_schema_history
                 WHERE success AND installed_rank > (SELECT installed_rank FROM upgrade_v16.flyway_schema_history WHERE version = '16')
                 ORDER BY installed_rank
-                """, String.class)).containsExactly("17", "18", "20", "21", "22", "23", "24", "25", "26");
+                """, String.class)).containsExactly("17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28");
         assertThat(jdbc.queryForMap("""
                 SELECT a.display_name, a.deleted_at, m.role, e.plan, e.metrics_enabled
                 FROM upgrade_v16.accounts a JOIN upgrade_v16.memberships m ON m.account_id = a.id
@@ -573,6 +575,23 @@ class ShareroomApplicationTest {
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM spring_session_attributes WHERE attribute_name = ?",
                 Long.class, "sample")).isZero();
+    }
+
+    @Test
+    void overlappingRequestsCanBothSaveTheSameNewSessionAttribute() {
+        saveOverlappingAttributes(sessions);
+    }
+
+    private <S extends Session> void saveOverlappingAttributes(SessionRepository<S> repository) {
+        String id = saveSampleSession(repository);
+        var first = repository.findById(id);
+        var second = repository.findById(id);
+        first.setAttribute("newAttribute", "first");
+        second.setAttribute("newAttribute", "second");
+        repository.save(first);
+        repository.save(second);
+        assertThat(repository.findById(id).<String>getAttribute("newAttribute")).isEqualTo("second");
+        repository.deleteById(id);
     }
 
     private <S extends Session> String saveSampleSession(SessionRepository<S> repository) {

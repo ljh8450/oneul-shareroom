@@ -5,6 +5,7 @@ import { recordUsage } from './entitlementApi';
 import { AttachmentPanel } from './AttachmentPanel';
 import { TodayLiveStages } from './LiveMeeting';
 import { PlannerEditor } from './PlannerEditor';
+import { PlannerCalendar } from './PlannerCalendar';
 import { FocusTimer } from './FocusTimer';
 import { ReflectionPanel } from './ReflectionPanel';
 import { RoutinePanel } from './RoutinePanel';
@@ -13,7 +14,7 @@ import { TeamApiError, teamErrorMessage } from './teamApi';
 import { meetingPath, navigateTo } from './teamEntry';
 import { getPersonalTask, getPlannerDay, getToday, updatePersonalTask } from './todayApi';
 import type { PersonalTask, PlannerItem, PlannerKind } from './todayApi';
-import { ExternalCalendar, ItemReminder } from './ConnectedPlanner';
+import { ItemReminder } from './ConnectedPlanner';
 import { TodayTask } from './TodayTask';
 import { useTeamAction, useTeamQuery } from './useTeamRequests';
 
@@ -102,6 +103,8 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   accountId: string; accountToday: string; active: boolean; checkSession: () => void; taskId: string | null; date: string | null;
 }) {
   const editingIds = useRef(new Set<string>());
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const calendarFocus = useRef<{ date: string; headingId: string } | null>(null);
   const read = useCallback((signal: AbortSignal) => readTodayPage(date, taskId, editingIds.current, signal), [date, taskId]);
   const [aiRevision,setAiRevision]=useState(0);
   const query = useTeamQuery(read, active, checkSession, true, aiRevision);
@@ -173,6 +176,23 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     navigateTo(next ? '/today#date-' + next : '/today');
   }
 
+  function navigateCalendar(next: string, headingId: string) {
+    if (visible && data?.date === next) {
+      document.getElementById(headingId)?.focus();
+      return;
+    }
+    calendarFocus.current = { date: next, headingId };
+    chooseDay(next);
+  }
+
+  useEffect(() => {
+    const target = calendarFocus.current;
+    if (visible && target && data?.date === target.date) {
+      document.getElementById(target.headingId)?.focus();
+      calendarFocus.current = null;
+    }
+  }, [visible, data?.date]);
+
   function manualRow(task: PersonalTask) {
     return <div className="today-item" key={task.id}>
       <ManualTask task={task} accountId={accountId} checkSession={checkSession} onUpdate={replaceTask}
@@ -207,7 +227,13 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       <button className="team-secondary" type="button" aria-label="다음 날짜" disabled={!visible || data.date === '9999-12-31'}
         onClick={() => chooseDay(shiftDate(data.date, 1))}>›</button>
       <button className="team-secondary" type="button" disabled={!date} onClick={() => chooseDay(null)}>오늘로</button>
+      <button className="team-secondary" type="button" aria-expanded={calendarOpen}
+        onClick={() => setCalendarOpen(open => !open)}>월간 캘린더</button>
     </div>}
+    {calendarOpen && visible && data && <PlannerCalendar key={accountId + data.date.slice(0, 7)}
+      selected={data.date} today={accountToday} revision={aiRevision}
+      chooseDay={next => navigateCalendar(next, 'planner-schedule-heading')}
+      browseMonth={next => navigateCalendar(next, 'planner-calendar-month')} checkSession={checkSession}/>}
     {(query.loading || (!error && !visible)) && <p role="status">오늘 목록을 불러오고 있어요.</p>}
     {!!error && !query.checking && <section className="team-card">
       <p role="alert">오늘 목록을 불러오지 못했어요. {teamErrorMessage(error)}</p>
@@ -224,7 +250,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       <div className="today-columns">
         <section className="team-card today-schedule" aria-label={date ? '선택한 날짜 일정' : '오늘 일정'}>
           <div className="today-task-heading">
-            <h2>{date ? '일정' : '오늘 일정'}</h2>
+            <h2 id="planner-schedule-heading" tabIndex={-1}>{date ? '일정' : '오늘 일정'}</h2>
             <button className="team-secondary" type="button" onClick={() => setEditor({ kind: 'event', item: null })}>개인 약속 추가</button>
           </div>
           {schedule.length ? <ul>
@@ -267,7 +293,6 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         </div>
       </div>
       <div className="planner-day-sections" key={data.date}>
-        {visible && <ExternalCalendar date={data.date}/>}
         <RoutinePanel date={data.date} editable={!date || data.date === accountToday} accountId={accountId} checkSession={checkSession}
           onChange={refreshReflection} dataRevision={aiRevision} />
         <ReflectionPanel date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}
