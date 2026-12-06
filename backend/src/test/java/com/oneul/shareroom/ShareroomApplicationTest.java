@@ -575,6 +575,23 @@ class ShareroomApplicationTest {
                 Long.class, "sample")).isZero();
     }
 
+    @Test
+    void overlappingRequestsCanBothSaveTheSameNewSessionAttribute() {
+        saveOverlappingAttributes(sessions);
+    }
+
+    private <S extends Session> void saveOverlappingAttributes(SessionRepository<S> repository) {
+        String id = saveSampleSession(repository);
+        var first = repository.findById(id);
+        var second = repository.findById(id);
+        first.setAttribute("newAttribute", "first");
+        second.setAttribute("newAttribute", "second");
+        repository.save(first);
+        repository.save(second);
+        assertThat(repository.findById(id).<String>getAttribute("newAttribute")).isEqualTo("second");
+        repository.deleteById(id);
+    }
+
     private <S extends Session> String saveSampleSession(SessionRepository<S> repository) {
         S session = repository.createSession();
         session.setAttribute("sample", "saved");
