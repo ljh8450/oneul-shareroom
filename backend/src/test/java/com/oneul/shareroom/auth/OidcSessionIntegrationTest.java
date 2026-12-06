@@ -4985,6 +4985,24 @@ class OidcSessionIntegrationTest {
     private record InvitationLink(UUID id, URI url, String token, Instant expiresAt) {
     }
 
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="SHAREROOM_QUERY_PLANS", matches="1")
+    void comparesSearchAndOperatorPlans() throws Exception {
+        var benchmark = new QueryPlanComparison(jdbc);
+        var small = signIn("plan-small", "일반 팀");
+        var hot = signIn("plan-hot", "인기 팀");
+        var smallPath = createTeamPath(small, csrfToken(small));
+        var hotPath = createTeamPath(hot, csrfToken(hot));
+        benchmark.seed(pathId(smallPath), accountId(small), 80);
+        benchmark.seed(pathId(hotPath), accountId(hot), 1200);
+        jdbc.execute("ANALYZE");
+        benchmark.compare("small", pathId(smallPath), accountId(small), smallPath, 80,
+                path -> assertThat(small.get(path).statusCode()).as(path).isEqualTo(200));
+        benchmark.compare("hot", pathId(hotPath), accountId(hot), hotPath, 1200,
+                path -> assertThat(hot.get(path).statusCode()).as(path).isEqualTo(200));
+        benchmark.save();
+    }
+
     private UUID accountId(Browser browser) throws Exception {
         var response = browser.get("/api/me");
         assertThat(response.statusCode()).isEqualTo(200);

@@ -1,0 +1,78 @@
+small baseline first history jdbc p95 11.449 ms rows 21
+small baseline first operations jdbc p95 27.250 ms rows 21
+small baseline first history HTTP p95 36.064 ms
+small baseline first operations HTTP p95 39.481 ms
+small baseline deep history jdbc p95 6.957 ms rows 19
+small baseline deep operations jdbc p95 17.202 ms rows 19
+small baseline deep history HTTP p95 25.474 ms
+small baseline deep operations HTTP p95 30.575 ms
+small baseline empty history jdbc p95 6.554 ms rows 0
+small baseline empty operations jdbc p95 18.965 ms rows 0
+small baseline empty history HTTP p95 23.724 ms
+small baseline empty operations HTTP p95 26.865 ms
+small index build ms 3.9076
+small index first history jdbc p95 8.078 ms rows 21
+small index first operations jdbc p95 18.080 ms rows 21
+small index first history HTTP p95 23.002 ms
+small index first operations HTTP p95 32.150 ms
+small index deep history jdbc p95 9.819 ms rows 19
+small index deep operations jdbc p95 26.146 ms rows 19
+small index deep history HTTP p95 27.625 ms
+small index deep operations HTTP p95 27.202 ms
+small index empty history jdbc p95 8.068 ms rows 0
+small index empty operations jdbc p95 21.909 ms rows 0
+small index empty history HTTP p95 21.673 ms
+small index empty operations HTTP p95 30.116 ms
+small pushdown first history jdbc p95 8.207 ms rows 21
+small pushdown first operations jdbc p95 42.994 ms rows 21
+small pushdown deep history jdbc p95 7.822 ms rows 19
+small pushdown deep operations jdbc p95 43.035 ms rows 19
+small pushdown empty history jdbc p95 8.871 ms rows 0
+small pushdown empty operations jdbc p95 37.059 ms rows 0
+small snapshot rebuild ms 34.0157
+small snapshot first history jdbc p95 1.043 ms rows 21
+small snapshot first operations jdbc p95 1.223 ms rows 21
+small snapshot deep history jdbc p95 0.919 ms rows 19
+small snapshot deep operations jdbc p95 1.068 ms rows 19
+small snapshot empty history jdbc p95 0.958 ms rows 0
+small snapshot empty operations jdbc p95 0.915 ms rows 0
+small indexed source update ms 0.8768
+hot baseline first history jdbc p95 6.884 ms rows 21
+hot baseline first operations jdbc p95 20.732 ms rows 21
+hot baseline first history HTTP p95 20.655 ms
+hot baseline first operations HTTP p95 28.756 ms
+hot baseline deep history jdbc p95 6.685 ms rows 21
+hot baseline deep operations jdbc p95 21.756 ms rows 21
+hot baseline deep history HTTP p95 25.544 ms
+hot baseline deep operations HTTP p95 30.376 ms
+hot baseline empty history jdbc p95 7.179 ms rows 0
+hot baseline empty operations jdbc p95 20.858 ms rows 0
+hot baseline empty history HTTP p95 20.586 ms
+hot baseline empty operations HTTP p95 32.811 ms
+hot index build ms 3.7067
+hot index first history jdbc p95 8.138 ms rows 21
+hot index first operations jdbc p95 19.999 ms rows 21
+hot index first history HTTP p95 22.306 ms
+hot index first operations HTTP p95 30.263 ms
+hot index deep history jdbc p95 8.788 ms rows 21
+hot index deep operations jdbc p95 20.628 ms rows 21
+hot index deep history HTTP p95 23.543 ms
+hot index deep operations HTTP p95 36.665 ms
+hot index empty history jdbc p95 9.889 ms rows 0
+hot index empty operations jdbc p95 26.497 ms rows 0
+hot index empty history HTTP p95 31.796 ms
+hot index empty operations HTTP p95 37.843 ms
+hot pushdown first history jdbc p95 10.099 ms rows 21
+hot pushdown first operations jdbc p95 68.321 ms rows 21
+hot pushdown deep history jdbc p95 9.886 ms rows 21
+hot pushdown deep operations jdbc p95 43.411 ms rows 21
+hot pushdown empty history jdbc p95 8.469 ms rows 0
+hot pushdown empty operations jdbc p95 41.503 ms rows 0
+hot snapshot rebuild ms 46.3706
+hot snapshot first history jdbc p95 0.946 ms rows 21
+hot snapshot first operations jdbc p95 1.002 ms rows 21
+hot snapshot deep history jdbc p95 1.058 ms rows 21
+hot snapshot deep operations jdbc p95 0.896 ms rows 21
+hot snapshot empty history jdbc p95 1.147 ms rows 0
+hot snapshot empty operations jdbc p95 0.883 ms rows 0
+hot indexed source update ms 0.9115
