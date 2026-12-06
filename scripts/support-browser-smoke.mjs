@@ -72,6 +72,26 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
       && input.getBoundingClientRect().left - input.parentElement.getBoundingClientRect().left < 16);
   assert.equal(inlineCheckbox, true);
   await operator.screenshot({ path: resolve(output, '50-operator-delivery-desktop.png'), fullPage: true });
+  if (process.env.SHAREROOM_INCIDENT_BROWSER_SMOKE === '1') {
+    const incidentPanel = section(ticket, 'GitHub 이슈 연결');
+    await field(incidentPanel, '장애 유형').selectOption('DELIVERY_DELAY');
+    await field(incidentPanel, '구성 요소').selectOption('PUSH');
+    await button(incidentPanel, 'GitHub 이슈 만들기').click();
+    const dialog = operator.getByRole('dialog', { name: 'GitHub 이슈 등록을 요청할까요?' });
+    assert.equal(await dialog.getByText('알림함에는 있지만 기기에 표시되지 않았어요.', { exact: true }).count(), 0);
+    await operator.screenshot({ path: resolve(output, '51-incident-promotion.png') });
+    const queued = operator.waitForResponse(response => response.request().method() === 'POST'
+      && response.url().endsWith('/incident') && response.status() === 202);
+    await button(dialog, '등록 요청').click();
+    const { incident } = await (await queued).json();
+    await status(incidentPanel, '등록 대기').waitFor();
+    const linked = await fetch(new URL('/browser-fixture/incident', oidc), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ incidentId: incident.id }),
+    });
+    assert.equal(linked.status, 200);
+    await button(incidentPanel, '이슈 연결 상태 새로고침').click();
+    await link(incidentPanel, 'GitHub 이슈 #77 ↗').waitFor();
+  }
   await button(ticket, '실패 발송 재시도').click();
   await status(ticket, '실패한 발송을 다시 예약했어요.').waitFor();
   await field(ticket, '답변').fill('발송을 다시 예약했어요. 알림함에서 공지를 확인할 수 있어요.');
@@ -106,6 +126,19 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   await status(review, '확인 요청을 완료했어요.').waitFor();
   await button(run, '실행 이력 새로고침').click();
   await run.getByText('팀장 확인 완료', { exact: true }).waitFor();
+  if (process.env.SHAREROOM_INCIDENT_BROWSER_SMOKE === '1') {
+    await button(operator, '서비스 장애').click();
+    const incidentRow = section(operator, '장애 기록').getByRole('listitem')
+      .filter({ has: operator.getByText('발송 지연·실패 · 푸시', { exact: true }) });
+    await button(incidentRow, '장애 열기').click();
+    const incidentDetail = section(operator, '장애 상세');
+    await button(incidentDetail, '복구 확인').click();
+    await button(operator.getByRole('dialog'), '복구 기록').click();
+    await status(incidentDetail, '복구 확인').waitFor();
+    await link(incidentDetail, 'GitHub 이슈 #77 ↗').waitFor();
+    await operator.screenshot({ path: resolve(output, '51-incident-recovered.png'), fullPage: true });
+    console.log('PASS sanitized incident promotion, GitHub link visibility and retained recovery history');
+  }
   await member.goto(address + '/operations');
   await member.getByRole('heading', { name: '운영 화면을 열 수 없어요', exact: true }).waitFor();
   console.log('PASS scoped support ticket, operator retry and reply, leader confirmation and mobile member response');

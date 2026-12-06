@@ -24,6 +24,7 @@ public final class ApiFailure extends RuntimeException {
         DELIVERY_NOT_RETRYABLE(HttpStatus.CONFLICT, "현재 상태에서는 이 발송을 다시 예약할 수 없어요."),
         REVIEW_NOT_READY(HttpStatus.CONFLICT, "회차에서 요청된 참석이나 회의록을 먼저 확정해 주세요."),
         ENTITLEMENT_REQUIRED(HttpStatus.FORBIDDEN, "현재 팀의 이용 범위에서 이 기능을 열 수 없어요."),
+        INCIDENT_STATE_CONFLICT(HttpStatus.CONFLICT, "현재 상태에서는 이 장애를 처리할 수 없어요."),
         SHARE_ALREADY_PUBLISHED(HttpStatus.CONFLICT, "이 회차의 기존 공개본을 철회한 뒤 다시 공유해 주세요."),
         INVALID_MEETING_STATE(HttpStatus.CONFLICT, "마무리되거나 취소된 회차의 일정은 바꿀 수 없어요."),
         SCREEN_IN_USE(HttpStatus.CONFLICT, "다른 참가자가 화면을 공유하고 있어요."),

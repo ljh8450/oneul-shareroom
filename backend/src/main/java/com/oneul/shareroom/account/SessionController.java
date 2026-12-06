@@ -8,6 +8,7 @@ import java.util.UUID;
 import com.oneul.shareroom.api.ApiRequest;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.auth.ApiSecurityErrors;
+import com.oneul.shareroom.incident.IncidentAccess;
 import com.oneul.shareroom.push.PushSubscriptions;
 import com.oneul.shareroom.support.OperatorScope;
 import jakarta.servlet.http.HttpServletRequest;
@@ -39,15 +40,17 @@ class SessionController {
     private final ApiSecurityErrors errors;
     private final PushSubscriptions pushSubscriptions;
     private final OperatorScope operators;
+    private final IncidentAccess incidents;
     private final SecurityContextLogoutHandler logoutHandler = new SecurityContextLogoutHandler();
 
     SessionController(AccountRepository accounts, AccountService accountService, ApiSecurityErrors errors,
-            PushSubscriptions pushSubscriptions, OperatorScope operators) {
+            PushSubscriptions pushSubscriptions, OperatorScope operators, IncidentAccess incidents) {
         this.accounts = accounts;
         this.accountService = accountService;
         this.errors = errors;
         this.pushSubscriptions = pushSubscriptions;
         this.operators = operators;
+        this.incidents = incidents;
     }
 
     @GetMapping("/me")
@@ -78,7 +81,7 @@ class SessionController {
         UUID id = user.getAccountId();
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
                 .body(new Me(id, displayName, LocalDate.now(SEOUL), SEOUL.getId(), operators.hasAccess(id),
-                        operators.isMaster(user), operators.canReadAiUsage(user)));
+                        operators.isMaster(user), operators.canReadAiUsage(user), incidents.canManage(id)));
     }
 
     @GetMapping("/csrf")
@@ -101,7 +104,7 @@ class SessionController {
         response.setHeader(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE);
     }
 
-    private record Me(UUID id, String displayName, LocalDate today, String timeZone, boolean operator, boolean master, boolean aiUsage) {
+    private record Me(UUID id, String displayName, LocalDate today, String timeZone, boolean operator, boolean master, boolean aiUsage, boolean incidentOperator) {
     }
 
     private record Csrf(String headerName, String token) {

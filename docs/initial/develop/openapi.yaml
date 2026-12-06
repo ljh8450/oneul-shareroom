@@ -4758,6 +4758,116 @@ paths:
       x-priority: "중"
       x-feature-ids: [OPS-03]
       x-design-status: "구현 계약"
+  /api/operator/tickets/{ticketId}/incident:
+    parameters:
+      - $ref: "#/components/parameters/TicketId"
+    get:
+      tags: ["서비스 운영"]
+      summary: "문의에 연결된 장애 조회"
+      operationId: getTicketIncident
+      x-access: "해당 팀에 부여된 서비스 운영자"
+      responses:
+        "200":
+          description: "문의의 장애 연결 상태"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TicketIncident" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: ["서비스 운영"]
+      summary: "문의의 장애 등록 요청"
+      operationId: promoteTicketIncident
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      x-access: "해당 팀에 부여된 서비스 운영자"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IncidentClassification" }
+      responses:
+        "202":
+          description: "기존 연결 또는 새 장애의 등록 상태"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TicketIncident" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/operator/incidents:
+    get:
+      tags: ["서비스 운영"]
+      summary: "장애와 등록 상태 목록"
+      operationId: listIncidents
+      x-access: "서비스 장애 운영 권한을 부여받은 계정"
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: "장애 목록"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IncidentList" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/operator/incidents/{incidentId}:
+    get:
+      tags: ["서비스 운영"]
+      summary: "장애 상세와 조치 이력"
+      operationId: getIncident
+      x-access: "서비스 장애 운영 권한을 부여받은 계정"
+      parameters:
+        - $ref: "#/components/parameters/IncidentId"
+      responses:
+        "200":
+          description: "장애와 조치 이력"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IncidentDetail" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/operator/incidents/{incidentId}/retry:
+    post:
+      tags: ["서비스 운영"]
+      summary: "등록 재시도 또는 결과 재대조"
+      operationId: retryIncident
+      x-access: "서비스 장애 운영 권한을 부여받은 계정"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/IncidentId"
+      responses:
+        "202":
+          description: "확정된 등록 실패는 재시도하고 생성 여부를 알 수 없으면 읽기 대조를 예약한다."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Incident" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/operator/incidents/{incidentId}/recovered:
+    put:
+      tags: ["서비스 운영"]
+      summary: "장애 복구 확인"
+      operationId: recoverIncident
+      x-access: "서비스 장애 운영 권한을 부여받은 계정"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/IncidentId"
+      responses:
+        "200":
+          description: "복구 시각과 기존 이슈 링크를 유지한 장애 기록"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Incident" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/teams/{teamId}/entitlement:
     get:
       tags: ["사용 지표와 구독"]
@@ -6486,6 +6596,11 @@ components:
       schema:
         type: string
         format: uuid
+    IncidentId:
+      name: incidentId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     TicketId:
       name: ticketId
       in: path
@@ -6744,7 +6859,7 @@ components:
     Me:
       type: object
       additionalProperties: false
-      required: [id, displayName, today, timeZone, operator, master, aiUsage]
+      required: [id, displayName, today, timeZone, operator, master, aiUsage, incidentOperator]
       properties:
         id:
           type: string
@@ -6762,6 +6877,9 @@ components:
         operator:
           type: boolean
           description: "현재 계정에 활성 팀별 운영 권한이 있는지 표시한다."
+        incidentOperator:
+          type: boolean
+          description: "현재 계정에 서비스 장애 관리 권한이 있는지 표시한다."
         master: { type: boolean, description: 마스터 역할 관리 권한 }
         aiUsage: { type: boolean, description: 서비스 전체 AI 호출 집계 열람 권한 }
     ServiceRoles:
@@ -9158,6 +9276,65 @@ components:
               minLength: 1
               maxLength: 250
             - type: "null"
+    IncidentClassification:
+      type: object
+      additionalProperties: false
+      required: [kind, component, impact]
+      properties:
+        kind: { type: string, enum: [UNAVAILABLE, REQUEST_FAILURE, DELIVERY_DELAY, WORKFLOW_FAILURE] }
+        component: { type: string, enum: [WEB, ACCOUNT, MEETING, PUSH] }
+        impact: { type: string, enum: [SINGLE_CASE, PARTIAL, SERVICE_WIDE] }
+    Incident:
+      type: object
+      additionalProperties: false
+      required: [id, environment, kind, component, impact, detectedAt, recoveredAt, state, attemptCount, githubNumber, githubUrl, errorCode]
+      properties:
+        id: { type: string, format: uuid }
+        environment: { type: string, enum: [LOCAL, PILOT, PRODUCTION] }
+        kind: { $ref: "#/components/schemas/IncidentClassification/properties/kind" }
+        component: { $ref: "#/components/schemas/IncidentClassification/properties/component" }
+        impact: { $ref: "#/components/schemas/IncidentClassification/properties/impact" }
+        detectedAt: { type: string, format: date-time }
+        recoveredAt: { type: [string, "null"], format: date-time }
+        state: { type: string, enum: [READY, CREATING, CHECK, CHECKING, LINKED, BLOCKED, MANUAL] }
+        attemptCount: { type: integer, minimum: 0 }
+        githubNumber: { type: [integer, "null"] }
+        githubUrl: { type: [string, "null"], format: uri }
+        errorCode: { type: [string, "null"] }
+    TicketIncident:
+      type: object
+      additionalProperties: false
+      required: [incident]
+      properties:
+        incident:
+          oneOf:
+            - $ref: "#/components/schemas/Incident"
+            - type: "null"
+    IncidentList:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Incident" }
+        nextCursor: { type: [string, "null"] }
+    IncidentDetail:
+      type: object
+      additionalProperties: false
+      required: [incident, actions]
+      properties:
+        incident: { $ref: "#/components/schemas/Incident" }
+        actions:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [action, at, errorCode]
+            properties:
+              action: { type: string }
+              at: { type: string, format: date-time }
+              errorCode: { type: [string, "null"] }
     SupportTicketWrite:
       type: object
       additionalProperties: false

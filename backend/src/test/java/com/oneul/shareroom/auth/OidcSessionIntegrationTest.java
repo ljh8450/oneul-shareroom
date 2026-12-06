@@ -4026,6 +4026,55 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void promotesOnlyScopedTicketsAndLeavesPrivateTextOutOfIncidentRecords() throws Exception {
+        var writer = signIn("incident-writer", "문의 작성자");
+        var teamOperator = signIn("incident-support", "문의 운영자");
+        var incidentOperator = signIn("incident-manager", "장애 운영자");
+        String writerCsrf = csrfToken(writer);
+        String supportCsrf = csrfToken(teamOperator);
+        String managerCsrf = csrfToken(incidentOperator);
+        String team = createTeamPath(writer, writerCsrf);
+        UUID ticketScope = pathId(team);
+        UUID teamOperatorId = UUID.fromString(json.readTree(teamOperator.get("/api/me").body()).path("id").asString());
+        UUID incidentOperatorId = UUID.fromString(json.readTree(incidentOperator.get("/api/me").body()).path("id").asString());
+        jdbc.update("INSERT INTO operator_roles (account_id, team_id) VALUES (?, ?)", teamOperatorId, ticketScope);
+        jdbc.update("INSERT INTO incident_operators (account_id) VALUES (?)", incidentOperatorId);
+        UUID unrelatedTeam = pathId(createTeamPath(writer, writerCsrf));
+        String ownTicket = incidentTicket(writer, writerCsrf, ticketScope);
+        String foreignTicket = incidentTicket(writer, writerCsrf, unrelatedTeam);
+        String classification = "{\"kind\":\"REQUEST_FAILURE\",\"component\":\"MEETING\",\"impact\":\"SINGLE_CASE\"}";
+        assertError(writer.write(ownTicket, "POST", writerCsrf, classification), 403, "FORBIDDEN");
+        assertError(incidentOperator.get(ownTicket), 403, "FORBIDDEN");
+        assertError(teamOperator.write(foreignTicket, "POST", supportCsrf, classification), 404, "NOT_FOUND");
+        assertError(teamOperator.write(ownTicket, "POST", supportCsrf,
+                ((ObjectNode) json.readTree(classification)).put("body", "임의 원문").toString()), 400, "VALIDATION_FAILED");
+        var promoted = teamOperator.write(ownTicket, "POST", supportCsrf, classification);
+        assertThat(promoted.statusCode()).isEqualTo(202);
+        var result = json.readTree(promoted.body()).path("incident");
+        assertThat(result.path("state").asString()).isEqualTo("READY");
+        assertThat(promoted.body()).doesNotContain("문의 작성자", "외부로 나가면 안 되는 원문", ticketScope.toString(), teamOperatorId.toString());
+        assertThat(json.readTree(teamOperator.write(ownTicket, "POST", supportCsrf, classification).body()).path("incident"))
+                .isEqualTo(result);
+        String detail = "/api/operator/incidents/" + result.path("id").asString();
+        assertError(teamOperator.get(detail), 403, "FORBIDDEN");
+        var history = incidentOperator.get(detail);
+        assertPrivateNoStore(history);
+        assertThat(history.body()).contains("TICKET_PROMOTED").doesNotContain("외부로 나가면 안 되는 원문");
+        assertThat(json.readTree(incidentOperator.get("/api/operator/incidents").body()).path("items")).hasSize(1);
+        var recovered = incidentOperator.write(detail + "/recovered", "PUT", managerCsrf, null);
+        assertThat(recovered.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(recovered.body()).path("recoveredAt").isString()).isTrue();
+    }
+
+    private String incidentTicket(Browser writer, String csrf, UUID team) throws Exception {
+        var body = json.createObjectNode().put("teamId", team.toString()).putNull("meetingId").put("category", "OTHER")
+                .put("title", "외부로 나가면 안 되는 원문").put("body", "원본 비공개 메모");
+        var saved = writer.postWithKey("/api/support/tickets", UUID.randomUUID().toString(), csrf, body.toString());
+        assertThat(saved.statusCode()).isEqualTo(201);
+        return "/api/operator/tickets/" + json.readTree(saved.body()).path("id").asString() + "/incident";
+    }
+
+    @Test
     void editsAndRevokesCapturedPreparationWithoutRewritingPersonalProgress() throws Exception {
         var leader = signIn("coordination-preparation-leader", "팀장");
         var member = signIn("coordination-preparation-member", "팀원");
@@ -4829,6 +4878,7 @@ class OidcSessionIntegrationTest {
             MockOidcProvider.respond(request, 200, "{}");
         }) : null;
         boolean verifySupport = "1".equals(System.getenv("SHAREROOM_SUPPORT_BROWSER_SMOKE"));
+        boolean verifyIncidents = "1".equals(System.getenv("SHAREROOM_INCIDENT_BROWSER_SMOKE"));
         boolean verifyEntitlements = "1".equals(System.getenv("SHAREROOM_ENTITLEMENTS_BROWSER_SMOKE"));
         var supportFixture = verifySupport || verifyEntitlements ? provider.server.createContext("/browser-fixture/support", request -> {
             if (!request.getRequestMethod().equals("POST")) {
@@ -4839,11 +4889,26 @@ class OidcSessionIntegrationTest {
             UUID team = UUID.fromString(fixture.path("teamId").asString());
             UUID operator = UUID.fromString(fixture.path("operatorId").asString());
             jdbc.update("INSERT INTO operator_roles (account_id, team_id) VALUES (?, ?)", operator, team);
+            if (verifyIncidents) jdbc.update("INSERT INTO incident_operators (account_id) VALUES (?) ON CONFLICT DO NOTHING", operator);
             if (fixture.hasNonNull("dispatchId")) jdbc.update("""
                     UPDATE notice_delivery_attempts a SET status = 'FAILED', attempt_count = 1,
                         attempted_at = CURRENT_TIMESTAMP, finished_at = CURRENT_TIMESTAMP, error_code = 'HTTP_503'
                     FROM notice_recipients r WHERE r.id = a.recipient_id AND r.dispatch_id = ? AND r.team_id = ?
                     """, UUID.fromString(fixture.path("dispatchId").asString()), team);
+            MockOidcProvider.respond(request, 200, "{}");
+        }) : null;
+        var incidentFixture = verifyIncidents ? provider.server.createContext("/browser-fixture/incident", request -> {
+            if (!request.getRequestMethod().equals("POST")) {
+                MockOidcProvider.respond(request, 405, "{}");
+                return;
+            }
+            var fixture = json.readTree(request.getRequestBody());
+            UUID id = UUID.fromString(fixture.path("incidentId").asString());
+            jdbc.update("""
+                    UPDATE incidents SET github_state = 'LINKED', github_number = 77,
+                        github_url = 'https://github.com/ops-fixture/incidents/issues/77'
+                    WHERE id = ? AND github_state = 'READY'
+                    """, id);
             MockOidcProvider.respond(request, 200, "{}");
         }) : null;
         var command = new ProcessBuilder("node", System.getenv("SHAREROOM_TEAM_BROWSER_SMOKE"));
@@ -4872,6 +4937,7 @@ class OidcSessionIntegrationTest {
             if (verifySupport) timeout += 150;
             if (verifyEntitlements) timeout += 150;
             if ("1".equals(System.getenv("SHAREROOM_DATA_BROWSER_SMOKE"))) timeout += 150;
+            if (verifyIncidents) timeout += 60;
             assertThat(browser.waitFor(timeout, TimeUnit.SECONDS)).as("Chrome acceptance finished").isTrue();
             assertThat(browser.exitValue()).as("Chrome acceptance exit code").isZero();
         } finally {
@@ -4881,6 +4947,7 @@ class OidcSessionIntegrationTest {
             provider.server.removeContext(pushState);
             if (autoNotices != null) provider.server.removeContext(autoNotices);
             if (supportFixture != null) provider.server.removeContext(supportFixture);
+            if (incidentFixture != null) provider.server.removeContext(incidentFixture);
         }
     }
 
