@@ -76,13 +76,42 @@ public class TodayService {
         return readDay(ownerId, date, false);
     }
 
+    record CalendarDay(LocalDate date, long count, String firstTitle) {}
+
+    @Transactional(readOnly = true)
+    public List<CalendarDay> month(UUID ownerId, LocalDate firstDay) {
+        return queries.sql("""
+                WITH dates AS (
+                    SELECT CAST(:firstDay AS date) + offset_day AS day
+                    FROM generate_series(0, :lastOffset) AS offset_day
+                ), entries AS (
+                    SELECT id, title, starts_at, ends_at FROM personal_events
+                    WHERE owner_id = :owner AND starts_at < :end AND (starts_at >= :start OR ends_at > :start)
+                    UNION ALL
+                    SELECT m.id, m.title, m.starts_at, NULL FROM visible_team_meetings m
+                    JOIN memberships member ON member.team_id = m.team_id
+                    WHERE member.account_id = :owner AND member.revoked_at IS NULL AND m.status = 'SCHEDULED'
+                        AND m.starts_at >= :start AND m.starts_at < :end
+                )
+                SELECT d.day, COUNT(*) AS entry_count, (array_agg(e.title ORDER BY e.starts_at, e.id))[1] AS first_title
+                FROM dates d JOIN entries e ON e.starts_at < ((d.day + 1)::timestamp AT TIME ZONE 'Asia/Seoul')
+                    AND (e.starts_at >= (d.day::timestamp AT TIME ZONE 'Asia/Seoul')
+                        OR e.ends_at > (d.day::timestamp AT TIME ZONE 'Asia/Seoul'))
+                GROUP BY d.day ORDER BY d.day
+                """).param("owner", ownerId).param("firstDay", firstDay).param("lastOffset", firstDay.lengthOfMonth() - 1)
+                .param("start", Timestamp.from(firstDay.atStartOfDay(SEOUL).toInstant()))
+                .param("end", Timestamp.from(firstDay.plusMonths(1).atStartOfDay(SEOUL).toInstant()))
+                .query((row, index) -> new CalendarDay(row.getObject("day", LocalDate.class),
+                        row.getLong("entry_count"), row.getString("first_title"))).list();
+    }
+
     private Today readDay(UUID ownerId, LocalDate date, boolean includeOpenPreparations) {
         Timestamp start = Timestamp.from(date.atStartOfDay(SEOUL).toInstant());
         Timestamp end = Timestamp.from(date.plusDays(1).atStartOfDay(SEOUL).toInstant());
 
         var meetings = jdbc.query("""
                 SELECT m.id, m.team_id, m.title, m.starts_at
-                FROM meetings m
+                FROM visible_team_meetings m
                 JOIN memberships member ON member.team_id = m.team_id
                 WHERE member.account_id = ? AND member.revoked_at IS NULL AND m.status = 'SCHEDULED'
                     AND m.starts_at >= ? AND m.starts_at < ?

@@ -1432,6 +1432,39 @@ paths:
       x-priority: "중"
       x-feature-ids: [DATA-01]
       x-design-status: "구현 계약"
+  /api/planner/months/{month}:
+    get:
+      tags: ["오늘"]
+      summary: "서울 기준 월간 캘린더의 날짜별 일정 요약"
+      operationId: getPlannerMonth
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$'}
+      x-access: "본인의 개인 약속과 활성 팀의 확정 회차"
+      responses:
+        "200":
+          description: "일정이 있는 날짜순 목록. 각 날짜의 첫 일정 제목과 전체 개수."
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 31
+                items:
+                  type: object
+                  required: [date, count, firstTitle]
+                  properties:
+                    date: {type: string, format: date}
+                    count: {type: integer, minimum: 1}
+                    firstTitle: {type: string}
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+      x-priority: "중"
+      x-feature-ids: [TODAY-03]
+      x-design-status: "구현 계약"
   /api/planner/days/{date}:
     get:
       tags: ["오늘"]

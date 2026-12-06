@@ -39,6 +39,18 @@ export async function exerciseConnectedPlanner({ page, signIn, address, output }
   const event = await saved.json();
   console.log('Opening scheduled event');
   await tab.goto(address + '/today#date-' + day);
+  await tab.getByRole('button', { name: '월간 캘린더' }).click();
+  const calendar = tab.getByRole('region', { name: '월간 캘린더' });
+  await calendar.getByRole('button', { name: day + ', 일정 1개, 외래 진료' }).waitFor();
+  await calendar.getByRole('button', { name: '다음 달' }).click();
+  await calendar.getByRole('heading', { name: '2090년 7월' }).waitFor();
+  await calendar.getByRole('button', { name: '이전 달' }).click();
+  await calendar.getByRole('button', { name: day + ', 일정 1개, 외래 진료' }).waitFor();
+  await calendar.screenshot({ path: resolve(output, 'planner-month-mobile.png') });
+  await calendar.getByRole('button', { name: day + ', 일정 1개, 외래 진료' }).click();
+  await tab.getByRole('button', { name: '외래 진료 편집' }).waitFor();
+  assert.equal(await tab.locator('#planner-schedule-heading').evaluate(el => el === document.activeElement), true);
+  console.log('PASS monthly calendar navigation, selected event and mobile detail');
   await tab.getByRole('button', { name: '개인 알림 설정' }).click();
   await tab.getByRole('button', { name: '알림 켜기', exact: true }).click();
   await tab.getByRole('button', { name: '10분 미루기' }).click();

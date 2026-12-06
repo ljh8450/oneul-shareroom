@@ -3122,6 +3122,26 @@ class OidcSessionIntegrationTest {
         var otherDay = json.readTree(other.get(day).body());
         assertThat(otherDay.get("meetings")).containsExactly(todayMeeting(scheduled));
         assertThat(otherDay.get("events")).isEmpty();
+        String month = "/api/planner/months/2030-06";
+        var ownerMonth = owner.get(month);
+        assertPrivateNoStore(ownerMonth);
+        assertThat(json.readTree(ownerMonth.body())).isEqualTo(json.readTree("""
+                [{"date":"2030-06-12","count":3,"firstTitle":"오전 약속"},
+                 {"date":"2030-06-13","count":1,"firstTitle":"자정 약속"}]
+                """));
+        var memberMonth = json.readTree(other.get(month).body());
+        assertThat(memberMonth.size()).isEqualTo(1);
+        assertThat(memberMonth.get(0).get("firstTitle")).isEqualTo(scheduled.get("title"));
+        var outsider = signIn("planner-month-outsider", "다른 팀");
+        assertThat(json.readTree(outsider.get(month).body())).isEmpty();
+        assertError(owner.get("/api/planner/months/2030-13"), 400, "VALIDATION_FAILED");
+        var overnight = postPlanner(owner, csrf, events, fields.deepCopy().put("title", "월말 약속")
+                .put("startsAt", "2030-06-30T23:00:00+09:00").put("endsAt", "2030-07-02T00:00:00+09:00"));
+        assertThat(json.readTree(owner.get("/api/planner/months/2030-07").body())).isEqualTo(json.readTree("""
+                [{"date":"2030-07-01","count":1,"firstTitle":"월말 약속"}]
+                """));
+        assertThat(json.readTree(owner.get("/api/planner/days/2030-07-01").body()).get("events")).containsExactly(overnight);
+        assertThat(json.readTree(owner.get("/api/planner/days/2030-07-02").body()).get("events")).isEmpty();
         String path = events + "/" + event.get("id").asString();
         String update = fields.deepCopy().put("title", "바뀐 약속").put("expectedVersion", 1).toString();
         assertError(other.get(path), 404, "NOT_FOUND");
