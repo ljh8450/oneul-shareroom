@@ -1,0 +1,90 @@
+{
+  "type": "json_schema",
+  "json_schema": {
+    "name": "personal_plan",
+    "strict": true,
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resource": {
+                "type": "string",
+                "enum": ["TASK", "EVENT", "ROUTINE", "REFLECTION"]
+              },
+              "title": {
+                "type": "string",
+                "pattern": "\\S",
+                "maxLength": 120
+              },
+              "note": {
+                "type": ["string", "null"],
+                "maxLength": 1000
+              },
+              "plannedDate": {
+                "type": ["string", "null"],
+                "format": "date"
+              },
+              "dueAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "startsAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "repeat": {
+                "enum": ["DAILY", "WEEKDAYS", null],
+                "type": ["string", "null"]
+              },
+              "isCompleted": {
+                "type": ["boolean", "null"]
+              },
+              "routineStatus": {
+                "type": ["string", "null"],
+                "enum": ["PENDING", "DONE", "SKIPPED", null]
+              },
+              "action": {
+                "type": "string",
+                "enum": ["CREATE", "UPDATE", "REMOVE"]
+              },
+              "needsConfirmation": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["DATE", "TIME", "ASSIGNEE", "SCOPE", "CONFLICT"]
+                }
+              },
+              "evidence": {
+                "type": ["string", "null"],
+                "maxLength": 400
+              }
+            },
+            "required": [
+              "resource",
+              "title",
+              "note",
+              "plannedDate",
+              "dueAt",
+              "startsAt",
+              "repeat",
+              "isCompleted",
+              "routineStatus",
+              "action",
+              "needsConfirmation",
+              "evidence"
+            ]
+          }
+        }
+      },
+      "required": ["items"]
+    }
+  }
+}

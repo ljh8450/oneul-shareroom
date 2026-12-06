@@ -5195,6 +5195,18 @@ class OidcSessionIntegrationTest {
                         .put("plannedDate",LocalDate.now(SEOUL).toString()).put("startsAt",Instant.now().plusSeconds(3600).toString()).putArray("needsConfirmation").add("DATE");
                 }
                 var clusters=result.putArray("clusters");
+                if (input.path("kind").asString().equals("PERSONAL_PLAN")) {
+                    var format = payload.path("response_format");
+                    var contract = format.path("json_schema");
+                    var resourceTypes = contract.path("schema").path("properties").path("items")
+                            .path("items").path("properties").path("resource").path("enum");
+                    if (!format.path("type").asString("").equals("json_schema")
+                            || !contract.path("strict").asBoolean(false)
+                            || !resourceTypes.equals(mapper.valueToTree(List.of("TASK", "EVENT", "ROUTINE", "REFLECTION")))) {
+                        // The previous JSON-only request permitted the model to echo the input kind.
+                        ((ObjectNode) items.get(0)).put("resource", "PERSONAL_PLAN");
+                    }
+                }
                 if(input.path("kind").asString().equals("SEMANTIC_FEEDBACK")) {
                     var ids=clusters.addObject().put("label","관련 의견").putArray("feedbackIds");
                     for(var s:input.path("sources")) if(s.has("body")) ids.add(s.path("id").asString());
