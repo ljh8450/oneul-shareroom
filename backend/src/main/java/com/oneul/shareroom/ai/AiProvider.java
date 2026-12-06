@@ -17,9 +17,14 @@ import tools.jackson.databind.node.ObjectNode;
 import java.net.URI;
 import java.io.IOException;
 import java.util.*;
+import java.util.regex.Pattern;
 
 @Component
 public class AiProvider {
+    private static final Pattern CLOCK_TIME = Pattern.compile(
+            "(?iu)(?:\\d{1,2}:\\d{2}|\\d{1,2}\\s*(?:시(?!간)|[ap]\\.?m\\.?\\b)|"
+                    + "(?:열두|열한|여덟|아홉|일곱|여섯|다섯|네|세|두|한|열)\\s*시(?!간)|"
+                    + "자정|정오|\\b(?:noon|midnight)\\b)");
     private final RestClient client;
     private final ObjectMapper json;
     private final String model, speechModel;
@@ -136,11 +141,27 @@ public class AiProvider {
                 || !object.path("items").isArray()
                 || object.path("items").size() > 30)
             throw new IllegalStateException("INVALID_RESULT");
+        if (personalPlan) {
+            for (var item : object.path("items")) {
+                if (item instanceof ObjectNode proposal)
+                    verifyDeadline(proposal, original.path("text").asString(""), transcript, sources);
+            }
+        }
         if (transcript != null) object.put("transcriptText", transcript);
         object.remove("segments");
         if (speech != null && speech.path("segments").isArray())
             object.set("segments", speech.get("segments"));
         return object;
+    }
+
+    static void verifyDeadline(ObjectNode item, String memo, String transcript, List<Map<String, Object>> sources) {
+        String quote = item.path("deadlineTimeQuote").asString("");
+        item.remove("deadlineTimeQuote");
+        if (!item.hasNonNull("dueAt")) return;
+        boolean hasTimeInSource = CLOCK_TIME.matcher(quote).find()
+                && (memo.contains(quote) || (transcript != null && transcript.contains(quote))
+                || sources.stream().anyMatch(s -> s.get("body") instanceof String body && body.contains(quote)));
+        if (!hasTimeInSource) item.putNull("dueAt");
     }
 
     private static Map<String, Object> image(String data) {

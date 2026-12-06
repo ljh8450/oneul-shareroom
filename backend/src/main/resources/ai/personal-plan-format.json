@@ -36,6 +36,11 @@
                 "type": ["string", "null"],
                 "format": "date-time"
               },
+              "deadlineTimeQuote": {
+                "type": ["string", "null"],
+                "description": "Exact short quote from the memo, transcript or selected source containing the time of the deadline. Null if no deadline time was supplied.",
+                "maxLength": 160
+              },
               "startsAt": {
                 "type": ["string", "null"],
                 "format": "date-time"
@@ -73,6 +78,7 @@
               "note",
               "plannedDate",
               "dueAt",
+              "deadlineTimeQuote",
               "startsAt",
               "repeat",
               "isCompleted",
