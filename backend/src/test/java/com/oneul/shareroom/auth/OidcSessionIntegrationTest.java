@@ -4820,7 +4820,7 @@ class OidcSessionIntegrationTest {
             var browser = signIn("page-bench-" + rows, "측정 계정");
             jdbc.update("""
                     INSERT INTO personal_tasks(id,owner_id,title,memo,created_at)
-                    SELECT md5('baseline-' || ?::text || '-' || n)::uuid,?, 'task ' || n,repeat('x',80),
+                    SELECT md5('page-bench-' || ?::text || '-' || n)::uuid,?, 'task ' || n,repeat('x',80),
                          timestamptz '2026-01-01 00:00:00Z' + n * interval '1 second' FROM generate_series(1,?) n
                     """,rows,accountId(browser),rows);
             jdbc.execute("ANALYZE personal_tasks");
