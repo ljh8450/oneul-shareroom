@@ -176,6 +176,40 @@ class IncidentRelayIntegrationTest {
         }
     }
 
+    @Test
+    void keepsMeetingFailureAcrossPausedPostgresAndDeduplicatesAfterRecovery() throws Exception {
+        var db = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                POSTGRES.getJdbcUrl() + (POSTGRES.getJdbcUrl().contains("?") ? "&" : "?") + "socketTimeout=2&connectTimeout=2&loginTimeout=4&sslmode=disable",
+                POSTGRES.getUsername(), POSTGRES.getPassword());
+        var storeForRelay = new IncidentStore(new JdbcTemplate(db),
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(db), clock);
+        var queue = new MeetingFailureQueue(storeForRelay, clock, Environment.PILOT, folder.toString());
+        UUID owner = UUID.randomUUID(), request = UUID.randomUUID();
+        jdbc.update("INSERT INTO accounts(id,oidc_issuer,oidc_subject,display_name) VALUES(?,'fixture',?,'fixture')",
+                owner, owner.toString());
+        var receipt = folder.resolve("PILOT").resolve(NOW.toEpochMilli() + "_" + owner + "_" + request + ".pending");
+        var docker = POSTGRES.getDockerClient();
+        try {
+            docker.pauseContainerCmd(POSTGRES.getContainerId()).exec();
+            try {
+                assertThat(queue.record(request, owner)).isTrue();
+                queue.drain();
+                assertThat(receipt).exists();
+            } finally {
+                docker.unpauseContainerCmd(POSTGRES.getContainerId()).exec();
+            }
+            queue.drain();
+            assertThat(receipt).doesNotExist();
+            var id = store.incidentForReference(request);
+            assertThat(queue.record(request, owner)).isTrue();
+            queue.drain();
+            assertThat(store.incidentForReference(request)).isEqualTo(id);
+        } finally {
+            queue.stop();
+            jdbc.update("DELETE FROM accounts WHERE id=?", owner);
+        }
+    }
+
     private void detect(UUID episode) { store.observe(Environment.PILOT, new Observation(episode, time.get(), false)); }
     private void recover(UUID episode) { store.observe(Environment.PILOT, new Observation(episode, time.get(), true)); }
     private UUID onlyIncident() {

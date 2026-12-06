@@ -4241,6 +4241,42 @@ paths:
       x-priority: "중"
       x-feature-ids: [NOTICE-02]
       x-design-status: "구현 계약"
+  /api/support/meeting-failures/{requestId}:
+    get:
+      tags: ["서비스 운영"]
+      summary: "내 회차 저장 장애의 복구 여부"
+      operationId: getMyMeetingFailure
+      x-access: "실패한 요청을 보낸 로그인 계정"
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200":
+          description: "사용자 요청 번호와 운영자 복구 확인 여부"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requestId, recovered]
+                properties:
+                  requestId: { type: string, format: uuid }
+                  recovered: { type: boolean }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/operator/incidents/by-request/{requestId}:
+    get:
+      tags: ["서비스 운영"]
+      summary: "회차 저장 요청 번호로 사건 조회"
+      operationId: getIncidentByMeetingRequest
+      x-access: "서비스 장애 운영 권한을 부여받은 계정"
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200":
+          description: "연결된 장애와 조치 이력"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IncidentDetail" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/support/tickets:
     get:
       tags: ["서비스 운영"]

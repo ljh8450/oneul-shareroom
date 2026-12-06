@@ -1,6 +1,15 @@
 package com.oneul.shareroom.api;
 
 import java.io.IOException;
+import java.util.Set;
+import java.util.UUID;
+
+import com.oneul.shareroom.auth.AccountOidcUser;
+import com.oneul.shareroom.incident.MeetingFailureQueue;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.security.core.Authentication;
+import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.web.servlet.HandlerMapping;
 
 import com.oneul.shareroom.auth.ApiSecurityErrors;
 import jakarta.servlet.http.HttpServletResponse;
@@ -26,7 +35,11 @@ class ApiControllerAdvice {
     private static final Logger LOG = LoggerFactory.getLogger(ApiControllerAdvice.class);
     private final ApiSecurityErrors errors;
 
-    ApiControllerAdvice(ApiSecurityErrors errors) {
+    private final MeetingFailureQueue meetingFailures;
+    private static final Set<String> WRITES = Set.of("POST", "PUT", "PATCH", "DELETE");
+
+    ApiControllerAdvice(ApiSecurityErrors errors, MeetingFailureQueue meetingFailures) {
+        this.meetingFailures = meetingFailures;
         this.errors = errors;
     }
 
@@ -47,9 +60,22 @@ class ApiControllerAdvice {
         apiFailure(new ApiFailure(ApiFailure.Reason.FILE_TOO_LARGE), response);
     }
 
-    @ExceptionHandler(DataAccessException.class)
-    void storageFailure(DataAccessException failure, HttpServletResponse response) throws IOException {
-        LOG.error("API storage operation failed ({})", failure.getClass().getSimpleName());
-        errors.write(response, HttpStatus.INTERNAL_SERVER_ERROR, "SERVER_ERROR", "잠시 후 다시 시도해 주세요.");
+    @ExceptionHandler({DataAccessException.class, CannotCreateTransactionException.class})
+    void storageFailure(RuntimeException failure, HttpServletRequest request, HttpServletResponse response) throws IOException {
+        var route = String.valueOf(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
+        UUID reference = UUID.randomUUID();
+        if ((route.equals("/api/teams/{teamId}/meetings") || route.startsWith("/api/teams/{teamId}/meetings/"))
+                && WRITES.contains(request.getMethod()) && request.getUserPrincipal() instanceof Authentication auth
+                && auth.getPrincipal() instanceof AccountOidcUser user) {
+            LOG.error("Meeting write failed requestId={} ({})", reference, failure.getClass().getSimpleName());
+            if (meetingFailures.record(reference, user.getAccountId())) {
+                response.setHeader("X-Meeting-Failure-Reference", reference.toString());
+                errors.write(response, HttpStatus.INTERNAL_SERVER_ERROR, "SERVER_ERROR",
+                        "저장 결과를 확인해 주세요.", reference);
+                return;
+            }
+        }
+        LOG.error("API storage operation failed requestId={} ({})", reference, failure.getClass().getSimpleName());
+        errors.write(response, HttpStatus.INTERNAL_SERVER_ERROR, "SERVER_ERROR", "잠시 후 다시 시도해 주세요.", reference);
     }
 }

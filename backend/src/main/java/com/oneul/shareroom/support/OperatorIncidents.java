@@ -45,6 +45,13 @@ class OperatorIncidents {
     }
 
     @Transactional
+    public Detail byReference(UUID actor, UUID request) {
+        access.requireManager(actor);
+        UUID incident = incidents.incidentForReference(request);
+        return new Detail(incidents.get(incident), incidents.history(incident));
+    }
+
+    @Transactional
     public Detail detail(UUID actor, UUID id) {
         access.requireManager(actor);
         return new Detail(incidents.get(id), incidents.history(id));

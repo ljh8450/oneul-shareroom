@@ -1,0 +1,9 @@
+log tracked=40/40 redeliveries_at_last_receipt=4 http_p95_ms=16.524 detection_p95_ms=266.536
+log tracked=40/40 redeliveries_at_last_receipt=4 http_p95_ms=22.316 detection_p95_ms=335.492
+log tracked=40/40 redeliveries_at_last_receipt=4 http_p95_ms=21.237 detection_p95_ms=235.689
+queue tracked=40/40 redeliveries_at_last_receipt=0 http_p95_ms=28.198 detection_p95_ms=292.685
+queue tracked=40/40 redeliveries_at_last_receipt=0 http_p95_ms=27.462 detection_p95_ms=329.580
+queue tracked=40/40 redeliveries_at_last_receipt=0 http_p95_ms=27.955 detection_p95_ms=289.424
+spool tracked=40/40 redeliveries_at_last_receipt=0 http_p95_ms=18.158 detection_p95_ms=246.557
+spool tracked=40/40 redeliveries_at_last_receipt=0 http_p95_ms=22.563 detection_p95_ms=245.394
+spool tracked=40/40 redeliveries_at_last_receipt=1 http_p95_ms=16.088 detection_p95_ms=285.248

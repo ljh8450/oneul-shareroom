@@ -79,6 +79,33 @@ public class IncidentStore {
         if (!hasActiveMonitor(incident)) markRecovered(incident, null, observation.at());
     }
 
+    public void recordMeetingFailure(Environment environment, UUID request, UUID owner, Instant failed) {
+        var type = new Classification(Kind.REQUEST_FAILURE, Component.MEETING, Impact.PARTIAL);
+        tx.executeWithoutResult(status -> {
+            if (jdbc.queryForList("SELECT id FROM accounts WHERE id=? FOR KEY SHARE", UUID.class, owner).isEmpty()) return;
+            lockFingerprint(environment, type);
+            if (!jdbc.queryForList("SELECT request_id FROM meeting_failure_references WHERE request_id=?",
+                    UUID.class, request).isEmpty()) return;
+            UUID incident = open(environment, type, failed);
+            jdbc.update("INSERT INTO meeting_failure_references VALUES(?,?,?,?)", request, owner, incident, at(failed));
+        });
+    }
+
+    public UUID incidentForReference(UUID request) {
+        return jdbc.queryForList("SELECT incident_id FROM meeting_failure_references WHERE request_id=?", UUID.class, request)
+                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+    }
+
+    public record RequestStatus(UUID requestId, boolean recovered) {}
+
+    public RequestStatus meetingFailureStatus(UUID request, UUID actor) {
+        return jdbc.query("""
+                SELECT i.recovered_at IS NOT NULL FROM meeting_failure_references f
+                JOIN incidents i ON i.id=f.incident_id WHERE f.request_id=? AND f.owner_id=?
+                """, (r,n) -> new RequestStatus(request, r.getBoolean(1)), request, actor)
+                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+    }
+
     private UUID open(Environment environment, Classification classification, Instant detected) {
         lockFingerprint(environment, classification);
         var previous = jdbc.queryForList("""

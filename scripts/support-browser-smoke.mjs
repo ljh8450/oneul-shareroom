@@ -138,6 +138,33 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
     await link(incidentDetail, 'GitHub 이슈 #77 ↗').waitFor();
     await operator.screenshot({ path: resolve(output, '51-incident-recovered.png'), fullPage: true });
     console.log('PASS sanitized incident promotion, GitHub link visibility and retained recovery history');
+    const failureTeam = await write(leader, '/api/teams', 'POST', { name: '회차 오류 확인 팀' }, 201, true);
+    const failure = await write(leader, '/api/teams/' + failureTeam.id + '/meetings', 'POST', {
+      title: 'smoke-failed-meeting', startsAt: null, callUrl: null, preparations: [],
+    }, 500);
+    assert.equal(failure.code, 'SERVER_ERROR');
+    await leader.goto(address + '/support');
+    const myTickets = section(leader, '내 문의');
+    await field(myTickets, '회차 저장 요청 번호').fill(failure.requestId);
+    await field(section(operator, '장애 기록'), '회차 저장 요청 번호').fill(failure.requestId);
+    const deadline = Date.now() + 15000;
+    const lookupUrl = address + '/api/operator/incidents/by-request/' + failure.requestId;
+    let lookup = await operator.request.get(lookupUrl);
+    while (lookup.status() === 404 && Date.now() < deadline) {
+      await new Promise(done => setTimeout(done, 150));
+      lookup = await operator.request.get(lookupUrl);
+    }
+    assert.equal(lookup.status(), 200);
+    assert.equal((await lookup.json()).incident.kind, 'REQUEST_FAILURE');
+    await button(section(operator, '장애 기록'), '처리 상태 조회').click();
+    await incidentDetail.getByText('요청 오류 · 회차', { exact: false }).first().waitFor();
+    await operator.screenshot({ path: resolve(output, '68-operator-lookup.png'), fullPage: true });
+    await button(incidentDetail, '복구 확인').click();
+    await button(operator.getByRole('dialog'), '복구 기록').click();
+    await status(incidentDetail, '복구 확인').waitFor();
+    await button(myTickets, '처리 상태 조회').click();
+    await status(myTickets, '장애 복구를 확인했어요').waitFor();
+    await leader.screenshot({ path: resolve(output, '68-user-recovery.png'), fullPage: true });
   }
   await member.goto(address + '/operations');
   await member.getByRole('heading', { name: '운영 화면을 열 수 없어요', exact: true }).waitFor();
