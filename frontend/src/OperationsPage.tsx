@@ -1,4 +1,5 @@
 import { useCallback, useId, useState } from 'react';
+import { AiUsagePanel, ServiceRoles } from './ServiceOperations';
 import { CatalogMore, CatalogStatus } from './AttachmentPanel';
 import { EntitlementOperations } from './EntitlementOperations';
 import { MeetingDate, MeetingError, MeetingHeading } from './MeetingFields';
@@ -231,20 +232,25 @@ function RunPanel({ id, active, accountId, checkSession, onChange }: Props & { i
   </section>;
 }
 
-export function OperationsPage({ permitted, ...props }: Props & { permitted: boolean }) {
-  const [tab, setTab] = useState<'tickets' | 'runs' | 'entitlements'>('tickets');
-  if (!permitted) return <section className="team-card"><MeetingHeading>운영 화면을 열 수 없어요</MeetingHeading>
+export function OperationsPage({ permitted, master, aiUsage, ...props }: Props & { permitted: boolean; master: boolean; aiUsage: boolean }) {
+  const [tab, setTab] = useState<'tickets' | 'runs' | 'entitlements' | 'usage' | 'roles'>(permitted ? 'tickets' : 'usage');
+  if (!permitted && !aiUsage) return <section className="team-card"><MeetingHeading>운영 화면을 열 수 없어요</MeetingHeading>
     <p>현재 계정의 운영 권한을 확인해 주세요.</p></section>;
   return <>
     <div className="team-page-heading"><MeetingHeading>서비스 운영</MeetingHeading></div>
     <div className="team-actions operations-tabs" aria-label="서비스 운영 화면">
+      {permitted && <>
       <button type="button" className="team-secondary" aria-pressed={tab === 'tickets'} onClick={() => setTab('tickets')}>운영 문의함</button>
       <button type="button" className="team-secondary" aria-pressed={tab === 'runs'} onClick={() => setTab('runs')}>자동화 현황</button>
       <button type="button" className="team-secondary" aria-pressed={tab === 'entitlements'}
-        onClick={() => setTab('entitlements')}>팀 이용 범위</button>
+        onClick={() => setTab('entitlements')}>팀 이용 범위</button></>}
+      {aiUsage && <button type="button" className="team-secondary" aria-pressed={tab === 'usage'} onClick={() => setTab('usage')}>AI 호출 통계</button>}
+      {master && <button type="button" className="team-secondary" aria-pressed={tab === 'roles'} onClick={() => setTab('roles')}>역할 관리</button>}
     </div>
-    {tab === 'tickets' && <OperatorTickets {...props} />}
-    {tab === 'runs' && <RunConsole {...props} />}
-    {tab === 'entitlements' && <EntitlementOperations {...props} />}
+    {aiUsage && tab === 'usage' && <AiUsagePanel {...props} />}
+    {master && tab === 'roles' && <ServiceRoles {...props} />}
+    {permitted && tab === 'tickets' && <OperatorTickets {...props} />}
+    {permitted && tab === 'runs' && <RunConsole {...props} />}
+    {permitted && tab === 'entitlements' && <EntitlementOperations {...props} />}
   </>;
 }

@@ -44,6 +44,7 @@ export function ProfileSettings({ account, active, checkSession, accountDeleted 
     {action.error != null && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
     <a className="team-text-link" href={supportPath}>내 문의</a>
   </section>
+    <p>내 계정 ID · <code>{account.id}</code></p>
     <DataSettings accountId={account.id} active={active} checkSession={checkSession} accountDeleted={accountDeleted} />
   </>;
 }

@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 class PilotAccountsTest {
-    private final PilotAccounts accounts = new PilotAccounts(" Owner@example.org, member@example.org ");
+    private final PilotAccounts accounts = new PilotAccounts(PilotAccounts.Registration.ALLOWLIST, " Owner@example.org, member@example.org ");
 
     @Test
     void allowsOnlyVerifiedEmailsOnThePilotList() {
@@ -26,7 +26,16 @@ class PilotAccountsTest {
 
     @Test
     void rejectsAnEmptyPilotList() {
-        assertThatIllegalArgumentException().isThrownBy(() -> new PilotAccounts(" , "));
+        assertThatIllegalArgumentException().isThrownBy(() -> new PilotAccounts(PilotAccounts.Registration.ALLOWLIST, " , "));
+    }
+
+    @Test
+    void publicRegistrationRequiresAVerifiedNonblankAddress() {
+        var open = new PilotAccounts(PilotAccounts.Registration.PUBLIC, "");
+        assertThat(open.allows(account("new@example.org", true))).isTrue();
+        assertThat(open.allows(account("new@example.org", false))).isFalse();
+        assertThat(open.allows(account(" ", true))).isFalse();
+        assertThat(open.allows("anonymousUser")).isFalse();
     }
 
     private DefaultOidcUser account(String email, Boolean verified) {

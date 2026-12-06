@@ -4316,6 +4316,74 @@ paths:
       x-priority: "중"
       x-feature-ids: [OPS-01]
       x-design-status: "구현 계약"
+  /api/operator/ai-usage:
+    get:
+      tags: ["서비스 운영"]
+      operationId: getAiCallUsage
+      summary: "서울 날짜별 기능·호출 종류별 서비스 합계"
+      parameters:
+        - { name: date, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: "마스터 또는 통계 열람자용 집계"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  day: { type: string, format: date }
+                  currentDailyLimit: { type: integer }
+                  total: { type: integer }
+                  features:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        feature: { type: string }
+                        operation: { type: string, enum: [GENERATION, TRANSCRIPTION] }
+                        calls: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/operator/roles/{target}:
+    parameters:
+      - { name: target, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: ["서비스 운영"]
+      operationId: getAccountServiceRoles
+      summary: "마스터가 대상 계정의 활성 역할 조회"
+      responses:
+        "200":
+          description: "대상 계정의 통계 열람과 담당 팀"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceRoles" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: ["서비스 운영"]
+      operationId: setAccountServiceRole
+      summary: "마스터가 지정한 계정의 역할 부여·회수"
+      parameters:
+        - { name: X-CSRF-TOKEN, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role, enabled]
+              properties:
+                role: { type: string, enum: [AI_USAGE, TEAM_OPERATOR] }
+                teamId: { type: [string, "null"], format: uuid, description: 팀 운영 역할에 필요한 팀 ID }
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: "변경 후 활성 역할"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceRoles" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/operator/tickets:
     get:
       tags: ["서비스 운영"]
@@ -6676,7 +6744,7 @@ components:
     Me:
       type: object
       additionalProperties: false
-      required: [id, displayName, today, timeZone, operator]
+      required: [id, displayName, today, timeZone, operator, master, aiUsage]
       properties:
         id:
           type: string
@@ -6694,6 +6762,21 @@ components:
         operator:
           type: boolean
           description: "현재 계정에 활성 팀별 운영 권한이 있는지 표시한다."
+        master: { type: boolean, description: 마스터 역할 관리 권한 }
+        aiUsage: { type: boolean, description: 서비스 전체 AI 호출 집계 열람 권한 }
+    ServiceRoles:
+      type: object
+      required: [displayName, aiUsage, teams]
+      properties:
+        displayName: { type: string }
+        aiUsage: { type: boolean }
+        teams:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
     CsrfToken:
       type: object
       additionalProperties: false

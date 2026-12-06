@@ -126,7 +126,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             : ['today', 'personal-reminder', 'inbox', 'notifications', 'profile', 'support', 'operations'].includes(entry.kind) ? undefined : 'location'}>팀</a>
           <a href={inboxPath} aria-current={entry.kind === 'inbox' ? 'page' : undefined}>알림함</a>
           <a href={notificationsPath} aria-current={entry.kind === 'notifications' ? 'page' : undefined}>알림 설정</a>
-          {account.operator && <a href={operationsPath} aria-current={entry.kind === 'operations' ? 'page' : undefined}>운영</a>}
+          {(account.operator || account.aiUsage) && <a href={operationsPath} aria-current={entry.kind === 'operations' ? 'page' : undefined}>운영</a>}
         </nav>
         <main className="team-main">
           {!active && <p className="loading" role="status">
@@ -145,7 +145,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {entry.kind === 'inbox' && <NoticeInbox accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'support' && <SupportPage accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'operations' && <OperationsPage accountId={account.id} active={active}
-              checkSession={checkSession} permitted={account.operator === true} />}
+              checkSession={checkSession} permitted={account.operator === true} master={!!account.master} aiUsage={!!account.aiUsage} />}
             {entry.kind === 'profile' && <ProfileSettings account={account} active={active} checkSession={checkSession}
               accountDeleted={accountDeleted} />}
             {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}

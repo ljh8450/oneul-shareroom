@@ -53,7 +53,7 @@ class AiProviderTest {
             var json = new ObjectMapper();
             var adapter = new AiProvider(json, "http://127.0.0.1:" + server.getAddress().getPort(), "fixture", "fixture", "whisper-1");
             var original = json.createObjectNode().put("audio", "data:audio/webm;base64,AQID");
-            assertThatThrownBy(() -> adapter.generate("MEETING_TRANSCRIPT", original, List.of(), () -> {
+            assertThatThrownBy(() -> adapter.generate("MEETING_TRANSCRIPT", original, List.of(), operation -> {
                 if (!allowed.get()) throw new IllegalStateException("withdrawn");
             })).isInstanceOf(IllegalStateException.class).hasMessage("withdrawn");
             assertThat(summaries).hasValue(0);

@@ -14,7 +14,10 @@ class AiWorker {
     private final AiProvider provider;
     private final JdbcTemplate db;
 
-    AiWorker(AiJobs jobs, AiProvider provider, JdbcTemplate db) {
+    private final AiCallUsage usage;
+
+    AiWorker(AiJobs jobs, AiProvider provider, JdbcTemplate db, AiCallUsage usage) {
+        this.usage = usage;
         this.jobs = jobs;
         this.provider = provider;
         this.db = db;
@@ -46,7 +49,13 @@ class AiWorker {
         if (work == null) return;
         tools.jackson.databind.JsonNode result;
         try {
-            result = provider.generate(work.job().kind(), work.job().input(), work.sources(), () -> jobs.checkBeforeTransfer(work));
+            result = provider.generate(work.job().kind(), work.job().input(), work.sources(), operation -> {
+                jobs.checkBeforeTransfer(work);
+                usage.reserve(work.job().kind(), operation);
+            });
+        } catch (AiCallUsage.LimitReached limit) {
+            jobs.finish(work, null, "DAILY_API_LIMIT");
+            return;
         } catch (RuntimeException failed) {
             jobs.finish(
                     work,

@@ -92,6 +92,7 @@ export function App() {
               <div className="session-content">
                 <h2>{entry.kind === 'invite' ? '팀 초대' : '로그인'}</h2>
                 {entry.kind === 'invite' && <p>로그인한 뒤 팀 초대를 수락하세요.</p>}
+                {entry.kind !== 'invite' && entry.kind !== 'meeting' && <p>처음 로그인하면 개인 일정을 만들 수 있어요. 팀을 만들거나 초대를 받아 함께 시작하세요.</p>}
                 {entry.kind === 'meeting' && <p>로그인한 뒤 회차를 볼 수 있어요.</p>}
                 {state.reason && (
                   <p className="notice" role={state.reason === 'signed-out' || state.reason === 'account-deleted' ? 'status' : 'alert'}>

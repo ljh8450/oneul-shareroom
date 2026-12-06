@@ -4,6 +4,8 @@ export type Account = {
   today: string;
   timeZone: 'Asia/Seoul';
   operator?: boolean;
+  master?: boolean;
+  aiUsage?: boolean;
 };
 
 export const googleLoginPath = '/oauth2/authorization/google';

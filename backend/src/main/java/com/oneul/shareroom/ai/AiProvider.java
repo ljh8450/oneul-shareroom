@@ -61,7 +61,7 @@ public class AiProvider {
                         .build();
     }
 
-    JsonNode generate(String kind, JsonNode original, List<Map<String, Object>> sources, Runnable checkBeforeTransfer) {
+    JsonNode generate(String kind, JsonNode original, List<Map<String, Object>> sources, java.util.function.Consumer<String> beforeCall) {
         if (!configured) throw new IllegalStateException("PROVIDER_UNCONFIGURED");
         var content = new ArrayList<Map<String, Object>>();
         var context = json.createObjectNode();
@@ -72,7 +72,7 @@ public class AiProvider {
         String transcript = AiInput.field(original, "correctedTranscript", 12000);
         JsonNode speech = null;
         if ((transcript == null || transcript.isBlank()) && original.hasNonNull("audio")) {
-            checkBeforeTransfer.run();
+            beforeCall.accept("TRANSCRIPTION");
             speech = transcribe(original.get("audio").asString());
             transcript = AiInput.field(speech, "text", 12000);
             if (transcript == null || transcript.isBlank())
@@ -113,7 +113,7 @@ public class AiProvider {
                     Use evidence only for a short exact quote. Never invent people or dates.
                     """;
         }
-        checkBeforeTransfer.run();
+        beforeCall.accept("GENERATION");
         JsonNode response =
                 client.post()
                         .uri("/chat/completions")

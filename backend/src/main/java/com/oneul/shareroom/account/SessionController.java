@@ -63,7 +63,7 @@ class SessionController {
             return null;
         }
         var current = account.get();
-        return meResponse(current.getId(), current.getDisplayName());
+        return meResponse(user, current.getDisplayName());
     }
 
     @PatchMapping("/me")
@@ -71,12 +71,14 @@ class SessionController {
         UUID id = ApiRequest.accountId(user);
         ApiRequest.requireObjectSize(body, 1);
         String displayName = accountService.updateDisplayName(id, ApiRequest.stringValue(body.path("displayName")));
-        return meResponse(id, displayName);
+        return meResponse(user, displayName);
     }
 
-    private ResponseEntity<Me> meResponse(UUID id, String displayName) {
+    private ResponseEntity<Me> meResponse(AccountOidcUser user, String displayName) {
+        UUID id = user.getAccountId();
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
-                .body(new Me(id, displayName, LocalDate.now(SEOUL), SEOUL.getId(), operators.hasAccess(id)));
+                .body(new Me(id, displayName, LocalDate.now(SEOUL), SEOUL.getId(), operators.hasAccess(id),
+                        operators.isMaster(user), operators.canReadAiUsage(user)));
     }
 
     @GetMapping("/csrf")
@@ -99,7 +101,7 @@ class SessionController {
         response.setHeader(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE);
     }
 
-    private record Me(UUID id, String displayName, LocalDate today, String timeZone, boolean operator) {
+    private record Me(UUID id, String displayName, LocalDate today, String timeZone, boolean operator, boolean master, boolean aiUsage) {
     }
 
     private record Csrf(String headerName, String token) {

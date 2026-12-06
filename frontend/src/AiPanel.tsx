@@ -6,7 +6,7 @@ import { getAttachments } from './catalogApi';
 import { getMinutes } from './meetingApi';
 import { getFeedback } from './liveMeetingApi';
 
-const kinds = {PERSONAL_PLAN:'메모에서 개인 계획',PERSONAL_AUDIO:'음성 메모',INK_OR_SKETCH:'필기·스케치',TEAM_AGENDA:'안건 초안',
+export const kinds = {PERSONAL_PLAN:'메모에서 개인 계획',PERSONAL_AUDIO:'음성 메모',INK_OR_SKETCH:'필기·스케치',TEAM_AGENDA:'안건 초안',
   TEAM_MINUTES:'회의록 초안',TEAM_SLIDES:'발표 초안',SEMANTIC_FEEDBACK:'유사 피드백 묶기',MEETING_TRANSCRIPT:'회의 녹음·전사'} as const;
 type Kind=keyof typeof kinds;
 type Source={id:string;title:string};
@@ -144,7 +144,7 @@ function Workbench({dataRevision,previousMeetingId,date,accountId,teamId,meeting
         {job.input.sources?.map(s=><p key={s.id}>{s.url?<a href={s.url} rel="noreferrer">{s.title}</a>:s.body||s.name}</p>)}
         {job.input.area && <p>선택 영역 · 가로 {Math.round(job.input.area.width*100)}%, 세로 {Math.round(job.input.area.height*100)}%</p>}
         <button disabled={busy} onClick={()=>void run(async()=>{await send(jobPath+'/input','DELETE');await openJob(job.id);})}>작업 원본 삭제</button></details>}
-      {job.status==='FAILED' && <><p>{job.errorCode==='PROVIDER_UNCONFIGURED'?'AI 공급자 연결 설정이 필요해요.':'원본 접근과 공급자 연결 상태를 확인해 주세요.'}</p>
+      {job.status==='FAILED' && <><p>{job.errorCode==='DAILY_API_LIMIT'?'오늘의 AI 호출 한도에 도달했어요. 서울 시간 자정 이후 다시 시도해 주세요.':job.errorCode==='PROVIDER_UNCONFIGURED'?'AI 공급자 연결 설정이 필요해요.':'원본 접근과 공급자 연결 상태를 확인해 주세요.'}</p>
         <button disabled={busy} onClick={()=>void run(async()=>show(await send<Job>(jobPath+'/retry','POST',{})))}>같은 작업 다시 시도</button></>}
       {job.result && <>
         {job.result.transcriptText && <><label>전사 수정 <textarea value={transcript} onChange={e=>setTranscript(e.target.value)}/></label>
