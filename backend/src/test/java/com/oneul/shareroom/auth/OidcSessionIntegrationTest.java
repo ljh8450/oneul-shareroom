@@ -4728,71 +4728,6 @@ class OidcSessionIntegrationTest {
         return json.readTree(response.body());
     }
 
-    @Test
-    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "SHAREROOM_BASELINE", matches = "1")
-    void measureReliabilityBaseline() throws Exception {
-        var profiles = new int[]{100, 10000};
-        var browsers = new java.util.ArrayList<Browser>();
-        for (int rows : profiles) {
-            var browser = signIn("baseline-" + rows, "측정 계정");
-            browsers.add(browser);
-            jdbc.update("""
-                    INSERT INTO personal_tasks(id,owner_id,title,memo,created_at)
-                    SELECT md5('baseline-' || ?::text || '-' || n)::uuid, ?, 'task ' || n, repeat('x',80),
-                           timestamptz '2026-01-01 00:00:00Z' + n * interval '1 second'
-                    FROM generate_series(1,?) n
-                    """, rows, accountId(browser), rows);
-        }
-        jdbc.execute("ANALYZE personal_tasks");
-        var pool = jdbc.getDataSource().unwrap(com.zaxxer.hikari.HikariDataSource.class);
-        System.out.printf("BASELINE pool=%d%n", pool.getMaximumPoolSize());
-        assertThat(pool.getMaximumPoolSize()).isEqualTo(4);
-        for (int index = 0; index < profiles.length; index++) {
-            var browser = browsers.get(index);
-            int rows = profiles[index];
-            for (int i = 0; i < 3; i++) {
-                assertThat(readToday(browser).get("unplannedTasks").size()).isEqualTo(rows);
-            }
-            for (int round = 1; round <= 3; round++) {
-                var samples = new long[20];
-                int errors = 0;
-                long bytes = 0;
-                for (int i = 0; i < samples.length; i++) {
-                    long start = System.nanoTime();
-                    var response = browser.get("/api/today");
-                    samples[i] = System.nanoTime() - start;
-                    if (response.statusCode() != 200) errors++;
-                    bytes += response.body().getBytes(StandardCharsets.UTF_8).length;
-                }
-                java.util.Arrays.sort(samples);
-                System.out.printf(java.util.Locale.ROOT,
-                        "BASELINE http rows=%d round=%d n=20 p50_ms=%.3f p95_ms=%.3f errors=%d mean_bytes=%d%n",
-                        rows, round, samples[9] / 1e6, samples[18] / 1e6, errors, bytes / samples.length);
-                assertThat(errors).isZero();
-            }
-        }
-        var leader = browsers.getFirst();
-        var teamPath = createTeamPath(leader, csrfToken(leader));
-        UUID team = UUID.fromString(teamPath.substring(teamPath.lastIndexOf('/') + 1));
-        for (int round = 1; round <= 3; round++) {
-            jdbc.update("""
-                    INSERT INTO notice_dispatches(id,team_id,kind,title,body,deliver_at,status)
-                    SELECT gen_random_uuid(),?,'TEAM','baseline','baseline',statement_timestamp(),'PENDING'
-                    FROM generate_series(1,20)
-                    """, team);
-            for (int i = 0; i < 20; i++) assertThat(notices.publishNext()).isTrue();
-            var delays = jdbc.queryForList("""
-                    SELECT 1000 * extract(epoch FROM r.created_at-d.deliver_at)
-                    FROM notice_dispatches d JOIN notice_recipients r ON r.dispatch_id=d.id
-                    WHERE d.team_id=? ORDER BY d.sequence DESC LIMIT 20
-                    """, Double.class, team);
-            assertThat(delays).hasSize(20);
-            delays.sort(Double::compareTo);
-            System.out.printf(java.util.Locale.ROOT,
-                    "BASELINE notice round=%d n=20 p50_ms=%.3f p95_ms=%.3f%n", round, delays.get(9), delays.get(18));
-        }
-    }
-
     private JsonNode readToday(Browser owner) throws Exception {
         var response = owner.get("/api/today");
         assertThat(response.statusCode()).isEqualTo(200);
@@ -5110,6 +5045,71 @@ class OidcSessionIntegrationTest {
             }
         }
         throw new IllegalArgumentException("Missing form field: " + key);
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "SHAREROOM_BASELINE", matches = "1")
+    void measureReliabilityBaseline() throws Exception {
+        var profiles = new int[]{100, 10000};
+        var browsers = new java.util.ArrayList<Browser>();
+        for (int rows : profiles) {
+            var browser = signIn("baseline-" + rows, "측정 계정");
+            browsers.add(browser);
+            jdbc.update("""
+                    INSERT INTO personal_tasks(id,owner_id,title,memo,created_at)
+                    SELECT md5('baseline-' || ?::text || '-' || n)::uuid, ?, 'task ' || n, repeat('x',80),
+                           timestamptz '2026-01-01 00:00:00Z' + n * interval '1 second'
+                    FROM generate_series(1,?) n
+                    """, rows, accountId(browser), rows);
+        }
+        jdbc.execute("ANALYZE personal_tasks");
+        var pool = jdbc.getDataSource().unwrap(com.zaxxer.hikari.HikariDataSource.class);
+        System.out.printf("BASELINE pool=%d%n", pool.getMaximumPoolSize());
+        assertThat(pool.getMaximumPoolSize()).isEqualTo(4);
+        for (int index = 0; index < profiles.length; index++) {
+            var browser = browsers.get(index);
+            int rows = profiles[index];
+            for (int i = 0; i < 3; i++) {
+                assertThat(readToday(browser).get("unplannedTasks").size()).isEqualTo(rows);
+            }
+            for (int round = 1; round <= 3; round++) {
+                var samples = new long[20];
+                int errors = 0;
+                long bytes = 0;
+                for (int i = 0; i < samples.length; i++) {
+                    long start = System.nanoTime();
+                    var response = browser.get("/api/today");
+                    samples[i] = System.nanoTime() - start;
+                    if (response.statusCode() != 200) errors++;
+                    bytes += response.body().getBytes(StandardCharsets.UTF_8).length;
+                }
+                java.util.Arrays.sort(samples);
+                System.out.printf(java.util.Locale.ROOT,
+                        "BASELINE http rows=%d round=%d n=20 p50_ms=%.3f p95_ms=%.3f errors=%d mean_bytes=%d%n",
+                        rows, round, samples[9] / 1e6, samples[18] / 1e6, errors, bytes / samples.length);
+                assertThat(errors).isZero();
+            }
+        }
+        var leader = browsers.getFirst();
+        var teamPath = createTeamPath(leader, csrfToken(leader));
+        UUID team = UUID.fromString(teamPath.substring(teamPath.lastIndexOf('/') + 1));
+        for (int round = 1; round <= 3; round++) {
+            jdbc.update("""
+                    INSERT INTO notice_dispatches(id,team_id,kind,title,body,deliver_at,status)
+                    SELECT gen_random_uuid(),?,'TEAM','baseline','baseline',statement_timestamp(),'PENDING'
+                    FROM generate_series(1,20)
+                    """, team);
+            for (int i = 0; i < 20; i++) assertThat(notices.publishNext()).isTrue();
+            var delays = jdbc.queryForList("""
+                    SELECT 1000 * extract(epoch FROM r.created_at-d.deliver_at)
+                    FROM notice_dispatches d JOIN notice_recipients r ON r.dispatch_id=d.id
+                    WHERE d.team_id=? ORDER BY d.sequence DESC LIMIT 20
+                    """, Double.class, team);
+            assertThat(delays).hasSize(20);
+            delays.sort(Double::compareTo);
+            System.out.printf(java.util.Locale.ROOT,
+                    "BASELINE notice round=%d n=20 p50_ms=%.3f p95_ms=%.3f%n", round, delays.get(9), delays.get(18));
+        }
     }
 
     private final class Browser {
