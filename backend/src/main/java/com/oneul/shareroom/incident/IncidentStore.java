@@ -86,7 +86,13 @@ public class IncidentStore {
             lockFingerprint(environment, type);
             if (!jdbc.queryForList("SELECT request_id FROM meeting_failure_references WHERE request_id=?",
                     UUID.class, request).isEmpty()) return;
-            UUID incident = open(environment, type, failed);
+            // Recovery closes an episode for this fingerprint. Receipts can arrive out of order across instances.
+            UUID incident = jdbc.queryForList("""
+                    SELECT id FROM incidents WHERE environment=? AND kind=? AND component=? AND recovered_at >= ?
+                    ORDER BY recovered_at, detected_at, id LIMIT 1
+                    """, UUID.class, environment.name(), type.kind().name(), type.component().name(), at(failed))
+                    .stream().findFirst().orElseGet(() -> open(environment, type, failed));
+            jdbc.update("UPDATE incidents SET detected_at=? WHERE id=? AND detected_at>?", at(failed), incident, at(failed));
             jdbc.update("INSERT INTO meeting_failure_references VALUES(?,?,?,?)", request, owner, incident, at(failed));
         });
     }

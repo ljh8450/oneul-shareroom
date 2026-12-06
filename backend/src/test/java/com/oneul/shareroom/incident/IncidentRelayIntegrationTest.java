@@ -210,6 +210,28 @@ class IncidentRelayIntegrationTest {
         }
     }
 
+    @Test
+    void delayedReceiptsKeepTheRecoveryThatClosedTheirEpisode() {
+        UUID owner = UUID.randomUUID();
+        jdbc.update("INSERT INTO accounts(id,oidc_issuer,oidc_subject,display_name) VALUES(?,'fixture',?,'fixture')",
+                owner, owner.toString());
+        try {
+            UUID first = UUID.randomUUID(), later = UUID.randomUUID(), delayed = UUID.randomUUID();
+            store.recordMeetingFailure(Environment.PILOT, first, owner, NOW.minusSeconds(10));
+            UUID recovered = store.incidentForReference(first);
+            store.recover(recovered, owner);
+            time.set(NOW.plusSeconds(20));
+            store.recordMeetingFailure(Environment.PILOT, later, owner, NOW.plusSeconds(10));
+            store.recordMeetingFailure(Environment.PILOT, delayed, owner, NOW.minusSeconds(15));
+            assertThat(store.incidentForReference(delayed)).isEqualTo(recovered);
+            assertThat(store.meetingFailureStatus(delayed, owner).recovered()).isTrue();
+            assertThat(store.meetingFailureStatus(later, owner).recovered()).isFalse();
+        } finally {
+            jdbc.update("DELETE FROM incident_actions WHERE actor_id=?", owner);
+            jdbc.update("DELETE FROM accounts WHERE id=?", owner);
+        }
+    }
+
     private void detect(UUID episode) { store.observe(Environment.PILOT, new Observation(episode, time.get(), false)); }
     private void recover(UUID episode) { store.observe(Environment.PILOT, new Observation(episode, time.get(), true)); }
     private UUID onlyIncident() {
