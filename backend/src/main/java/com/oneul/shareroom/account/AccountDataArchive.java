@@ -11,8 +11,8 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import com.oneul.shareroom.api.ApiFailure;
-import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.http.HttpHeaders;
+import java.io.OutputStream;
+import org.springframework.util.StreamUtils;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Service;
@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
-import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
+
 
 @Service
 class AccountDataArchive {
@@ -76,17 +76,18 @@ class AccountDataArchive {
         this.requests = requests;
     }
 
-    @Transactional(isolation = Isolation.REPEATABLE_READ)
-    public void download(UUID account, UUID requestId, HttpServletResponse response) throws IOException {
+    @Transactional
+    public void verifyReady(UUID account, UUID requestId) {
         requests.lockActive(account, false);
         var request = requests.read(account, requestId, List.of());
-        if (request.status() != DataRequests.State.READY) throw new ApiFailure(NOT_FOUND);
+        if (request.kind() != DataRequests.Kind.EXPORT || request.status() != DataRequests.State.READY)
+            throw new ApiFailure(NOT_FOUND);
+    }
 
-        response.setContentType("application/zip");
-        response.setHeader(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE);
-        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"shareroom-data.zip\"");
-        response.setHeader("X-Content-Type-Options", "nosniff");
-        try (var archive = new ZipOutputStream(response.getOutputStream())) {
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public void writeSnapshot(UUID account, UUID requestId, OutputStream target) throws IOException {
+        verifyReady(account, requestId);
+        try (var archive = new ZipOutputStream(StreamUtils.nonClosing(target))) {
             for (var dataset : DATA) writeDataset(archive, account, dataset);
             query("SELECT f.id, f.content " + FILES, account, row -> writeFile(archive, row));
         } catch (UncheckedIOException failure) {

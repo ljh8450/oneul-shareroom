@@ -1,11 +1,18 @@
 package com.oneul.shareroom.account;
 
 import java.io.IOException;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
 
 import com.oneul.shareroom.auth.AccountOidcUser;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -36,7 +43,12 @@ class DataRequestController {
     private final AccountDataArchive archive;
     private final SecurityContextLogoutHandler logout = new SecurityContextLogoutHandler();
 
-    DataRequestController(DataRequests requests, AccountDataArchive archive) {
+    private final Path tempDirectory;
+
+    DataRequestController(DataRequests requests, AccountDataArchive archive,
+            @Value("${shareroom.export.temp-directory:${java.io.tmpdir}}")
+            Path tempDirectory) {
+        this.tempDirectory = tempDirectory;
         this.requests = requests;
         this.archive = archive;
     }
@@ -70,7 +82,28 @@ class DataRequestController {
     @GetMapping("/{requestId}/download")
     void download(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String requestId,
             HttpServletResponse response) throws IOException {
-        archive.download(accountId(user), parseUuid(requestId), response);
+        var account = accountId(user);
+        var id = parseUuid(requestId);
+        var temp = Files.createTempFile(tempDirectory, "oneul-export-", ".zip");
+        FileChannel channel;
+        try {
+            channel = FileChannel.open(temp, StandardOpenOption.READ, StandardOpenOption.WRITE,
+                    StandardOpenOption.DELETE_ON_CLOSE, LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException failure) {
+            Files.deleteIfExists(temp);
+            throw failure;
+        }
+        try (channel) {
+            archive.writeSnapshot(account, id, Channels.newOutputStream(channel));
+            archive.verifyReady(account, id);
+            channel.position(0);
+            response.setContentType("application/zip");
+            response.setHeader(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE);
+            response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"shareroom-data.zip\"");
+            response.setHeader("X-Content-Type-Options", "nosniff");
+            response.setContentLengthLong(channel.size());
+            Channels.newInputStream(channel).transferTo(response.getOutputStream());
+        }
     }
 
     @DeleteMapping("/{requestId}/download")
