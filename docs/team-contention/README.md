@@ -27,3 +27,5 @@ backend에서 SHAREROOM_TEAM_CONTENTION=1로 gradlew test --tests '*TeamContenti
 실제 앱에서 팀장 제외와 자발적 탈퇴, 회차 생성 중복 방지, 버전이 같은 일정 변경·취소의 경합, 만료 세션 거절, 접속 중인 멤버의 권한 회수 및 재연결 거절을 별도 HTTP/SSE 통합 테스트로 확인했다. 경합 모델의 수치는 서비스 전체 지연을 나타내지 않는다.
 
 ![팀 집중·분산 잠금 실험](contention.png)
+
+Codex 리뷰 후 활성 회차에서는 알림 도착을 최대 2초 기다리고 조용한 회차에서는 즉시 확인하도록 수정했다. 같은 6개 테스트와 전 정책을 다시 실행했다. [재검증 원문](review-rerun.txt)

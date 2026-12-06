@@ -114,7 +114,8 @@ class TeamContentionTest {
                     int cursor=round-1;
                     boolean wake=true;
                     if(policy.equals("notify")){
-                        var messages=listener.unwrap(org.postgresql.PGConnection.class).getNotifications();
+                        var pg=listener.unwrap(org.postgresql.PGConnection.class);
+                        var messages=active ? pg.getNotifications(2_000) : pg.getNotifications();
                         wake=messages!=null && messages.length>0;
                         assertThat(wake).isEqualTo(active);
                     }
