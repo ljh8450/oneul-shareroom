@@ -162,5 +162,20 @@ export async function exercisePlanner({ page, signIn, address, output }) {
   await wide.getByText('할 일을 삭제했어요.', { exact: true }).waitFor();
   await article(wide, name).waitFor({ state: 'hidden' });
   assert.deepEqual((await readDay(desktop, nextDay)).tasks, []);
+  for (let i = 1; i <= 22; i++) {
+    await write(desktop, planner + '/tasks', 'POST', {
+      title: '날짜 미정 작업 ' + i, plannedDate: null, dueAt: null, memo: null,
+    }, 201, true);
+  }
+  await wide.goto(address + today);
+  const list = wide.getByRole('region', { name: '날짜 미정 할 일', exact: true });
+  const more = button(list, '날짜 미정 할 일 더 보기');
+  await more.waitFor();
+  assert.equal(await list.getByRole('article').count(), 20);
+  await more.scrollIntoViewIfNeeded();
+  await wide.screenshot({ path: resolve(output, '71-unplanned-page.png') });
+  await more.click();
+  await list.getByRole('heading', { name: '날짜 미정 작업 22', exact: true }).waitFor();
+  await more.waitFor({ state: 'hidden' });
   console.log('PASS AT-16 desktop/mobile dates, private schedule ordering, task progress, edits, deletes and save recovery');
 }

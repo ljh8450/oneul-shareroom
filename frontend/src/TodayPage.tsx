@@ -12,7 +12,7 @@ import { RoutinePanel } from './RoutinePanel';
 import { TaskShareDialog } from './TaskShareDialog';
 import { TeamApiError, teamErrorMessage } from './teamApi';
 import { meetingPath, navigateTo } from './teamEntry';
-import { getPersonalTask, getPlannerDay, getToday, updatePersonalTask } from './todayApi';
+import { getPersonalTask, getPlannerDay, getToday, getUnplannedPage, updatePersonalTask } from './todayApi';
 import type { PersonalTask, PlannerItem, PlannerKind } from './todayApi';
 import { ItemReminder } from './ConnectedPlanner';
 import { TodayTask } from './TodayTask';
@@ -147,11 +147,30 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     else editingIds.current.delete(id);
   }, []);
 
+  const more = useTeamAction(checkSession);
+  function loadMore() {
+    const cursor = data?.unplannedNextCursor;
+    if (!cursor || !data) return;
+    void more.run(async signal => {
+      const page = await getUnplannedPage(cursor, signal);
+      if (signal.aborted) return;
+      query.update(previous => {
+        if (previous.selectedDate !== data.selectedDate || previous.unplannedNextCursor !== cursor) return previous;
+        const tasks = new Map(previous.unplannedTasks.map(task => [task.id, task]));
+        for (const task of page.items) {
+          if ((tasks.get(task.id)?.version ?? -1) <= task.version) tasks.set(task.id, task);
+        }
+        return { ...previous, unplannedTasks: [...tasks.values()], unplannedNextCursor: page.nextCursor };
+      });
+    });
+  }
+
   function refreshReflection() {
     setReflectionRevision(current => current + 1);
   }
 
   function replaceTask(updated: PersonalTask) {
+    const prior = data?.unplannedTasks.find(task => task.id === updated.id);
     query.update(previous => {
       const belongsToday = plannedOn(updated, previous.date) || (!previous.selectedDate && !!updated.capturedDate
         && (!updated.completedAt || seoulDay.format(new Date(updated.completedAt)) === previous.date));
@@ -168,6 +187,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         unplannedTasks: replace(previous.unplannedTasks, unplanned),
         progress: { total: counted.length, done: counted.filter(task => !!task.completedAt).length } };
     });
+    if (prior && !!prior.completedAt !== !!updated.completedAt) query.reload();
     refreshReflection();
   }
 
@@ -274,9 +294,12 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
             </div>
             <p className="team-meta">날짜별 진행률 {data.progress.done} / {data.progress.total} 완료</p>
             {manualTasks.length ? manualTasks.map(manualRow) : <p>이 날짜에 계획했거나 기한이 있는 개인 할 일이 없어요.</p>}
-            {!!data.unplannedTasks.length && <section aria-label="날짜 미정 할 일" className="planner-subsection">
+            {(data.unplannedTasks.length > 0 || data.unplannedNextCursor) && <section aria-label="날짜 미정 할 일" className="planner-subsection">
               <h2>날짜 미정 할 일</h2>
               {data.unplannedTasks.map(manualRow)}
+              {data.unplannedNextCursor && <button type="button" className="team-secondary"
+                disabled={!active || more.busy || query.checking} onClick={loadMore}>날짜 미정 할 일 더 보기</button>}
+              {more.error != null && <p role="alert">{teamErrorMessage(more.error)}</p>}
             </section>}
           </section>
           <section aria-label="내 준비" className="planner-subsection">

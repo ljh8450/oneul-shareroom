@@ -4781,6 +4781,69 @@ class OidcSessionIntegrationTest {
         assertThat(owner.write(meetings, "POST", csrf, body).statusCode()).isEqualTo(201);
     }
 
+    @Test
+    void pagesUnplannedTasksByCompletionCreationAndIdWithinEachAccount() throws Exception {
+        var browser = signIn("unplanned-pages", "목록 사용자");
+        UUID owner = accountId(browser);
+        jdbc.update("""
+                INSERT INTO personal_tasks(id,owner_id,title,created_at,completed_at)
+                SELECT md5('page-' || n)::uuid, ?, 'task ' || n, timestamptz '2026-01-01 00:00Z',
+                       CASE WHEN n % 3 = 0 THEN now() END FROM generate_series(1,47) n
+                """, owner);
+        var legacy = readToday(browser);
+        var first = json.readTree(browser.get("/api/today?pagedUnplanned=true").body());
+        assertThat(first.get("progress")).isEqualTo(legacy.get("progress"));
+        assertThat(first.get("unplannedTasks").size()).isEqualTo(20);
+        var all = json.createArrayNode();
+        first.get("unplannedTasks").forEach(all::add);
+        String cursor = first.get("unplannedNextCursor").asString();
+        var outsider = signIn("unplanned-outsider", "외부 사용자");
+        String next = "/api/today/unplanned?cursor=" + java.net.URLEncoder.encode(cursor, StandardCharsets.UTF_8);
+        assertThat(json.readTree(outsider.get(next).body()).get("items")).isEmpty();
+        var second = json.readTree(browser.get(next).body());
+        second.get("items").forEach(all::add);
+        String last = "/api/today/unplanned?cursor=" + java.net.URLEncoder.encode(second.get("nextCursor").asString(), StandardCharsets.UTF_8);
+        var third = json.readTree(browser.get(last).body());
+        third.get("items").forEach(all::add);
+        assertThat(third.get("nextCursor").isNull()).isTrue();
+        assertThat(all).isEqualTo(legacy.get("unplannedTasks"));
+        // Deleting an anchor does not invalidate a keyset cursor.
+        jdbc.update("UPDATE personal_tasks SET deleted_at=now() WHERE id=?", UUID.fromString(first.get("unplannedTasks").get(19).get("id").asString()));
+        assertThat(json.readTree(browser.get(next).body()).get("items")).isEqualTo(second.get("items"));
+        assertError(browser.get("/api/today/unplanned?cursor=invalid"), 400, "VALIDATION_FAILED");
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="SHAREROOM_TODAY_PAGES", matches="1")
+    void measureLegacyAndPagedTodayOverHttp() throws Exception {
+        for (int rows : new int[]{100, 10000}) {
+            var browser = signIn("page-bench-" + rows, "측정 계정");
+            jdbc.update("""
+                    INSERT INTO personal_tasks(id,owner_id,title,memo,created_at)
+                    SELECT md5('baseline-' || ?::text || '-' || n)::uuid,?, 'task ' || n,repeat('x',80),
+                         timestamptz '2026-01-01 00:00:00Z' + n * interval '1 second' FROM generate_series(1,?) n
+                    """,rows,accountId(browser),rows);
+            jdbc.execute("ANALYZE personal_tasks");
+            var first = json.readTree(browser.get("/api/today?pagedUnplanned=true").body());
+            UnplannedComparison.measure(jdbc,accountId(browser),rows);
+            String next = "/api/today/unplanned?cursor=" + java.net.URLEncoder.encode(first.get("unplannedNextCursor").asString(), StandardCharsets.UTF_8);
+            for (String path : List.of("/api/today", "/api/today?pagedUnplanned=true", next)) {
+                var samples = new long[30];
+                int bytes = 0;
+                for (int i=-3; i<samples.length; i++) {
+                    long start = System.nanoTime();
+                    var response = browser.get(path);
+                    long nanos = System.nanoTime()-start;
+                    assertThat(response.statusCode()).isEqualTo(200);
+                    if(i>=0) { samples[i]=nanos; bytes=response.body().getBytes(StandardCharsets.UTF_8).length; }
+                }
+                java.util.Arrays.sort(samples);
+                System.out.printf(java.util.Locale.ROOT,"PAGE rows=%d route=%s p95_ms=%.3f bytes=%d n=30%n",
+                        rows,path.equals(next)?"next":path,samples[28]/1e6,bytes);
+            }
+        }
+    }
+
     private JsonNode readToday(Browser owner) throws Exception {
         var response = owner.get("/api/today");
         assertThat(response.statusCode()).isEqualTo(200);

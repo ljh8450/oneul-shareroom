@@ -973,11 +973,32 @@ paths:
       x-priority: "상"
       x-feature-ids: [TODAY-01]
       x-design-status: "파일럿 계약"
+  /api/today/unplanned:
+    get:
+      tags: ["오늘"]
+      summary: "내 날짜 미정 할 일의 다음 20건"
+      operationId: getUnplannedPage
+      x-access: "로그인한 계정 본인"
+      parameters:
+        - { name: cursor, in: query, schema: { type: string }, description: "이전 페이지의 nextCursor" }
+      responses:
+        "200":
+          description: "현재 계정의 미계획 할 일과 다음 커서"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/PersonalTask" } }
+                  nextCursor: { type: [string, "null"] }
   /api/today:
     get:
       tags: ["오늘"]
       summary: "오늘 일정과 할 일 조회"
       operationId: getToday
+      parameters:
+        - { name: pagedUnplanned, in: query, schema: { type: boolean, default: false }, description: "날짜 미정 목록 첫 20개와 다음 커서 반환" }
       responses:
         "200":
           description: "오늘 일정과 할 일"
@@ -1471,6 +1492,7 @@ paths:
       summary: "날짜별 할 일과 일정 조회"
       operationId: getPlannerDay
       parameters:
+        - { name: pagedUnplanned, in: query, schema: { type: boolean, default: false }, description: "날짜 미정 목록 첫 20개와 다음 커서 반환" }
         - $ref: "#/components/parameters/Date"
       x-access: "본인 또는 현재 세션"
       responses:
@@ -7465,6 +7487,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PersonalEvent"
+        unplannedNextCursor: { type: [string, "null"], description: "날짜 미정 목록의 다음 커서" }
         unplannedTasks:
           type: array
           items:

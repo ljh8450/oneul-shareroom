@@ -35,8 +35,9 @@ class PlannerController {
     }
 
     @GetMapping("/days/{date}")
-    ResponseEntity<TodayService.Today> day(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String date) {
-        return response(HttpStatus.OK).body(tasks.day(accountId(user), PlannerWrite.date(date)));
+    ResponseEntity<TodayService.Today> day(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String date,
+            @RequestParam(defaultValue = "false") boolean pagedUnplanned) {
+        return response(HttpStatus.OK).body(tasks.day(accountId(user), PlannerWrite.date(date), pagedUnplanned));
     }
 
     @GetMapping("/months/{month}")

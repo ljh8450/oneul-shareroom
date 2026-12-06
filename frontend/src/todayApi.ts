@@ -15,6 +15,7 @@ export type Today = {
   tasks: PersonalTask[];
   events: PersonalEvent[];
   unplannedTasks: PersonalTask[];
+  unplannedNextCursor?: string | null;
   progress: { total: number; done: number };
 };
 export type PlannerKind = 'task' | 'event';
@@ -24,8 +25,10 @@ export type PlanFields = { title: string; memo: string | null } & (
 export type TaskChanges = { isCompleted: boolean } | { memo: string | null };
 const taskPath = (id: string) => '/api/today/tasks/' + encodeURIComponent(id);
 
-export const getToday = (signal: AbortSignal) => readTeamJson<Today>('/api/today', signal);
-export const getPlannerDay = (date: string, signal: AbortSignal) => readTeamJson<Today>('/api/planner/days/' + date, signal);
+export const getToday = (signal: AbortSignal) => readTeamJson<Today>('/api/today?pagedUnplanned=true', signal);
+export const getPlannerDay = (date: string, signal: AbortSignal) => readTeamJson<Today>('/api/planner/days/' + date + '?pagedUnplanned=true', signal);
+export const getUnplannedPage = (cursor: string, signal: AbortSignal) =>
+  readTeamJson<{ items: PersonalTask[]; nextCursor: string | null }>('/api/today/unplanned?cursor=' + encodeURIComponent(cursor), signal);
 export const getPersonalTask = (taskId: string, signal: AbortSignal) =>
   readTeamJson<PersonalTask>(taskPath(taskId), signal);
 
