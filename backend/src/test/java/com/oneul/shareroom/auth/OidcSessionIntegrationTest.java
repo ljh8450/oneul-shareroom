@@ -4728,6 +4728,59 @@ class OidcSessionIntegrationTest {
         return json.readTree(response.body());
     }
 
+    @org.junit.jupiter.api.io.TempDir
+    static java.nio.file.Path incidentSpool;
+
+    @org.springframework.test.context.DynamicPropertySource
+    static void isolateSpool(org.springframework.test.context.DynamicPropertyRegistry properties) {
+        properties.add("shareroom.incident.spool", () -> incidentSpool.toString());
+    }
+
+    @Test
+    void meetingWriteFailureCanBeTracedAndRecoveredWithoutExposingOtherAccounts() throws Exception {
+        var owner = signIn("failure-owner", "저장 사용자");
+        var operator = signIn("failure-operator", "장애 담당자");
+        String csrf = csrfToken(owner);
+        String meetings = createTeamPath(owner, csrf) + "/meetings";
+        String body = UNSCHEDULED_MEETING.replace("첫 회차", "baseline-failed-write");
+        jdbc.update("INSERT INTO incident_operators(account_id) VALUES (?)", accountId(operator));
+        jdbc.execute("ALTER TABLE meetings ADD CONSTRAINT test_failed_meeting CHECK (title <> 'baseline-failed-write') NOT VALID");
+        String reference;
+        try {
+            var failure = owner.write(meetings, "POST", csrf, body);
+            assertError(failure, 500, "SERVER_ERROR");
+            reference = json.readTree(failure.body()).get("requestId").asString();
+            assertThat(failure.headers().firstValue("X-Meeting-Failure-Reference")).contains(reference);
+            var second = owner.write(meetings, "POST", csrf, body);
+            assertError(second, 500, "SERVER_ERROR");
+            assertThat(json.readTree(second.body()).get("requestId").asString()).isNotEqualTo(reference);
+        } finally {
+            jdbc.execute("ALTER TABLE meetings DROP CONSTRAINT test_failed_meeting");
+        }
+        String mine = "/api/support/meeting-failures/" + reference;
+        String lookup = "/api/operator/incidents/by-request/" + reference;
+        var deadline = Instant.now().plusSeconds(15);
+        while (owner.get(mine).statusCode() == 404 && Instant.now().isBefore(deadline)) Thread.sleep(100);
+        var receipt = owner.get(mine);
+        assertThat(receipt.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(receipt.body()).get("recovered").asBoolean()).isFalse();
+        assertError(operator.get(mine), 404, "NOT_FOUND");
+        assertError(owner.get(lookup), 403, "FORBIDDEN");
+        var detail = operator.get(lookup);
+        assertThat(detail.statusCode()).isEqualTo(200);
+        String id = json.readTree(detail.body()).get("incident").get("id").asString();
+        var recovered = operator.write("/api/operator/incidents/" + id + "/recovered", "PUT", csrfToken(operator), "{}");
+        assertThat(recovered.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(owner.get(mine).body()).get("recovered").asBoolean()).isTrue();
+        var replay = incidentSpool.resolve("LOCAL").resolve(Instant.now().toEpochMilli() + "_" + accountId(owner) + "_" + reference + ".pending");
+        java.nio.file.Files.createFile(replay);
+        var retryDeadline = Instant.now().plusSeconds(10);
+        while (java.nio.file.Files.exists(replay) && Instant.now().isBefore(retryDeadline)) Thread.sleep(100);
+        assertThat(replay).doesNotExist();
+        assertThat(json.readTree(operator.get(lookup).body()).get("incident").get("id").asString()).isEqualTo(id);
+        assertThat(owner.write(meetings, "POST", csrf, body).statusCode()).isEqualTo(201);
+    }
+
     private JsonNode readToday(Browser owner) throws Exception {
         var response = owner.get("/api/today");
         assertThat(response.statusCode()).isEqualTo(200);
@@ -4890,6 +4943,10 @@ class OidcSessionIntegrationTest {
             UUID operator = UUID.fromString(fixture.path("operatorId").asString());
             jdbc.update("INSERT INTO operator_roles (account_id, team_id) VALUES (?, ?)", operator, team);
             if (verifyIncidents) jdbc.update("INSERT INTO incident_operators (account_id) VALUES (?) ON CONFLICT DO NOTHING", operator);
+            if (verifyIncidents) jdbc.execute("""
+                    ALTER TABLE meetings ADD CONSTRAINT smoke_meeting_error
+                    CHECK (title <> 'smoke-failed-meeting') NOT VALID
+                    """);
             if (fixture.hasNonNull("dispatchId")) jdbc.update("""
                     UPDATE notice_delivery_attempts a SET status = 'FAILED', attempt_count = 1,
                         attempted_at = CURRENT_TIMESTAMP, finished_at = CURRENT_TIMESTAMP, error_code = 'HTTP_503'

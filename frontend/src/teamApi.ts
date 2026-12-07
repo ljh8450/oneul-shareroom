@@ -7,13 +7,14 @@ export type TeamDetail = { team: Team; members: TeamMember[]; activeInvitationId
 export type IssuedInvite = { id: string; inviteUrl: string; expiresAt: string };
 
 export class TeamApiError extends Error {
-  constructor(readonly status: number, readonly code: string) {
+  constructor(readonly status: number, readonly code: string, readonly requestId?: string) {
     super('Team request failed.');
   }
 }
 
 export function teamErrorMessage(error: unknown): string {
   if (error instanceof TeamApiError) {
+    if (error.requestId) return '저장 결과를 확인해 주세요. 고객지원에서 요청 번호로 장애 처리 상태를 조회할 수 있어요. 요청 번호 ' + error.requestId;
     switch (error.code) {
       case 'VALIDATION_FAILED': return '입력값을 확인해 주세요.';
       case 'FILE_TYPE_UNSUPPORTED': return '파일 형식을 확인해 주세요. 캡처는 PNG 또는 JPEG로 올릴 수 있어요.';
@@ -43,7 +44,7 @@ export function teamErrorMessage(error: unknown): string {
 async function checked(response: Response): Promise<Response> {
   if (response.ok) return response;
   const error = await response.json().catch(() => null);
-  throw new TeamApiError(response.status, typeof error?.code === 'string' ? error.code : '');
+  throw new TeamApiError(response.status, typeof error?.code === 'string' ? error.code : '', response.headers.get('X-Meeting-Failure-Reference') ?? undefined);
 }
 
 export async function write(path: string, accountId: string, signal: AbortSignal, options: RequestInit) {

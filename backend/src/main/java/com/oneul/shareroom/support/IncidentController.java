@@ -50,6 +50,12 @@ class IncidentController {
         return respond(HttpStatus.OK, incidents.list(accountId(user), OpsPage.parse(cursor, limit)));
     }
 
+    @GetMapping("/incidents/by-request/{requestId}")
+    ResponseEntity<OperatorIncidents.Detail> byRequest(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String requestId) {
+        return respond(HttpStatus.OK, incidents.byReference(accountId(user), parseUuid(requestId)));
+    }
+
     @GetMapping("/incidents/{incidentId}")
     ResponseEntity<OperatorIncidents.Detail> detail(@AuthenticationPrincipal AccountOidcUser user,
             @PathVariable String incidentId) {

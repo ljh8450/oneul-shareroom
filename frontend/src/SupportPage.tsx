@@ -1,3 +1,4 @@
+import { FailureLookup } from './FailureLookup';
 import { useCallback, useId, useState } from 'react';
 import { CatalogMore, CatalogStatus } from './AttachmentPanel';
 import { MeetingDate, MeetingError, MeetingHeading } from './MeetingFields';
@@ -88,6 +89,7 @@ export function SupportPage({ accountId, active, checkSession }: {
     </section>
     <section className="team-card catalog-panel" aria-label="내 문의">
       <h2>내 문의</h2>
+      <FailureLookup key={accountId} active={active} checkSession={checkSession} />
       <CatalogStatus catalog={tickets} empty="등록한 문의가 없어요." />
       <ul className="meeting-preparations catalog-items">
         {tickets.data?.items.map(ticket => <li key={ticket.id}>

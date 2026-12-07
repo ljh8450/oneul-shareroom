@@ -18,5 +18,7 @@ RUN ./gradlew --no-daemon -PfrontendDist=/frontend-dist bootJar
 FROM eclipse-temurin:25.0.5.1_2-jre-noble
 WORKDIR /app
 COPY --from=build /app/build/libs/*.jar /app/shareroom.jar
+RUN install -d -m 0700 -o 10001 -g 1000 /var/lib/shareroom/meeting-failures
+ENV SHAREROOM_INCIDENT_SPOOL=/var/lib/shareroom/meeting-failures
 USER 10001:1000
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=45", "-jar", "/app/shareroom.jar"]

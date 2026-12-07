@@ -1,3 +1,4 @@
+import { FailureLookup } from './FailureLookup';
 import { useCallback, useId, useState } from 'react';
 import { CatalogMore, CatalogStatus } from './AttachmentPanel';
 import { ConfirmationDialog, MeetingDate, MeetingError } from './MeetingFields';
@@ -81,6 +82,7 @@ export function IncidentConsole(props: Props) {
   return <>
     <section className="team-card catalog-panel" aria-label="장애 기록">
       <h2>장애 기록</h2>
+      <FailureLookup key={props.accountId} checkSession={props.checkSession} active={props.active} onIncident={setSelected} />
       <CatalogStatus catalog={catalog} empty="기록된 장애가 없어요." />
       <ul className="meeting-preparations catalog-items">
         {catalog.data?.items.map(incident => <li className="notice-heading" key={incident.id}>

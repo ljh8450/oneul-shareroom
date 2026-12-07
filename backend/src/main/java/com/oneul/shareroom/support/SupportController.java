@@ -1,6 +1,7 @@
 package com.oneul.shareroom.support;
 
 import com.oneul.shareroom.auth.AccountOidcUser;
+import com.oneul.shareroom.incident.IncidentStore;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -28,10 +29,20 @@ class SupportController {
     private final SupportDeliveries deliveries;
     private final AutomationRuns runs;
 
-    SupportController(SupportTickets tickets, SupportDeliveries deliveries, AutomationRuns runs) {
+    private final IncidentStore incidents;
+
+    SupportController(SupportTickets tickets, SupportDeliveries deliveries, AutomationRuns runs,
+            IncidentStore incidents) {
+        this.incidents = incidents;
         this.tickets = tickets;
         this.deliveries = deliveries;
         this.runs = runs;
+    }
+
+    @GetMapping("/support/meeting-failures/{requestId}")
+    ResponseEntity<IncidentStore.RequestStatus> failureStatus(
+            @AuthenticationPrincipal AccountOidcUser user, @PathVariable String requestId) {
+        return ok(incidents.meetingFailureStatus(parseUuid(requestId), accountId(user)));
     }
 
     @GetMapping("/support/tickets")

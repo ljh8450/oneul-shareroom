@@ -33,10 +33,15 @@ public class ApiSecurityErrors {
 
     public void write(HttpServletResponse response, HttpStatus status, String code, String message)
             throws IOException {
+        write(response, status, code, message, UUID.randomUUID());
+    }
+
+    public void write(HttpServletResponse response, HttpStatus status, String code, String message, UUID requestId)
+            throws IOException {
         response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setHeader(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE);
-        json.writeValue(response.getOutputStream(), new ApiError(code, message, UUID.randomUUID().toString()));
+        json.writeValue(response.getOutputStream(), new ApiError(code, message, requestId.toString()));
     }
 
     private record ApiError(String code, String message, String requestId) {

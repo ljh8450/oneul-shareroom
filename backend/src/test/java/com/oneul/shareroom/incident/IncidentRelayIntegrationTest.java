@@ -176,6 +176,62 @@ class IncidentRelayIntegrationTest {
         }
     }
 
+    @Test
+    void keepsMeetingFailureAcrossPausedPostgresAndDeduplicatesAfterRecovery() throws Exception {
+        var db = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                POSTGRES.getJdbcUrl() + (POSTGRES.getJdbcUrl().contains("?") ? "&" : "?") + "socketTimeout=2&connectTimeout=2&loginTimeout=4&sslmode=disable",
+                POSTGRES.getUsername(), POSTGRES.getPassword());
+        var storeForRelay = new IncidentStore(new JdbcTemplate(db),
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(db), clock);
+        var queue = new MeetingFailureQueue(storeForRelay, clock, Environment.PILOT, folder.toString());
+        UUID owner = UUID.randomUUID(), request = UUID.randomUUID();
+        jdbc.update("INSERT INTO accounts(id,oidc_issuer,oidc_subject,display_name) VALUES(?,'fixture',?,'fixture')",
+                owner, owner.toString());
+        var receipt = folder.resolve("PILOT").resolve(NOW.toEpochMilli() + "_" + owner + "_" + request + ".pending");
+        var docker = POSTGRES.getDockerClient();
+        try {
+            docker.pauseContainerCmd(POSTGRES.getContainerId()).exec();
+            try {
+                assertThat(queue.record(request, owner)).isTrue();
+                queue.drain();
+                assertThat(receipt).exists();
+            } finally {
+                docker.unpauseContainerCmd(POSTGRES.getContainerId()).exec();
+            }
+            queue.drain();
+            assertThat(receipt).doesNotExist();
+            var id = store.incidentForReference(request);
+            assertThat(queue.record(request, owner)).isTrue();
+            queue.drain();
+            assertThat(store.incidentForReference(request)).isEqualTo(id);
+        } finally {
+            queue.stop();
+            jdbc.update("DELETE FROM accounts WHERE id=?", owner);
+        }
+    }
+
+    @Test
+    void delayedReceiptsKeepTheRecoveryThatClosedTheirEpisode() {
+        UUID owner = UUID.randomUUID();
+        jdbc.update("INSERT INTO accounts(id,oidc_issuer,oidc_subject,display_name) VALUES(?,'fixture',?,'fixture')",
+                owner, owner.toString());
+        try {
+            UUID first = UUID.randomUUID(), later = UUID.randomUUID(), delayed = UUID.randomUUID();
+            store.recordMeetingFailure(Environment.PILOT, first, owner, NOW.minusSeconds(10));
+            UUID recovered = store.incidentForReference(first);
+            store.recover(recovered, owner);
+            time.set(NOW.plusSeconds(20));
+            store.recordMeetingFailure(Environment.PILOT, later, owner, NOW.plusSeconds(10));
+            store.recordMeetingFailure(Environment.PILOT, delayed, owner, NOW.minusSeconds(15));
+            assertThat(store.incidentForReference(delayed)).isEqualTo(recovered);
+            assertThat(store.meetingFailureStatus(delayed, owner).recovered()).isTrue();
+            assertThat(store.meetingFailureStatus(later, owner).recovered()).isFalse();
+        } finally {
+            jdbc.update("DELETE FROM incident_actions WHERE actor_id=?", owner);
+            jdbc.update("DELETE FROM accounts WHERE id=?", owner);
+        }
+    }
+
     private void detect(UUID episode) { store.observe(Environment.PILOT, new Observation(episode, time.get(), false)); }
     private void recover(UUID episode) { store.observe(Environment.PILOT, new Observation(episode, time.get(), true)); }
     private UUID onlyIncident() {
