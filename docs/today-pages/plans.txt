@@ -1,0 +1,93 @@
+PAGEPLAN rows=100 mode=first
+Limit  (cost=0.27..5.01 rows=21 width=121) (actual rows=21 loops=1)
+  Buffers: shared hit=3
+  ->  Index Scan using personal_tasks_unplanned_page_idx on personal_tasks  (cost=0.27..22.63 rows=99 width=121) (actual rows=21 loops=1)
+        Index Cond: (owner_id = 'd9798016-dd75-46de-a769-683982f5e0ed'::uuid)
+        Buffers: shared hit=3
+Planning Time: 0.180 ms
+Execution Time: 0.066 ms
+ENDPAGEPLAN
+PAGEPLAN rows=100 mode=cursor
+Limit  (cost=6.77..6.82 rows=21 width=121) (actual rows=20 loops=1)
+  Buffers: shared hit=3
+  ->  Sort  (cost=6.77..6.85 rows=33 width=121) (actual rows=20 loops=1)
+        Sort Key: ((completed_at IS NOT NULL)), created_at, id
+        Sort Method: quicksort  Memory: 30kB
+        Buffers: shared hit=3
+        ->  Seq Scan on personal_tasks  (cost=0.00..5.94 rows=33 width=121) (actual rows=20 loops=1)
+              Filter: ((deleted_at IS NULL) AND (planned_date IS NULL) AND (due_at IS NULL) AND (owner_id = 'd9798016-dd75-46de-a769-683982f5e0ed'::uuid) AND (ROW((completed_at IS NOT NULL), created_at, id) > ROW(false, '2026-01-01 09:01:20+09'::timestamp with time zone, '3b53097a-1f72-1360-660a-15d4cf93f009'::uuid)))
+              Rows Removed by Filter: 127
+              Buffers: shared hit=3
+Planning Time: 0.137 ms
+Execution Time: 0.064 ms
+ENDPAGEPLAN
+PAGEPLAN rows=100 mode=offset
+Limit  (cost=8.32..8.37 rows=19 width=121) (actual rows=20 loops=1)
+  Buffers: shared hit=3
+  ->  Sort  (cost=8.12..8.37 rows=99 width=121) (actual rows=100 loops=1)
+        Sort Key: ((completed_at IS NOT NULL)), created_at, id
+        Sort Method: quicksort  Memory: 50kB
+        Buffers: shared hit=3
+        ->  Seq Scan on personal_tasks  (cost=0.00..4.84 rows=99 width=121) (actual rows=100 loops=1)
+              Filter: ((deleted_at IS NULL) AND (planned_date IS NULL) AND (due_at IS NULL) AND (owner_id = 'd9798016-dd75-46de-a769-683982f5e0ed'::uuid))
+              Rows Removed by Filter: 47
+              Buffers: shared hit=3
+Planning Time: 0.123 ms
+Execution Time: 0.082 ms
+ENDPAGEPLAN
+PAGEPLAN rows=100 mode=all
+Sort  (cost=8.12..8.37 rows=99 width=121) (actual rows=100 loops=1)
+  Sort Key: ((completed_at IS NOT NULL)), created_at, id
+  Sort Method: quicksort  Memory: 38kB
+  Buffers: shared hit=3
+  ->  Seq Scan on personal_tasks  (cost=0.00..4.84 rows=99 width=121) (actual rows=100 loops=1)
+        Filter: ((deleted_at IS NULL) AND (planned_date IS NULL) AND (due_at IS NULL) AND (owner_id = 'd9798016-dd75-46de-a769-683982f5e0ed'::uuid))
+        Rows Removed by Filter: 47
+        Buffers: shared hit=3
+Planning Time: 0.126 ms
+Execution Time: 0.104 ms
+ENDPAGEPLAN
+PAGEPLAN rows=10000 mode=first
+Limit  (cost=0.29..3.04 rows=21 width=123) (actual rows=21 loops=1)
+  Buffers: shared hit=4
+  ->  Index Scan using personal_tasks_unplanned_page_idx on personal_tasks  (cost=0.29..1311.83 rows=9999 width=123) (actual rows=21 loops=1)
+        Index Cond: (owner_id = '97e78718-d698-4037-8f14-25f0d694ea70'::uuid)
+        Buffers: shared hit=4
+Planning Time: 0.090 ms
+Execution Time: 0.029 ms
+ENDPAGEPLAN
+PAGEPLAN rows=10000 mode=cursor
+Limit  (cost=0.29..4.92 rows=21 width=123) (actual rows=20 loops=1)
+  Buffers: shared hit=3
+  ->  Index Scan using personal_tasks_unplanned_page_idx on personal_tasks  (cost=0.29..736.63 rows=3333 width=123) (actual rows=20 loops=1)
+        Index Cond: ((owner_id = '97e78718-d698-4037-8f14-25f0d694ea70'::uuid) AND (ROW((completed_at IS NOT NULL), created_at, id) > ROW(false, '2026-01-01 11:46:20+09'::timestamp with time zone, 'f38c4b6e-5634-8536-cc5b-1beccb43934c'::uuid)))
+        Buffers: shared hit=3
+Planning Time: 0.075 ms
+Execution Time: 0.027 ms
+ENDPAGEPLAN
+PAGEPLAN rows=10000 mode=offset
+Limit  (cost=1032.10..1032.15 rows=19 width=123) (actual rows=20 loops=1)
+  Buffers: shared hit=216
+  ->  Sort  (cost=1007.15..1032.15 rows=9999 width=123) (actual rows=10000 loops=1)
+        Sort Key: ((completed_at IS NOT NULL)), created_at, id
+        Sort Method: quicksort  Memory: 2920kB
+        Buffers: shared hit=216
+        ->  Seq Scan on personal_tasks  (cost=0.00..342.84 rows=9999 width=123) (actual rows=10000 loops=1)
+              Filter: ((deleted_at IS NULL) AND (planned_date IS NULL) AND (due_at IS NULL) AND (owner_id = '97e78718-d698-4037-8f14-25f0d694ea70'::uuid))
+              Rows Removed by Filter: 147
+              Buffers: shared hit=216
+Planning Time: 0.062 ms
+Execution Time: 3.317 ms
+ENDPAGEPLAN
+PAGEPLAN rows=10000 mode=all
+Sort  (cost=1007.15..1032.15 rows=9999 width=123) (actual rows=10000 loops=1)
+  Sort Key: ((completed_at IS NOT NULL)), created_at, id
+  Sort Method: quicksort  Memory: 1791kB
+  Buffers: shared hit=216
+  ->  Seq Scan on personal_tasks  (cost=0.00..342.84 rows=9999 width=123) (actual rows=10000 loops=1)
+        Filter: ((deleted_at IS NULL) AND (planned_date IS NULL) AND (due_at IS NULL) AND (owner_id = '97e78718-d698-4037-8f14-25f0d694ea70'::uuid))
+        Rows Removed by Filter: 147
+        Buffers: shared hit=216
+Planning Time: 0.078 ms
+Execution Time: 3.101 ms
+ENDPAGEPLAN

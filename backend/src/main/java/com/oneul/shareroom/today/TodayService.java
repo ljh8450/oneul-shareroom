@@ -32,7 +32,7 @@ public class TodayService {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final String TASK_DUE = "COALESCE(t.due_at, source.due_at)";
     private static final String SELECT_PERSONAL_TASK = """
-            SELECT t.id, t.title, t.planned_date, t.completed_at, t.memo, t.version,
+            SELECT t.id, t.title, t.created_at, t.planned_date, t.completed_at, t.memo, t.version,
                    CASE WHEN t.preparation_id IS NOT NULL THEN (t.created_at AT TIME ZONE 'Asia/Seoul')::date END AS captured_date,
                    source.team_id, source.meeting_id, source.preparation_id, source.status, %s AS due_at
             FROM personal_tasks t
@@ -67,13 +67,18 @@ public class TodayService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Today get(UUID ownerId) {
-        return readDay(ownerId, LocalDate.ofInstant(clock.instant(), SEOUL), true);
+    public Today get(UUID ownerId, boolean pagedUnplanned) {
+        return readDay(ownerId, LocalDate.ofInstant(clock.instant(), SEOUL), true, pagedUnplanned);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Today day(UUID ownerId, LocalDate date) {
-        return readDay(ownerId, date, false);
+        return readDay(ownerId, date, false, true);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Today day(UUID ownerId, LocalDate date, boolean pagedUnplanned) {
+        return readDay(ownerId, date, false, pagedUnplanned);
     }
 
     record CalendarDay(LocalDate date, long count, String firstTitle) {}
@@ -105,7 +110,7 @@ public class TodayService {
                         row.getLong("entry_count"), row.getString("first_title"))).list();
     }
 
-    private Today readDay(UUID ownerId, LocalDate date, boolean includeOpenPreparations) {
+    private Today readDay(UUID ownerId, LocalDate date, boolean includeOpenPreparations, boolean pagedUnplanned) {
         Timestamp start = Timestamp.from(date.atStartOfDay(SEOUL).toInstant());
         Timestamp end = Timestamp.from(date.plusDays(1).atStartOfDay(SEOUL).toInstant());
 
@@ -129,14 +134,59 @@ public class TodayService {
                 """.formatted(TASK_DUE)).param("owner", ownerId).param("date", date)
                 .param("start", start).param("end", end).param("includeOpen", includeOpenPreparations)
                 .query(TodayService::personalTask).list();
+        var page = pagedUnplanned ? unplannedPage(ownerId, null) : null;
+        var unplanned = page != null ? page.items() : allUnplanned(ownerId);
+        var planned = tasks.stream().filter(task -> date.equals(task.plannedDate())
+                || (task.dueAt() != null && date.equals(LocalDate.ofInstant(task.dueAt(), SEOUL)))).toList();
+        return new Today(date, SEOUL.getId(), meetings, tasks, events.list(ownerId, start, end), unplanned,
+                new Progress(planned.size(), planned.stream().filter(task -> task.completedAt() != null).count()),
+                page == null ? null : page.nextCursor());
+    }
+
+    private List<PersonalTask> allUnplanned(UUID ownerId) {
         var unplanned = jdbc.query(SELECT_PERSONAL_TASK + """
                 WHERE t.owner_id = ? AND t.deleted_at IS NULL AND t.planned_date IS NULL AND t.due_at IS NULL
                 ORDER BY (t.completed_at IS NOT NULL), t.created_at, t.id
                 """, TodayService::personalTask, ownerId);
-        var planned = tasks.stream().filter(task -> date.equals(task.plannedDate())
-                || (task.dueAt() != null && date.equals(LocalDate.ofInstant(task.dueAt(), SEOUL)))).toList();
-        return new Today(date, SEOUL.getId(), meetings, tasks, events.list(ownerId, start, end), unplanned,
-                new Progress(planned.size(), planned.stream().filter(task -> task.completedAt() != null).count()));
+        return unplanned;
+    }
+
+    @Transactional(readOnly = true)
+    public UnplannedPage unplannedPage(UUID owner, String cursor) {
+        var sql = queries.sql(SELECT_PERSONAL_TASK + """
+                WHERE t.owner_id=:owner AND t.deleted_at IS NULL AND t.planned_date IS NULL AND t.due_at IS NULL
+                """ + (cursor == null ? "" : " AND ((t.completed_at IS NOT NULL),t.created_at,t.id) > (:done,:created,:id)")
+                + " ORDER BY (t.completed_at IS NOT NULL),t.created_at,t.id LIMIT 21").param("owner", owner);
+        if (cursor != null) {
+            var after = UnplannedCursor.parse(cursor);
+            sql = sql.param("done", after.done()).param("created", Timestamp.from(after.created())).param("id", after.id());
+        }
+        var rows = sql.query((r,n) -> new UnplannedRow(personalTask(r,n), r.getTimestamp("created_at").toInstant())).list();
+        var items = rows.stream().limit(20).map(UnplannedRow::task).toList();
+        String next = null;
+        if (rows.size() > 20) {
+            var last = rows.get(19);
+            next = (last.task().completedAt() == null ? "0" : "1") + "~" + last.created() + "~" + last.task().id();
+        }
+        return new UnplannedPage(items, next);
+    }
+
+    private record UnplannedRow(PersonalTask task, Instant created) {}
+    record UnplannedPage(List<PersonalTask> items, String nextCursor) {}
+    private record UnplannedCursor(boolean done, Instant created, UUID id) {
+        static UnplannedCursor parse(String value) {
+            try {
+                String[] parts = value.split("~", -1);
+                if (value.length() > 100 || parts.length != 3 || !(parts[0].equals("0") || parts[0].equals("1")))
+                    throw new IllegalArgumentException();
+                var at = Instant.parse(parts[1]);
+                if (at.isBefore(Instant.parse("0001-01-01T00:00:00Z")) || at.isAfter(Instant.parse("9999-12-31T23:59:59.999999Z")))
+                    throw new IllegalArgumentException();
+                return new UnplannedCursor(parts[0].equals("1"), at, com.oneul.shareroom.api.ApiRequest.parseUuid(parts[2]));
+            } catch (java.time.DateTimeException | IllegalArgumentException invalid) {
+                throw new ApiFailure(ApiFailure.Reason.VALIDATION_FAILED);
+            }
+        }
     }
 
     @Transactional(readOnly = true)
@@ -283,7 +333,7 @@ public class TodayService {
     }
 
     record Today(LocalDate date, String timeZone, List<TodayMeeting> meetings, List<PersonalTask> tasks,
-            List<PersonalEvents.Event> events, List<PersonalTask> unplannedTasks, Progress progress) {
+            List<PersonalEvents.Event> events, List<PersonalTask> unplannedTasks, Progress progress, String unplannedNextCursor) {
     }
 
     record Progress(int total, long done) {}

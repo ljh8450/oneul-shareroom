@@ -1,0 +1,14 @@
+PAGEMODEL rows=100 mode=full initial_p95_ms=5.897 opened_p95_ms=5.898 deep_request_p95_ms=0.000 initial_bytes=21790
+PAGEMODEL rows=100 mode=keyset initial_p95_ms=4.288 opened_p95_ms=4.289 deep_request_p95_ms=4.865 initial_bytes=4567
+PAGEMODEL rows=100 mode=deferred initial_p95_ms=2.184 opened_p95_ms=6.330 deep_request_p95_ms=4.050 initial_bytes=2
+PAGEMODEL rows=100 mode=offset initial_p95_ms=3.457 opened_p95_ms=3.458 deep_request_p95_ms=4.102 initial_bytes=4567
+PAGE rows=100 route=/api/today p95_ms=33.897 bytes=25252 n=30
+PAGE rows=100 route=/api/today?pagedUnplanned=true p95_ms=25.661 bytes=5228 n=30
+PAGE rows=100 route=next p95_ms=19.210 bytes=5106 n=30
+PAGEMODEL rows=10000 mode=full initial_p95_ms=91.461 opened_p95_ms=91.463 deep_request_p95_ms=0.000 initial_bytes=2198892
+PAGEMODEL rows=10000 mode=keyset initial_p95_ms=1.887 opened_p95_ms=1.889 deep_request_p95_ms=1.891 initial_bytes=4567
+PAGEMODEL rows=10000 mode=deferred initial_p95_ms=0.902 opened_p95_ms=3.411 deep_request_p95_ms=1.999 initial_bytes=2
+PAGEMODEL rows=10000 mode=offset initial_p95_ms=1.783 opened_p95_ms=1.785 deep_request_p95_ms=3.049 initial_bytes=4567
+PAGE rows=10000 route=/api/today p95_ms=80.748 bytes=2529054 n=30
+PAGE rows=10000 route=/api/today?pagedUnplanned=true p95_ms=22.926 bytes=5228 n=30
+PAGE rows=10000 route=next p95_ms=17.666 bytes=5106 n=30

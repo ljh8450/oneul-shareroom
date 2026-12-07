@@ -26,9 +26,16 @@ class TodayController {
     }
 
     @GetMapping("/api/today")
-    ResponseEntity<TodayService.Today> getToday(@AuthenticationPrincipal AccountOidcUser user) {
+    ResponseEntity<TodayService.Today> getToday(@AuthenticationPrincipal AccountOidcUser user, @org.springframework.web.bind.annotation.RequestParam(defaultValue="false") boolean pagedUnplanned) {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
-                .body(today.get(accountId(user)));
+                .body(today.get(accountId(user), pagedUnplanned));
+    }
+
+    @GetMapping("/api/today/unplanned")
+    ResponseEntity<TodayService.UnplannedPage> unplanned(@AuthenticationPrincipal AccountOidcUser user,
+            @org.springframework.web.bind.annotation.RequestParam(required=false) String cursor) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
+                .body(today.unplannedPage(accountId(user), cursor));
     }
 
     @GetMapping("/api/today/tasks/{taskId}")
