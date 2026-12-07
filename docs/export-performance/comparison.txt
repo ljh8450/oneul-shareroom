@@ -1,0 +1,4 @@
+EXPORT mode=STREAM db_hold_p95_ms=213.155 read_p95_ms=215.808 read_max_ms=215.808 first_p95_ms=7.592 finish_p95_ms=215.773 max_temp_per_export=0 sampled_heap_delta=4194304 zip_bytes=262360
+EXPORT mode=SYNC_FILE db_hold_p95_ms=49.416 read_p95_ms=1.592 read_max_ms=49.449 first_p95_ms=52.658 finish_p95_ms=190.397 max_temp_per_export=262360 sampled_heap_delta=3145728 zip_bytes=262360
+EXPORT mode=ASYNC_FILE db_hold_p95_ms=47.937 read_p95_ms=1.605 read_max_ms=46.841 first_p95_ms=101.547 finish_p95_ms=240.034 max_temp_per_export=262360 sampled_heap_delta=2097152 zip_bytes=262360
+EXPORT mode=RAW_COPY db_hold_p95_ms=37.457 read_p95_ms=1.657 read_max_ms=37.051 first_p95_ms=40.203 finish_p95_ms=198.678 max_temp_per_export=262144 sampled_heap_delta=3145728 zip_bytes=262360
