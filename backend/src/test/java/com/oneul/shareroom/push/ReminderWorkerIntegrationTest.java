@@ -357,6 +357,70 @@ class ReminderWorkerIntegrationTest {
         assertThat(personal.list(owner)).isEmpty();
     }
 
+    @Test
+    void personalPushReleasesPoolAndOwnerLockAndDoesNotReplayAnUncertainSend() throws Exception {
+        var f = fixture(NOW.plusSeconds(300));
+        UUID event = UUID.randomUUID();
+        jdbc.update("INSERT INTO personal_events(id,owner_id,title,starts_at) VALUES(?,?,'fixture',?)",
+                event, f.account(), Timestamp.from(NOW.plusSeconds(40)));
+        var reminder = personal.set(f.account(), PersonalReminders.Kind.PERSONAL_EVENT, event, true, NOW.plusSeconds(10));
+        var due = Timestamp.from(NOW.plusSeconds(10));
+        // Simulate an abandoned pre-send lease. It can safely be reclaimed at expiry.
+        jdbc.update("INSERT INTO personal_reminder_deliveries VALUES(?,?,?,'PREPARING',?)",
+                reminder.id(), f.subscription(), due, Timestamp.from(NOW.plusSeconds(20)));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(10));
+        var calls = new AtomicInteger();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var released = new java.util.concurrent.CountDownLatch(1);
+        var sender = new WebPushSender(PUBLIC_KEY, PRIVATE_KEY, SUBJECT, json, clock, request -> {
+            calls.incrementAndGet();
+            entered.countDown();
+            if (!released.await(10, TimeUnit.SECONDS)) throw new AssertionError("provider timeout");
+            throw new IOException("simulated loss of acknowledgement");
+        });
+        var worker = new PersonalPushWorker(jdbc, transactions, clock, locks, sender);
+        worker.poll();
+        assertThat(calls).hasValue(0);
+        when(clock.instant()).thenReturn(NOW.plusSeconds(20));
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            var pending = threads.submit(worker::poll);
+            try {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                // Acquiring the same account lock must finish while the provider is still waiting.
+                threads.submit(() -> transactions.executeWithoutResult(tx -> locks.lockAccount(f.account())))
+                        .get(2, TimeUnit.SECONDS);
+                var pool = jdbc.getDataSource().unwrap(com.zaxxer.hikari.HikariDataSource.class);
+                assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
+                subscriptions.revoke(f.account(), f.subscription());
+            } finally {
+                released.countDown();
+            }
+            pending.get(5, TimeUnit.SECONDS);
+        }
+        assertThat(jdbc.queryForObject("SELECT outcome FROM personal_reminder_deliveries WHERE reminder_id=?",
+                String.class, reminder.id())).isEqualTo("UNKNOWN");
+        when(clock.instant()).thenReturn(NOW.plusSeconds(120));
+        worker.poll();
+        assertThat(calls).hasValue(1);
+    }
+
+    @Test
+    void lateGoneDoesNotRevokeARefreshedDevice() {
+        var f = fixture(NOW.plusSeconds(300));
+        var event = UUID.randomUUID();
+        jdbc.update("INSERT INTO personal_events(id,owner_id,title,starts_at) VALUES(?,?,'fixture',?)",
+                event, f.account(), Timestamp.from(NOW.plusSeconds(80)));
+        personal.set(f.account(), PersonalReminders.Kind.PERSONAL_EVENT, event, true, NOW.plusSeconds(60));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(60));
+        var sender = new WebPushSender(PUBLIC_KEY, PRIVATE_KEY, SUBJECT, json, clock, request -> {
+            jdbc.update("UPDATE push_subscriptions SET updated_at=? WHERE id=?", Timestamp.from(NOW.plusSeconds(61)), f.subscription());
+            return new WebPushSender.Response(410, null);
+        });
+        new PersonalPushWorker(jdbc, transactions, clock, locks, sender).poll();
+        assertThat(jdbc.queryForObject("SELECT revoked_at IS NULL FROM push_subscriptions WHERE id=?",
+                Boolean.class, f.subscription())).isTrue();
+    }
+
     @Autowired private com.oneul.shareroom.notice.TeamNoticeAutomation automation;
 
     @Test
