@@ -442,11 +442,17 @@ class OidcSessionIntegrationTest {
         String job=aiStart(actor,csrf,input);
         try {
             assertThat(provider.aiStarted.await(10,TimeUnit.SECONDS)).isTrue();
+            var pendingStatus=json.readTree(actor.get(job).body()).path("status").asString();
+            assertThat(pendingStatus).isEqualTo("RUNNING");
+            assertThat(jdbc.queryForObject("SELECT status FROM ai_jobs WHERE id=?",String.class,pathId(job))).isEqualTo("RUNNING");
+            com.oneul.shareroom.RecoveryDrill.mark("ai operational DB confirms running job without reading input");
+            com.oneul.shareroom.RecoveryDrill.mark("ai provider waiting and job status visible to user");
             assertThat(actor.write(consent,"PUT",csrf,agreement.put("allowed",false).toString()).statusCode()).isEqualTo(200);
         } finally {provider.aiRelease.countDown();}
         assertThat(provider.aiReturned.await(5,TimeUnit.SECONDS)).isTrue();
         var result=aiReady(actor,job);
         assertThat(result.path("status").asString()).isEqualTo("CANCELED");assertThat(result.path("result").isNull()).isTrue();
+        com.oneul.shareroom.RecoveryDrill.mark("ai consent withdrawal complete and late result discarded");
     }
 
     @Test
@@ -3925,7 +3931,10 @@ class OidcSessionIntegrationTest {
         String laterTeam = createTeamPath(owner, csrf);
         // An existing leaderless team unrelated to this deletion is outside the recovery result.
         jdbc.update("INSERT INTO teams (id, name) VALUES (?, ?)", UUID.randomUUID(), "복구 대상이 아닌 기록");
+        com.oneul.shareroom.RecoveryDrill.mark("restore last included team write committed");
         postgres("pg_dump", "-U", user, "-Fc", "-f", "/tmp/shareroom-data-before.dump", database);
+        String afterSnapshot = com.oneul.shareroom.RecoveryDrill.enabled() ? createTeamPath(successor, successorCsrf) : null;
+        com.oneul.shareroom.RecoveryDrill.mark("restore dump complete and later team write committed");
 
         assertThat(successor.acceptInvitation(issue(owner, laterTeam + "/invitations", csrf).token(),
                 successorCsrf).statusCode()).isEqualTo(200);
@@ -3992,6 +4001,54 @@ class OidcSessionIntegrationTest {
                     EXISTS (SELECT 1 FROM data_requests d WHERE d.id = '%s' AND d.status = 'COMPLETED')
                 FROM accounts a WHERE a.id = '%s'
                 """.formatted(teamFile, revocationId, survivor, pathId(removal), ownerId))).isEqualTo("t|t|t|t|t|t|t");
+        if (afterSnapshot != null) {
+            assertThat(postgres("psql", "-U", user, "-d", restored, "-Atqc",
+                    "SELECT count(*) FROM teams WHERE id='" + pathId(afterSnapshot) + "'")).isEqualTo("0");
+            assertThat(postgres("psql", "-U", user, "-d", restored, "-Atqc",
+                    "SELECT count(*) FROM teams WHERE id='" + pathId(laterTeam) + "'")).isEqualTo("1");
+            com.oneul.shareroom.RecoveryDrill.mark("restore pre-dump write present post-dump write absent and ledgers reapplied");
+            var url = POSTGRES.getJdbcUrl().replace("/" + database, "/" + restored);
+            try (var server = new org.springframework.boot.builder.SpringApplicationBuilder(
+                    com.oneul.shareroom.ShareroomApplication.class, ProviderConfiguration.class)
+                    .run("--server.port=0","--google.client.id=false","--spring.datasource.url="+url,
+                            "--spring.datasource.username="+user,"--spring.datasource.password="+POSTGRES.getPassword(),
+                            "--shareroom.push.worker.enabled=false","--shareroom.notices.scheduler.enabled=false")) {
+                int restoredPort = ((org.springframework.boot.web.server.context.WebServerApplicationContext)server).getWebServer().getPort();
+                var target = URI.create("http://localhost:"+restoredPort+"/api/teams");
+                var request = HttpRequest.newBuilder(target).header("Content-Type","application/json")
+                        .header("X-CSRF-TOKEN",successorCsrf).header("Idempotency-Key",UUID.randomUUID().toString())
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"복구 뒤 첫 저장\"}")).build();
+                var saved = successor.client.send(request,HttpResponse.BodyHandlers.ofString());
+                assertThat(saved.statusCode()).as(saved.body()).isEqualTo(201);
+                com.oneul.shareroom.RecoveryDrill.mark("restore survivor authenticated write HTTP 201");
+            }
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="SHAREROOM_RECOVERY_DRILL",matches="1")
+    void seesQueuedPushOnTheScopedOperatorDashboard() throws Exception {
+        var leader=signIn("drill-notice","복구 팀장");
+        var operator=signIn("drill-operator","복구 담당자");
+        String csrf=csrfToken(leader);
+        String team=createTeamPath(leader,csrf);
+        String room=createMeetingPath(leader,csrf,team,UNSCHEDULED_MEETING);
+        jdbc.update("INSERT INTO operator_roles(account_id,team_id) VALUES (?,?)",accountId(operator),pathId(team));
+        registerPush(leader,csrf,pushBody("https://push.example.test/drill-backlog"));
+        var issued=leader.postWithKey(room+"/notices",UUID.randomUUID().toString(),csrf,
+                "{\"title\":\"drill\",\"body\":\"queued\",\"audience\":\"TEAM\",\"membershipIds\":[],\"deliverAt\":null,\"sourceMessageId\":null}");
+        assertThat(issued.statusCode()).isEqualTo(202);
+        com.oneul.shareroom.RecoveryDrill.mark("push user notice accepted HTTP 202 while delivery paused");
+        var list=operator.get("/api/operator/runs?status=QUEUED");
+        assertThat(list.statusCode()).isEqualTo(200);
+        UUID dispatch=UUID.fromString(json.readTree(issued.body()).path("id").asString());
+        UUID runId=jdbc.queryForObject("""
+                SELECT a.id FROM notice_delivery_attempts a JOIN notice_recipients r ON r.id=a.recipient_id
+                WHERE r.dispatch_id=?
+                """,UUID.class,dispatch);
+        assertThat(json.readTree(list.body()).path("items")).anySatisfy(row ->
+                assertThat(row.path("id").asString()).isEqualTo(runId.toString()));
+        com.oneul.shareroom.RecoveryDrill.mark("push queued delivery visible on operator runs");
     }
 
     private String uploadDataFixture(Browser owner, String csrf, String name, String content, String meetingId) throws Exception {
@@ -4751,6 +4808,8 @@ class OidcSessionIntegrationTest {
             assertError(failure, 500, "SERVER_ERROR");
             reference = json.readTree(failure.body()).get("requestId").asString();
             assertThat(failure.headers().firstValue("X-Meeting-Failure-Reference")).contains(reference);
+            assertThat(owner.get("/actuator/health").statusCode()).isEqualTo(200);
+            com.oneul.shareroom.RecoveryDrill.mark("meeting health 200 and user received reference on 500");
             var second = owner.write(meetings, "POST", csrf, body);
             assertError(second, 500, "SERVER_ERROR");
             assertThat(json.readTree(second.body()).get("requestId").asString()).isNotEqualTo(reference);
@@ -4769,6 +4828,7 @@ class OidcSessionIntegrationTest {
         var detail = operator.get(lookup);
         assertThat(detail.statusCode()).isEqualTo(200);
         String id = json.readTree(detail.body()).get("incident").get("id").asString();
+        com.oneul.shareroom.RecoveryDrill.mark("meeting operator found incident by reference");
         var recovered = operator.write("/api/operator/incidents/" + id + "/recovered", "PUT", csrfToken(operator), "{}");
         assertThat(recovered.statusCode()).isEqualTo(200);
         assertThat(json.readTree(owner.get(mine).body()).get("recovered").asBoolean()).isTrue();
@@ -4779,6 +4839,7 @@ class OidcSessionIntegrationTest {
         assertThat(replay).doesNotExist();
         assertThat(json.readTree(operator.get(lookup).body()).get("incident").get("id").asString()).isEqualTo(id);
         assertThat(owner.write(meetings, "POST", csrf, body).statusCode()).isEqualTo(201);
+        com.oneul.shareroom.RecoveryDrill.mark("meeting user save resumed HTTP 201");
     }
 
     @Test

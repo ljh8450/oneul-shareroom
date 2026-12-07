@@ -1,0 +1,16 @@
+RECOVERY_DRILL 2026-12-06T20:23:34.644352300Z restore last included team write committed
+RECOVERY_DRILL 2026-12-06T20:23:34.905095800Z restore dump complete and later team write committed
+RECOVERY_DRILL 2026-12-06T20:23:36.894127600Z restore pre-dump write present post-dump write absent and ledgers reapplied
+RECOVERY_DRILL 2026-12-06T20:23:39.416300300Z restore survivor authenticated write HTTP 201
+RECOVERY_DRILL 2026-12-06T20:23:41.086640400Z ai operational DB confirms running job without reading input
+RECOVERY_DRILL 2026-12-06T20:23:41.086640400Z ai provider waiting and job status visible to user
+RECOVERY_DRILL 2026-12-06T20:23:41.132148100Z ai consent withdrawal complete and late result discarded
+RECOVERY_DRILL 2026-12-06T20:23:41.378836500Z push user notice accepted HTTP 202 while delivery paused
+RECOVERY_DRILL 2026-12-06T20:23:41.437715400Z push queued delivery visible on operator runs
+RECOVERY_DRILL 2026-12-06T20:23:44.341754900Z meeting health 200 and user received reference on 500
+RECOVERY_DRILL 2026-12-06T20:23:44.996853200Z meeting operator found incident by reference
+RECOVERY_DRILL 2026-12-06T20:23:46.002716300Z meeting user save resumed HTTP 201
+RECOVERY_DRILL 2026-12-06T20:23:50.348003800Z monitor third failed health probe recorded
+RECOVERY_DRILL 2026-12-06T20:23:50.386135800Z monitor incident and recovery persisted after two healthy probes
+RECOVERY_DRILL 2026-12-06T20:23:56.862694800Z push restored known-unsent job accepted once by test transport
+RECOVERY_DRILL 2026-12-06T20:23:56.925704300Z app closed and loopback health connection unavailable
