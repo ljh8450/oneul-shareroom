@@ -1,0 +1,16 @@
+hot team lock_read_p95_ms 78.749 conflicts 0/96
+hot member lock_read_p95_ms 11.977 conflicts 0/96
+hot version lock_read_p95_ms 2.392 conflicts 48/96
+hot shared lock_read_p95_ms 15.293 conflicts 0/96
+spread team lock_read_p95_ms 5.046 conflicts 0/96
+spread member lock_read_p95_ms 5.630 conflicts 0/96
+spread version lock_read_p95_ms 3.075 conflicts 0/96
+spread shared lock_read_p95_ms 6.476 conflicts 0/96
+quiet serial subscriber_sql 96 deliveries 0 poll_p95_ms 15.494
+quiet room subscriber_sql 108 deliveries 0 poll_p95_ms 13.203
+quiet notify subscriber_sql 0 deliveries 0 poll_p95_ms n/a
+quiet parallel subscriber_sql 96 deliveries 0 poll_p95_ms 4.720
+slow serial subscriber_sql 96 deliveries 96 event_p95_ms 49.548
+slow room subscriber_sql 108 deliveries 96 event_p95_ms 49.343
+slow notify subscriber_sql 96 deliveries 96 event_p95_ms 50.810
+slow parallel subscriber_sql 96 deliveries 96 event_p95_ms 37.714
