@@ -1,0 +1,10 @@
+BASELINE pool=4
+BASELINE http rows=100 round=1 n=20 p50_ms=26.482 p95_ms=30.473 errors=0 mean_bytes=25225
+BASELINE http rows=100 round=2 n=20 p50_ms=24.604 p95_ms=31.207 errors=0 mean_bytes=25225
+BASELINE http rows=100 round=3 n=20 p50_ms=30.671 p95_ms=43.978 errors=0 mean_bytes=25225
+BASELINE http rows=10000 round=1 n=20 p50_ms=67.567 p95_ms=98.273 errors=0 mean_bytes=2529027
+BASELINE http rows=10000 round=2 n=20 p50_ms=56.142 p95_ms=72.633 errors=0 mean_bytes=2529027
+BASELINE http rows=10000 round=3 n=20 p50_ms=57.960 p95_ms=70.088 errors=0 mean_bytes=2529027
+BASELINE notice round=1 n=20 p50_ms=59.717 p95_ms=103.998
+BASELINE notice round=2 n=20 p50_ms=41.599 p95_ms=95.496
+BASELINE notice round=3 n=20 p50_ms=57.511 p95_ms=99.846

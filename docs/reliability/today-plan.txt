@@ -1,0 +1,355 @@
+revision=1764063 rows=100 round=0
+                                                                                                           QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=178.97..179.22 rows=100 width=231) (actual rows=100 loops=1)
+   Sort Key: ((t.completed_at IS NOT NULL)), t.created_at, t.id
+   Sort Method: quicksort  Memory: 39kB
+   Buffers: shared hit=5
+   ->  Nested Loop Left Join  (cost=0.30..175.65 rows=100 width=231) (actual rows=100 loops=1)
+         Join Filter: (p.id = t.preparation_id)
+         Buffers: shared hit=5
+         ->  Index Scan using personal_tasks_owner_id_preparation_id_key on personal_tasks t  (cost=0.29..173.59 rows=100 width=170) (actual rows=100 loops=1)
+               Index Cond: (owner_id = 'b883bead-fae0-4d04-af06-d7f3503000eb'::uuid)
+               Filter: ((deleted_at IS NULL) AND (planned_date IS NULL) AND (due_at IS NULL))
+               Buffers: shared hit=5
+         ->  Materialize  (cost=0.01..0.06 rows=1 width=112) (actual rows=0 loops=100)
+               ->  Nested Loop  (cost=0.01..0.06 rows=1 width=112) (actual rows=0 loops=1)
+                     Join Filter: (t_1.id = member.team_id)
+                     ->  Hash Left Join  (cost=0.01..0.04 rows=1 width=128) (actual rows=0 loops=1)
+                           Hash Cond: (t_1.id = e.team_id)
+                           Filter: (((m.status)::text = ANY ('{UNSCHEDULED,SCHEDULED}'::text[])) OR (CASE WHEN (e.valid_until <= CURRENT_TIMESTAMP) THEN 3 ELSE e.history_depth END IS NULL) OR (ANY (m.id = (SubPlan 1).col1)))
+                           ->  Nested Loop  (cost=0.00..0.03 rows=1 width=144) (actual rows=0 loops=1)
+                                 Join Filter: ((t_1.id = m.team_id) AND (p.meeting_id = m.id))
+                                 ->  Nested Loop  (cost=0.00..0.01 rows=1 width=116) (actual rows=0 loops=1)
+                                       Join Filter: (t_1.id = p.team_id)
+                                       ->  Seq Scan on preparations p  (cost=0.00..0.00 rows=1 width=100) (actual rows=0 loops=1)
+                                             Filter: (revoked_at IS NULL)
+                                       ->  Seq Scan on teams t_1  (cost=0.00..0.00 rows=1 width=16) (never executed)
+                                 ->  Seq Scan on meetings m  (cost=0.00..0.00 rows=1 width=80) (never executed)
+                           ->  Hash  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                                 ->  Seq Scan on team_entitlements e  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                           SubPlan 1
+                             ->  Limit  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                   ->  Sort  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                         Sort Key: recent.updated_at DESC, recent.id
+                                         ->  Seq Scan on meetings recent  (cost=0.00..0.00 rows=1 width=24) (never executed)
+                                               Filter: (((status)::text = ANY ('{COMPLETED,CANCELED}'::text[])) AND (team_id = m.team_id))
+                     ->  Seq Scan on memberships member  (cost=0.00..0.00 rows=1 width=32) (never executed)
+                           Filter: ((revoked_at IS NULL) AND (account_id = 'b883bead-fae0-4d04-af06-d7f3503000eb'::uuid))
+ Planning:
+   Buffers: shared hit=188 read=10
+ Planning Time: 2.076 ms
+ Execution Time: 0.220 ms
+(39 rows)
+
+revision=1764063 rows=100 round=1
+                                                                                                           QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=178.97..179.22 rows=100 width=231) (actual rows=100 loops=1)
+   Sort Key: ((t.completed_at IS NOT NULL)), t.created_at, t.id
+   Sort Method: quicksort  Memory: 39kB
+   Buffers: shared hit=5
+   ->  Nested Loop Left Join  (cost=0.30..175.65 rows=100 width=231) (actual rows=100 loops=1)
+         Join Filter: (p.id = t.preparation_id)
+         Buffers: shared hit=5
+         ->  Index Scan using personal_tasks_owner_id_preparation_id_key on personal_tasks t  (cost=0.29..173.59 rows=100 width=170) (actual rows=100 loops=1)
+               Index Cond: (owner_id = 'b883bead-fae0-4d04-af06-d7f3503000eb'::uuid)
+               Filter: ((deleted_at IS NULL) AND (planned_date IS NULL) AND (due_at IS NULL))
+               Buffers: shared hit=5
+         ->  Materialize  (cost=0.01..0.06 rows=1 width=112) (actual rows=0 loops=100)
+               ->  Nested Loop  (cost=0.01..0.06 rows=1 width=112) (actual rows=0 loops=1)
+                     Join Filter: (t_1.id = member.team_id)
+                     ->  Hash Left Join  (cost=0.01..0.04 rows=1 width=128) (actual rows=0 loops=1)
+                           Hash Cond: (t_1.id = e.team_id)
+                           Filter: (((m.status)::text = ANY ('{UNSCHEDULED,SCHEDULED}'::text[])) OR (CASE WHEN (e.valid_until <= CURRENT_TIMESTAMP) THEN 3 ELSE e.history_depth END IS NULL) OR (ANY (m.id = (SubPlan 1).col1)))
+                           ->  Nested Loop  (cost=0.00..0.03 rows=1 width=144) (actual rows=0 loops=1)
+                                 Join Filter: ((t_1.id = m.team_id) AND (p.meeting_id = m.id))
+                                 ->  Nested Loop  (cost=0.00..0.01 rows=1 width=116) (actual rows=0 loops=1)
+                                       Join Filter: (t_1.id = p.team_id)
+                                       ->  Seq Scan on preparations p  (cost=0.00..0.00 rows=1 width=100) (actual rows=0 loops=1)
+                                             Filter: (revoked_at IS NULL)
+                                       ->  Seq Scan on teams t_1  (cost=0.00..0.00 rows=1 width=16) (never executed)
+                                 ->  Seq Scan on meetings m  (cost=0.00..0.00 rows=1 width=80) (never executed)
+                           ->  Hash  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                                 ->  Seq Scan on team_entitlements e  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                           SubPlan 1
+                             ->  Limit  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                   ->  Sort  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                         Sort Key: recent.updated_at DESC, recent.id
+                                         ->  Seq Scan on meetings recent  (cost=0.00..0.00 rows=1 width=24) (never executed)
+                                               Filter: (((status)::text = ANY ('{COMPLETED,CANCELED}'::text[])) AND (team_id = m.team_id))
+                     ->  Seq Scan on memberships member  (cost=0.00..0.00 rows=1 width=32) (never executed)
+                           Filter: ((revoked_at IS NULL) AND (account_id = 'b883bead-fae0-4d04-af06-d7f3503000eb'::uuid))
+ Planning:
+   Buffers: shared hit=20
+ Planning Time: 0.830 ms
+ Execution Time: 0.112 ms
+(39 rows)
+
+revision=1764063 rows=100 round=2
+                                                                                                           QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=178.97..179.22 rows=100 width=231) (actual rows=100 loops=1)
+   Sort Key: ((t.completed_at IS NOT NULL)), t.created_at, t.id
+   Sort Method: quicksort  Memory: 39kB
+   Buffers: shared hit=5
+   ->  Nested Loop Left Join  (cost=0.30..175.65 rows=100 width=231) (actual rows=100 loops=1)
+         Join Filter: (p.id = t.preparation_id)
+         Buffers: shared hit=5
+         ->  Index Scan using personal_tasks_owner_id_preparation_id_key on personal_tasks t  (cost=0.29..173.59 rows=100 width=170) (actual rows=100 loops=1)
+               Index Cond: (owner_id = 'b883bead-fae0-4d04-af06-d7f3503000eb'::uuid)
+               Filter: ((deleted_at IS NULL) AND (planned_date IS NULL) AND (due_at IS NULL))
+               Buffers: shared hit=5
+         ->  Materialize  (cost=0.01..0.06 rows=1 width=112) (actual rows=0 loops=100)
+               ->  Nested Loop  (cost=0.01..0.06 rows=1 width=112) (actual rows=0 loops=1)
+                     Join Filter: (t_1.id = member.team_id)
+                     ->  Hash Left Join  (cost=0.01..0.04 rows=1 width=128) (actual rows=0 loops=1)
+                           Hash Cond: (t_1.id = e.team_id)
+                           Filter: (((m.status)::text = ANY ('{UNSCHEDULED,SCHEDULED}'::text[])) OR (CASE WHEN (e.valid_until <= CURRENT_TIMESTAMP) THEN 3 ELSE e.history_depth END IS NULL) OR (ANY (m.id = (SubPlan 1).col1)))
+                           ->  Nested Loop  (cost=0.00..0.03 rows=1 width=144) (actual rows=0 loops=1)
+                                 Join Filter: ((t_1.id = m.team_id) AND (p.meeting_id = m.id))
+                                 ->  Nested Loop  (cost=0.00..0.01 rows=1 width=116) (actual rows=0 loops=1)
+                                       Join Filter: (t_1.id = p.team_id)
+                                       ->  Seq Scan on preparations p  (cost=0.00..0.00 rows=1 width=100) (actual rows=0 loops=1)
+                                             Filter: (revoked_at IS NULL)
+                                       ->  Seq Scan on teams t_1  (cost=0.00..0.00 rows=1 width=16) (never executed)
+                                 ->  Seq Scan on meetings m  (cost=0.00..0.00 rows=1 width=80) (never executed)
+                           ->  Hash  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                                 ->  Seq Scan on team_entitlements e  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                           SubPlan 1
+                             ->  Limit  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                   ->  Sort  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                         Sort Key: recent.updated_at DESC, recent.id
+                                         ->  Seq Scan on meetings recent  (cost=0.00..0.00 rows=1 width=24) (never executed)
+                                               Filter: (((status)::text = ANY ('{COMPLETED,CANCELED}'::text[])) AND (team_id = m.team_id))
+                     ->  Seq Scan on memberships member  (cost=0.00..0.00 rows=1 width=32) (never executed)
+                           Filter: ((revoked_at IS NULL) AND (account_id = 'b883bead-fae0-4d04-af06-d7f3503000eb'::uuid))
+ Planning:
+   Buffers: shared hit=20
+ Planning Time: 0.997 ms
+ Execution Time: 0.104 ms
+(39 rows)
+
+revision=1764063 rows=100 round=3
+                                                                                                           QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=178.97..179.22 rows=100 width=231) (actual rows=100 loops=1)
+   Sort Key: ((t.completed_at IS NOT NULL)), t.created_at, t.id
+   Sort Method: quicksort  Memory: 39kB
+   Buffers: shared hit=5
+   ->  Nested Loop Left Join  (cost=0.30..175.65 rows=100 width=231) (actual rows=100 loops=1)
+         Join Filter: (p.id = t.preparation_id)
+         Buffers: shared hit=5
+         ->  Index Scan using personal_tasks_owner_id_preparation_id_key on personal_tasks t  (cost=0.29..173.59 rows=100 width=170) (actual rows=100 loops=1)
+               Index Cond: (owner_id = 'b883bead-fae0-4d04-af06-d7f3503000eb'::uuid)
+               Filter: ((deleted_at IS NULL) AND (planned_date IS NULL) AND (due_at IS NULL))
+               Buffers: shared hit=5
+         ->  Materialize  (cost=0.01..0.06 rows=1 width=112) (actual rows=0 loops=100)
+               ->  Nested Loop  (cost=0.01..0.06 rows=1 width=112) (actual rows=0 loops=1)
+                     Join Filter: (t_1.id = member.team_id)
+                     ->  Hash Left Join  (cost=0.01..0.04 rows=1 width=128) (actual rows=0 loops=1)
+                           Hash Cond: (t_1.id = e.team_id)
+                           Filter: (((m.status)::text = ANY ('{UNSCHEDULED,SCHEDULED}'::text[])) OR (CASE WHEN (e.valid_until <= CURRENT_TIMESTAMP) THEN 3 ELSE e.history_depth END IS NULL) OR (ANY (m.id = (SubPlan 1).col1)))
+                           ->  Nested Loop  (cost=0.00..0.03 rows=1 width=144) (actual rows=0 loops=1)
+                                 Join Filter: ((t_1.id = m.team_id) AND (p.meeting_id = m.id))
+                                 ->  Nested Loop  (cost=0.00..0.01 rows=1 width=116) (actual rows=0 loops=1)
+                                       Join Filter: (t_1.id = p.team_id)
+                                       ->  Seq Scan on preparations p  (cost=0.00..0.00 rows=1 width=100) (actual rows=0 loops=1)
+                                             Filter: (revoked_at IS NULL)
+                                       ->  Seq Scan on teams t_1  (cost=0.00..0.00 rows=1 width=16) (never executed)
+                                 ->  Seq Scan on meetings m  (cost=0.00..0.00 rows=1 width=80) (never executed)
+                           ->  Hash  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                                 ->  Seq Scan on team_entitlements e  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                           SubPlan 1
+                             ->  Limit  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                   ->  Sort  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                         Sort Key: recent.updated_at DESC, recent.id
+                                         ->  Seq Scan on meetings recent  (cost=0.00..0.00 rows=1 width=24) (never executed)
+                                               Filter: (((status)::text = ANY ('{COMPLETED,CANCELED}'::text[])) AND (team_id = m.team_id))
+                     ->  Seq Scan on memberships member  (cost=0.00..0.00 rows=1 width=32) (never executed)
+                           Filter: ((revoked_at IS NULL) AND (account_id = 'b883bead-fae0-4d04-af06-d7f3503000eb'::uuid))
+ Planning:
+   Buffers: shared hit=20
+ Planning Time: 0.873 ms
+ Execution Time: 0.102 ms
+(39 rows)
+
+revision=1764063 rows=10000 round=0
+                                                                                                           QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=1093.21..1118.21 rows=10000 width=231) (actual rows=10000 loops=1)
+   Sort Key: ((t.completed_at IS NOT NULL)), t.created_at, t.id
+   Sort Method: quicksort  Memory: 1869kB
+   Buffers: shared hit=215
+   ->  Hash Left Join  (cost=0.07..428.83 rows=10000 width=231) (actual rows=10000 loops=1)
+         Hash Cond: (t.preparation_id = p.id)
+         Buffers: shared hit=215
+         ->  Seq Scan on personal_tasks t  (cost=0.00..341.25 rows=10000 width=170) (actual rows=10000 loops=1)
+               Filter: ((deleted_at IS NULL) AND (planned_date IS NULL) AND (due_at IS NULL) AND (owner_id = '9f6b62ad-1432-20e1-f918-1337e2272c4b'::uuid))
+               Rows Removed by Filter: 100
+               Buffers: shared hit=215
+         ->  Hash  (cost=0.06..0.06 rows=1 width=112) (actual rows=0 loops=1)
+               Buckets: 1024  Batches: 1  Memory Usage: 8kB
+               ->  Nested Loop  (cost=0.01..0.06 rows=1 width=112) (actual rows=0 loops=1)
+                     Join Filter: (t_1.id = member.team_id)
+                     ->  Hash Left Join  (cost=0.01..0.04 rows=1 width=128) (actual rows=0 loops=1)
+                           Hash Cond: (t_1.id = e.team_id)
+                           Filter: (((m.status)::text = ANY ('{UNSCHEDULED,SCHEDULED}'::text[])) OR (CASE WHEN (e.valid_until <= CURRENT_TIMESTAMP) THEN 3 ELSE e.history_depth END IS NULL) OR (ANY (m.id = (SubPlan 1).col1)))
+                           ->  Nested Loop  (cost=0.00..0.03 rows=1 width=144) (actual rows=0 loops=1)
+                                 Join Filter: ((t_1.id = m.team_id) AND (p.meeting_id = m.id))
+                                 ->  Nested Loop  (cost=0.00..0.01 rows=1 width=116) (actual rows=0 loops=1)
+                                       Join Filter: (t_1.id = p.team_id)
+                                       ->  Seq Scan on preparations p  (cost=0.00..0.00 rows=1 width=100) (actual rows=0 loops=1)
+                                             Filter: (revoked_at IS NULL)
+                                       ->  Seq Scan on teams t_1  (cost=0.00..0.00 rows=1 width=16) (never executed)
+                                 ->  Seq Scan on meetings m  (cost=0.00..0.00 rows=1 width=80) (never executed)
+                           ->  Hash  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                                 ->  Seq Scan on team_entitlements e  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                           SubPlan 1
+                             ->  Limit  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                   ->  Sort  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                         Sort Key: recent.updated_at DESC, recent.id
+                                         ->  Seq Scan on meetings recent  (cost=0.00..0.00 rows=1 width=24) (never executed)
+                                               Filter: (((status)::text = ANY ('{COMPLETED,CANCELED}'::text[])) AND (team_id = m.team_id))
+                     ->  Seq Scan on memberships member  (cost=0.00..0.00 rows=1 width=32) (never executed)
+                           Filter: ((revoked_at IS NULL) AND (account_id = '9f6b62ad-1432-20e1-f918-1337e2272c4b'::uuid))
+ Planning:
+   Buffers: shared hit=20
+ Planning Time: 1.014 ms
+ Execution Time: 5.373 ms
+(40 rows)
+
+revision=1764063 rows=10000 round=1
+                                                                                                           QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=1093.21..1118.21 rows=10000 width=231) (actual rows=10000 loops=1)
+   Sort Key: ((t.completed_at IS NOT NULL)), t.created_at, t.id
+   Sort Method: quicksort  Memory: 1869kB
+   Buffers: shared hit=215
+   ->  Hash Left Join  (cost=0.07..428.83 rows=10000 width=231) (actual rows=10000 loops=1)
+         Hash Cond: (t.preparation_id = p.id)
+         Buffers: shared hit=215
+         ->  Seq Scan on personal_tasks t  (cost=0.00..341.25 rows=10000 width=170) (actual rows=10000 loops=1)
+               Filter: ((deleted_at IS NULL) AND (planned_date IS NULL) AND (due_at IS NULL) AND (owner_id = '9f6b62ad-1432-20e1-f918-1337e2272c4b'::uuid))
+               Rows Removed by Filter: 100
+               Buffers: shared hit=215
+         ->  Hash  (cost=0.06..0.06 rows=1 width=112) (actual rows=0 loops=1)
+               Buckets: 1024  Batches: 1  Memory Usage: 8kB
+               ->  Nested Loop  (cost=0.01..0.06 rows=1 width=112) (actual rows=0 loops=1)
+                     Join Filter: (t_1.id = member.team_id)
+                     ->  Hash Left Join  (cost=0.01..0.04 rows=1 width=128) (actual rows=0 loops=1)
+                           Hash Cond: (t_1.id = e.team_id)
+                           Filter: (((m.status)::text = ANY ('{UNSCHEDULED,SCHEDULED}'::text[])) OR (CASE WHEN (e.valid_until <= CURRENT_TIMESTAMP) THEN 3 ELSE e.history_depth END IS NULL) OR (ANY (m.id = (SubPlan 1).col1)))
+                           ->  Nested Loop  (cost=0.00..0.03 rows=1 width=144) (actual rows=0 loops=1)
+                                 Join Filter: ((t_1.id = m.team_id) AND (p.meeting_id = m.id))
+                                 ->  Nested Loop  (cost=0.00..0.01 rows=1 width=116) (actual rows=0 loops=1)
+                                       Join Filter: (t_1.id = p.team_id)
+                                       ->  Seq Scan on preparations p  (cost=0.00..0.00 rows=1 width=100) (actual rows=0 loops=1)
+                                             Filter: (revoked_at IS NULL)
+                                       ->  Seq Scan on teams t_1  (cost=0.00..0.00 rows=1 width=16) (never executed)
+                                 ->  Seq Scan on meetings m  (cost=0.00..0.00 rows=1 width=80) (never executed)
+                           ->  Hash  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                                 ->  Seq Scan on team_entitlements e  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                           SubPlan 1
+                             ->  Limit  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                   ->  Sort  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                         Sort Key: recent.updated_at DESC, recent.id
+                                         ->  Seq Scan on meetings recent  (cost=0.00..0.00 rows=1 width=24) (never executed)
+                                               Filter: (((status)::text = ANY ('{COMPLETED,CANCELED}'::text[])) AND (team_id = m.team_id))
+                     ->  Seq Scan on memberships member  (cost=0.00..0.00 rows=1 width=32) (never executed)
+                           Filter: ((revoked_at IS NULL) AND (account_id = '9f6b62ad-1432-20e1-f918-1337e2272c4b'::uuid))
+ Planning:
+   Buffers: shared hit=20
+ Planning Time: 0.912 ms
+ Execution Time: 4.637 ms
+(40 rows)
+
+revision=1764063 rows=10000 round=2
+                                                                                                           QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=1093.21..1118.21 rows=10000 width=231) (actual rows=10000 loops=1)
+   Sort Key: ((t.completed_at IS NOT NULL)), t.created_at, t.id
+   Sort Method: quicksort  Memory: 1869kB
+   Buffers: shared hit=215
+   ->  Hash Left Join  (cost=0.07..428.83 rows=10000 width=231) (actual rows=10000 loops=1)
+         Hash Cond: (t.preparation_id = p.id)
+         Buffers: shared hit=215
+         ->  Seq Scan on personal_tasks t  (cost=0.00..341.25 rows=10000 width=170) (actual rows=10000 loops=1)
+               Filter: ((deleted_at IS NULL) AND (planned_date IS NULL) AND (due_at IS NULL) AND (owner_id = '9f6b62ad-1432-20e1-f918-1337e2272c4b'::uuid))
+               Rows Removed by Filter: 100
+               Buffers: shared hit=215
+         ->  Hash  (cost=0.06..0.06 rows=1 width=112) (actual rows=0 loops=1)
+               Buckets: 1024  Batches: 1  Memory Usage: 8kB
+               ->  Nested Loop  (cost=0.01..0.06 rows=1 width=112) (actual rows=0 loops=1)
+                     Join Filter: (t_1.id = member.team_id)
+                     ->  Hash Left Join  (cost=0.01..0.04 rows=1 width=128) (actual rows=0 loops=1)
+                           Hash Cond: (t_1.id = e.team_id)
+                           Filter: (((m.status)::text = ANY ('{UNSCHEDULED,SCHEDULED}'::text[])) OR (CASE WHEN (e.valid_until <= CURRENT_TIMESTAMP) THEN 3 ELSE e.history_depth END IS NULL) OR (ANY (m.id = (SubPlan 1).col1)))
+                           ->  Nested Loop  (cost=0.00..0.03 rows=1 width=144) (actual rows=0 loops=1)
+                                 Join Filter: ((t_1.id = m.team_id) AND (p.meeting_id = m.id))
+                                 ->  Nested Loop  (cost=0.00..0.01 rows=1 width=116) (actual rows=0 loops=1)
+                                       Join Filter: (t_1.id = p.team_id)
+                                       ->  Seq Scan on preparations p  (cost=0.00..0.00 rows=1 width=100) (actual rows=0 loops=1)
+                                             Filter: (revoked_at IS NULL)
+                                       ->  Seq Scan on teams t_1  (cost=0.00..0.00 rows=1 width=16) (never executed)
+                                 ->  Seq Scan on meetings m  (cost=0.00..0.00 rows=1 width=80) (never executed)
+                           ->  Hash  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                                 ->  Seq Scan on team_entitlements e  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                           SubPlan 1
+                             ->  Limit  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                   ->  Sort  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                         Sort Key: recent.updated_at DESC, recent.id
+                                         ->  Seq Scan on meetings recent  (cost=0.00..0.00 rows=1 width=24) (never executed)
+                                               Filter: (((status)::text = ANY ('{COMPLETED,CANCELED}'::text[])) AND (team_id = m.team_id))
+                     ->  Seq Scan on memberships member  (cost=0.00..0.00 rows=1 width=32) (never executed)
+                           Filter: ((revoked_at IS NULL) AND (account_id = '9f6b62ad-1432-20e1-f918-1337e2272c4b'::uuid))
+ Planning:
+   Buffers: shared hit=20
+ Planning Time: 0.921 ms
+ Execution Time: 4.434 ms
+(40 rows)
+
+revision=1764063 rows=10000 round=3
+                                                                                                           QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=1093.21..1118.21 rows=10000 width=231) (actual rows=10000 loops=1)
+   Sort Key: ((t.completed_at IS NOT NULL)), t.created_at, t.id
+   Sort Method: quicksort  Memory: 1869kB
+   Buffers: shared hit=215
+   ->  Hash Left Join  (cost=0.07..428.83 rows=10000 width=231) (actual rows=10000 loops=1)
+         Hash Cond: (t.preparation_id = p.id)
+         Buffers: shared hit=215
+         ->  Seq Scan on personal_tasks t  (cost=0.00..341.25 rows=10000 width=170) (actual rows=10000 loops=1)
+               Filter: ((deleted_at IS NULL) AND (planned_date IS NULL) AND (due_at IS NULL) AND (owner_id = '9f6b62ad-1432-20e1-f918-1337e2272c4b'::uuid))
+               Rows Removed by Filter: 100
+               Buffers: shared hit=215
+         ->  Hash  (cost=0.06..0.06 rows=1 width=112) (actual rows=0 loops=1)
+               Buckets: 1024  Batches: 1  Memory Usage: 8kB
+               ->  Nested Loop  (cost=0.01..0.06 rows=1 width=112) (actual rows=0 loops=1)
+                     Join Filter: (t_1.id = member.team_id)
+                     ->  Hash Left Join  (cost=0.01..0.04 rows=1 width=128) (actual rows=0 loops=1)
+                           Hash Cond: (t_1.id = e.team_id)
+                           Filter: (((m.status)::text = ANY ('{UNSCHEDULED,SCHEDULED}'::text[])) OR (CASE WHEN (e.valid_until <= CURRENT_TIMESTAMP) THEN 3 ELSE e.history_depth END IS NULL) OR (ANY (m.id = (SubPlan 1).col1)))
+                           ->  Nested Loop  (cost=0.00..0.03 rows=1 width=144) (actual rows=0 loops=1)
+                                 Join Filter: ((t_1.id = m.team_id) AND (p.meeting_id = m.id))
+                                 ->  Nested Loop  (cost=0.00..0.01 rows=1 width=116) (actual rows=0 loops=1)
+                                       Join Filter: (t_1.id = p.team_id)
+                                       ->  Seq Scan on preparations p  (cost=0.00..0.00 rows=1 width=100) (actual rows=0 loops=1)
+                                             Filter: (revoked_at IS NULL)
+                                       ->  Seq Scan on teams t_1  (cost=0.00..0.00 rows=1 width=16) (never executed)
+                                 ->  Seq Scan on meetings m  (cost=0.00..0.00 rows=1 width=80) (never executed)
+                           ->  Hash  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                                 ->  Seq Scan on team_entitlements e  (cost=0.00..0.00 rows=1 width=28) (never executed)
+                           SubPlan 1
+                             ->  Limit  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                   ->  Sort  (cost=0.01..0.02 rows=1 width=24) (never executed)
+                                         Sort Key: recent.updated_at DESC, recent.id
+                                         ->  Seq Scan on meetings recent  (cost=0.00..0.00 rows=1 width=24) (never executed)
+                                               Filter: (((status)::text = ANY ('{COMPLETED,CANCELED}'::text[])) AND (team_id = m.team_id))
+                     ->  Seq Scan on memberships member  (cost=0.00..0.00 rows=1 width=32) (never executed)
+                           Filter: ((revoked_at IS NULL) AND (account_id = '9f6b62ad-1432-20e1-f918-1337e2272c4b'::uuid))
+ Planning:
+   Buffers: shared hit=20
+ Planning Time: 0.779 ms
+ Execution Time: 4.299 ms
+(40 rows)
