@@ -1,0 +1,334 @@
+small baseline first history
+Limit  (cost=354.23..354.28 rows=21 width=180) (actual time=0.187..0.198 rows=21 loops=1)
+  Buffers: shared hit=8
+Sort Method: top-N heapsort  Memory: 29kB
+Execution Time: 0.823 ms
+
+small baseline first operations
+Limit  (cost=299.96..299.97 rows=6 width=237) (actual time=2.251..2.271 rows=21 loops=1)
+  Buffers: shared hit=387
+Sort Method: top-N heapsort  Memory: 36kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 2.583 ms
+
+small baseline deep history
+Limit  (cost=195.22..195.25 rows=10 width=180) (actual time=0.065..0.072 rows=19 loops=1)
+  Buffers: shared hit=8
+Sort Method: quicksort  Memory: 27kB
+Execution Time: 0.219 ms
+
+small baseline deep operations
+Limit  (cost=299.87..299.87 rows=2 width=237) (actual time=2.030..2.042 rows=19 loops=1)
+  Buffers: shared hit=387
+Sort Method: quicksort  Memory: 29kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 2.239 ms
+
+small baseline empty history
+Limit  (cost=354.23..354.28 rows=21 width=180) (actual time=0.078..0.083 rows=0 loops=1)
+  Buffers: shared hit=8
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 0.240 ms
+
+small baseline empty operations
+Limit  (cost=299.91..299.91 rows=1 width=237) (actual time=2.180..2.196 rows=0 loops=1)
+  Buffers: shared hit=387
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 2.412 ms
+
+small index first history
+Limit  (cost=354.23..354.28 rows=21 width=180) (actual time=0.108..0.114 rows=21 loops=1)
+  Buffers: shared hit=8
+Sort Method: top-N heapsort  Memory: 29kB
+Execution Time: 0.267 ms
+
+small index first operations
+Limit  (cost=299.96..299.97 rows=6 width=237) (actual time=1.915..1.935 rows=21 loops=1)
+  Buffers: shared hit=387
+Sort Method: top-N heapsort  Memory: 36kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 2.129 ms
+
+small index deep history
+Limit  (cost=195.22..195.25 rows=10 width=180) (actual time=0.089..0.098 rows=19 loops=1)
+  Buffers: shared hit=8
+Sort Method: quicksort  Memory: 27kB
+Execution Time: 0.381 ms
+
+small index deep operations
+Limit  (cost=299.87..299.87 rows=2 width=237) (actual time=2.147..2.170 rows=19 loops=1)
+  Buffers: shared hit=387
+Sort Method: quicksort  Memory: 29kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 2.407 ms
+
+small index empty history
+Limit  (cost=354.23..354.28 rows=21 width=180) (actual time=0.087..0.092 rows=0 loops=1)
+  Buffers: shared hit=8
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 0.319 ms
+
+small index empty operations
+Limit  (cost=299.91..299.91 rows=1 width=237) (actual time=1.832..1.840 rows=0 loops=1)
+  Buffers: shared hit=387
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 2.027 ms
+
+small pushdown first history
+Limit  (cost=247.44..247.49 rows=21 width=180) (actual time=0.096..0.102 rows=21 loops=1)
+  Buffers: shared hit=8
+Sort Method: quicksort  Memory: 27kB
+Sort Method: top-N heapsort  Memory: 29kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 0.272 ms
+
+small pushdown first operations
+Limit  (cost=581.66..581.75 rows=7 width=237) (actual time=3.772..3.821 rows=21 loops=1)
+  Buffers: shared hit=454
+Sort Method: quicksort  Memory: 25kB
+Sort Method: top-N heapsort  Memory: 36kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 4.744 ms
+
+small pushdown deep history
+Limit  (cost=160.41..160.44 rows=12 width=180) (actual time=0.070..0.077 rows=19 loops=1)
+  Buffers: shared hit=8
+Sort Method: quicksort  Memory: 27kB
+Sort Method: quicksort  Memory: 27kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 0.256 ms
+
+small pushdown deep operations
+Limit  (cost=581.57..581.61 rows=3 width=237) (actual time=3.654..3.684 rows=19 loops=1)
+  Buffers: shared hit=454
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 29kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 4.573 ms
+
+small pushdown empty history
+Limit  (cost=247.44..247.49 rows=21 width=180) (actual time=0.058..0.064 rows=0 loops=1)
+  Buffers: shared hit=8
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 0.243 ms
+
+small pushdown empty operations
+Limit  (cost=581.65..581.65 rows=2 width=237) (actual time=3.864..3.905 rows=0 loops=1)
+  Buffers: shared hit=454
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 4.841 ms
+
+small snapshot first history
+Limit  (cost=4.30..4.35 rows=21 width=109) (actual time=0.054..0.057 rows=21 loops=1)
+  Buffers: shared hit=1
+Sort Method: top-N heapsort  Memory: 29kB
+Execution Time: 0.065 ms
+
+small snapshot first operations
+Limit  (cost=0.14..4.21 rows=21 width=162) (actual time=0.004..0.007 rows=21 loops=1)
+  Buffers: shared hit=2
+Execution Time: 0.013 ms
+
+small snapshot deep history
+Limit  (cost=3.41..3.42 rows=1 width=109) (actual time=0.023..0.025 rows=19 loops=1)
+  Buffers: shared hit=1
+Sort Method: quicksort  Memory: 27kB
+Execution Time: 0.033 ms
+
+small snapshot deep operations
+Limit  (cost=3.58..3.62 rows=18 width=162) (actual time=0.013..0.015 rows=19 loops=1)
+  Buffers: shared hit=2
+Sort Method: quicksort  Memory: 29kB
+Execution Time: 0.022 ms
+
+small snapshot empty history
+Limit  (cost=4.30..4.35 rows=21 width=109) (actual time=0.022..0.022 rows=0 loops=1)
+  Buffers: shared hit=1
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 0.030 ms
+
+small snapshot empty operations
+Limit  (cost=3.01..3.01 rows=1 width=162) (actual time=0.013..0.013 rows=0 loops=1)
+  Buffers: shared hit=2
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 0.020 ms
+
+hot baseline first history
+Limit  (cost=3734.15..3734.21 rows=21 width=180) (actual time=0.805..0.813 rows=21 loops=1)
+  Buffers: shared hit=23
+Sort Method: top-N heapsort  Memory: 30kB
+Execution Time: 0.989 ms
+
+hot baseline first operations
+Limit  (cost=299.96..299.97 rows=6 width=237) (actual time=5.311..5.334 rows=21 loops=1)
+  Buffers: shared hit=4867
+Sort Method: top-N heapsort  Memory: 36kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 5.530 ms
+
+hot baseline deep history
+Limit  (cost=1333.72..1333.78 rows=21 width=180) (actual time=0.381..0.390 rows=21 loops=1)
+  Buffers: shared hit=23
+Sort Method: top-N heapsort  Memory: 29kB
+Execution Time: 0.572 ms
+
+hot baseline deep operations
+Limit  (cost=299.87..299.87 rows=2 width=237) (actual time=5.893..5.923 rows=21 loops=1)
+  Buffers: shared hit=4867
+Sort Method: top-N heapsort  Memory: 36kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 6.152 ms
+
+hot baseline empty history
+Limit  (cost=3734.15..3734.21 rows=21 width=180) (actual time=0.577..0.583 rows=0 loops=1)
+  Buffers: shared hit=23
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 0.765 ms
+
+hot baseline empty operations
+Limit  (cost=299.91..299.91 rows=1 width=237) (actual time=4.804..4.822 rows=0 loops=1)
+  Buffers: shared hit=4867
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 5.018 ms
+
+hot index first history
+Limit  (cost=1459.42..1459.47 rows=21 width=180) (actual time=0.857..0.869 rows=21 loops=1)
+  Buffers: shared hit=23
+Sort Method: top-N heapsort  Memory: 30kB
+Execution Time: 1.042 ms
+
+hot index first operations
+Limit  (cost=275.96..275.97 rows=6 width=237) (actual time=5.563..5.578 rows=21 loops=1)
+  Buffers: shared hit=3668
+Sort Method: top-N heapsort  Memory: 36kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 5.771 ms
+
+hot index deep history
+Limit  (cost=567.94..567.99 rows=21 width=180) (actual time=0.305..0.312 rows=21 loops=1)
+  Buffers: shared hit=23
+Sort Method: top-N heapsort  Memory: 29kB
+Execution Time: 0.489 ms
+
+hot index deep operations
+Limit  (cost=275.87..275.87 rows=2 width=237) (actual time=5.039..5.061 rows=21 loops=1)
+  Buffers: shared hit=3668
+Sort Method: top-N heapsort  Memory: 36kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 5.266 ms
+
+hot index empty history
+Limit  (cost=1459.42..1459.47 rows=21 width=180) (actual time=0.599..0.605 rows=0 loops=1)
+  Buffers: shared hit=23
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 0.776 ms
+
+hot index empty operations
+Limit  (cost=275.91..275.91 rows=1 width=237) (actual time=4.909..4.930 rows=0 loops=1)
+  Buffers: shared hit=3668
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 5.167 ms
+
+hot pushdown first history
+Limit  (cost=131.13..131.18 rows=21 width=180) (actual time=0.088..0.096 rows=21 loops=1)
+  Buffers: shared hit=27
+Sort Method: quicksort  Memory: 27kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 0.292 ms
+
+hot pushdown first operations
+Limit  (cost=553.66..553.75 rows=7 width=237) (actual time=7.508..7.536 rows=21 loops=1)
+  Buffers: shared hit=3735
+Sort Method: quicksort  Memory: 25kB
+Sort Method: top-N heapsort  Memory: 36kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 8.463 ms
+
+hot pushdown deep history
+Limit  (cost=147.96..148.01 rows=21 width=180) (actual time=0.250..0.257 rows=21 loops=1)
+  Buffers: shared hit=878
+Sort Method: quicksort  Memory: 27kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 0.428 ms
+
+hot pushdown deep operations
+Limit  (cost=553.57..553.61 rows=3 width=237) (actual time=6.824..6.871 rows=21 loops=1)
+  Buffers: shared hit=3735
+Sort Method: quicksort  Memory: 25kB
+Sort Method: top-N heapsort  Memory: 36kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 7.766 ms
+
+hot pushdown empty history
+Limit  (cost=131.13..131.18 rows=21 width=180) (actual time=0.486..0.492 rows=0 loops=1)
+  Buffers: shared hit=1138
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 0.662 ms
+
+hot pushdown empty operations
+Limit  (cost=553.65..553.65 rows=2 width=237) (actual time=7.051..7.115 rows=0 loops=1)
+  Buffers: shared hit=3735
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 8.129 ms
+
+hot snapshot first history
+Limit  (cost=0.28..3.69 rows=21 width=111) (actual time=0.009..0.019 rows=21 loops=1)
+  Buffers: shared hit=23
+Execution Time: 0.026 ms
+
+hot snapshot first operations
+Limit  (cost=0.28..2.48 rows=21 width=162) (actual time=0.006..0.010 rows=21 loops=1)
+  Buffers: shared hit=3
+Execution Time: 0.017 ms
+
+hot snapshot deep history
+Limit  (cost=0.28..6.06 rows=1 width=111) (actual time=0.013..0.023 rows=21 loops=1)
+  Buffers: shared hit=23
+Execution Time: 0.031 ms
+
+hot snapshot deep operations
+Limit  (cost=0.28..5.57 rows=21 width=162) (actual time=0.006..0.009 rows=21 loops=1)
+  Buffers: shared hit=3
+Execution Time: 0.016 ms
+
+hot snapshot empty history
+Limit  (cost=0.28..3.69 rows=21 width=111) (actual time=0.423..0.424 rows=0 loops=1)
+  Buffers: shared hit=1109
+Execution Time: 0.431 ms
+
+hot snapshot empty operations
+Limit  (cost=47.01..47.02 rows=1 width=162) (actual time=0.080..0.081 rows=0 loops=1)
+  Buffers: shared hit=32
+Sort Method: quicksort  Memory: 25kB
+Execution Time: 0.087 ms
