@@ -48,17 +48,17 @@ public class OperatorScope {
                 """, Boolean.class, actor));
     }
 
-    void requireOperator(UUID actor) {
+    public void requireOperator(UUID actor) {
         if (!hasAccess(actor)) throw new ApiFailure(FORBIDDEN);
     }
 
-    void requireTeam(UUID actor, UUID team) {
+    public void requireTeam(UUID actor, UUID team) {
         if (jdbc.queryForList("""
                 SELECT team_id FROM operator_roles WHERE account_id = ? AND team_id = ? AND revoked_at IS NULL FOR SHARE
                 """, UUID.class, actor, team).isEmpty()) throw new ApiFailure(NOT_FOUND);
     }
 
-    void audit(UUID team, UUID actor, UUID ticketId, UUID runId, String kind) {
+    public void audit(UUID team, UUID actor, UUID ticketId, UUID runId, String kind) {
         jdbc.update("""
                 INSERT INTO operator_audit_events (team_id, actor_id, ticket_id, run_id, kind, occurred_at)
                 VALUES (?, ?, ?, ?, ?, ?)

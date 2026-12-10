@@ -25,16 +25,14 @@ import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 @RestController
 @RequestMapping("/api")
 class SupportController {
-    private final SupportTickets tickets;
     private final SupportDeliveries deliveries;
     private final AutomationRuns runs;
 
     private final IncidentStore incidents;
 
-    SupportController(SupportTickets tickets, SupportDeliveries deliveries, AutomationRuns runs,
+    SupportController(SupportDeliveries deliveries, AutomationRuns runs,
             IncidentStore incidents) {
         this.incidents = incidents;
-        this.tickets = tickets;
         this.deliveries = deliveries;
         this.runs = runs;
     }
@@ -43,38 +41,6 @@ class SupportController {
     ResponseEntity<IncidentStore.RequestStatus> failureStatus(
             @AuthenticationPrincipal AccountOidcUser user, @PathVariable String requestId) {
         return ok(incidents.meetingFailureStatus(parseUuid(requestId), accountId(user)));
-    }
-
-    @GetMapping("/support/tickets")
-    ResponseEntity<OpsPage.Page<SupportTickets.Ticket>> mine(@AuthenticationPrincipal AccountOidcUser user,
-            @RequestParam(required = false) String cursor, @RequestParam(defaultValue = "30") String limit) {
-        return ok(tickets.mine(accountId(user), OpsPage.parse(cursor, limit)));
-    }
-
-    @PostMapping("/support/tickets")
-    ResponseEntity<SupportTickets.Ticket> create(@AuthenticationPrincipal AccountOidcUser user,
-            @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
-        var result = tickets.create(accountId(user), parseUuid(key), SupportTickets.parseTicket(body));
-        return respond(result.created() ? HttpStatus.CREATED : HttpStatus.OK, result.ticket());
-    }
-
-    @GetMapping("/operator/tickets")
-    ResponseEntity<OpsPage.Page<SupportTickets.Ticket>> tickets(@AuthenticationPrincipal AccountOidcUser user,
-            @RequestParam(required = false) String status, @RequestParam(required = false) String cursor,
-            @RequestParam(defaultValue = "30") String limit) {
-        return ok(tickets.list(accountId(user), status == null ? null : enumValue(SupportTickets.TicketStatus.class, status),
-                OpsPage.parse(cursor, limit)));
-    }
-
-    @GetMapping("/operator/tickets/{ticketId}")
-    ResponseEntity<SupportTickets.Ticket> ticket(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String ticketId) {
-        return ok(tickets.view(accountId(user), parseUuid(ticketId)));
-    }
-
-    @PostMapping("/operator/tickets/{ticketId}/replies")
-    ResponseEntity<SupportTickets.Ticket> reply(@AuthenticationPrincipal AccountOidcUser user,
-            @PathVariable String ticketId, @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
-        return ok(tickets.reply(accountId(user), parseUuid(ticketId), parseUuid(key), SupportTickets.parseReply(body)));
     }
 
     @GetMapping("/operator/tickets/{ticketId}/timeline")

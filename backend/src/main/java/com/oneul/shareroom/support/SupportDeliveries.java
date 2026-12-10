@@ -10,6 +10,8 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.support.application.SupportTickets;
+import com.oneul.shareroom.support.domain.Ticket;
 import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.push.MeetingReminders;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -81,7 +83,7 @@ class SupportDeliveries {
                 .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
         var previous = writes.claimSingle(actor, "retrySupportDelivery", key, ticketId + "/" + deliveryId, deliveryId);
         if (previous.isPresent()) return view(current);
-        if (ticket.status() == SupportTickets.TicketStatus.CLOSED) throw new ApiFailure(SUPPORT_TICKET_CLOSED);
+        if (ticket.status() == Ticket.Status.CLOSED) throw new ApiFailure(SUPPORT_TICKET_CLOSED);
         return view(requeue(actor, current, ticketId));
     }
 
