@@ -107,9 +107,13 @@ class ShareroomApplicationTest {
         assertThat(upgrade.migrationsExecuted).isEqualTo(10);
         assertThat(jdbc.queryForList("""
                 SELECT version FROM upgrade_v16.flyway_schema_history
-                WHERE success AND installed_rank > (SELECT installed_rank FROM upgrade_v16.flyway_schema_history WHERE version = '16')
+                WHERE success AND version IS NOT NULL AND installed_rank > (SELECT installed_rank FROM upgrade_v16.flyway_schema_history WHERE version = '16')
                 ORDER BY installed_rank
                 """, String.class)).containsExactly("17", "18", "20", "21", "22", "23", "24", "25", "26", "27");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM information_schema.tables WHERE table_schema = 'upgrade_v16'
+                  AND table_name = 'native_screen_grants'
+                """, Integer.class)).isOne();
         assertThat(jdbc.queryForMap("""
                 SELECT a.display_name, a.deleted_at, m.role, e.plan, e.metrics_enabled
                 FROM upgrade_v16.accounts a JOIN upgrade_v16.memberships m ON m.account_id = a.id

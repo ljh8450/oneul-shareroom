@@ -42,13 +42,13 @@ export class AndroidScreen {
   constructor(private ready: () => void, private track: (stream: MediaStream) => void,
       private ended: (reason: string) => void) {}
   private send(type: string, value = '') { port?.postMessage(JSON.stringify({ type, id: this.id, value })); }
-  start() {
+  start(grant: string, receivers: string[]) {
     if (!port || active) throw new Error('Android 앱에서 회차를 다시 열어 주세요.');
     active = this;
     this.timeout = window.setTimeout(() => this.finish('앱 선택 시간이 지났어요. 다시 공유해 주세요.'), 60000);
-    this.send('reserve');
+    this.send('reserve', JSON.stringify({ grant, receivers }));
   }
-  renew() { if (!this.closed) this.send('lease'); }
+  renew(receivers: string[]) { if (!this.closed) this.send('lease', JSON.stringify(receivers)); }
   receive(type: string, value: string) {
     if (type === 'reserved') this.ready();
     if (type === 'ended') this.finish(value);

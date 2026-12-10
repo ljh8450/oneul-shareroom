@@ -4432,6 +4432,46 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void nativeScreenLeaseKeepsOnlyItsCurrentPublicationAlive() throws Exception {
+        var leader = signIn("native-lease-leader", "모바일 발표자");
+        var member = signIn("native-lease-member", "PC 참가자");
+        String a = csrfToken(leader), b = csrfToken(member);
+        String team = createTeamPath(leader, a);
+        assertThat(member.acceptInvitation(issue(leader, team + "/invitations", a).token(), b).statusCode()).isEqualTo(200);
+        String room = createMeetingPath(leader, a, team, UNSCHEDULED_MEETING);
+        String media = room + "/media-session";
+        String first = json.readTree(leader.postWithKey(media, UUID.randomUUID().toString(), a, null).body()).get("selfId").asString();
+        String second = json.readTree(member.postWithKey(media, UUID.randomUUID().toString(), b, null).body()).get("selfId").asString();
+        String publish = media + "/" + first + "/native-screen";
+        assertError(member.write(publish, "POST", b, null), 404, "NOT_FOUND");
+        assertError(leader.write(publish, "POST", null, null), 403, "CSRF_INVALID");
+        String grant = json.readTree(leader.write(publish, "POST", a, null).body()).get("grant").asString();
+        assertError(member.write(media + "/" + second + "/native-screen", "POST", b, null), 409, "SCREEN_IN_USE");
+        assertError(leader.write("/api/native-screen/lease", "POST", a, null), 401, "AUTH_REQUIRED");
+        try (var device = HttpClient.newHttpClient()) {
+            jdbc.update("UPDATE meeting_media_peers SET expires_at = clock_timestamp() + interval '5 seconds' WHERE id = ?",
+                    UUID.fromString(first));
+            var renewed = nativeLease(device, grant, false);
+            assertThat(renewed.statusCode()).isEqualTo(200);
+            assertThat(json.readTree(renewed.body()).get(0).asString()).isEqualTo(second);
+            assertThat(jdbc.queryForObject("SELECT expires_at > clock_timestamp() + interval '15 seconds' FROM meeting_media_peers WHERE id = ?",
+                    Boolean.class, UUID.fromString(first))).isTrue();
+            assertThat(nativeLease(device, grant, true).statusCode()).isEqualTo(200);
+            String replacement = json.readTree(leader.write(publish, "POST", a, null).body()).get("grant").asString();
+            assertThat(nativeLease(device, grant, true).statusCode()).isEqualTo(404);
+            assertThat(nativeLease(device, replacement, false).statusCode()).isEqualTo(200);
+            assertThat(leader.write(room + "/cancel", "POST", a, versionWrite(1)).statusCode()).isEqualTo(200);
+            assertThat(nativeLease(device, replacement, false).statusCode()).isEqualTo(404);
+        }
+    }
+
+    private HttpResponse<String> nativeLease(HttpClient device, String grant, boolean stop) throws Exception {
+        var request = HttpRequest.newBuilder(app("/api/native-screen/lease?stop=" + stop))
+                .header("Authorization", "Bearer " + grant).POST(HttpRequest.BodyPublishers.noBody()).build();
+        return device.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
     void arbitratesConcurrentScreenPublicationAndScopesMediaSignalsToLiveSessions() throws Exception {
         var leader = signIn("media-grant-a", "통화 팀장");
         var member = signIn("media-grant-b", "통화 멤버");

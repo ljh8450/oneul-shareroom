@@ -97,9 +97,9 @@ export class MeetingCall {
   private apply(state: RoomState) {
     if (!state.peers.some(p => p.id === this.id)) { this.close('회차 입장 시간이 만료됐어요. 다시 입장해 주세요.'); return; }
     const self = state.peers.find(p => p.id === this.id);
-    if (self?.screen) this.android?.renew();
     this.members = state.peers.filter(p => p.id !== this.id);
     for (const id of this.links.keys()) if (!this.members.some(p => p.id === id)) this.drop(id);
+    if (self?.screen) this.android?.renew(this.members.map(peer => peer.id));
     for (const peer of this.members) {
       if (this.links.has(peer.id)) continue;
       const pc = new RTCPeerConnection({ ...state.ice, bundlePolicy: 'max-bundle' });
@@ -202,7 +202,7 @@ export class MeetingCall {
   }
 
   private async startAndroidScreen() {
-    await this.session.publish(this.id, 'screen', true);
+    const grant = await this.session.startNativeScreen(this.id);
     if (this.abort.signal.aborted) return;
     const screen = new AndroidScreen(
       () => { this.chooseApp = screen.href; this.show(); },
@@ -219,7 +219,7 @@ export class MeetingCall {
         void this.toggle('screen');
       });
     this.android = screen;
-    try { screen.start(); } catch (error) {
+    try { screen.start(grant, this.members.map(peer => peer.id)); } catch (error) {
       this.android = undefined;
       await this.session.publish(this.id, 'screen', false);
       throw error;
