@@ -430,7 +430,8 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
 
   return {
     async checkRevokedView(tab) {
-      await button(tab, '회차 새로고침').click();
+      await tab.bringToFront();
+      await refreshSession(tab);
       await heading(tab, '회차를 열 수 없어요').waitFor();
       assert.equal(await text(tab, summary).count(), 0);
       console.log('PASS existing meeting view clears after the member loses access');
