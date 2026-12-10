@@ -10,7 +10,7 @@ import { NotificationSettings } from './features/push/NotificationSettings';
 import { NoticeInbox } from './features/notice/NoticeInbox';
 import { ProfileSettings } from './features/account/ProfileSettings';
 import { SupportPage } from './features/support/SupportPage';
-import { OperationsPage } from './OperationsPage';
+import { OperationsPage } from './features/operations/OperationsPage';
 import { acceptInvite } from './features/team/teamApi';
 import { TeamApiError, teamErrorMessage } from './shared/api/http';
 import { clearInvite, clearTeamReturn, navigateTo, inboxPath, notificationsPath, operationsPath, profilePath, teamPath, workspaceLink } from './teamEntry';

@@ -1,7 +1,7 @@
 import { AiPanel } from '../ai/AiPanel';
 import { useEffect, useRef, useState } from 'react';
 import { SeoulDate } from '../../shared/ui/SeoulDate';
-import { recordUsage } from '../../entitlementApi';
+import { recordUsage } from '../entitlement/entitlementApi';
 import { AttachmentPanel } from '../meeting/AttachmentPanel';
 import { TodayLiveStages } from '../meeting/live/LiveMeeting';
 import { PlannerEditor } from './PlannerEditor';

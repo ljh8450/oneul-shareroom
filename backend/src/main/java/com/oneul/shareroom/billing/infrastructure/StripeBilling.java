@@ -1,4 +1,4 @@
-package com.oneul.shareroom.billing;
+package com.oneul.shareroom.billing.infrastructure;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.*;
 
@@ -31,8 +31,8 @@ import javax.crypto.spec.SecretKeySpec;
 
 @Component
 public class StripeBilling {
-    static final String VERSION = "2024-06-20";
-    static final String PLAN = "TEAM_MONTHLY";
+    public static final String VERSION = "2024-06-20";
+    public static final String PLAN = "TEAM_MONTHLY";
     private final int amount;
     private final String mode;
     private final RestClient client;
@@ -83,7 +83,7 @@ public class StripeBilling {
                 RestClient.builder().baseUrl(endpoint.toString()).requestFactory(transport).build();
     }
 
-    boolean enabled() {
+    public boolean enabled() {
         return (testMode() || mode.equals("live"))
                 && amount > 0
                 && apiKey.startsWith("sk_" + mode + "_")
@@ -91,27 +91,27 @@ public class StripeBilling {
                 && price.startsWith("price_");
     }
 
-    boolean testMode() {
+    public boolean testMode() {
         return mode.equals("test");
     }
 
-    int amount() {
+    public int amount() {
         return amount;
     }
 
-    String mode() {
+    public String mode() {
         return mode;
     }
 
-    String price() {
+    public String price() {
         return price;
     }
 
-    record Redirect(String url, Instant expiresAt) {}
+    public record Redirect(String url, Instant expiresAt) {}
 
-    record Session(String id, Redirect redirect) {}
+    public record Session(String id, Redirect redirect) {}
 
-    Session checkout(UUID team, UUID order) {
+    public Session checkout(UUID team, UUID order) {
         var form = new LinkedMultiValueMap<String, String>();
         form.set("mode", "subscription");
         form.set("line_items[0][price]", price);
@@ -137,7 +137,7 @@ public class StripeBilling {
                         Instant.ofEpochSecond(result.path("expires_at").asLong())));
     }
 
-    Redirect portal(UUID team, String customer) {
+    public Redirect portal(UUID team, String customer) {
         var form = new LinkedMultiValueMap<String, String>();
         form.set("customer", customer);
         form.set("return_url", origin + "/teams/" + team);
@@ -147,7 +147,7 @@ public class StripeBilling {
         return new Redirect(url(result, "billing.stripe.com"), null);
     }
 
-    JsonNode subscription(String id) {
+    public JsonNode subscription(String id) {
         try {
             return checked(
                     client.get()
@@ -202,7 +202,7 @@ public class StripeBilling {
         return uri.toString();
     }
 
-    void verify(byte[] body, String signature) {
+    public void verify(byte[] body, String signature) {
         if (!enabled()) throw new ApiFailure(BILLING_UNAVAILABLE);
         if (signature == null) throw new ApiFailure(INVALID_PROVIDER_SIGNATURE);
         long time = 0;

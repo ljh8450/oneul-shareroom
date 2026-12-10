@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
-import { RequestError } from './shared/ui/RequestError';
-import { readTeamJson, write } from './shared/api/http';
-import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
+import { RequestError } from '../../shared/ui/RequestError';
+import { readTeamJson, write } from '../../shared/api/http';
+import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 
 type Access = { accountId: string; active: boolean; checkSession: () => void };
 type RoleState = { displayName: string; aiUsage: boolean; teams: {id: string; name: string}[] };

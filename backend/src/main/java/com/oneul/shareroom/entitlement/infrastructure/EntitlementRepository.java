@@ -1,27 +1,22 @@
-package com.oneul.shareroom.entitlement;
+package com.oneul.shareroom.entitlement.infrastructure;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Clock;
-import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.JsonNode;
+import org.springframework.stereotype.Repository;
+import com.oneul.shareroom.entitlement.domain.TeamEntitlement.*;
 import tools.jackson.databind.ObjectMapper;
 
-import static com.oneul.shareroom.api.ApiFailure.Reason.ENTITLEMENT_REQUIRED;
 import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
-import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
-import static com.oneul.shareroom.api.ApiRequest.*;
 
-@Service
-public class TeamEntitlements {
+@Repository
+public class EntitlementRepository {
     private static final String HISTORY = """
             SELECT e.*, a.display_name, actor.id AS actor_membership_id FROM visible_team_audit_events e
             LEFT JOIN accounts a ON a.id = e.actor_id
@@ -32,7 +27,7 @@ public class TeamEntitlements {
     private final ObjectMapper json;
     private final Clock clock;
 
-    TeamEntitlements(JdbcTemplate jdbc, ObjectMapper json, Clock clock) {
+    EntitlementRepository(JdbcTemplate jdbc, ObjectMapper json, Clock clock) {
         this.jdbc = jdbc;
         this.json = json;
         this.clock = clock;
@@ -48,22 +43,11 @@ public class TeamEntitlements {
                 .stream().findFirst().orElse(new Settings(Plan.PILOT, null, null, true, true, true, false));
     }
 
-    @Transactional
-    public View apply(UUID teamId, UUID actor, Settings request) {
-        return apply(teamId, actor, null, request);
-    }
-
-    @Transactional
-    public View applyBilling(UUID teamId, String eventId, Instant paidUntil) {
-        return apply(teamId, null, eventId, new Settings(Plan.PAID, paidUntil, null, true, true, true, null));
-    }
-
-    private View apply(UUID teamId, UUID actor, String billingEventId, Settings request) {
+    public void lockTeam(UUID teamId) {
         jdbc.queryForObject("SELECT id FROM teams WHERE id = ? FOR UPDATE", UUID.class, teamId);
-        var previous = configured(teamId);
-        if (request.metricsEnabled() == null) request = new Settings(request.plan(), request.validUntil(), request.historyDepth(),
-                request.searchEnabled(), request.versionHistoryEnabled(), request.auditHistoryEnabled(), previous.metricsEnabled());
-        if (previous.equals(request)) return current(teamId);
+    }
+
+    public void saveChange(UUID teamId, UUID actor, String billingEventId, Settings previous, Settings request) {
         jdbc.update("""
                 INSERT INTO team_entitlements (team_id, plan, valid_until, history_depth, search_enabled,
                     version_history_enabled, audit_history_enabled, metrics_enabled)
@@ -80,16 +64,11 @@ public class TeamEntitlements {
                 VALUES (?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), ?)
                 """, UUID.randomUUID(), teamId, actor, billingEventId, json.writeValueAsString(previous), json.writeValueAsString(request),
                 Timestamp.from(clock.instant()));
-        return current(teamId);
     }
 
     public void requireMeeting(UUID teamId, UUID meetingId) {
         if (jdbc.queryForList("SELECT id FROM visible_team_meetings WHERE team_id = ? AND id = ?", UUID.class,
                 teamId, meetingId).isEmpty()) throw new ApiFailure(NOT_FOUND);
-    }
-
-    public void requireSearch(UUID teamId) {
-        if (!current(teamId).searchEnabled()) throw new ApiFailure(ENTITLEMENT_REQUIRED);
     }
 
     public List<Change> history(UUID teamId, Timestamp before, UUID beforeId, int limit) {
@@ -125,30 +104,12 @@ public class TeamEntitlements {
                 row.getBoolean("version_history_enabled"), row.getBoolean("audit_history_enabled"), row.getBoolean("metrics_enabled"));
     }
 
-    public static Settings parse(JsonNode body) {
-        if (body == null || !body.isObject() || (body.size() != 6 && body.size() != 7)
-                || (body.size() == 7 && !body.has("metricsEnabled"))) throw new ApiFailure(VALIDATION_FAILED);
-        var depth = body.path("historyDepth");
-        if (!depth.isNull() && (!depth.isIntegralNumber() || !depth.canConvertToInt() || depth.asInt() < 0)) {
-            throw new ApiFailure(VALIDATION_FAILED);
-        }
-        return new Settings(enumValue(Plan.class, stringValue(body.path("plan"))), timestamp(body.path("validUntil")),
-                depth.isNull() ? null : depth.asInt(), flag(body, "searchEnabled"), flag(body, "versionHistoryEnabled"),
-                flag(body, "auditHistoryEnabled"), body.has("metricsEnabled") ? flag(body, "metricsEnabled") : null);
-    }
+    public record TeamOption(UUID teamId, String name) {}
 
-    private static boolean flag(JsonNode body, String key) {
-        if (!body.path(key).isBoolean()) throw new ApiFailure(VALIDATION_FAILED);
-        return body.path(key).asBoolean();
+    public List<TeamOption> operatorTeams(UUID actor) {
+        return jdbc.query("""
+                SELECT t.id, t.name FROM operator_roles r JOIN teams t ON t.id = r.team_id
+                WHERE r.account_id = ? AND r.revoked_at IS NULL ORDER BY t.name, t.id
+                """, (row, index) -> new TeamOption(row.getObject("id", UUID.class), row.getString("name")), actor);
     }
-
-    public enum Plan { FREE, PAID, PILOT }
-    public record Settings(Plan plan, Instant validUntil, Integer historyDepth, boolean searchEnabled,
-            boolean versionHistoryEnabled, boolean auditHistoryEnabled, Boolean metricsEnabled) {}
-    public record View(UUID teamId, Plan plan, Plan configuredPlan, Instant validUntil, boolean expired,
-            Integer historyDepth, boolean searchEnabled, boolean versionHistoryEnabled, boolean auditHistoryEnabled,
-            boolean metricsEnabled) {}
-    public record Change(UUID id, String kind, String actorName, Instant occurredAt, UUID actorMembershipId, UUID meetingId,
-            Settings before, Settings after,
-            String previousName, String newName) {}
 }

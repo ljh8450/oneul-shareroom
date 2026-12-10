@@ -11,9 +11,9 @@ import { TeamTemplateLibrary } from '../meeting/TeamTemplates';
 import { TeamNoticeSettings } from '../notice/TeamNoticeSettings';
 import { TeamNotices } from '../notice/TeamNotices';
 import { LeaderReviews } from '../support/LeaderReviews';
-import { getEntitlement } from '../../entitlementApi';
-import { EntitlementSummary, TeamAudit } from '../../TeamEntitlement';
-import { TeamBillingPanel } from '../../TeamBillingPanel';
+import { getEntitlement } from '../entitlement/entitlementApi';
+import { EntitlementSummary, TeamAudit } from '../entitlement/TeamEntitlement';
+import { TeamBillingPanel } from '../billing/TeamBillingPanel';
 import { RequestError } from '../../shared/ui/RequestError';
 
 type Confirmation =

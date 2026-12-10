@@ -33,7 +33,7 @@ public class OperatorScope {
                 && Boolean.TRUE.equals(token.getEmailVerified()) && masterEmail.equalsIgnoreCase(token.getEmail());
     }
 
-    boolean isAiReader(UUID id) {
+    public boolean isAiReader(UUID id) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM ai_usage_readers WHERE account_id=?)", Boolean.class, id));
     }
