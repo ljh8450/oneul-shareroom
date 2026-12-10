@@ -4,6 +4,7 @@ import android.app.*;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.media.projection.MediaProjection;
+import android.os.Build;
 import android.os.IBinder;
 import org.webrtc.*;
 import java.util.Collections;
@@ -41,7 +42,7 @@ public final class CaptureService extends Service {
         CaptureLink.send(request, "offer", d.description);
     }
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null || "STOP".equals(intent.getAction())) {
+        if (Build.VERSION.SDK_INT < 34 || intent == null || "STOP".equals(intent.getAction())) {
             if (CaptureLink.active(request)) CaptureLink.end("화면 공유를 중지했어요.");
             stopSelf();
             return START_NOT_STICKY;

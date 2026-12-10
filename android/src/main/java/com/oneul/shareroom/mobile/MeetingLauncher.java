@@ -43,9 +43,11 @@ public final class MeetingLauncher extends LauncherActivity {
                             }
                             @Override public void onNavigationEvent(int event, Bundle extras) {
                                 if (event == NAVIGATION_STARTED) {
-                                    CaptureLink.detach(session);
+                                    // An intent link can start navigation and hand off to ConsentActivity
+                                    // without replacing the meeting document or its validated port.
                                     navigated = requested = false;
                                 } else if (event == NAVIGATION_FINISHED) {
+                                    if (!navigated) CaptureLink.detach(session);
                                     navigated = true;
                                     requestChannel();
                                 }
