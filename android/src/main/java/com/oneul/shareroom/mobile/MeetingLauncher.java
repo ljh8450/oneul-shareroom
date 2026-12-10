@@ -8,11 +8,14 @@ import androidx.browser.customtabs.*;
 import androidx.browser.trusted.TrustedWebActivityIntentBuilder;
 import com.google.androidbrowserhelper.trusted.LauncherActivity;
 import com.google.androidbrowserhelper.trusted.TwaLauncher;
+import com.google.androidbrowserhelper.trusted.SharedPreferencesTokenStore;
+import com.google.androidbrowserhelper.trusted.TwaProviderPicker;
 import com.google.androidbrowserhelper.trusted.splashscreens.SplashScreenStrategy;
 
 public final class MeetingLauncher extends LauncherActivity {
     @Override protected TwaLauncher createTwaLauncher() {
-        if (Build.VERSION.SDK_INT < 34) return super.createTwaLauncher();
+        if (Build.VERSION.SDK_INT < 34 || TwaProviderPicker.pickProvider(getPackageManager()).launchMode
+                != TwaProviderPicker.LaunchMode.TRUSTED_WEB_ACTIVITY) return super.createTwaLauncher();
         return new TwaLauncher(this) {
             private CustomTabsServiceConnection connection;
             private CustomTabsSession session;
@@ -56,6 +59,7 @@ public final class MeetingLauncher extends LauncherActivity {
                         });
                         if (session == null) { fallbackLaunch(builder, callback, splash, launched, fallback); return; }
                         session.validateRelationship(CustomTabsService.RELATION_USE_AS_ORIGIN, origin(), null);
+                        new SharedPreferencesTokenStore(MeetingLauncher.this).setVerifiedProvider(provider, getPackageManager());
                         builder.build(session).launchTrustedWebActivity(MeetingLauncher.this);
                         if (launched != null) launched.run();
                     }
