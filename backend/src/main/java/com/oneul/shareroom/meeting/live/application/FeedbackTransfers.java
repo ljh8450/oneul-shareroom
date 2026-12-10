@@ -1,4 +1,4 @@
-package com.oneul.shareroom.meeting;
+package com.oneul.shareroom.meeting.live.application;
 
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -12,6 +12,7 @@ import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.meeting.application.MeetingService;
 import com.oneul.shareroom.meeting.domain.MeetingWrite;
+import com.oneul.shareroom.meeting.live.infrastructure.MeetingEvents;
 import com.oneul.shareroom.team.application.TeamService;
 import com.oneul.shareroom.today.application.TodayService;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -26,7 +27,7 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 import static com.oneul.shareroom.api.ApiRequest.sha256;
 
 @Service
-class FeedbackTransfers {
+public class FeedbackTransfers {
     private final JdbcTemplate jdbc;
     private final TeamService teams;
     private final MeetingService meetings;
@@ -172,14 +173,14 @@ class FeedbackTransfers {
         return text.substring(0, text.offsetByCodePoints(0, limit));
     }
 
-    enum Target { NEXT_AGENDA, NEXT_PREPARATION, MY_TASK }
-    record Request(List<UUID> feedbackIds, Target target, UUID targetMeetingId) {}
-    record TransferResult(List<UUID> feedbackIds, List<UUID> createdIds) {}
-    record TransferItem(UUID feedbackId, int sourceVersion, String sourceBody, Target target, UUID targetMeetingId,
+    public enum Target { NEXT_AGENDA, NEXT_PREPARATION, MY_TASK }
+    public record Request(List<UUID> feedbackIds, Target target, UUID targetMeetingId) {}
+    public record TransferResult(List<UUID> feedbackIds, List<UUID> createdIds) {}
+    public record TransferItem(UUID feedbackId, int sourceVersion, String sourceBody, Target target, UUID targetMeetingId,
             UUID destinationId, Instant createdAt) {}
-    record TransferHistory(UUID nextMeetingId, List<TransferItem> items) {}
-    record AgendaItem(UUID id, String body, UUID sourceMeetingId, Instant createdAt) {}
-    record Agenda(List<AgendaItem> items) {}
-    record Result(TransferResult value, boolean created) {}
+    public record TransferHistory(UUID nextMeetingId, List<TransferItem> items) {}
+    public record AgendaItem(UUID id, String body, UUID sourceMeetingId, Instant createdAt) {}
+    public record Agenda(List<AgendaItem> items) {}
+    public record Result(TransferResult value, boolean created) {}
     private record Destination(UUID id, UUID destinationId) {}
 }

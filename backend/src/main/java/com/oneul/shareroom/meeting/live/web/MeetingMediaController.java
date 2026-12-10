@@ -1,7 +1,8 @@
-package com.oneul.shareroom.meeting;
+package com.oneul.shareroom.meeting.live.web;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
+import com.oneul.shareroom.meeting.live.application.MeetingMedia;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;

@@ -1,4 +1,4 @@
-package com.oneul.shareroom.meeting;
+package com.oneul.shareroom.meeting.live.application;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -13,6 +13,7 @@ import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.meeting.application.MeetingService;
 import com.oneul.shareroom.meeting.domain.CatalogPage;
 import com.oneul.shareroom.meeting.domain.MeetingDraftWrite;
+import com.oneul.shareroom.meeting.live.infrastructure.MeetingEvents;
 import com.oneul.shareroom.team.application.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -26,7 +27,7 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
 
 @Service
-class PresentationStages {
+public class PresentationStages {
     private static final String SELECT_STAGE = """
             SELECT s.meeting_id, s.team_id, s.status, s.mode, s.draft_id, s.draft_version, s.slide_index, s.version, s.updated_at,
                    m.title AS meeting_title,
@@ -149,12 +150,12 @@ class PresentationStages {
         return new Deck(row.getObject("id", UUID.class), row.getInt("version"), row.getString("title"), row.getInt("slide_count"));
     }
 
-    enum Status { NOT_STARTED, LIVE, ENDED }
-    enum Mode { SLIDES, DISCUSSION }
-    record Change(Status status, Mode mode, UUID materialId, Integer materialVersion, Integer slideIndex, int expectedVersion) {}
-    record Stage(Status status, Mode mode, UUID materialId, Integer materialVersion, Integer slideIndex, String title,
+    public enum Status { NOT_STARTED, LIVE, ENDED }
+    public enum Mode { SLIDES, DISCUSSION }
+    public record Change(Status status, Mode mode, UUID materialId, Integer materialVersion, Integer slideIndex, int expectedVersion) {}
+    public record Stage(Status status, Mode mode, UUID materialId, Integer materialVersion, Integer slideIndex, String title,
             int slideCount, MeetingDraftWrite.Block slide, Instant updatedAt, int version) {}
-    record Deck(UUID id, int version, String title, int slideCount) {}
-    record LiveCard(UUID teamId, UUID meetingId, String title, Stage stage) {}
-    record LiveStages(List<LiveCard> items) {}
+    public record Deck(UUID id, int version, String title, int slideCount) {}
+    public record LiveCard(UUID teamId, UUID meetingId, String title, Stage stage) {}
+    public record LiveStages(List<LiveCard> items) {}
 }

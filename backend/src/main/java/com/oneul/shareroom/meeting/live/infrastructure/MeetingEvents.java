@@ -1,4 +1,4 @@
-package com.oneul.shareroom.meeting;
+package com.oneul.shareroom.meeting.live.infrastructure;
 
 import java.io.IOException;
 import java.sql.Timestamp;
@@ -66,7 +66,7 @@ public class MeetingEvents {
         if (changed == 1) record(teamId, meetingId, Kind.STAGE, meetingId);
     }
 
-    SseEmitter subscribe(UUID teamId, UUID meetingId, UUID actor, String sessionId) {
+    public SseEmitter subscribe(UUID teamId, UUID meetingId, UUID actor, String sessionId) {
         UUID membership = teams.requireMember(teamId, actor);
         var joined = jdbc.queryForList("""
                 SELECT m.joined_at FROM memberships m JOIN visible_team_meetings r ON r.team_id = m.team_id

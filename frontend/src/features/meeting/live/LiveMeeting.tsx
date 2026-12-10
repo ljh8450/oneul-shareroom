@@ -1,18 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { CatalogMore, CatalogStatus } from './features/meeting/AttachmentPanel';
-import { useCatalog } from './shared/api/useCatalog';
-import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
-import { SeoulDate } from './shared/ui/SeoulDate';
-import { RequestError } from './shared/ui/RequestError';
+import { CatalogMore, CatalogStatus } from '../AttachmentPanel';
+import { useCatalog } from '../../../shared/api/useCatalog';
+import { useTeamAction, useTeamQuery } from '../../../shared/api/useTeamRequests';
+import { SeoulDate } from '../../../shared/ui/SeoulDate';
+import { RequestError } from '../../../shared/ui/RequestError';
 import { eventPath, getAgenda, getChat, getChatSource, getDecks, getStage, getTodayStages, historyCursor, postChat, setChatSource, setStage } from './liveMeetingApi';
 import type { Deck, Stage, StageMode } from './liveMeetingApi';
-import { TeamApiError } from './shared/api/http';
-import type { TeamMember } from './features/team/teamApi';
-import { meetingPath } from './teamEntry';
-import type { Material, Meeting } from './features/meeting/meetingApi';
+import { TeamApiError } from '../../../shared/api/http';
+import type { TeamMember } from '../../team/teamApi';
+import { meetingPath } from '../../../teamEntry';
+import type { Material, Meeting } from '../meetingApi';
 import { MeetingFeedbackPanel } from './MeetingFeedback';
-import { NoticeComposer } from './NoticeComposer';
+import { NoticeComposer } from '../../../NoticeComposer';
 
 const modes: Record<StageMode, string> = { SLIDES: '슬라이드', DISCUSSION: '토론' };
 const MeetingCallPanel = lazy(() => import('./MeetingCallPanel').then(module => ({ default: module.MeetingCallPanel })));

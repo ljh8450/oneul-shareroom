@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { SeoulDate } from '../../shared/ui/SeoulDate';
 import { recordUsage } from '../../entitlementApi';
 import { AttachmentPanel } from '../meeting/AttachmentPanel';
-import { TodayLiveStages } from '../../LiveMeeting';
+import { TodayLiveStages } from '../meeting/live/LiveMeeting';
 import { PlannerEditor } from './PlannerEditor';
 import { PlannerCalendar } from './PlannerCalendar';
 import { FocusTimer } from './FocusTimer';

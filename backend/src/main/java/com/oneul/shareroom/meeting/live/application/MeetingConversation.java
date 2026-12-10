@@ -1,4 +1,4 @@
-package com.oneul.shareroom.meeting;
+package com.oneul.shareroom.meeting.live.application;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -12,6 +12,7 @@ import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.meeting.application.MeetingService;
 import com.oneul.shareroom.meeting.domain.CatalogPage;
 import com.oneul.shareroom.meeting.domain.Meeting;
+import com.oneul.shareroom.meeting.live.infrastructure.MeetingEvents;
 import com.oneul.shareroom.team.application.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -26,7 +27,7 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
 
 @Service
-class MeetingConversation {
+public class MeetingConversation {
     private static final String FEEDBACK = """
             SELECT id, sequence, kind, body, anchor, status, author_membership_id, version, created_at
             FROM meeting_feedback WHERE team_id = ? AND meeting_id = ?
@@ -213,16 +214,16 @@ class MeetingConversation {
                 row.getString("body"), row.getTimestamp("created_at").toInstant());
     }
 
-    enum AnchorKind { MEETING, SLIDE, DOCUMENT, CAPTURE }
-    enum FeedbackKind { QUESTION, FEEDBACK }
-    enum FeedbackStatus { OPEN, RESOLVED }
-    record Anchor(AnchorKind kind, UUID referenceId, UUID versionId, Integer sourceVersion, Integer pageOrSlide,
+    public enum AnchorKind { MEETING, SLIDE, DOCUMENT, CAPTURE }
+    public enum FeedbackKind { QUESTION, FEEDBACK }
+    public enum FeedbackStatus { OPEN, RESOLVED }
+    public record Anchor(AnchorKind kind, UUID referenceId, UUID versionId, Integer sourceVersion, Integer pageOrSlide,
             String paragraph, Double x, Double y) {}
-    record FeedbackWrite(FeedbackKind kind, String body, Anchor anchor) {}
-    record FeedbackUpdate(String body, FeedbackStatus status, int expectedVersion) {}
-    record Feedback(UUID id, long sequence, FeedbackKind kind, String body, Anchor anchor, FeedbackStatus status,
+    public record FeedbackWrite(FeedbackKind kind, String body, Anchor anchor) {}
+    public record FeedbackUpdate(String body, FeedbackStatus status, int expectedVersion) {}
+    public record Feedback(UUID id, long sequence, FeedbackKind kind, String body, Anchor anchor, FeedbackStatus status,
             UUID authorMembershipId, int version, Instant createdAt) {}
-    record Chat(UUID id, long sequence, UUID authorMembershipId, String body, Instant createdAt) {}
-    record ChatSource(Chat message) {}
-    record Written<T>(T value, boolean created) {}
+    public record Chat(UUID id, long sequence, UUID authorMembershipId, String body, Instant createdAt) {}
+    public record ChatSource(Chat message) {}
+    public record Written<T>(T value, boolean created) {}
 }
