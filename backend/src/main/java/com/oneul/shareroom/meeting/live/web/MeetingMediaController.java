@@ -50,6 +50,12 @@ class MeetingMediaController {
         return privateResponse(HttpStatus.NO_CONTENT, null);
     }
 
+    @PostMapping("/{id}/native-screen")
+    ResponseEntity<java.util.Map<String, String>> nativeScreen(@ModelAttribute("room") MeetingMedia.Access room,
+            @PathVariable String id) {
+        return privateResponse(HttpStatus.OK, java.util.Map.of("grant", media.startNativeScreen(room, parseUuid(id))));
+    }
+
     @PutMapping("/{id}/signals/{recipient}")
     ResponseEntity<Void> signal(@ModelAttribute("room") MeetingMedia.Access room, @PathVariable String id,
             @PathVariable String recipient, @RequestBody JsonNode body) {

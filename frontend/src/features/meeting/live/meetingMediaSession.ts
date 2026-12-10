@@ -31,6 +31,11 @@ export class MeetingMediaSession {
     return this.request('/' + id + '/signals/' + peer, 'PUT', description);
   }
 
+  async startNativeScreen(id: string): Promise<string> {
+    const response = await this.request('/' + id + '/native-screen', 'POST');
+    return (await response.json()).grant;
+  }
+
   publish(id: string, source: Source, enabled: boolean) {
     return this.request('/' + id + '/sources/' + source.toUpperCase(), 'PUT', { enabled });
   }

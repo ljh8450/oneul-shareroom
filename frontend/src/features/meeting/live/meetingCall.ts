@@ -1,3 +1,4 @@
+import { AndroidScreen, hasAndroidScreen } from './androidScreen';
 import { TeamApiError } from '../../../shared/api/http';
 import { MeetingMediaSession } from './meetingMediaSession';
 import type { Description, Participant, RoomState, Source } from './meetingMediaSession';
@@ -6,15 +7,19 @@ const sources: Source[] = ['microphone', 'camera', 'screen'];
 type Streams = Partial<Record<Source, MediaStream>>;
 export type Remote = Participant & { streams: Streams; connection: RTCPeerConnectionState };
 type Link = { pc: RTCPeerConnection; streams: Streams; slots: RTCRtpTransceiver[]; abort: AbortController; deadline?: number };
-export type CallView = { joined: boolean; peers: Remote[]; local: Streams; busy: Source[]; message: string };
+export type CallView = { joined: boolean; chooseApp?: string; peers: Remote[]; local: Streams; busy: Source[]; message: string };
 
 export const emptyCall = (): CallView => ({ joined: false, peers: [], local: {}, busy: [], message: '' });
 const labels = { microphone: '마이크', camera: '카메라', screen: '화면 공유' };
 const interrupted = '연결이 끊겨 통화를 종료했어요. 네트워크를 확인한 뒤 다시 입장해 주세요.';
 
+export function canShareScreen() {
+  return hasAndroidScreen() || typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+}
+
 function capture(source: Source) {
   if (source === 'screen') {
-    if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('이 브라우저에서는 화면 공유를 시작할 수 없어요. 데스크톱 브라우저에서 다시 시도해 주세요.');
+    if (!canShareScreen()) throw new Error('이 브라우저에서는 내 화면을 공유할 수 없어요.');
     return navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
   }
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('HTTPS 주소와 브라우저의 장치 사용 설정을 확인해 주세요.');
@@ -45,6 +50,8 @@ export class MeetingCall {
   private members: Participant[] = [];
   private cursor = 0;
   private timer?: number;
+  private android?: AndroidScreen;
+  private chooseApp?: string;
   private joined = false;
   private message = '';
 
@@ -55,7 +62,7 @@ export class MeetingCall {
 
   private show() {
     if (this.abort.signal.aborted) return;
-    this.notify({ joined: this.joined, local: { ...this.local }, busy: [...this.busy], message: this.message,
+    this.notify({ joined: this.joined, chooseApp: this.chooseApp, local: { ...this.local }, busy: [...this.busy], message: this.message,
       peers: this.members.map(peer => {
         const link = this.links.get(peer.id);
         return { ...peer, streams: { ...link?.streams }, connection: link?.pc.connectionState ?? 'new' };
@@ -89,8 +96,10 @@ export class MeetingCall {
 
   private apply(state: RoomState) {
     if (!state.peers.some(p => p.id === this.id)) { this.close('회차 입장 시간이 만료됐어요. 다시 입장해 주세요.'); return; }
+    const self = state.peers.find(p => p.id === this.id);
     this.members = state.peers.filter(p => p.id !== this.id);
     for (const id of this.links.keys()) if (!this.members.some(p => p.id === id)) this.drop(id);
+    if (self?.screen) this.android?.renew(this.members.map(peer => peer.id));
     for (const peer of this.members) {
       if (this.links.has(peer.id)) continue;
       const pc = new RTCPeerConnection({ ...state.ice, bundlePolicy: 'max-bundle' });
@@ -192,14 +201,46 @@ export class MeetingCall {
     })));
   }
 
+  private async startAndroidScreen() {
+    const grant = await this.session.startNativeScreen(this.id);
+    if (this.abort.signal.aborted) return;
+    const screen = new AndroidScreen(
+      () => { this.chooseApp = screen.href; this.show(); },
+      stream => {
+        if (this.android !== screen) { stop(stream); return; }
+        this.chooseApp = undefined;
+        this.local.screen = stream;
+        void this.replace('screen', stream.getVideoTracks()[0]).catch(error => this.fail(error));
+        this.show();
+      },
+      reason => {
+        if (this.android !== screen) return;
+        this.message = reason;
+        void this.toggle('screen');
+      });
+    this.android = screen;
+    try { screen.start(grant, this.members.map(peer => peer.id)); } catch (error) {
+      this.android = undefined;
+      await this.session.publish(this.id, 'screen', false);
+      throw error;
+    }
+  }
+
   async toggle(source: Source) {
     if (!this.joined || this.busy.has(source) || this.abort.signal.aborted) return;
     this.busy.add(source);
-    this.message = '';
+    if (!(source === 'screen' && this.android)) this.message = '';
     this.show();
     let acquired: MediaStream | undefined;
     try {
-      if (this.local[source]) {
+      if (source === 'screen' && this.android) {
+        this.android.close();
+        this.android = undefined;
+        this.chooseApp = undefined;
+        await this.unpublish(source);
+      } else if (source === 'screen' && hasAndroidScreen()) {
+        await this.startAndroidScreen();
+      } else if (this.local[source]) {
         await this.unpublish(source);
       } else {
         acquired = await capture(source);
@@ -228,7 +269,7 @@ export class MeetingCall {
   private async deviceEnded(source: Source, track: MediaStreamTrack) {
     if (this.local[source]?.getTracks()[0] !== track) return;
     this.busy.add(source);
-    this.message = labels[source] + ' 송출이 중단됐어요. 장치를 확인하고 다시 켜 주세요.';
+    this.message = source === 'screen' ? '화면 공유가 종료됐어요.' : labels[source] + ' 송출이 중단됐어요. 장치를 확인하고 다시 켜 주세요.';
     try { await this.unpublish(source); }
     catch (error) { this.fail(error); }
     finally { this.busy.delete(source); this.show(); }
@@ -251,6 +292,8 @@ export class MeetingCall {
 
   close(message = '', accessChanged = false) {
     if (this.abort.signal.aborted) return;
+    this.android?.close();
+    this.android = undefined;
     this.abort.abort();
     window.clearTimeout(this.timer);
     window.removeEventListener('offline', this.disconnected);

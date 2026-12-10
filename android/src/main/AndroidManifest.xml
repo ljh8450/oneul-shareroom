@@ -1,9 +1,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
     <application android:label="오늘, 공유함" android:allowBackup="false" android:icon="@drawable/notification_icon"
         android:theme="@android:style/Theme.Translucent.NoTitleBar">
         <meta-data android:name="asset_statements" android:resource="@string/asset_statements"/>
-        <activity android:name="com.google.androidbrowserhelper.trusted.LauncherActivity" android:exported="true">
+        <activity android:name=".MeetingLauncher" android:exported="true">
             <meta-data android:name="android.support.customtabs.trusted.DEFAULT_URL" android:value="${launchUrl}"/>
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
             <intent-filter android:autoVerify="true">
@@ -13,7 +17,16 @@
                 <data android:pathPrefix="/teams/"/><data android:pathPrefix="/personal-reminders/"/><data android:path="/inbox"/>
             </intent-filter>
         </activity>
+        <activity android:name=".ConsentActivity" android:exported="true" android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="shareroom-capture" android:host="choose"/>
+            </intent-filter>
+        </activity>
+        <service android:name=".CaptureService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
         <activity android:name="com.google.androidbrowserhelper.trusted.FocusActivity" android:exported="false"/>
+        <service android:name="androidx.browser.customtabs.PostMessageService" android:exported="true"/>
         <service android:name="com.google.androidbrowserhelper.trusted.DelegationService" android:exported="true">
             <meta-data android:name="android.support.customtabs.trusted.SMALL_ICON" android:resource="@drawable/notification_icon"/>
             <intent-filter><action android:name="android.support.customtabs.trusted.TRUSTED_WEB_ACTIVITY_SERVICE"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
