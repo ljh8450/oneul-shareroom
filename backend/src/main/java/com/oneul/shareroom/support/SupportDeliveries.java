@@ -13,7 +13,7 @@ import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.support.application.SupportTickets;
 import com.oneul.shareroom.support.domain.Ticket;
 import com.oneul.shareroom.api.WriteRequests;
-import com.oneul.shareroom.push.MeetingReminders;
+import com.oneul.shareroom.push.application.MeetingReminders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;

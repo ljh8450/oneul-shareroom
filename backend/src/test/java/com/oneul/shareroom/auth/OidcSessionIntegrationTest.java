@@ -44,7 +44,7 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
-import com.oneul.shareroom.notice.Notices;
+import com.oneul.shareroom.notice.application.Notices;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.BeforeEach;
@@ -123,7 +123,7 @@ class OidcSessionIntegrationTest {
     private Notices notices;
 
     @Autowired
-    private com.oneul.shareroom.notice.TeamNoticeAutomation teamNotices;
+    private com.oneul.shareroom.notice.application.TeamNoticeAutomation teamNotices;
 
     @MockitoBean
     private Clock clock;

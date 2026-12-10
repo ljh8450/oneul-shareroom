@@ -10,7 +10,7 @@ import com.oneul.shareroom.api.ApiRequest;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.auth.ApiSecurityErrors;
 import com.oneul.shareroom.incident.IncidentAccess;
-import com.oneul.shareroom.push.PushSubscriptions;
+import com.oneul.shareroom.push.application.PushSubscriptions;
 import com.oneul.shareroom.support.OperatorScope;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;

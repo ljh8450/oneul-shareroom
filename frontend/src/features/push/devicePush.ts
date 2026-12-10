@@ -1,0 +1,241 @@
+import { useCallback, useEffect } from 'react';
+import { activePushWorker, canRegisterWorker } from '../../pwa';
+import { readTeamJson, TeamApiError, write } from '../../shared/api/http';
+import { readAccount, sessionRequest } from '../../shared/api/session';
+import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
+
+const receiptKey = 'shareroom:push-device';
+function nativeAndroid() {
+  try {
+    if (new URLSearchParams(location.search).get('source') === 'android'
+      || document.referrer.startsWith('android-app://com.oneul.shareroom.mobile/')) sessionStorage.setItem('shareroom:android', '1');
+    return sessionStorage.getItem('shareroom:android') === '1';
+  } catch { return false; }
+}
+const android = nativeAndroid();
+const subscriptions = '/api/push/subscriptions';
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+type DeviceReceipt = { accountId: string; id: string; digest: string };
+export type DeviceKind = 'checking' | 'unsupported' | 'denied' | 'off' | 'registered' | 'unavailable';
+let memoryReceipt: DeviceReceipt | null = null;
+let memoryOnly = false;
+
+function storedReceipt(): DeviceReceipt | null {
+  if (memoryOnly) return memoryReceipt;
+  try {
+    const data = JSON.parse(localStorage.getItem(receiptKey) ?? 'null');
+    return data && typeof data.accountId === 'string' && uuid.test(data.accountId)
+      && typeof data.id === 'string' && uuid.test(data.id)
+      && typeof data.digest === 'string' && /^[a-f0-9]{64}$/.test(data.digest) ? data : null;
+  } catch {
+    return memoryReceipt;
+  }
+}
+
+function storeReceipt(receipt: DeviceReceipt | null) {
+  memoryReceipt = receipt;
+  try {
+    if (receipt) localStorage.setItem(receiptKey, JSON.stringify(receipt));
+    else localStorage.removeItem(receiptKey);
+    memoryOnly = false;
+  } catch {
+    memoryOnly = true;
+  }
+}
+
+export function receiptFor(accountId: string | undefined) {
+  const receipt = storedReceipt();
+  return receipt?.accountId === accountId ? receipt : null;
+}
+
+function sameReceipt(receipt: DeviceReceipt) {
+  const current = storedReceipt();
+  return current?.id === receipt.id && current.accountId === receipt.accountId && current.digest === receipt.digest;
+}
+
+function canPush() {
+  return canRegisterWorker() && 'PushManager' in window && 'Notification' in window;
+}
+
+function withDeviceLock<T>(work: () => Promise<T>) {
+  return navigator.locks ? navigator.locks.request(receiptKey, work) : work();
+}
+
+async function digest(endpoint: string) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint));
+  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function unsubscribe(manager: PushManager, subscription: PushSubscription) {
+  if (!await subscription.unsubscribe() && (await manager.getSubscription())?.endpoint === subscription.endpoint) {
+    throw new Error('Could not disconnect the browser subscription.');
+  }
+}
+
+async function releaseReceipt(receipt: DeviceReceipt) {
+  if (!sameReceipt(receipt)) return;
+  if (canPush()) {
+    const { pushManager } = await activePushWorker();
+    const browser = await pushManager.getSubscription();
+    if (browser && await digest(browser.endpoint) === receipt.digest && sameReceipt(receipt)) {
+      await unsubscribe(pushManager, browser);
+    }
+  }
+  if (sameReceipt(receipt)) storeReceipt(null);
+}
+
+export async function clearDeviceAfterLogout(receipt: DeviceReceipt) {
+  await withDeviceLock(() => releaseReceipt(receipt));
+}
+
+async function revokeReceipt(receipt: DeviceReceipt, signal: AbortSignal) {
+  try {
+    if (android) {
+      try {
+        await write('/api/push/native-devices/' + receipt.id, receipt.accountId, signal, { method: 'DELETE' });
+        return;
+      } catch (error) { if (!(error instanceof TeamApiError) || error.status !== 404) throw error; }
+    }
+    await write(subscriptions + '/' + receipt.id, receipt.accountId, signal, { method: 'DELETE' });
+  } catch (error) {
+    if (!(error instanceof TeamApiError) || error.status !== 404) throw error;
+  }
+}
+
+async function subscriptionActive(receipt: DeviceReceipt, signal: AbortSignal) {
+  const response = await sessionRequest(subscriptions + '/' + receipt.id, signal);
+  if (response.status === 204) return true;
+  if (response.status === 404) return false;
+  throw new TeamApiError(response.status, '');
+}
+
+async function inspectDevice(accountId: string, signal: AbortSignal): Promise<DeviceKind> {
+  if (!canPush()) return 'unsupported';
+  const previous = storedReceipt();
+  if (previous && previous.accountId !== accountId) {
+    await withDeviceLock(async () => {
+      // A different tab may already have signed in and registered the browser.
+      if ((await readAccount(signal))?.id !== accountId) return;
+      signal.throwIfAborted();
+      await releaseReceipt(previous);
+    }).catch(() => {});
+  }
+  if (Notification.permission === 'denied') return 'denied';
+  const receipt = receiptFor(accountId);
+  if (!receipt || Notification.permission !== 'granted') return 'off';
+
+  const registration = await activePushWorker();
+  const subscription = await registration.pushManager.getSubscription();
+  if (!subscription || await digest(subscription.endpoint) !== receipt.digest) return 'off';
+  return await subscriptionActive(receipt, signal) ? 'registered' : 'off';
+}
+
+async function pushKey(signal: AbortSignal) {
+  const { publicKey } = await readTeamJson<{ publicKey: string }>('/api/push/config', signal);
+  if (typeof publicKey !== 'string' || !/^[A-Za-z0-9_-]{87}$/.test(publicKey)) {
+    throw new Error('Invalid Web Push public key.');
+  }
+  return Uint8Array.from(atob(publicKey.replaceAll('-', '+').replaceAll('_', '/') + '='), char => char.charCodeAt(0));
+}
+
+async function register(accountId: string, subscription: PushSubscription, signal: AbortSignal) {
+  const { keys } = subscription.toJSON();
+  if (!keys?.p256dh || !keys.auth) throw new Error('Incomplete browser subscription.');
+  const fingerprint = await digest(subscription.endpoint);
+  const response = await write(subscriptions, accountId, signal, {
+    method: 'POST', body: JSON.stringify({ endpoint: subscription.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } }),
+  });
+  const { id } = await response.json();
+  if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Invalid Web Push subscription ID.');
+  signal.throwIfAborted();
+  storeReceipt({ accountId, id, digest: fingerprint });
+  if (android) {
+    const registration = await write('/api/push/native-devices/' + id, accountId, signal, {
+      method: 'PUT', body: JSON.stringify({ platform: 'ANDROID', deliveryToken: id }),
+    });
+    const device = await registration.json();
+    if (device.id !== id || device.active !== true || device.platform !== 'ANDROID') {
+      throw new Error('Invalid Android registration.');
+    }
+  }
+}
+
+async function enableDevice(accountId: string, signal: AbortSignal) {
+  const { pushManager } = await activePushWorker();
+  const key = await pushKey(signal);
+  if ((await readAccount(signal))?.id !== accountId) throw new TeamApiError(401, 'AUTH_REQUIRED');
+  let subscription = await pushManager.getSubscription();
+  const previous = storedReceipt();
+  const browserKey = subscription?.options.applicationServerKey;
+  const endpointChanged = previous && subscription && await digest(subscription.endpoint) !== previous.digest;
+  const keyChanged = browserKey && (browserKey.byteLength !== key.length
+    || new Uint8Array(browserKey).some((byte, index) => byte !== key[index]));
+  const serverRevoked = previous?.accountId === accountId && subscription && !endpointChanged
+    && !await subscriptionActive(previous, signal);
+  signal.throwIfAborted();
+  if (previous?.accountId === accountId && (!subscription || endpointChanged || keyChanged)) {
+    await revokeReceipt(previous, signal);
+    if (sameReceipt(previous)) storeReceipt(null);
+  }
+  if (subscription && (serverRevoked || keyChanged || (previous && previous.accountId !== accountId && !endpointChanged))) {
+    await unsubscribe(pushManager, subscription);
+    subscription = null;
+  }
+
+  const subscribe = () => {
+    signal.throwIfAborted();
+    return pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  };
+  const current = subscription ?? await subscribe();
+  try {
+    await register(accountId, current, signal);
+  } catch (error) {
+    if (!(error instanceof TeamApiError) || error.status !== 409 || error.code !== 'PUSH_ENDPOINT_CONFLICT') throw error;
+    signal.throwIfAborted();
+    await unsubscribe(pushManager, current);
+    await register(accountId, await subscribe(), signal);
+  }
+}
+
+export function useDevicePush(accountId: string, active: boolean, checkSession: () => void) {
+  const read = useCallback((signal: AbortSignal) => inspectDevice(accountId, signal), [accountId]);
+  const { result, update, reload } = useTeamQuery(read, active, checkSession, true);
+  const action = useTeamAction(checkSession);
+
+  useEffect(() => {
+    function recheck(event: StorageEvent) {
+      if (event.key === receiptKey) reload();
+    }
+    window.addEventListener('storage', recheck);
+    return () => window.removeEventListener('storage', recheck);
+  }, [reload]);
+
+  function enable() {
+    void action.run(async signal => {
+      if (!canPush()) return;
+      // Start the browser permission prompt directly in the click or keyboard event.
+      if (Notification.permission === 'default') await Notification.requestPermission();
+      signal.throwIfAborted();
+      if (Notification.permission !== 'granted') {
+        update(() => Notification.permission === 'denied' ? 'denied' : 'off');
+        return;
+      }
+      await withDeviceLock(() => enableDevice(accountId, signal));
+      if (!signal.aborted) update(() => 'registered');
+    });
+  }
+
+  function disable() {
+    void action.run(signal => withDeviceLock(async () => {
+      const receipt = receiptFor(accountId);
+      if (!receipt) return;
+      await revokeReceipt(receipt, signal);
+      if (!signal.aborted) update(() => 'off');
+      await releaseReceipt(receipt);
+    }));
+  }
+
+  const state: DeviceKind = result.kind === 'loading' ? 'checking'
+    : result.kind === 'error' || result.refreshFailure ? 'unavailable' : result.data;
+  return { state, busy: action.busy, error: action.error, canDisable: Boolean(receiptFor(accountId)), enable, disable, reload };
+}

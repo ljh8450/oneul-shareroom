@@ -4,7 +4,7 @@ import type { Meeting, MinutesDraft, MinutesFields, MinutesPublication } from '.
 import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
 import { fromInputTime, SeoulDate, toInputTime } from '../../shared/ui/SeoulDate';
 import { RequestError } from '../../shared/ui/RequestError';
-import { notifyAbsent } from '../../noticeApi';
+import { notifyAbsent } from '../notice/noticeApi';
 import { meetingPath } from '../../teamEntry';
 import type { TeamMember } from '../team/teamApi';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';

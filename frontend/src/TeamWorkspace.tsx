@@ -1,13 +1,13 @@
 import { lazy, Suspense, type MouseEvent } from 'react';
 import type { Account } from './shared/api/session';
-import { useDevicePush } from './devicePush';
+import { useDevicePush } from './features/push/devicePush';
 import { TeamHome, TeamUnavailable } from './features/team/TeamHome';
 import { TeamList } from './features/team/TeamList';
 import { MeetingPage } from './features/meeting/MeetingPage';
 import { PlannerSession, ReminderDestination } from './features/today/ConnectedPlanner';
 
-import { NotificationSettings } from './NotificationSettings';
-import { NoticeInbox } from './NoticeInbox';
+import { NotificationSettings } from './features/push/NotificationSettings';
+import { NoticeInbox } from './features/notice/NoticeInbox';
 import { ProfileSettings } from './features/account/ProfileSettings';
 import { SupportPage } from './features/support/SupportPage';
 import { OperationsPage } from './OperationsPage';
@@ -18,7 +18,7 @@ import type { readTeamEntry } from './teamEntry';
 import { useTeamAction } from './shared/api/useTeamRequests';
 import './features/team/teams.css';
 import './features/meeting/meetings.css';
-import './notices.css';
+import './features/notice/notices.css';
 import './features/support/support.css';
 
 const TodayPage = lazy(() => import('./features/today/TodayPage').then(module => ({ default: module.TodayPage })));

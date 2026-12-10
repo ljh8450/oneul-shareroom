@@ -1,6 +1,6 @@
 import { AiPanel } from '../../AiPanel';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DeviceKind } from '../../devicePush';
+import type { DeviceKind } from '../push/devicePush';
 import { cancelMeeting, getMaterials, getMeeting, hasErrorStatus, isOpenMeeting, isUncertainWrite, revokeMaterial, updateSchedule } from './meetingApi';
 import type { Material, Meeting, MeetingDetail } from './meetingApi';
 import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
@@ -10,7 +10,7 @@ import { PageHeading } from '../../shared/ui/PageHeading';
 import { MeetingBadge, PreparationList, ScheduleFields } from './MeetingFields';
 import { MaterialEditor, MaterialsPanel } from './MeetingMaterials';
 import { MeetingFinalization } from './MeetingFinalization';
-import { MeetingReminder } from '../../MeetingReminder';
+import { MeetingReminder } from '../push/MeetingReminder';
 import { MeetingPreparationEditor } from './MeetingPreparationEditor';
 import { MeetingPreparationChanges } from './MeetingPreparationChanges';
 import { MeetingAttendance, MeetingAvailability } from './MeetingCoordination';
@@ -27,7 +27,7 @@ import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 import { getShares, revokeTaskShare } from '../today/taskShareApi';
 import type { SharedTask } from '../today/taskShareApi';
 import { SharedTaskList } from '../today/SharedTaskList';
-import { NoticeComposer } from '../../NoticeComposer';
+import { NoticeComposer } from '../notice/NoticeComposer';
 
 type PageData = { team: TeamDetail; detail: MeetingDetail; carryForwardMaterials: Material[]; sharedTasks: SharedTask[] };
 
