@@ -1,6 +1,6 @@
-import type { MeetingStatus } from './meetingApi';
-import { readTeamJson, write } from './shared/api/http';
-import { teamApiPath } from './features/team/teamApi';
+import type { MeetingStatus } from '../../meetingApi';
+import { readTeamJson, write } from '../../shared/api/http';
+import { teamApiPath } from '../team/teamApi';
 
 type TaskSource = { teamId: string; meetingId: string; preparationId: string; meetingStatus: MeetingStatus };
 export type PersonalTask = {

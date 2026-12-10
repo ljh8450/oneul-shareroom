@@ -1,20 +1,19 @@
-package com.oneul.shareroom.today;
+package com.oneul.shareroom.today.application;
 
-import static com.oneul.shareroom.api.ApiFailure.Reason.*;
-import static com.oneul.shareroom.api.ApiRequest.*;
+import java.time.*;
+import java.util.*;
 
 import com.oneul.shareroom.ai.AiInput;
 import com.oneul.shareroom.api.ApiFailure;
-
+import com.oneul.shareroom.today.domain.PlannerChanges;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.time.*;
-import java.util.*;
+import static com.oneul.shareroom.api.ApiFailure.Reason.*;
+import static com.oneul.shareroom.api.ApiRequest.*;
 
 @Service
 public class AiPlannerEdits {
@@ -102,7 +101,7 @@ public class AiPlannerEdits {
         return switch (type) {
             case "TASK" -> {
                 var plan =
-                        new PlannerWrite.TaskPlan(
+                        new PlannerChanges.TaskPlan(
                                 title, date(value), instant(value, "dueAt"), note);
                 var saved =
                         id == null
@@ -110,7 +109,7 @@ public class AiPlannerEdits {
                                 : tasks.updateManualTask(
                                         id,
                                         owner,
-                                        new PlannerWrite.TaskUpdate(
+                                        new PlannerChanges.TaskUpdate(
                                                 plan,
                                                 value.path("isCompleted")
                                                         .asBoolean(
@@ -124,12 +123,12 @@ public class AiPlannerEdits {
                 Instant end = instant(before, "endsAt");
                 if (end != null)
                     end = start.plus(Duration.between(instant(before, "startsAt"), end));
-                var plan = new PlannerWrite.EventPlan(title, start, end, note);
+                var plan = new PlannerChanges.EventPlan(title, start, end, note);
                 var saved =
                         id == null
                                 ? events.create(owner, key, plan).event()
                                 : events.update(
-                                        id, owner, new PlannerWrite.EventUpdate(plan, version));
+                                        id, owner, new PlannerChanges.EventUpdate(plan, version));
                 yield new Edit(saved.id(), saved.version(), before);
             }
             case "ROUTINE" -> {
@@ -248,8 +247,8 @@ public class AiPlannerEdits {
                     tasks.updateManualTask(
                             id,
                             owner,
-                            new PlannerWrite.TaskUpdate(
-                                    new PlannerWrite.TaskPlan(
+                            new PlannerChanges.TaskUpdate(
+                                    new PlannerChanges.TaskPlan(
                                             before.get("title").asString(),
                                             date(before),
                                             instant(before, "dueAt"),
@@ -270,8 +269,8 @@ public class AiPlannerEdits {
                     events.update(
                             id,
                             owner,
-                            new PlannerWrite.EventUpdate(
-                                    new PlannerWrite.EventPlan(
+                            new PlannerChanges.EventUpdate(
+                                    new PlannerChanges.EventPlan(
                                             before.get("title").asString(),
                                             instant(before, "startsAt"),
                                             instant(before, "endsAt"),
@@ -341,7 +340,7 @@ public class AiPlannerEdits {
 
     static LocalDate date(JsonNode value) {
         return value.hasNonNull("plannedDate")
-                ? PlannerWrite.date(value.get("plannedDate").asString())
+                ? PlannerChanges.date(value.get("plannedDate").asString())
                 : null;
     }
 }

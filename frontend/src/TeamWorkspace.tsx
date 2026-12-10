@@ -4,7 +4,7 @@ import { useDevicePush } from './devicePush';
 import { TeamHome, TeamUnavailable } from './features/team/TeamHome';
 import { TeamList } from './features/team/TeamList';
 import { MeetingPage } from './MeetingPage';
-import { PlannerSession, ReminderDestination } from './ConnectedPlanner';
+import { PlannerSession, ReminderDestination } from './features/today/ConnectedPlanner';
 
 import { NotificationSettings } from './NotificationSettings';
 import { NoticeInbox } from './NoticeInbox';
@@ -21,7 +21,7 @@ import './meetings.css';
 import './notices.css';
 import './features/support/support.css';
 
-const TodayPage = lazy(() => import('./TodayPage').then(module => ({ default: module.TodayPage })));
+const TodayPage = lazy(() => import('./features/today/TodayPage').then(module => ({ default: module.TodayPage })));
 
 const seoulDate = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',

@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
-import { MeetingDate } from './MeetingFields';
+import { MeetingDate } from '../../MeetingFields';
 import { getReflection, getWeek, saveReflection } from './routineApi';
-import { TeamApiError, teamErrorMessage } from './shared/api/http';
-import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
+import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
+import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 
 export function ReflectionPanel({ date, editable, accountId, checkSession, reloadToday, dataRevision }: {
   date: string; editable: boolean; accountId: string; checkSession: () => void; reloadToday: () => void; dataRevision: number;

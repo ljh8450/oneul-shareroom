@@ -5,7 +5,7 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.*;
 import com.oneul.shareroom.ai.AiInput;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.team.application.TeamService;
-import com.oneul.shareroom.today.AiPlannerEdits.Edit;
+import com.oneul.shareroom.today.application.AiPlannerEdits.Edit;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;

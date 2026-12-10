@@ -349,9 +349,14 @@ try {
   await member.bringToFront();
   await member.goto(team);
   await heading(member, winner === member ? '데이터베이스 스터디' : '팀을 열 수 없어요').waitFor();
-  if (today) await today.leaveDraft(member);
+  if (today) {
+    await today.leaveDraft(member);
+    // Finish the page's authenticated reads before expiring its JDBC session.
+    await member.waitForLoadState('networkidle');
+  }
   await expire('session', 'b');
-  await member.reload();
+  if (today) await member.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  else await member.reload();
   await member.getByRole('alert').filter({ hasText: '로그인 시간이 만료됐어요' }).waitFor();
   if (today) {
     await signIn(member, 'c');

@@ -1,7 +1,16 @@
-package com.oneul.shareroom.today;
+package com.oneul.shareroom.today.web;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
+import com.oneul.shareroom.today.application.PersonalEvents;
+import com.oneul.shareroom.today.application.TodayService;
+import com.oneul.shareroom.today.domain.PlannerChanges;
+import com.oneul.shareroom.today.domain.PlannerDay;
+import com.oneul.shareroom.today.domain.PlannerDay.CalendarDay;
+import com.oneul.shareroom.today.domain.PlannerDay.Event;
+import com.oneul.shareroom.today.domain.PlannerDay.PersonalTask;
+import com.oneul.shareroom.today.domain.PlannerDay.TaskList;
+import com.oneul.shareroom.today.domain.PlannerDay.TaskState;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -35,28 +44,28 @@ class PlannerController {
     }
 
     @GetMapping("/days/{date}")
-    ResponseEntity<TodayService.Today> day(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String date,
+    ResponseEntity<PlannerDay> day(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String date,
             @RequestParam(defaultValue = "false") boolean pagedUnplanned) {
-        return response(HttpStatus.OK).body(tasks.day(accountId(user), PlannerWrite.date(date), pagedUnplanned));
+        return response(HttpStatus.OK).body(tasks.day(accountId(user), PlannerChanges.date(date), pagedUnplanned));
     }
 
     @GetMapping("/months/{month}")
-    ResponseEntity<java.util.List<TodayService.CalendarDay>> month(
+    ResponseEntity<java.util.List<CalendarDay>> month(
             @AuthenticationPrincipal AccountOidcUser user, @PathVariable String month) {
-        return response(HttpStatus.OK).body(tasks.month(accountId(user), PlannerWrite.date(month + "-01")));
+        return response(HttpStatus.OK).body(tasks.month(accountId(user), PlannerChanges.date(month + "-01")));
     }
 
     @GetMapping("/tasks")
-    ResponseEntity<TodayService.TaskList> listTasks(@AuthenticationPrincipal AccountOidcUser user,
+    ResponseEntity<TaskList> listTasks(@AuthenticationPrincipal AccountOidcUser user,
             @RequestParam(required = false) String cursor, @RequestParam(defaultValue = "20") String limit,
             @RequestParam(required = false) String state) {
         int pageSize = PlannerWrite.positiveInteger(limit);
         if (pageSize > 100) {
             throw new ApiFailure(VALIDATION_FAILED);
         }
-        TodayService.TaskState filter;
+        TaskState filter;
         try {
-            filter = state == null ? null : TodayService.TaskState.valueOf(state);
+            filter = state == null ? null : TaskState.valueOf(state);
         } catch (IllegalArgumentException invalid) {
             throw new ApiFailure(VALIDATION_FAILED);
         }
@@ -65,19 +74,19 @@ class PlannerController {
     }
 
     @GetMapping("/tasks/{taskId}")
-    ResponseEntity<TodayService.PersonalTask> task(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String taskId) {
+    ResponseEntity<PersonalTask> task(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String taskId) {
         return response(HttpStatus.OK).body(tasks.getTask(parseUuid(taskId), accountId(user)));
     }
 
     @PostMapping("/tasks")
-    ResponseEntity<TodayService.PersonalTask> createTask(@AuthenticationPrincipal AccountOidcUser user,
+    ResponseEntity<PersonalTask> createTask(@AuthenticationPrincipal AccountOidcUser user,
             @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
         var result = tasks.createTask(accountId(user), parseUuid(key), PlannerWrite.task(body));
         return response(result.created() ? HttpStatus.CREATED : HttpStatus.OK).body(result.task());
     }
 
     @PutMapping("/tasks/{taskId}")
-    ResponseEntity<TodayService.PersonalTask> updateTask(@AuthenticationPrincipal AccountOidcUser user,
+    ResponseEntity<PersonalTask> updateTask(@AuthenticationPrincipal AccountOidcUser user,
             @PathVariable String taskId, @RequestBody JsonNode body) {
         return response(HttpStatus.OK).body(tasks.updateManualTask(parseUuid(taskId), accountId(user), PlannerWrite.taskUpdate(body)));
     }
@@ -90,19 +99,19 @@ class PlannerController {
     }
 
     @GetMapping("/events/{eventId}")
-    ResponseEntity<PersonalEvents.Event> event(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String eventId) {
+    ResponseEntity<Event> event(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String eventId) {
         return response(HttpStatus.OK).body(events.get(parseUuid(eventId), accountId(user)));
     }
 
     @PostMapping("/events")
-    ResponseEntity<PersonalEvents.Event> createEvent(@AuthenticationPrincipal AccountOidcUser user,
+    ResponseEntity<Event> createEvent(@AuthenticationPrincipal AccountOidcUser user,
             @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
         var result = events.create(accountId(user), parseUuid(key), PlannerWrite.event(body));
         return response(result.created() ? HttpStatus.CREATED : HttpStatus.OK).body(result.event());
     }
 
     @PutMapping("/events/{eventId}")
-    ResponseEntity<PersonalEvents.Event> updateEvent(@AuthenticationPrincipal AccountOidcUser user,
+    ResponseEntity<Event> updateEvent(@AuthenticationPrincipal AccountOidcUser user,
             @PathVariable String eventId, @RequestBody JsonNode body) {
         return response(HttpStatus.OK).body(events.update(parseUuid(eventId), accountId(user), PlannerWrite.eventUpdate(body)));
     }

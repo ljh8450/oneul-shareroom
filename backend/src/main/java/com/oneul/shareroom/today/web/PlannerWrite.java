@@ -1,11 +1,12 @@
-package com.oneul.shareroom.today;
+package com.oneul.shareroom.today.web;
 
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
-import java.util.regex.Pattern;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.today.domain.PlannerChanges.EventPlan;
+import com.oneul.shareroom.today.domain.PlannerChanges.EventUpdate;
+import com.oneul.shareroom.today.domain.PlannerChanges.TaskPlan;
+import com.oneul.shareroom.today.domain.PlannerChanges.TaskUpdate;
 import tools.jackson.databind.JsonNode;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
@@ -15,22 +16,11 @@ import static com.oneul.shareroom.api.ApiRequest.requireObjectSize;
 import static com.oneul.shareroom.api.ApiRequest.requiredText;
 import static com.oneul.shareroom.api.ApiRequest.stringValue;
 import static com.oneul.shareroom.api.ApiRequest.timestamp;
+import static com.oneul.shareroom.today.domain.PlannerChanges.date;
 
 final class PlannerWrite {
-    private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
 
     private PlannerWrite() {
-    }
-
-    static LocalDate date(String text) {
-        if (!DATE.matcher(text).matches() || text.startsWith("0000")) {
-            throw new ApiFailure(VALIDATION_FAILED);
-        }
-        try {
-            return LocalDate.parse(text);
-        } catch (DateTimeParseException invalid) {
-            throw new ApiFailure(VALIDATION_FAILED);
-        }
     }
 
     static int positiveInteger(String text) {
@@ -92,8 +82,4 @@ final class PlannerWrite {
         return memo.isNull() ? null : boundedText(stringValue(memo), 1000);
     }
 
-    record TaskPlan(String title, LocalDate plannedDate, Instant dueAt, String memo) {}
-    record TaskUpdate(TaskPlan plan, boolean completed, int version) {}
-    record EventPlan(String title, Instant startsAt, Instant endsAt, String memo) {}
-    record EventUpdate(EventPlan plan, int version) {}
 }

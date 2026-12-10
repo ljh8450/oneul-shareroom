@@ -1,4 +1,4 @@
-package com.oneul.shareroom.today;
+package com.oneul.shareroom.today.application;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -9,6 +9,8 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
+import com.oneul.shareroom.today.domain.PlannerChanges;
+import com.oneul.shareroom.today.domain.PlannerDay.Event;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -18,7 +20,7 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
 
 @Service
-class PersonalEvents {
+public class PersonalEvents {
     private static final String SELECT = "SELECT id, title, starts_at, ends_at, memo, version FROM personal_events ";
     private final JdbcTemplate jdbc;
     private final WriteRequests writes;
@@ -33,13 +35,13 @@ class PersonalEvents {
                 PersonalEvents::event, owner, end, start, start);
     }
 
-    Event get(UUID id, UUID owner) {
+    public Event get(UUID id, UUID owner) {
         return jdbc.query(SELECT + "WHERE id = ? AND owner_id = ?", PersonalEvents::event, id, owner)
                 .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public CreatedEvent create(UUID owner, UUID key, PlannerWrite.EventPlan plan) {
+    public CreatedEvent create(UUID owner, UUID key, PlannerChanges.EventPlan plan) {
         UUID id = UUID.randomUUID();
         String request = plan.title().length() + ":" + plan.title() + "\n" + plan.startsAt() + "\n" + plan.endsAt()
                 + "\n" + (plan.memo() == null ? "-" : ":" + plan.memo());
@@ -53,7 +55,7 @@ class PersonalEvents {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Event update(UUID id, UUID owner, PlannerWrite.EventUpdate request) {
+    public Event update(UUID id, UUID owner, PlannerChanges.EventUpdate request) {
         var plan = request.plan();
         int updated = jdbc.update("""
                 UPDATE personal_events SET title = ?, starts_at = ?, ends_at = ?, memo = ?, version = version + 1
@@ -84,6 +86,5 @@ class PersonalEvents {
                 end == null ? null : end.toInstant(), row.getString("memo"), row.getInt("version"));
     }
 
-    record Event(UUID id, String title, Instant startsAt, Instant endsAt, String memo, int version) {}
-    record CreatedEvent(Event event, boolean created) {}
+    public record CreatedEvent(Event event, boolean created) {}
 }

@@ -1,22 +1,23 @@
-import { AiPanel } from './AiPanel';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { MeetingDate } from './MeetingFields';
-import { recordUsage } from './entitlementApi';
-import { AttachmentPanel } from './AttachmentPanel';
-import { TodayLiveStages } from './LiveMeeting';
+import { AiPanel } from '../../AiPanel';
+import { useEffect, useRef, useState } from 'react';
+import { MeetingDate } from '../../MeetingFields';
+import { recordUsage } from '../../entitlementApi';
+import { AttachmentPanel } from '../../AttachmentPanel';
+import { TodayLiveStages } from '../../LiveMeeting';
 import { PlannerEditor } from './PlannerEditor';
 import { PlannerCalendar } from './PlannerCalendar';
 import { FocusTimer } from './FocusTimer';
 import { ReflectionPanel } from './ReflectionPanel';
 import { RoutinePanel } from './RoutinePanel';
 import { TaskShareDialog } from './TaskShareDialog';
-import { TeamApiError, teamErrorMessage } from './shared/api/http';
-import { meetingPath, navigateTo } from './teamEntry';
-import { getPersonalTask, getPlannerDay, getToday, getUnplannedPage, updatePersonalTask } from './todayApi';
+import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
+import { meetingPath, navigateTo } from '../../teamEntry';
+import { getPersonalTask, updatePersonalTask } from './todayApi';
 import type { PersonalTask, PlannerItem, PlannerKind } from './todayApi';
 import { ItemReminder } from './ConnectedPlanner';
+import { useTodayPage } from './useTodayPage';
 import { TodayTask } from './TodayTask';
-import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
+import { useTeamAction } from '../../shared/api/useTeamRequests';
 
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
@@ -24,24 +25,6 @@ const dateFormat = new Intl.DateTimeFormat('ko-KR', {
 const seoulDay = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
 });
-
-async function readOutsideToday(id: string, signal: AbortSignal) {
-  try {
-    return await getPersonalTask(id, signal);
-  } catch (error) {
-    if (error instanceof TeamApiError && error.status === 404) return null;
-    throw error;
-  }
-}
-
-async function readTodayPage(date: string | null, taskId: string | null, editingIds: Set<string>, signal: AbortSignal) {
-  const today = date ? await getPlannerDay(date, signal) : await getToday(signal);
-  const retained = new Set(editingIds);
-  if (taskId) retained.add(taskId);
-  for (const task of [...today.tasks, ...today.unplannedTasks]) retained.delete(task.id);
-  const extra = await Promise.all([...retained].map(id => readOutsideToday(id, signal)));
-  return { ...today, extra: extra.filter(task => task !== null), taskId, selectedDate: date };
-}
 
 function plannedOn(task: PersonalTask, date: string) {
   return task.plannedDate === date || (!!task.dueAt && seoulDay.format(new Date(task.dueAt)) === date);
@@ -102,16 +85,10 @@ function ManualTask({ task, accountId, checkSession, onUpdate, edit, share, relo
 export function TodayPage({ accountId, accountToday, active, checkSession, taskId, date }: {
   accountId: string; accountToday: string; active: boolean; checkSession: () => void; taskId: string | null; date: string | null;
 }) {
-  const editingIds = useRef(new Set<string>());
   const [calendarOpen, setCalendarOpen] = useState(false);
   const calendarFocus = useRef<{ date: string; headingId: string } | null>(null);
-  const read = useCallback((signal: AbortSignal) => readTodayPage(date, taskId, editingIds.current, signal), [date, taskId]);
-  const [aiRevision,setAiRevision]=useState(0);
-  const query = useTeamQuery(read, active, checkSession, true, aiRevision);
-  const data = query.result.kind === 'ready' ? query.result.data : null;
-  const error = query.result.kind === 'error' ? query.result.error :
-    query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
-  const visible = active && !query.loading && data?.taskId === taskId && data.selectedDate === date && !error;
+  const [aiRevision, setAiRevision] = useState(0);
+  const { query, data, error, visible, trackEditing, more, loadMore } = useTodayPage(date, taskId, active, checkSession, aiRevision);
   const countedVisit = useRef(false);
   useEffect(() => {
     if (!visible || taskId || date || countedVisit.current) return;
@@ -141,30 +118,6 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     focused.current = taskId;
     restoreFocus.current = false;
   }, [taskId, visible]);
-
-  const trackEditing = useCallback((id: string, editing: boolean) => {
-    if (editing) editingIds.current.add(id);
-    else editingIds.current.delete(id);
-  }, []);
-
-  const more = useTeamAction(checkSession);
-  function loadMore() {
-    const cursor = data?.unplannedNextCursor;
-    if (!cursor || !data) return;
-    void more.run(async signal => {
-      const page = await getUnplannedPage(cursor, signal);
-      if (signal.aborted) return;
-      query.update(previous => {
-        if (previous.selectedDate !== data.selectedDate || previous.unplannedNextCursor !== cursor) return previous;
-        const tasks = new Map(previous.unplannedTasks.map(task => [task.id, task]));
-        for (const task of page.items) {
-          if ((tasks.get(task.id)?.version ?? -1) <= task.version) tasks.set(task.id, task);
-        }
-        return { ...previous, unplannedTasks: [...tasks.values()], unplannedNextCursor: page.nextCursor,
-          extra: previous.extra.filter(task => !tasks.has(task.id)) };
-      });
-    });
-  }
 
   function refreshReflection() {
     setReflectionRevision(current => current + 1);

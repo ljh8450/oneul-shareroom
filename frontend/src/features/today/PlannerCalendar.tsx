@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
-import { readTeamJson, teamErrorMessage } from './shared/api/http';
-import { useTeamQuery } from './shared/api/useTeamRequests';
+import { readTeamJson, teamErrorMessage } from '../../shared/api/http';
+import { useTeamQuery } from '../../shared/api/useTeamRequests';
 
 type CalendarDay = { date: string; count: number; firstTitle: string };
 const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
