@@ -115,8 +115,8 @@ public class MeetingMedia {
                     """, Boolean.class, a.meeting(), id))) throw new ApiFailure(SCREEN_IN_USE);
         }
         String column = source.name().toLowerCase(Locale.ROOT);
-        jdbc.update("UPDATE meeting_media_peers SET " + column + " = ?"
-                + (source == Source.SCREEN ? ", screen_grant_hash = NULL" : "") + " WHERE id = ?", enabled, id);
+        if (source == Source.SCREEN) jdbc.update("DELETE FROM native_screen_grants WHERE peer_id = ?", id);
+        jdbc.update("UPDATE meeting_media_peers SET " + column + " = ? WHERE id = ?", enabled, id);
     }
 
     // A device receives only this publication's random grant. The login remains in Chrome.
@@ -126,7 +126,7 @@ public class MeetingMedia {
         byte[] entropy = new byte[32];
         RANDOM.nextBytes(entropy);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(entropy);
-        jdbc.update("UPDATE meeting_media_peers SET screen_grant_hash = ? WHERE id = ?", hash(token), id);
+        jdbc.update("INSERT INTO native_screen_grants(peer_id, grant_hash) VALUES (?, ?)", id, hash(token));
         return token;
     }
 
@@ -144,19 +144,20 @@ public class MeetingMedia {
         byte[] digest = hash(token);
         var room = jdbc.query("""
                 SELECT r.team_id, live.meeting_id, live.account_id, live.session_id
-                FROM meeting_media_peers p JOIN active_meeting_media_peers live ON live.id = p.id
-                JOIN meetings r ON r.id = p.meeting_id WHERE p.screen_grant_hash = ? AND p.screen
+                FROM native_screen_grants g JOIN active_meeting_media_peers live ON live.id = g.peer_id
+                JOIN meetings r ON r.id = live.meeting_id WHERE g.grant_hash = ? AND live.screen
                 """, (rs, n) -> new Access(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                 rs.getObject(3, UUID.class), rs.getString(4)), digest).stream().findFirst()
                 .orElseThrow(() -> new ApiFailure(NOT_FOUND));
         lockRoom(room);
         var id = jdbc.query("""
-                SELECT p.id FROM meeting_media_peers p JOIN active_meeting_media_peers live ON live.id = p.id
-                WHERE p.screen_grant_hash = ? AND p.screen AND live.meeting_id = ? AND live.session_id = ?
+                SELECT live.id FROM native_screen_grants g JOIN active_meeting_media_peers live ON live.id = g.peer_id
+                WHERE g.grant_hash = ? AND live.screen AND live.meeting_id = ? AND live.session_id = ?
                 """, (rs, n) -> rs.getObject(1, UUID.class), digest, room.meeting(), room.session())
                 .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
         if (stop) {
-            jdbc.update("UPDATE meeting_media_peers SET screen = FALSE, screen_grant_hash = NULL WHERE id = ?", id);
+            jdbc.update("DELETE FROM native_screen_grants WHERE peer_id = ?", id);
+            jdbc.update("UPDATE meeting_media_peers SET screen = FALSE WHERE id = ?", id);
             return List.of();
         }
         jdbc.update("UPDATE meeting_media_peers SET expires_at = clock_timestamp() + interval '20 seconds' WHERE id = ?", id);
@@ -195,5 +196,9 @@ public class MeetingMedia {
     @Scheduled(fixedDelay = 30000)
     public void expire() {
         jdbc.update("DELETE FROM meeting_media_peers WHERE expires_at < clock_timestamp()");
+        jdbc.update("""
+                DELETE FROM native_screen_grants g WHERE NOT EXISTS
+                    (SELECT 1 FROM meeting_media_peers p WHERE p.id = g.peer_id AND p.screen)
+                """);
     }
 }

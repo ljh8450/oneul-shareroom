@@ -1,3 +1,6 @@
-ALTER TABLE meeting_media_peers ADD COLUMN IF NOT EXISTS screen_grant_hash BYTEA;
-CREATE UNIQUE INDEX IF NOT EXISTS meeting_media_screen_grant_idx ON meeting_media_peers(screen_grant_hash)
-    WHERE screen_grant_hash IS NOT NULL;
+-- The pilot and main have different numbered migration histories. This table does
+-- not depend on their ordering. Every grant is checked against a live screen peer.
+CREATE UNLOGGED TABLE IF NOT EXISTS native_screen_grants (
+    peer_id UUID PRIMARY KEY,
+    grant_hash BYTEA NOT NULL UNIQUE
+);
