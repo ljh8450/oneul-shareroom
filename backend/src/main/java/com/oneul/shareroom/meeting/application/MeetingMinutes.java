@@ -12,7 +12,7 @@ import java.util.UUID;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.meeting.domain.Meeting;
-import com.oneul.shareroom.notice.Notices;
+import com.oneul.shareroom.notice.application.Notices;
 import com.oneul.shareroom.team.application.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;

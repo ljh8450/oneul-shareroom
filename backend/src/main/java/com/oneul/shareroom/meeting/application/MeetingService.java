@@ -22,7 +22,7 @@ import com.oneul.shareroom.meeting.domain.MeetingWrite.ScheduleWrite;
 import com.oneul.shareroom.meeting.domain.MeetingWrite;
 import com.oneul.shareroom.meeting.infrastructure.MeetingRepository;
 import com.oneul.shareroom.meeting.live.infrastructure.MeetingEvents;
-import com.oneul.shareroom.push.MeetingReminders;
+import com.oneul.shareroom.push.application.MeetingReminders;
 import com.oneul.shareroom.team.application.TeamService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;

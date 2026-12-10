@@ -12,7 +12,7 @@ import type { TeamMember } from '../../team/teamApi';
 import { meetingPath } from '../../../teamEntry';
 import type { Material, Meeting } from '../meetingApi';
 import { MeetingFeedbackPanel } from './MeetingFeedback';
-import { NoticeComposer } from '../../../NoticeComposer';
+import { NoticeComposer } from '../../notice/NoticeComposer';
 
 const modes: Record<StageMode, string> = { SLIDES: '슬라이드', DISCUSSION: '토론' };
 const MeetingCallPanel = lazy(() => import('./MeetingCallPanel').then(module => ({ default: module.MeetingCallPanel })));

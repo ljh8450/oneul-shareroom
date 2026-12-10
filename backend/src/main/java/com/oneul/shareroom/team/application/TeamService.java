@@ -12,7 +12,7 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
-import com.oneul.shareroom.push.MeetingReminders;
+import com.oneul.shareroom.push.application.MeetingReminders;
 import com.oneul.shareroom.team.domain.Team;
 import com.oneul.shareroom.team.domain.Team.Member;
 import com.oneul.shareroom.team.domain.Team.Role;
