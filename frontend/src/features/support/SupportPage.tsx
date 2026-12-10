@@ -1,14 +1,14 @@
-import { FailureLookup } from './FailureLookup';
+import { FailureLookup } from '../../FailureLookup';
 import { useCallback, useId, useState } from 'react';
-import { CatalogMore, CatalogStatus } from './AttachmentPanel';
-import { MeetingDate, MeetingError, MeetingHeading } from './MeetingFields';
-import { getMeetings } from './meetingApi';
+import { CatalogMore, CatalogStatus } from '../../AttachmentPanel';
+import { MeetingDate, MeetingError, MeetingHeading } from '../../MeetingFields';
+import { getMeetings } from '../../meetingApi';
 import { createTicket, listMyTickets, ticketCategories, ticketStates } from './supportApi';
 import type { Ticket, TicketWrite } from './supportApi';
-import { listTeams } from './teamApi';
-import { useCatalog } from './useCatalog';
+import { listTeams } from '../../teamApi';
+import { useCatalog } from '../../useCatalog';
 import { useSupportAction } from './useSupportAction';
-import { useTeamQuery } from './useTeamRequests';
+import { useTeamQuery } from '../../useTeamRequests';
 
 export function TicketDetails({ ticket }: { ticket: Ticket }) {
   return <>

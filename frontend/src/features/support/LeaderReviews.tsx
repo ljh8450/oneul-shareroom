@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react';
-import { CatalogMore, CatalogStatus } from './AttachmentPanel';
-import { MeetingDate, MeetingError } from './MeetingFields';
+import { CatalogMore, CatalogStatus } from '../../AttachmentPanel';
+import { MeetingDate, MeetingError } from '../../MeetingFields';
 import { listReviews, resolveReview, reviewReasons } from './supportApi';
-import { meetingPath } from './teamEntry';
-import { useCatalog } from './useCatalog';
-import { useTeamAction } from './useTeamRequests';
+import { meetingPath } from '../../teamEntry';
+import { useCatalog } from '../../useCatalog';
+import { useTeamAction } from '../../useTeamRequests';
 
 export function LeaderReviews({ teamId, accountId, verified, checkSession }: {
   teamId: string; accountId: string; verified: boolean; checkSession: () => void;

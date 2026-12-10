@@ -1,8 +1,9 @@
-package com.oneul.shareroom.support;
+package com.oneul.shareroom.support.application;
 
 import java.util.List;
 import java.util.UUID;
 
+import com.oneul.shareroom.support.OpsPage;
 import com.oneul.shareroom.incident.IncidentAccess;
 import com.oneul.shareroom.incident.IncidentData;
 import com.oneul.shareroom.incident.IncidentStore;
@@ -11,7 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-class OperatorIncidents {
+public class OperatorIncidents {
     private final SupportTickets tickets;
     private final IncidentStore incidents;
     private final IncidentAccess access;
@@ -69,6 +70,6 @@ class OperatorIncidents {
         return incidents.recover(id, actor);
     }
 
-    record TicketIncident(IncidentData.View incident) {}
-    record Detail(IncidentData.View incident, List<IncidentData.Action> actions) {}
+    public record TicketIncident(IncidentData.View incident) {}
+    public record Detail(IncidentData.View incident, List<IncidentData.Action> actions) {}
 }

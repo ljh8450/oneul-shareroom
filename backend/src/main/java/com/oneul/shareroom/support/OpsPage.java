@@ -12,10 +12,10 @@ import com.oneul.shareroom.api.ApiFailure;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 import static com.oneul.shareroom.api.ApiRequest.parseUuid;
 
-record OpsPage(Timestamp before, UUID beforeId, int limit) {
+public record OpsPage(Timestamp before, UUID beforeId, int limit) {
     private static final Instant FIRST = Instant.parse("0001-01-01T00:00:00Z");
     private static final Instant LAST = Instant.parse("9999-12-31T23:59:59Z");
-    static OpsPage parse(String cursor, String limit) {
+    public static OpsPage parse(String cursor, String limit) {
         try {
             int size = Integer.parseInt(limit);
             if (size < 1 || size > 100) throw new ApiFailure(VALIDATION_FAILED);
@@ -33,12 +33,12 @@ record OpsPage(Timestamp before, UUID beforeId, int limit) {
         }
     }
 
-    <T> Page<T> page(List<T> rows, Function<T, Instant> time, Function<T, UUID> id) {
+    public <T> Page<T> page(List<T> rows, Function<T, Instant> time, Function<T, UUID> id) {
         var items = rows.stream().limit(limit).toList();
         if (rows.size() <= limit) return new Page<>(items, null);
         var cursor = items.getLast();
         return new Page<>(items, time.apply(cursor) + "/" + id.apply(cursor));
     }
 
-    record Page<T>(List<T> items, String nextCursor) {}
+    public record Page<T>(List<T> items, String nextCursor) {}
 }
