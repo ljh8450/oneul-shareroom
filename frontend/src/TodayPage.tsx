@@ -10,13 +10,13 @@ import { FocusTimer } from './FocusTimer';
 import { ReflectionPanel } from './ReflectionPanel';
 import { RoutinePanel } from './RoutinePanel';
 import { TaskShareDialog } from './TaskShareDialog';
-import { TeamApiError, teamErrorMessage } from './teamApi';
+import { TeamApiError, teamErrorMessage } from './shared/api/http';
 import { meetingPath, navigateTo } from './teamEntry';
 import { getPersonalTask, getPlannerDay, getToday, getUnplannedPage, updatePersonalTask } from './todayApi';
 import type { PersonalTask, PlannerItem, PlannerKind } from './todayApi';
 import { ItemReminder } from './ConnectedPlanner';
 import { TodayTask } from './TodayTask';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',

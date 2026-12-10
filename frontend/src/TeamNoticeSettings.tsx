@@ -1,7 +1,8 @@
 import { useCallback, useState } from 'react';
 import { MeetingError } from './MeetingFields';
-import { readTeamJson, teamApiPath, write } from './teamApi';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { readTeamJson, write } from './shared/api/http';
+import { teamApiPath } from './features/team/teamApi';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 const options = {
   sendScheduleChanges: '확정 일정 변경·취소',

@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
-import com.oneul.shareroom.team.TeamService;
+import com.oneul.shareroom.team.application.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;

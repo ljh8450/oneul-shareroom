@@ -3,10 +3,10 @@ import { fileContent, getAttachments, getLatestTeamFiles, revokeFile, selectFile
 import type { FileAsset, FileKind } from './catalogApi';
 import { ConfirmationDialog, MeetingDate, MeetingError } from './MeetingFields';
 import { hasErrorStatus, isUncertainWrite } from './meetingApi';
-import { readTeamFile } from './teamApi';
+import { readTeamFile } from './shared/api/http';
 import { meetingPath } from './teamEntry';
-import { useCatalog } from './useCatalog';
-import { useTeamAction } from './useTeamRequests';
+import { useCatalog } from './shared/api/useCatalog';
+import { useTeamAction } from './shared/api/useTeamRequests';
 
 const maxBytes = 10 * 1024 * 1024;
 const fileSize = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 });

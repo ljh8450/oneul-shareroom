@@ -1,8 +1,8 @@
 import { useCallback, useEffect } from 'react';
 import { activePushWorker, canRegisterWorker } from './pwa';
-import { readTeamJson, TeamApiError, write } from './teamApi';
-import { readAccount, sessionRequest } from './session';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { readTeamJson, TeamApiError, write } from './shared/api/http';
+import { readAccount, sessionRequest } from './shared/api/session';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 const receiptKey = 'shareroom:push-device';
 function nativeAndroid() {

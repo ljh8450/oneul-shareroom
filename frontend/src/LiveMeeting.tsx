@@ -1,13 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { CatalogMore, CatalogStatus } from './AttachmentPanel';
-import { useCatalog } from './useCatalog';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { useCatalog } from './shared/api/useCatalog';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 import { MeetingDate, MeetingError } from './MeetingFields';
 import { eventPath, getAgenda, getChat, getChatSource, getDecks, getStage, getTodayStages, historyCursor, postChat, setChatSource, setStage } from './liveMeetingApi';
 import type { Deck, Stage, StageMode } from './liveMeetingApi';
-import { TeamApiError } from './teamApi';
-import type { TeamMember } from './teamApi';
+import { TeamApiError } from './shared/api/http';
+import type { TeamMember } from './features/team/teamApi';
 import { meetingPath } from './teamEntry';
 import type { Material, Meeting } from './meetingApi';
 import { MeetingFeedbackPanel } from './MeetingFeedback';

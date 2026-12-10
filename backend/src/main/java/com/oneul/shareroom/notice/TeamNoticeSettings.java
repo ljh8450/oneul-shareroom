@@ -3,7 +3,7 @@ package com.oneul.shareroom.notice;
 import static com.oneul.shareroom.api.ApiFailure.Reason.*;
 
 import com.oneul.shareroom.api.ApiFailure;
-import com.oneul.shareroom.team.TeamService;
+import com.oneul.shareroom.team.application.TeamService;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;

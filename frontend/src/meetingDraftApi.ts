@@ -1,5 +1,6 @@
 import type { CatalogPage } from './catalogApi';
-import { readTeamJson, teamApiPath, write } from './teamApi';
+import { readTeamJson, write } from './shared/api/http';
+import { teamApiPath } from './features/team/teamApi';
 
 export type DraftKind = 'AGENDA' | 'PRESENTATION';
 export type DraftPurpose = 'STUDY' | 'PROJECT';

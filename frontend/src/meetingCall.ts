@@ -1,5 +1,6 @@
-import { readAccount, readCsrfToken, sessionRequest } from './session';
-import { TeamApiError, teamApiPath } from './teamApi';
+import { readAccount, readCsrfToken, sessionRequest } from './shared/api/session';
+import { TeamApiError } from './shared/api/http';
+import { teamApiPath } from './features/team/teamApi';
 
 export type Source = 'microphone' | 'camera' | 'screen';
 const sources: Source[] = ['microphone', 'camera', 'screen'];

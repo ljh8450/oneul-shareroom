@@ -3,7 +3,7 @@ import { fromInputTime, MeetingError, toInputTime } from './MeetingFields';
 import { getOperatorPlan, getOperatorTeams, getUsage, plans, setOperatorPlan } from './entitlementApi';
 import type { PlanSettings, TeamEntitlement } from './entitlementApi';
 import { EntitlementSummary, featureKeys, planFeatures } from './TeamEntitlement';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 type Access = { accountId: string; active: boolean; checkSession: () => void };
 const defaults: Record<PlanSettings['plan'], Pick<PlanSettings,

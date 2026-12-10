@@ -4,8 +4,8 @@ import { getAttachments, getLatestTeamFiles, getMeetingTemplates, getTemplates, 
 import { getMaterials } from './meetingApi';
 import type { DraftSelection, DraftSource, DraftTemplate } from './meetingDraftApi';
 import type { Material } from './meetingApi';
-import { useCatalog } from './useCatalog';
-import { useTeamQuery } from './useTeamRequests';
+import { useCatalog } from './shared/api/useCatalog';
+import { useTeamQuery } from './shared/api/useTeamRequests';
 import { MeetingError } from './MeetingFields';
 
 function mergeById<T extends { id: string }>(first: T[], second: T[]) {

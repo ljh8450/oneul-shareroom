@@ -12,7 +12,7 @@ public final class AccountOidcUser extends DefaultOidcUser {
 
     private final UUID accountId;
 
-    AccountOidcUser(UUID accountId, OidcUser verifiedUser) {
+    public AccountOidcUser(UUID accountId, OidcUser verifiedUser) {
         super(verifiedUser.getAuthorities(), verifiedUser.getIdToken(), verifiedUser.getUserInfo());
         this.accountId = accountId;
     }

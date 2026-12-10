@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ConfirmationDialog, MeetingDate } from './MeetingFields';
 import type { SharedTask } from './taskShareApi';
-import { useTeamAction } from './useTeamRequests';
+import { useTeamAction } from './shared/api/useTeamRequests';
 
 export function SharedTaskList({ items, membershipId, enabled, checkSession, onRevoke }: {
   items: SharedTask[]; membershipId: string | undefined; enabled: boolean; checkSession: () => void;

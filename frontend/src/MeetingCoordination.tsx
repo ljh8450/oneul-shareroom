@@ -2,8 +2,8 @@ import { useCallback, useId, useRef, useState } from 'react';
 import { getAttendance, getAvailability, hasErrorStatus, setAttendance, setAvailability } from './meetingApi';
 import type { AttendanceEntry, AttendanceStatus } from './meetingApi';
 import { fromInputTime, MeetingDate, MeetingError, toInputTime } from './MeetingFields';
-import type { TeamMember } from './teamApi';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import type { TeamMember } from './features/team/teamApi';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 type CoordinationProps = {
   teamId: string; meetingId: string; accountId: string; members: TeamMember[];

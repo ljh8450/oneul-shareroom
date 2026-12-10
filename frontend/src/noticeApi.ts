@@ -1,4 +1,5 @@
-import { readTeamJson, teamApiPath, write } from './teamApi';
+import { readTeamJson, write } from './shared/api/http';
+import { teamApiPath } from './features/team/teamApi';
 
 export type NoticeCompose = {
   title: string; body: string; audience: 'SELECTED' | 'TEAM'; membershipIds: string[];

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { TeamMember } from './teamApi';
+import type { TeamMember } from './features/team/teamApi';
 import { emptyCall, MeetingCall } from './meetingCall';
 import type { Source } from './meetingCall';
 

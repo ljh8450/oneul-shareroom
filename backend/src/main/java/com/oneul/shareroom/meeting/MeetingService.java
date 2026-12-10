@@ -21,7 +21,7 @@ import com.oneul.shareroom.meeting.MeetingWrite.FinalizeWrite;
 import com.oneul.shareroom.meeting.MeetingWrite.PreparationWrite;
 import com.oneul.shareroom.meeting.MeetingWrite.ScheduleWrite;
 import com.oneul.shareroom.push.MeetingReminders;
-import com.oneul.shareroom.team.TeamService;
+import com.oneul.shareroom.team.application.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;

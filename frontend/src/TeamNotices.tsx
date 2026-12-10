@@ -4,10 +4,10 @@ import { ConfirmationDialog, MeetingDate, MeetingError } from './MeetingFields';
 import { NoticeComposer } from './NoticeComposer';
 import { cancelNotice, listNotices } from './noticeApi';
 import type { NoticeDispatch } from './noticeApi';
-import { TeamApiError } from './teamApi';
-import type { TeamMember } from './teamApi';
-import { useCatalog } from './useCatalog';
-import { useTeamAction } from './useTeamRequests';
+import { TeamApiError } from './shared/api/http';
+import type { TeamMember } from './features/team/teamApi';
+import { useCatalog } from './shared/api/useCatalog';
+import { useTeamAction } from './shared/api/useTeamRequests';
 
 const kindLabels = { DIRECT: '선택 멤버', TEAM: '팀 전체', ABSENT_MINUTES: '불참 안내',
   SCHEDULE_UPDATE: '일정 자동 안내', PREPARATION: '준비·담당 자동 안내' };

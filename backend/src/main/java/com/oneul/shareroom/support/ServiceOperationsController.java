@@ -4,7 +4,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
-import com.oneul.shareroom.account.AccountRepository;
+import com.oneul.shareroom.account.infrastructure.AccountRepository;
 import com.oneul.shareroom.ai.AiCallUsage;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;

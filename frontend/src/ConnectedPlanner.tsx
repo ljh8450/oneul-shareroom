@@ -1,7 +1,7 @@
 import './today.css';
 import { createContext, useCallback, useContext, useState } from 'react';
-import { readTeamJson, teamErrorMessage, write } from './teamApi';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { readTeamJson, teamErrorMessage, write } from './shared/api/http';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 type Session = { accountId: string; checkSession: () => void };
 export const PlannerSession = createContext<Session | null>(null);

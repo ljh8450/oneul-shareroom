@@ -1,6 +1,8 @@
-import { readTeamJson, teamApiPath, write } from './teamApi';
+import type { CatalogPage } from './shared/api/useCatalog';
+import { readTeamJson, write } from './shared/api/http';
+import { teamApiPath } from './features/team/teamApi';
 
-export type CatalogPage<T> = { items: T[]; nextCursor: string | null };
+export type { CatalogPage } from './shared/api/useCatalog';
 export type TemplateKind = 'STUDY_AGENDA' | 'PROJECT_AGENDA' | 'MINUTES' | 'PRESENTATION' | 'REFLECTION';
 export type TeamTemplate = {
   id: string; title: string; kind: TemplateKind; version: number; archived: boolean; latestVersionId: string;

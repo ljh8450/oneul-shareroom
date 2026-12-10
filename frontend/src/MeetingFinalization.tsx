@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { finalizeMeeting, hasErrorStatus, isOpenMeeting, isUncertainWrite } from './meetingApi';
 import type { FinalizeWrite, Material, Meeting } from './meetingApi';
 import { emptyMeeting, MeetingBadge, MeetingDate, MeetingError, MeetingFields, MeetingHeading, meetingWrite } from './MeetingFields';
-import type { TeamMember } from './teamApi';
+import type { TeamMember } from './features/team/teamApi';
 import { meetingPath, navigateTo } from './teamEntry';
-import { useTeamAction } from './useTeamRequests';
+import { useTeamAction } from './shared/api/useTeamRequests';
 
 type Recovery = 'check' | 'retry' | 'completed';
 type Pending = { key: string; body: FinalizeWrite; serialized: string };

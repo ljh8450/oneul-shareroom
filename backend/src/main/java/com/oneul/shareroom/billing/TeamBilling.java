@@ -6,7 +6,7 @@ import static com.oneul.shareroom.billing.StripeBilling.*;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.entitlement.TeamEntitlements;
-import com.oneul.shareroom.team.TeamService;
+import com.oneul.shareroom.team.application.TeamService;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;

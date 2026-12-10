@@ -4,8 +4,8 @@ import { archiveTemplate, createTemplate, getMeetingTemplates, getTemplates, get
 import type { TeamTemplate, TemplateKind, TemplateVersion } from './catalogApi';
 import { ConfirmationDialog, MeetingDate, MeetingError } from './MeetingFields';
 import { hasErrorStatus } from './meetingApi';
-import { useCatalog } from './useCatalog';
-import { useTeamAction } from './useTeamRequests';
+import { useCatalog } from './shared/api/useCatalog';
+import { useTeamAction } from './shared/api/useTeamRequests';
 
 const kinds: Record<TemplateKind, string> = {
   STUDY_AGENDA: '스터디 안건', PROJECT_AGENDA: '프로젝트 안건', MINUTES: '회의록', PRESENTATION: '발표', REFLECTION: '회고',

@@ -3,8 +3,8 @@ import { MeetingDate, MeetingError } from './MeetingFields';
 import { getInbox, markNoticeRead } from './noticeApi';
 import type { InboxNotice } from './noticeApi';
 import { meetingPath, navigateTo, notificationsPath, supportPath, teamPath } from './teamEntry';
-import { TeamApiError } from './teamApi';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { TeamApiError } from './shared/api/http';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 export function NoticeInbox({ accountId, active, checkSession }: {
   accountId: string; active: boolean; checkSession: () => void;

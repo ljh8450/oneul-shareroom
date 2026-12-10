@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { readTeamJson, TeamApiError, teamErrorMessage, write } from './teamApi';
+import { readTeamJson, TeamApiError, teamErrorMessage, write } from './shared/api/http';
 import { AudioCapture, InkCapture } from './AiCapture';
 import type { InkInput } from './AiCapture';
 import { getAttachments } from './catalogApi';

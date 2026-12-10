@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { useTeamAction } from '../../useTeamRequests';
+import { useTeamAction } from '../../shared/api/useTeamRequests';
 
 export function useSupportAction(checkSession: () => void) {
   const action = useTeamAction(checkSession);

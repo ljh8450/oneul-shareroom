@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createMeeting, getMeeting, getMeetings, getMaterials, hasErrorStatus, isOpenMeeting, revokeMaterial } from './meetingApi';
-import type { TeamDetail } from './teamApi';
+import type { TeamDetail } from './features/team/teamApi';
 import { emptyMeeting, MeetingBadge, MeetingDate, MeetingError, MeetingFields, meetingWrite, PreparationList } from './MeetingFields';
 import { MaterialsPanel } from './MeetingMaterials';
 import { meetingPath, navigateTo } from './teamEntry';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 export function MeetingOverview({ data, accountId, active, checkSession, reloadTeam }: {
   data: TeamDetail; accountId: string; active: boolean; checkSession: () => void; reloadTeam: () => void;

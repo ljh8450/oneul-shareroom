@@ -3,7 +3,7 @@ import { addMaterial, materialKinds } from './meetingApi';
 import type { Material, MaterialKind, MaterialWrite } from './meetingApi';
 import { ConfirmationDialog, MeetingError } from './MeetingFields';
 import { meetingPath } from './teamEntry';
-import { useTeamAction } from './useTeamRequests';
+import { useTeamAction } from './shared/api/useTeamRequests';
 import { recordUsage } from './entitlementApi';
 
 export function MaterialsPanel({ title, teamId, meetingId, accountId, items, revoke, canConfirm, checkSession }: {

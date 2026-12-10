@@ -4,8 +4,8 @@ import { getTemplateVersion, searchHistory } from './catalogApi';
 import type { HistoryHit, HistoryKind, TemplateVersion } from './catalogApi';
 import { MeetingError } from './MeetingFields';
 import { meetingPath } from './teamEntry';
-import { useCatalog } from './useCatalog';
-import { useTeamAction } from './useTeamRequests';
+import { useCatalog } from './shared/api/useCatalog';
+import { useTeamAction } from './shared/api/useTeamRequests';
 
 const categories: Record<HistoryKind, string> = { MEETING: '회차', MATERIAL: '자료', DECISION: '결정', TEMPLATE: '양식' };
 type Criteria = { title: string; kind: HistoryKind | '' };

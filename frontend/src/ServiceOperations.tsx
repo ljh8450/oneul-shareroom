@@ -1,8 +1,8 @@
 import { useCallback, useState } from 'react';
 import { kinds } from './AiPanel';
 import { MeetingError } from './MeetingFields';
-import { readTeamJson, write } from './teamApi';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { readTeamJson, write } from './shared/api/http';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 type Access = { accountId: string; active: boolean; checkSession: () => void };
 type Report = { day: string; currentDailyLimit: number; total: number; features: {

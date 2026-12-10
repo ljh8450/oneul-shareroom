@@ -1,4 +1,4 @@
-import { readTeamJson, write } from './teamApi';
+import { readTeamJson, write } from './shared/api/http';
 
 export const incidentKinds = { UNAVAILABLE: '서비스 접근 불가', REQUEST_FAILURE: '요청 오류',
   DELIVERY_DELAY: '발송 지연·실패', WORKFLOW_FAILURE: '처리 실패' };
