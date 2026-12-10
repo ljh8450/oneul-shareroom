@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
-import { ConfirmationDialog, MeetingDate, MeetingError } from '../../MeetingFields';
+import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
+import { SeoulDate } from '../../shared/ui/SeoulDate';
+import { RequestError } from '../../shared/ui/RequestError';
 import { teamPath } from '../../teamEntry';
 import { readTeamJson, write } from '../../shared/api/http';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
@@ -66,18 +68,18 @@ export function DataSettings({ accountId, active, checkSession, accountDeleted }
       <button className="team-secondary" type="button" disabled={!canWrite} onClick={() => create('DELETE')}>계정 삭제 요청</button>
     </div>
     {query.loading && <p role="status">요청 내역을 불러오고 있어요.</p>}
-    {query.result.kind === 'error' && <MeetingError error={query.result.error} />}
-    {query.result.kind === 'ready' && <MeetingError error={query.result.refreshFailure?.error} />}
-    {!confirming && <MeetingError error={action.error} />}
+    {query.result.kind === 'error' && <RequestError error={query.result.error} />}
+    {query.result.kind === 'ready' && <RequestError error={query.result.refreshFailure?.error} />}
+    {!confirming && <RequestError error={action.error} />}
     {notice && <p className="team-message" role="status">{notice}</p>}
     {!!items.length && <ul className="meeting-preparations catalog-items">
       {items.map(item => <li key={item.id}>
         <strong>{item.kind === 'EXPORT' ? '내보내기' : '계정 삭제'} · {states[item.status]}</strong>
-        <p className="team-meta">요청일 · <MeetingDate value={item.requestedAt} /></p>
+        <p className="team-meta">요청일 · <SeoulDate value={item.requestedAt} /></p>
         {item.status === 'READY' && <div className="team-actions">
           <a className="team-text-link" href={path + '/' + item.id + '/download'} download>ZIP 다운로드</a>
           <button className="team-text-button" type="button" disabled={!canWrite} onClick={() => revoke(item)}>다운로드 회수</button>
-          {item.downloadExpiresAt && <span className="team-meta"><MeetingDate value={item.downloadExpiresAt} />까지</span>}
+          {item.downloadExpiresAt && <span className="team-meta"><SeoulDate value={item.downloadExpiresAt} />까지</span>}
         </div>}
         {item.status === 'BLOCKED' && <>
           <p>팀장을 위임한 뒤 이 화면에서 상태를 새로 확인하세요.</p>

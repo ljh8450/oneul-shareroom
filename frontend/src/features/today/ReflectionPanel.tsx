@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { MeetingDate } from '../../MeetingFields';
+import { SeoulDate } from '../../shared/ui/SeoulDate';
 import { getReflection, getWeek, saveReflection } from './routineApi';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
@@ -78,7 +78,7 @@ export function ReflectionPanel({ date, editable, accountId, checkSession, reloa
                 else next.delete(task.id);
                 setSelected(next);
               }} />{task.title}</label>
-            <p className="team-meta">{task.dueAt ? <>기한 <MeetingDate value={task.dueAt} /></> : '기한 미정'}</p>
+            <p className="team-meta">{task.dueAt ? <>기한 <SeoulDate value={task.dueAt} /></> : '기한 미정'}</p>
           </div>)}
         </fieldset> : <p>이월할 미완료가 없어요.</p>}
         {selectionChanged && <div>

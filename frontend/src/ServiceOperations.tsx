@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { kinds } from './AiPanel';
-import { MeetingError } from './MeetingFields';
+import { RequestError } from './shared/ui/RequestError';
 import { readTeamJson, write } from './shared/api/http';
 import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
@@ -20,7 +20,7 @@ export function AiUsagePanel({ active, checkSession }: Access) {
     <div className="meeting-fields"><label>조회일 (서울 기준) <input type="date" value={date || data?.day || ''}
       onChange={e => setDate(e.target.value)} /></label></div>
     <button className="team-text-button" disabled={query.checking} onClick={query.reload}>통계 새로고침</button>
-    {query.result.kind === 'error' && <MeetingError error={query.result.error} />}
+    {query.result.kind === 'error' && <RequestError error={query.result.error} />}
     {data && <><p><strong>{data.day} · 총 {data.total}회</strong> · 현재 하루 한도 {data.currentDailyLimit}회</p>
       <p>전사와 초안 생성은 각각 1회입니다. 공급자 오류가 난 호출도 집계합니다.</p>
       {data.features.length ? <ul className="meeting-preparations catalog-items">{data.features.map(row =>
@@ -62,7 +62,7 @@ function RoleEditor({target, accountId, active, checkSession}: Access & {target:
     });
   }
   const data = query.result.kind === 'ready' && !query.result.refreshFailure ? query.result.data : null;
-  return <><MeetingError error={action.error || (query.result.kind === 'error' ? query.result.error : null)} />
+  return <><RequestError error={action.error || (query.result.kind === 'error' ? query.result.error : null)} />
     {data && <fieldset disabled={!active || query.checking || action.busy} className="meeting-fields">
       <legend>{data.displayName} · 역할</legend>
       <button type="button" className="team-secondary" onClick={() => save('AI_USAGE', null, !data.aiUsage)}>

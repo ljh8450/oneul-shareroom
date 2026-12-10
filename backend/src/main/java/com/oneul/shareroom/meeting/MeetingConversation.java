@@ -9,6 +9,9 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
+import com.oneul.shareroom.meeting.application.MeetingService;
+import com.oneul.shareroom.meeting.domain.CatalogPage;
+import com.oneul.shareroom.meeting.domain.Meeting;
 import com.oneul.shareroom.team.application.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -159,7 +162,7 @@ class MeetingConversation {
 
     private UUID lockForWrite(UUID teamId, UUID meetingId, UUID actor) {
         UUID member = teams.lockForMember(teamId, actor);
-        if (meetings.findMeeting(teamId, meetingId).status() == MeetingService.Status.CANCELED) {
+        if (meetings.findMeeting(teamId, meetingId).status() == Meeting.Status.CANCELED) {
             throw new ApiFailure(INVALID_MEETING_STATE);
         }
         return member;

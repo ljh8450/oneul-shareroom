@@ -11,6 +11,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.meeting.domain.Meeting;
 import com.oneul.shareroom.team.application.TeamService;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -24,7 +25,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
 
 @Service
-class MeetingEvents {
+public class MeetingEvents {
     private static final long POLL_MILLIS = 750;
     private static final long TIMEOUT_MILLIS = 120_000;
     private static final org.slf4j.Logger LOG = LoggerFactory.getLogger(MeetingEvents.class);
@@ -51,13 +52,13 @@ class MeetingEvents {
         subscribers.forEach(this::close);
     }
 
-    void record(UUID teamId, UUID meetingId, Kind kind, UUID resourceId) {
+    public void record(UUID teamId, UUID meetingId, Kind kind, UUID resourceId) {
         jdbc.update("""
                 INSERT INTO meeting_events (team_id, meeting_id, kind, resource_id) VALUES (?, ?, ?, ?)
                 """, teamId, meetingId, kind.name(), resourceId);
     }
 
-    void endStage(UUID teamId, UUID meetingId, Timestamp time) {
+    public void endStage(UUID teamId, UUID meetingId, Timestamp time) {
         int changed = jdbc.update("""
                 UPDATE presentation_states SET status = 'ENDED', version = version + 1, updated_at = ?
                 WHERE team_id = ? AND meeting_id = ? AND status = 'LIVE'
@@ -132,7 +133,7 @@ class MeetingEvents {
         if (subscribers.remove(subscriber)) subscriber.emitter.complete();
     }
 
-    enum Kind { STAGE, FEEDBACK, CHAT, TRANSFER, DRAFT }
+    public enum Kind { STAGE, FEEDBACK, CHAT, TRANSFER, DRAFT }
     private record Event(long id, String kind, UUID resourceId) {}
 
     private static final class Subscriber {

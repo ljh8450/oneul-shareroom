@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { readTeamJson, TeamApiError, teamErrorMessage, write } from './shared/api/http';
 import { AudioCapture, InkCapture } from './AiCapture';
 import type { InkInput } from './AiCapture';
-import { getAttachments } from './catalogApi';
-import { getMinutes } from './meetingApi';
+import { getAttachments } from './features/meeting/catalogApi';
+import { getMinutes } from './features/meeting/meetingApi';
 import { getFeedback } from './liveMeetingApi';
 
 export const kinds = {PERSONAL_PLAN:'메모에서 개인 계획',PERSONAL_AUDIO:'음성 메모',INK_OR_SKETCH:'필기·스케치',TEAM_AGENDA:'안건 초안',

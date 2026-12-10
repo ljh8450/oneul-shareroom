@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react';
-import { MeetingError } from './MeetingFields';
+import { RequestError } from './shared/ui/RequestError';
 import { readTeamJson, write } from './shared/api/http';
 import { teamApiPath } from './features/team/teamApi';
 import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
@@ -46,7 +46,7 @@ export function TeamBillingPanel({ teamId, accountId, checkSession, refreshAcces
   const monthlyAmount = offered ? plan?.amountMinor : status?.amountKrw;
   return <section className="team-card" aria-label="팀 구독">
     <h2>팀 구독</h2>
-    {query.result.kind === 'error' && <MeetingError error={query.result.error} />}
+    {query.result.kind === 'error' && <RequestError error={query.result.error} />}
     {status && <>
       <p><strong>{states[status.status]}</strong></p>
       {status.paidUntil && <p>결제된 이용 기간 종료일 {date(status.paidUntil)}</p>}
@@ -64,7 +64,7 @@ export function TeamBillingPanel({ teamId, accountId, checkSession, refreshAcces
           {item.outcome === 'IGNORED' && ' · 상태 변경 없음'}</li>)}
       </ul></details>}
     </>}
-    {action.error != null && <MeetingError error={action.error} />}
+    {action.error != null && <RequestError error={action.error} />}
     <button className="team-secondary" disabled={query.checking || action.busy} onClick={refresh}>구독 상태 새로고침</button>
   </section>;
 }

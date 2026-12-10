@@ -1,5 +1,7 @@
 import { useId, useRef, useState } from 'react';
-import { ConfirmationDialog, fromInputTime, MeetingDate, MeetingError } from './MeetingFields';
+import { ConfirmationDialog } from './shared/ui/ConfirmationDialog';
+import { fromInputTime, SeoulDate } from './shared/ui/SeoulDate';
+import { RequestError } from './shared/ui/RequestError';
 import { composeNotice } from './noticeApi';
 import type { NoticeCompose, NoticeDispatch } from './noticeApi';
 import type { TeamMember } from './features/team/teamApi';
@@ -115,13 +117,13 @@ export function NoticeComposer({ teamId, meetingId, accountId, members, verified
       <strong>{review.title}</strong><span className="notice-review-body">{review.body}</span>
       <span className="notice-review-body">받는 사람 · {review.audience === 'TEAM' ? '발송 시점에 참여 중인 팀 전체'
         : review.membershipIds.map(id => members.find(member => member.membershipId === id)?.displayName ?? '이전 멤버').join(', ')}</span>
-      <span className="notice-review-body">발송 · {review.deliverAt ? <MeetingDate value={review.deliverAt} /> : '즉시'}</span>
+      <span className="notice-review-body">발송 · {review.deliverAt ? <SeoulDate value={review.deliverAt} /> : '즉시'}</span>
     </>} button={review.deliverAt ? '공지 예약' : '공지 보내기'} destructive={false}
       busy={disabled} error={action.error} close={() => setReview(null)} confirm={event => {
         event.preventDefault();
         void action.run(send);
       }} />}
-    {!review && <MeetingError error={action.error} />}
+    {!review && <RequestError error={action.error} />}
     {message && <p className="team-message" role="status">{message}</p>}
   </div>;
 }

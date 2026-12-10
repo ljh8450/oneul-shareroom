@@ -1,15 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { CatalogMore, CatalogStatus } from './AttachmentPanel';
+import { CatalogMore, CatalogStatus } from './features/meeting/AttachmentPanel';
 import { useCatalog } from './shared/api/useCatalog';
 import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
-import { MeetingDate, MeetingError } from './MeetingFields';
+import { SeoulDate } from './shared/ui/SeoulDate';
+import { RequestError } from './shared/ui/RequestError';
 import { eventPath, getAgenda, getChat, getChatSource, getDecks, getStage, getTodayStages, historyCursor, postChat, setChatSource, setStage } from './liveMeetingApi';
 import type { Deck, Stage, StageMode } from './liveMeetingApi';
 import { TeamApiError } from './shared/api/http';
 import type { TeamMember } from './features/team/teamApi';
 import { meetingPath } from './teamEntry';
-import type { Material, Meeting } from './meetingApi';
+import type { Material, Meeting } from './features/meeting/meetingApi';
 import { MeetingFeedbackPanel } from './MeetingFeedback';
 import { NoticeComposer } from './NoticeComposer';
 
@@ -153,7 +154,7 @@ export function LiveMeeting({ meeting, materials, recheck, ...access }: LiveAcce
         <p><a className="team-text-link" href={joinUrl}>같은 회차 링크 열기</a></p>
       </details>}
       {error != null && <>
-        <MeetingError error={error} />
+        <RequestError error={error} />
         <button className="team-secondary" type="button" onClick={query.reload}>발표 다시 불러오기</button>
       </>}
       {state && <div className={state.stage.status === 'LIVE' && state.stage.mode === 'DISCUSSION' ? 'live-discussion' : undefined}>
@@ -230,7 +231,7 @@ function StagePanel({ stage, canControl, onSaved, reload, revision, ...access }:
       </div>
     </div> : <DeckPicker teamId={teamId} meetingId={meetingId} enabled={enabled} checkSession={checkSession} revision={revision}
       start={deck => change('LIVE', 'SLIDES', 1, deck)} />)}
-    <MeetingError error={action.error} />
+    <RequestError error={action.error} />
   </section>;
 }
 
@@ -278,7 +279,7 @@ function ChatPanel({ teamId, meetingId, accountId, members, verified, checkSessi
     <ul className="meeting-preparations catalog-items">
       {catalog.data?.items.slice().reverse().map(item => <li key={item.id}>
         <p className="team-meta">{members.find(member => member.membershipId === item.authorMembershipId)?.displayName ?? '이전 멤버'}
-          {' · '}<MeetingDate value={item.createdAt} /></p>
+          {' · '}<SeoulDate value={item.createdAt} /></p>
         <p className="meeting-summary">{item.body}</p>
         {leader && <button type="button" className="team-text-button" disabled={!enabled || chosen?.id === item.id}
           onClick={() => void action.run(async signal => {
@@ -311,6 +312,6 @@ function ChatPanel({ teamId, meetingId, accountId, members, verified, checkSessi
       </div>
       <div className="team-actions"><button className="team-primary" disabled={!enabled || !text.trim()}>채팅 보내기</button></div>
     </form>}
-    <MeetingError error={action.error ?? (source.result.kind === 'error' ? source.result.error : null)} />
+    <RequestError error={action.error ?? (source.result.kind === 'error' ? source.result.error : null)} />
   </section>;
 }

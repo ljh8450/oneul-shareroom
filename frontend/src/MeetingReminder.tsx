@@ -1,6 +1,6 @@
 import type { DeviceKind } from './devicePush';
-import { hasErrorStatus, isOpenMeeting, setMeetingReminder } from './meetingApi';
-import type { Meeting } from './meetingApi';
+import { hasErrorStatus, isOpenMeeting, setMeetingReminder } from './features/meeting/meetingApi';
+import type { Meeting } from './features/meeting/meetingApi';
 import { notificationsPath } from './teamEntry';
 import { useTeamAction } from './shared/api/useTeamRequests';
 

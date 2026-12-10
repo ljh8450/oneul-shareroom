@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CatalogMore, CatalogStatus } from './AttachmentPanel';
-import { ConfirmationDialog, MeetingDate, MeetingError } from './MeetingFields';
+import { CatalogMore, CatalogStatus } from './features/meeting/AttachmentPanel';
+import { ConfirmationDialog } from './shared/ui/ConfirmationDialog';
+import { SeoulDate } from './shared/ui/SeoulDate';
+import { RequestError } from './shared/ui/RequestError';
 import { NoticeComposer } from './NoticeComposer';
 import { cancelNotice, listNotices } from './noticeApi';
 import type { NoticeDispatch } from './noticeApi';
@@ -34,7 +36,7 @@ export function TeamNotices({ teamId, accountId, members, verified, checkSession
     <ul className="meeting-preparations catalog-items">
       {catalog.data?.items.map(item => <li key={item.id} className="notice-row">
         <strong>{item.title}</strong>
-        <p className="team-meta">{kindLabels[item.kind]} · <MeetingDate value={item.deliverAt} /></p>
+        <p className="team-meta">{kindLabels[item.kind]} · <SeoulDate value={item.deliverAt} /></p>
         <p className="team-meta">{item.status === 'PENDING' ? '발송 대기' : item.status === 'CANCELED' ? '예약 취소'
           : `알림함 발송 · ${item.recipientCount}명`}</p>
         {item.status === 'PENDING' && <button className="team-text-button" type="button"
@@ -71,7 +73,7 @@ export function TeamNotices({ teamId, accountId, members, verified, checkSession
           }
         });
       }} />}
-    {!pending && <MeetingError error={action.error} />}
+    {!pending && <RequestError error={action.error} />}
     {message && <p role="status" className="team-message">{message}</p>}
   </section>;
 }

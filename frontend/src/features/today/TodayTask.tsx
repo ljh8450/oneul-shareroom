@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { MeetingDate } from '../../MeetingFields';
+import { SeoulDate } from '../../shared/ui/SeoulDate';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { meetingPath } from '../../teamEntry';
 import { getPersonalTask, updatePersonalTask } from './todayApi';
@@ -92,7 +92,7 @@ export function TodayTask({ task, accountId, checkSession, onUpdate, trackEditin
       </label>
     </div>
     {task.source && <div className="today-source">
-      <span>{task.dueAt ? <>기한 <MeetingDate value={task.dueAt} /></> : '기한 미정'}</span>
+      <span>{task.dueAt ? <>기한 <SeoulDate value={task.dueAt} /></> : '기한 미정'}</span>
       <a className="team-text-link" href={meetingPath(task.source.teamId, task.source.meetingId)}>출처 회차 열기</a>
     </div>}
     <form className="today-memo" onSubmit={event => {

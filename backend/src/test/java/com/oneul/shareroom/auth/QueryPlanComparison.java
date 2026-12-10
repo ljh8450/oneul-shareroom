@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import com.oneul.shareroom.meeting.application.TeamHistory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -46,7 +47,7 @@ final class QueryPlanComparison {
     }
 
     void compare(String name, UUID team, UUID actor, String teamPath, int size, Get http) throws Exception {
-        String search = field("meeting.TeamHistory","SEARCH");
+        String search = (String) ReflectionTestUtils.getField(TeamHistory.class, "SEARCH");
         String hits = search.substring(search.indexOf("WITH hits AS (")+14,search.lastIndexOf(")\nSELECT")).trim()
                 .replace(":teamId", quoted(team));
         String exposed = "kind,id,title,meeting_id,left(body,160) AS snippet,source,template_id,version";

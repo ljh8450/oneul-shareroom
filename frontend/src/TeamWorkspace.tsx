@@ -3,7 +3,7 @@ import type { Account } from './shared/api/session';
 import { useDevicePush } from './devicePush';
 import { TeamHome, TeamUnavailable } from './features/team/TeamHome';
 import { TeamList } from './features/team/TeamList';
-import { MeetingPage } from './MeetingPage';
+import { MeetingPage } from './features/meeting/MeetingPage';
 import { PlannerSession, ReminderDestination } from './features/today/ConnectedPlanner';
 
 import { NotificationSettings } from './NotificationSettings';
@@ -17,7 +17,7 @@ import { clearInvite, clearTeamReturn, navigateTo, inboxPath, notificationsPath,
 import type { readTeamEntry } from './teamEntry';
 import { useTeamAction } from './shared/api/useTeamRequests';
 import './features/team/teams.css';
-import './meetings.css';
+import './features/meeting/meetings.css';
 import './notices.css';
 import './features/support/support.css';
 

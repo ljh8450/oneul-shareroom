@@ -1,4 +1,4 @@
-import type { MeetingStatus } from '../../meetingApi';
+import type { MeetingStatus } from '../meeting/meetingApi';
 import { readTeamJson, write } from '../../shared/api/http';
 import { teamApiPath } from '../team/teamApi';
 

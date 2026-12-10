@@ -1,0 +1,127 @@
+package com.oneul.shareroom.meeting.infrastructure;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.meeting.domain.AttachmentUpload;
+import com.oneul.shareroom.meeting.domain.AttachmentUpload.Info;
+import com.oneul.shareroom.meeting.domain.AttachmentUpload.Kind;
+import com.oneul.shareroom.meeting.domain.AttachmentUpload.Scope;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
+
+@Repository
+public class FileVersionRepository {
+    public static final String PUBLISHED = "f.revoked_at IS NULL";
+    private static final String SELECT_FILE = """
+            SELECT f.id, f.root_id, f.version, f.source_file_id, f.owner_id, f.team_id, f.meeting_id,
+                   f.name, f.content_type, f.size, f.kind, f.created_at, f.revoked_at,
+                   NOT EXISTS (SELECT 1 FROM file_assets newer WHERE newer.root_id = f.root_id AND newer.version > f.version) AS latest
+            FROM file_assets f
+            """;
+
+    private final JdbcTemplate jdbc;
+
+    FileVersionRepository(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public List<Stored> privateFiles(UUID actor, UUID after, int limit) {
+        return jdbc.query(SELECT_FILE + "WHERE " + PUBLISHED + """
+                 AND f.team_id IS NULL AND f.owner_id = ? AND (CAST(? AS uuid) IS NULL OR f.id > ?)
+                 ORDER BY f.id LIMIT ?
+                """, FileVersionRepository::stored, actor, after, after, limit + 1);
+    }
+
+    public List<Stored> meetingFiles(UUID teamId, UUID meetingId, UUID after, int limit) {
+        return jdbc.query(SELECT_FILE + """
+                JOIN meeting_file_versions linked ON linked.team_id = f.team_id AND linked.file_id = f.id
+                JOIN visible_team_files allowed ON allowed.team_id = f.team_id AND allowed.id = f.id
+                WHERE linked.team_id = ? AND linked.meeting_id = ? AND
+                """ + PUBLISHED + " AND (CAST(? AS uuid) IS NULL OR f.id > ?) ORDER BY f.id LIMIT ?",
+                FileVersionRepository::stored, teamId, meetingId, after, after, limit + 1);
+    }
+
+    public List<Stored> latestFiles(UUID teamId, UUID after, int limit) {
+        return jdbc.query(SELECT_FILE + "WHERE " + PUBLISHED + """
+                 AND f.team_id = ? AND (CAST(? AS uuid) IS NULL OR f.id > ?)
+                 AND EXISTS (SELECT 1 FROM visible_team_files allowed WHERE allowed.team_id = f.team_id AND allowed.id = f.id)
+                 AND NOT EXISTS (SELECT 1 FROM file_assets newer WHERE newer.root_id = f.root_id AND newer.version > f.version)
+                 ORDER BY f.id LIMIT ?
+                """, FileVersionRepository::stored, teamId, after, after, limit + 1);
+    }
+
+    public boolean hasSuccessor(UUID id) {
+        return jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM file_assets WHERE source_file_id = ?)", Boolean.class, id);
+    }
+
+    public void revoke(UUID root, Instant now) {
+        jdbc.update("UPDATE file_assets SET revoked_at = ? WHERE root_id = ? AND revoked_at IS NULL",
+                Timestamp.from(now), root);
+    }
+
+    public byte[] content(UUID id) {
+        return jdbc.queryForObject("SELECT content FROM file_assets WHERE id = ?", byte[].class, id);
+    }
+
+    public void insert(UUID id, UUID root, UUID parent, int version, UUID owner, UUID teamId, AttachmentUpload request, Instant now) {
+        jdbc.update("""
+                INSERT INTO file_assets (id, root_id, source_file_id, version, owner_id, team_id, meeting_id, kind,
+                    name, content_type, size, content, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, id, root, parent, version, owner, teamId, request.meetingId(), request.kind().name(),
+                request.name(), request.contentType(), request.bytes().length, request.bytes(), Timestamp.from(now));
+    }
+
+    public void linkVersion(UUID teamId, UUID meetingId, UUID id) {
+        jdbc.update("""
+                INSERT INTO meeting_file_versions (team_id, meeting_id, file_id) VALUES (?, ?, ?)
+                ON CONFLICT (meeting_id, file_id) DO NOTHING
+                """, teamId, meetingId, id);
+    }
+
+    public UUID meetingTeam(UUID meetingId) {
+        return jdbc.queryForList("SELECT team_id FROM meetings WHERE id = ?", UUID.class, meetingId)
+                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+    }
+
+    public boolean lockOwner(UUID actor) {
+        return !jdbc.queryForList("SELECT id FROM accounts WHERE id = ? FOR UPDATE", UUID.class, actor).isEmpty();
+    }
+
+    public boolean visible(UUID id, UUID teamId) {
+        return !jdbc.queryForList("SELECT id FROM visible_team_files WHERE id = ? AND team_id = ?", UUID.class, id, teamId).isEmpty();
+    }
+
+    public Stored find(UUID id) {
+        return jdbc.query(SELECT_FILE + "WHERE f.id = ?", FileVersionRepository::stored, id)
+                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+    }
+
+    private static Stored stored(ResultSet row, int index) throws SQLException {
+        return new Stored(row.getObject("id", UUID.class), row.getObject("root_id", UUID.class),
+                row.getObject("source_file_id", UUID.class), row.getInt("version"), row.getObject("owner_id", UUID.class),
+                row.getObject("team_id", UUID.class), row.getObject("meeting_id", UUID.class), row.getString("name"),
+                row.getString("content_type"), row.getInt("size"), Kind.valueOf(row.getString("kind")),
+                row.getTimestamp("created_at").toInstant(), row.getTimestamp("revoked_at") != null, row.getBoolean("latest"));
+    }
+
+    public record Stored(UUID id, UUID rootId, UUID sourceId, int version, UUID ownerId, UUID teamId, UUID meetingId, String name,
+            String contentType, int size, Kind kind, Instant createdAt, boolean revoked, boolean latest) {
+        public Scope scope() {
+            return teamId == null ? Scope.PRIVATE : Scope.MEETING;
+        }
+
+        public Info info(UUID actor, boolean leader) {
+            return new Info(id, rootId, version, name, contentType, size, scope(), meetingId, kind, sourceId, createdAt,
+                    leader || ownerId.equals(actor), latest);
+        }
+    }
+}
