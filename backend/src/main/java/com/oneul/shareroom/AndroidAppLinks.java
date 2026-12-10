@@ -19,7 +19,8 @@ class AndroidAppLinks {
         return List.of(
                 Map.of(
                         "relation",
-                        List.of("delegate_permission/common.handle_all_urls"),
+                        List.of("delegate_permission/common.handle_all_urls",
+                                "delegate_permission/common.use_as_origin"),
                         "target",
                         Map.of(
                                 "namespace",
