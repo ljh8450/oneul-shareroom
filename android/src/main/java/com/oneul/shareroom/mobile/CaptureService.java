@@ -20,6 +20,20 @@ public final class CaptureService extends Service {
     private VideoTrack track;
     private PeerConnection pc;
     private boolean started, offered;
+    private int captureWidth, captureHeight;
+    private static final int MAX_CAPTURE_EDGE = 1280;
+    private static final int FRAME_RATE = 15;
+
+    private void applyCaptureSize(int width, int height) {
+        if (width <= 0 || height <= 0) return;
+        double scale = Math.min(1.0, (double) MAX_CAPTURE_EDGE / Math.max(width, height));
+        int nextWidth = Math.max(2, 2 * (int) Math.round(width * scale / 2));
+        int nextHeight = Math.max(2, 2 * (int) Math.round(height * scale / 2));
+        if (captureWidth == nextWidth && captureHeight == nextHeight) return;
+        captureWidth = nextWidth;
+        captureHeight = nextHeight;
+        if (started) capturer.changeCaptureFormat(captureWidth, captureHeight, FRAME_RATE);
+    }
 
     static void answer(String id, String sdp) {
         if (current != null && id.equals(current.request) && current.pc != null)
@@ -74,12 +88,20 @@ public final class CaptureService extends Service {
         source = factory.createVideoSource(true);
         track = factory.createVideoTrack("selected-app", source);
         capturer = new ScreenCapturerAndroid(consent, new MediaProjection.Callback() {
+            @Override public void onCapturedContentResize(int width, int height) {
+                CaptureLink.main.post(() -> {
+                    if (current == CaptureService.this && started && CaptureLink.active(request))
+                        applyCaptureSize(width, height);
+                });
+            }
             @Override public void onStop() { CaptureLink.main.post(() -> {
                 if (CaptureLink.active(request)) CaptureLink.end("시스템에서 화면 공유를 중지했어요.");
             }); }
         });
         capturer.initialize(helper, this, source.getCapturerObserver());
-        capturer.startCapture(720, 1280, 15);
+        var metrics = getResources().getDisplayMetrics();
+        applyCaptureSize(metrics.widthPixels, metrics.heightPixels);
+        capturer.startCapture(captureWidth, captureHeight, FRAME_RATE);
         started = true;
         // This peer delivers a screen track to Chrome on this device. Chrome owns the authenticated room peers.
         pc = factory.createPeerConnection(new PeerConnection.RTCConfiguration(Collections.emptyList()), new PeerConnection.Observer() {

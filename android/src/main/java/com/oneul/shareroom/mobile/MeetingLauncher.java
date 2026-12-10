@@ -67,7 +67,8 @@ public final class MeetingLauncher extends LauncherActivity {
                     }
                     @Override public void onServiceDisconnected(ComponentName name) { CaptureLink.detach(session); }
                 };
-                if (!CustomTabsClient.bindCustomTabsService(MeetingLauncher.this, provider, connection)) {
+                // The browser owns the authenticated room connection while our projection service is active.
+                if (!CustomTabsClient.bindCustomTabsServicePreservePriority(MeetingLauncher.this, provider, connection)) {
                     connection = null;
                     fallbackLaunch(builder, callback, splash, launched, fallback);
                 }
