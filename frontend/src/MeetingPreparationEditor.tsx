@@ -3,9 +3,9 @@ import { addPreparation, hasErrorStatus, isOpenMeeting, isUncertainWrite } from 
 import type { Meeting, Preparation, PreparationWrite } from './meetingApi';
 import { emptyPreparation, MeetingError, missingAssignee, PreparationFields, preparationWrite } from './MeetingFields';
 import type { PreparationDraft } from './MeetingFields';
-import { TeamApiError } from './teamApi';
-import type { TeamMember } from './teamApi';
-import { useTeamAction } from './useTeamRequests';
+import { TeamApiError } from './shared/api/http';
+import type { TeamMember } from './features/team/teamApi';
+import { useTeamAction } from './shared/api/useTeamRequests';
 
 type PendingPreparation = { key: string; body: PreparationWrite };
 

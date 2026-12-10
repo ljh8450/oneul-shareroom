@@ -7,10 +7,11 @@ import { createDraft, getDraft, getDrafts, rebuildDraft, shareDraft, updateDraft
 import type { Draft, DraftBlock, DraftKind, DraftPurpose, DraftRole, DraftSelection, Interview } from './meetingDraftApi';
 import { hasErrorStatus } from './meetingApi';
 import type { Material } from './meetingApi';
-import { TeamApiError, teamApiPath } from './teamApi';
+import { TeamApiError } from './shared/api/http';
+import { teamApiPath } from './features/team/teamApi';
 import { meetingPath } from './teamEntry';
-import { useCatalog } from './useCatalog';
-import { useTeamAction } from './useTeamRequests';
+import { useCatalog } from './shared/api/useCatalog';
+import { useTeamAction } from './shared/api/useTeamRequests';
 
 const purposes: Record<DraftPurpose, string> = { STUDY: '스터디', PROJECT: '프로젝트' };
 const roles: Record<DraftRole, string> = { FACILITATOR: '진행자', PRESENTER: '발표자' };

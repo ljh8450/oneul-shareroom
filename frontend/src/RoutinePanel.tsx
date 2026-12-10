@@ -2,8 +2,8 @@ import { useCallback, useRef, useState } from 'react';
 import { ItemReminder } from './ConnectedPlanner';
 import { chooseDefault, createTemplate, getRoutine, getTemplates, prepareRoutine, updateRoutine } from './routineApi';
 import type { RoutineEntry, RoutineItem } from './routineApi';
-import { TeamApiError, teamErrorMessage } from './teamApi';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { TeamApiError, teamErrorMessage } from './shared/api/http';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 const blank: RoutineItem = { id: null, title: '', repeat: 'DAILY', startsLocalTime: null, quantity: null };
 const examples: RoutineItem[] = [{ ...blank, title: '영어 읽기', quantity: '10쪽' },

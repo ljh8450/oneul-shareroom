@@ -3,8 +3,8 @@ import { editPreparation, hasErrorStatus, isUncertainWrite, revokePreparation } 
 import type { Meeting, Preparation } from './meetingApi';
 import { ConfirmationDialog, MeetingError, missingAssignee, PreparationFields, preparationWrite, toInputTime } from './MeetingFields';
 import type { PreparationDraft } from './MeetingFields';
-import type { TeamMember } from './teamApi';
-import { useTeamAction } from './useTeamRequests';
+import type { TeamMember } from './features/team/teamApi';
+import { useTeamAction } from './shared/api/useTeamRequests';
 
 export function MeetingPreparationChanges({ item, meeting, accountId, members, verified, checkSession,
     refresh, recheck, onSaved, onRevoked }: {

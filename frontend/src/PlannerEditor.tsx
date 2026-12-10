@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { fromInputTime, MeetingDate, toInputTime } from './MeetingFields';
-import { TeamApiError, teamErrorMessage } from './teamApi';
+import { TeamApiError, teamErrorMessage } from './shared/api/http';
 import { deletePlannerItem, getPlannerItem, savePlannerItem } from './todayApi';
 import type { PlannerItem, PlannerKind, PlanFields } from './todayApi';
-import { useTeamAction } from './useTeamRequests';
+import { useTeamAction } from './shared/api/useTeamRequests';
 
 type Draft = { title: string; date: string; due: string; start: string; end: string; memo: string };
 

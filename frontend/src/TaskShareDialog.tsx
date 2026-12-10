@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MeetingDate } from './MeetingFields';
 import { getMeetings, meetingStatus } from './meetingApi';
-import { listTeams, TeamApiError, teamErrorMessage } from './teamApi';
+import { listTeams } from './features/team/teamApi';
+import { TeamApiError, teamErrorMessage } from './shared/api/http';
 import { meetingPath } from './teamEntry';
 import { shareTask } from './taskShareApi';
 import type { SharePreview } from './taskShareApi';
 import { getPersonalTask } from './todayApi';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 export function TaskShareDialog({ taskId, accountId, checkSession, onClose }: {
   taskId: string; accountId: string; checkSession: () => void; onClose: () => void;

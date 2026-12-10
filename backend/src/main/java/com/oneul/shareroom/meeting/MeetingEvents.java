@@ -11,7 +11,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import com.oneul.shareroom.api.ApiFailure;
-import com.oneul.shareroom.team.TeamService;
+import com.oneul.shareroom.team.application.TeamService;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.LoggerFactory;

@@ -4,8 +4,8 @@ import type { Meeting, MinutesDraft, MinutesFields, MinutesPublication } from '.
 import { ConfirmationDialog, fromInputTime, MeetingDate, MeetingError, toInputTime } from './MeetingFields';
 import { notifyAbsent } from './noticeApi';
 import { meetingPath } from './teamEntry';
-import type { TeamMember } from './teamApi';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import type { TeamMember } from './features/team/teamApi';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 function initialFields(meeting: Meeting, draft: MinutesDraft | null): MinutesFields {
   return draft?.content.fields ?? {

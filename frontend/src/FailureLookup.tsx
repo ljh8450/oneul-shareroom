@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
-import { readTeamJson, TeamApiError, teamErrorMessage } from './teamApi';
-import { useTeamAction } from './useTeamRequests';
+import { readTeamJson, TeamApiError, teamErrorMessage } from './shared/api/http';
+import { useTeamAction } from './shared/api/useTeamRequests';
 
 export function FailureLookup({ active, checkSession, onIncident }: {
   active: boolean; checkSession: () => void; onIncident?: (id: string) => void;

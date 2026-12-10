@@ -1,4 +1,5 @@
-import { readTeamJson, TeamApiError, teamApiPath, teamErrorMessage, write } from './teamApi';
+import { readTeamJson, TeamApiError, teamErrorMessage, write } from './shared/api/http';
+import { teamApiPath } from './features/team/teamApi';
 
 export type MeetingStatus = 'UNSCHEDULED' | 'SCHEDULED' | 'COMPLETED' | 'CANCELED';
 export type Meeting = {

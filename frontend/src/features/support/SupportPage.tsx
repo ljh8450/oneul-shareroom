@@ -5,10 +5,10 @@ import { MeetingDate, MeetingError, MeetingHeading } from '../../MeetingFields';
 import { getMeetings } from '../../meetingApi';
 import { createTicket, listMyTickets, ticketCategories, ticketStates } from './supportApi';
 import type { Ticket, TicketWrite } from './supportApi';
-import { listTeams } from '../../teamApi';
-import { useCatalog } from '../../useCatalog';
+import { listTeams } from '../team/teamApi';
+import { useCatalog } from '../../shared/api/useCatalog';
 import { useSupportAction } from './useSupportAction';
-import { useTeamQuery } from '../../useTeamRequests';
+import { useTeamQuery } from '../../shared/api/useTeamRequests';
 
 export function TicketDetails({ ticket }: { ticket: Ticket }) {
   return <>

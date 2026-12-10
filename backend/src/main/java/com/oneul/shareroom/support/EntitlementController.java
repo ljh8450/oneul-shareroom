@@ -9,7 +9,7 @@ import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.entitlement.TeamEntitlements;
 import com.oneul.shareroom.entitlement.UsageMetrics;
-import com.oneul.shareroom.team.TeamService;
+import com.oneul.shareroom.team.application.TeamService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;

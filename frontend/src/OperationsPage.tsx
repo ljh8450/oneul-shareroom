@@ -8,9 +8,9 @@ import { TicketDetails } from './features/support/SupportPage';
 import { getOperatorTicket, getRun, getTimeline, listOperatorTickets, listRuns, replyTicket, requestReview, retryDelivery,
   retryRun, reviewReasons, runStates, ticketStates } from './features/support/supportApi';
 import type { Delivery, ReviewReason } from './features/support/supportApi';
-import { useCatalog } from './useCatalog';
+import { useCatalog } from './shared/api/useCatalog';
 import { useSupportAction } from './features/support/useSupportAction';
-import { useTeamQuery } from './useTeamRequests';
+import { useTeamQuery } from './shared/api/useTeamRequests';
 
 const events: Record<string, string> = {
   MEETING_UPDATED: '회차 변경', MEETING_CANCELED: '회차 취소', DELIVERY_QUEUED: '발송 예약',

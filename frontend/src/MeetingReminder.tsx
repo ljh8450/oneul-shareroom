@@ -2,7 +2,7 @@ import type { DeviceKind } from './devicePush';
 import { hasErrorStatus, isOpenMeeting, setMeetingReminder } from './meetingApi';
 import type { Meeting } from './meetingApi';
 import { notificationsPath } from './teamEntry';
-import { useTeamAction } from './useTeamRequests';
+import { useTeamAction } from './shared/api/useTeamRequests';
 
 export function MeetingReminder({ meeting, accountId, enabled, device, verified, checkSession, onSaved, recheck }: {
   meeting: Meeting; accountId: string; enabled: boolean; device: DeviceKind; verified: boolean;

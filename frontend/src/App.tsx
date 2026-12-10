@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import googleLogo from './assets/google-g.png';
 import { clearDeviceAfterLogout, receiptFor } from './devicePush';
-import { googleLoginPath } from './session';
+import { googleLoginPath } from './features/account/session';
 import { captureInvite, clearInvite, clearTeamReturn, readTeamEntry, rememberTeamReturn, teamNavigation } from './teamEntry';
 import { TeamWorkspace } from './TeamWorkspace';
-import { rememberLoginAttempt, useSession } from './useSession';
-import { WorkspaceRefresh } from './useTeamRequests';
+import { rememberLoginAttempt, useSession } from './features/account/useSession';
+import { WorkspaceRefresh } from './shared/api/useTeamRequests';
 
 const signedOutMessages = {
   'signed-out': '로그아웃했어요.',

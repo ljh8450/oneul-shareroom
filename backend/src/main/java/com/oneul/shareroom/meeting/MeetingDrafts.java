@@ -18,7 +18,7 @@ import com.oneul.shareroom.meeting.MeetingDraftWrite.Purpose;
 import com.oneul.shareroom.meeting.MeetingDraftWrite.Role;
 import com.oneul.shareroom.meeting.MeetingDraftWrite.SourceSelection;
 import com.oneul.shareroom.meeting.MeetingDraftWrite.Update;
-import com.oneul.shareroom.team.TeamService;
+import com.oneul.shareroom.team.application.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;

@@ -5,8 +5,8 @@ import { ConfirmationDialog, MeetingDate, MeetingError } from './MeetingFields';
 import { closeIncident, getIncident, getTicketIncident, incidentComponents, incidentImpacts, incidentKinds,
   incidentStates, listIncidents, promoteIncident, retryIncident } from './incidentApi';
 import type { Incident, IncidentClass } from './incidentApi';
-import { useCatalog } from './useCatalog';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { useCatalog } from './shared/api/useCatalog';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 type Props = { accountId: string; active: boolean; checkSession: () => void };
 const actionLabels: Record<string, string> = {

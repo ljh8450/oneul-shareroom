@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { MeetingDate } from './MeetingFields';
-import { TeamApiError, teamErrorMessage } from './teamApi';
+import { TeamApiError, teamErrorMessage } from './shared/api/http';
 import { meetingPath } from './teamEntry';
 import { getPersonalTask, updatePersonalTask } from './todayApi';
 import type { PersonalTask, TaskChanges } from './todayApi';
-import { useTeamAction } from './useTeamRequests';
+import { useTeamAction } from './shared/api/useTeamRequests';
 
 type Conflict = { changes: TaskChanges; loaded: boolean };
 

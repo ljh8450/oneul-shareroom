@@ -23,11 +23,11 @@ public class ApiSecurityErrors {
         write(response, HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED", "다시 로그인해 주세요.");
     }
 
-    void invalidCsrf(HttpServletResponse response) throws IOException {
+    public void invalidCsrf(HttpServletResponse response) throws IOException {
         write(response, HttpStatus.FORBIDDEN, "CSRF_INVALID", "요청을 다시 시도해 주세요.");
     }
 
-    void forbidden(HttpServletResponse response) throws IOException {
+    public void forbidden(HttpServletResponse response) throws IOException {
         write(response, HttpStatus.FORBIDDEN, "FORBIDDEN", "이 작업을 할 권한이 없어요.");
     }
 

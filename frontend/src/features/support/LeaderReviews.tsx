@@ -3,8 +3,8 @@ import { CatalogMore, CatalogStatus } from '../../AttachmentPanel';
 import { MeetingDate, MeetingError } from '../../MeetingFields';
 import { listReviews, resolveReview, reviewReasons } from './supportApi';
 import { meetingPath } from '../../teamEntry';
-import { useCatalog } from '../../useCatalog';
-import { useTeamAction } from '../../useTeamRequests';
+import { useCatalog } from '../../shared/api/useCatalog';
+import { useTeamAction } from '../../shared/api/useTeamRequests';
 
 export function LeaderReviews({ teamId, accountId, verified, checkSession }: {
   teamId: string; accountId: string; verified: boolean; checkSession: () => void;

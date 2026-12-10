@@ -2,8 +2,8 @@ import { useId, useRef, useState } from 'react';
 import { ConfirmationDialog, fromInputTime, MeetingDate, MeetingError } from './MeetingFields';
 import { composeNotice } from './noticeApi';
 import type { NoticeCompose, NoticeDispatch } from './noticeApi';
-import type { TeamMember } from './teamApi';
-import { useTeamAction } from './useTeamRequests';
+import type { TeamMember } from './features/team/teamApi';
+import { useTeamAction } from './shared/api/useTeamRequests';
 
 export function NoticeComposer({ teamId, meetingId, accountId, members, verified, checkSession, source, onSent }: {
   teamId: string; meetingId?: string; accountId: string; members: TeamMember[]; verified: boolean;

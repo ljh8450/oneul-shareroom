@@ -12,7 +12,7 @@ import com.oneul.shareroom.support.domain.Ticket.ReplyWrite;
 import com.oneul.shareroom.support.domain.Ticket.Status;
 import com.oneul.shareroom.support.domain.Ticket.TicketWrite;
 import com.oneul.shareroom.support.infrastructure.TicketRepository;
-import com.oneul.shareroom.team.TeamService;
+import com.oneul.shareroom.team.application.TeamService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;

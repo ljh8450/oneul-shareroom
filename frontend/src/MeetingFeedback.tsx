@@ -7,10 +7,11 @@ import { MeetingDate, MeetingError } from './MeetingFields';
 import { getFeedback, getTransfers, historyCursor, moveFeedback, postFeedback, setFeedbackStatus } from './liveMeetingApi';
 import type { Anchor, Feedback, FeedbackKind, Stage, TransferTarget } from './liveMeetingApi';
 import type { Material } from './meetingApi';
-import { readTeamFile, TeamApiError, teamApiPath } from './teamApi';
+import { readTeamFile, TeamApiError } from './shared/api/http';
+import { teamApiPath } from './features/team/teamApi';
 import { meetingPath } from './teamEntry';
-import { useCatalog } from './useCatalog';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { useCatalog } from './shared/api/useCatalog';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 const kinds: Record<FeedbackKind, string> = { QUESTION: '질문', FEEDBACK: '피드백' };
 const anchorKinds: Record<Anchor['kind'], string> = { MEETING: '회차 전체', SLIDE: '슬라이드', DOCUMENT: '자료 페이지·문단', CAPTURE: '캡처 위치' };

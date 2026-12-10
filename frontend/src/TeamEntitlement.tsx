@@ -4,7 +4,7 @@ import { MeetingDate } from './MeetingFields';
 import { getAudit, plans } from './entitlementApi';
 import type { TeamEntitlement } from './entitlementApi';
 import { meetingPath } from './teamEntry';
-import { useCatalog } from './useCatalog';
+import { useCatalog } from './shared/api/useCatalog';
 
 export const planFeatures = {
   searchEnabled: '자료 검색',

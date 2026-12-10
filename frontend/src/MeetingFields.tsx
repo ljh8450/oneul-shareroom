@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from 'react';
 import type { FormEvent, ReactNode, Ref } from 'react';
 import { meetingError, meetingStatus } from './meetingApi';
 import type { Meeting, MeetingWrite, Preparation, PreparationWrite } from './meetingApi';
-import type { TeamMember } from './teamApi';
+import type { TeamMember } from './features/team/teamApi';
 
 const dateTime = new Intl.DateTimeFormat('ko-KR', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Seoul',

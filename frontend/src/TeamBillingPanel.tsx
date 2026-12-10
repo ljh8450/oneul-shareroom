@@ -1,7 +1,8 @@
 import { useCallback, useRef } from 'react';
 import { MeetingError } from './MeetingFields';
-import { readTeamJson, teamApiPath, write } from './teamApi';
-import { useTeamAction, useTeamQuery } from './useTeamRequests';
+import { readTeamJson, write } from './shared/api/http';
+import { teamApiPath } from './features/team/teamApi';
+import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
 
 const states = { NONE: '구독 없음', PENDING: '결제 대기', ACTIVE: '구독 중', PAST_DUE: '결제 실패', CANCELED: '구독 취소' };
 const eventNames: Record<string, string> = {

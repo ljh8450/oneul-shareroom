@@ -1,0 +1,180 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { endSession } from './session';
+import { readAccount } from '../../shared/api/session';
+import type { Account } from '../../shared/api/session';
+
+type SignedOutReason = 'signed-out' | 'expired' | 'login-failed' | 'account-deleted';
+
+type SessionState =
+  | { kind: 'checking' | 'unavailable'; account?: Account }
+  | { kind: 'signing-out' }
+  | { kind: 'signed-in'; account: Account; logoutFailed: boolean }
+  | { kind: 'signed-out'; reason?: SignedOutReason };
+
+const signedInMarker = 'shareroom:has-session';
+const loginAttemptMarker = 'shareroom:login-attempt';
+const sessionChangeMarker = 'shareroom:session-changed';
+
+export function rememberLoginAttempt() {
+  try {
+    sessionStorage.setItem(loginAttemptMarker, '1');
+  } catch {
+    // Session verification still works when browser storage is unavailable.
+  }
+}
+
+function consumeLoginAttempt() {
+  try {
+    const attempted = sessionStorage.getItem(loginAttemptMarker) === '1';
+    sessionStorage.removeItem(loginAttemptMarker);
+    return attempted;
+  } catch {
+    return false;
+  }
+}
+
+function notifySessionChange() {
+  try {
+    localStorage.setItem(sessionChangeMarker, crypto.randomUUID());
+  } catch {
+    // Only a change signal is shared. Account data stays in memory.
+  }
+}
+
+function hadSession() {
+  try {
+    return sessionStorage.getItem(signedInMarker) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function rememberSession(present: boolean) {
+  try {
+    if (present) sessionStorage.setItem(signedInMarker, '1');
+    else sessionStorage.removeItem(signedInMarker);
+  } catch {
+    // Session storage is only used to recognize an expired session after reload.
+  }
+}
+
+function consumeLoginError() {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get('login') !== 'failed') return false;
+  url.searchParams.delete('login');
+  window.history.replaceState(window.history.state, '', url);
+  return true;
+}
+
+export function useSession() {
+  const [state, setState] = useState<SessionState>({ kind: 'checking' });
+  const [workspaceRevision, setWorkspaceRevision] = useState(0);
+  const [checkingSession, setCheckingSession] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const signedIn = useRef(hadSession());
+  const endingSession = useRef(false);
+
+  const refresh = useCallback(async ({ background = false, logoutFailed = false } = {}) => {
+    if (endingSession.current || (background && request.current)) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setCheckingSession(background);
+    if (!background) {
+      setState(previous => ({
+        kind: 'checking',
+        account: 'account' in previous ? previous.account : undefined,
+      }));
+    }
+    try {
+      const account = await readAccount(controller.signal);
+      if (controller.signal.aborted) return;
+      const loginFailed = consumeLoginError();
+      const loginAttempt = consumeLoginAttempt();
+      if (account) {
+        signedIn.current = true;
+        rememberSession(true);
+        setState(previous => ({
+          kind: 'signed-in', account,
+          logoutFailed: logoutFailed || (background && previous.kind === 'signed-in' && previous.logoutFailed),
+        }));
+        if (background) setWorkspaceRevision(value => value + 1);
+        if (loginAttempt) notifySessionChange();
+      } else {
+        const reason = loginFailed ? 'login-failed' : signedIn.current ? 'expired' : undefined;
+        signedIn.current = false;
+        rememberSession(false);
+        setState(previous => background && previous.kind === 'signed-out' && !reason
+          ? previous : { kind: 'signed-out', reason });
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setState(previous => ({
+          kind: 'unavailable', account: 'account' in previous ? previous.account : undefined,
+        }));
+      }
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setCheckingSession(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    function onVisibilityChange() {
+      if (document.visibilityState === 'visible') void refresh({ background: true });
+    }
+    function onPageShow(event: PageTransitionEvent) {
+      if (event.persisted) void refresh();
+    }
+    function onSessionChange(event: StorageEvent) {
+      if (event.key === sessionChangeMarker) void refresh();
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('storage', onSessionChange);
+    return () => {
+      request.current?.abort();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('storage', onSessionChange);
+    };
+  }, [refresh]);
+
+  async function signOut(accountId: string, subscriptionId?: string) {
+    if (endingSession.current) return false;
+    endingSession.current = true;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setCheckingSession(false);
+    setState({ kind: 'signing-out' });
+    try {
+      const reason = await endSession(controller.signal, accountId, subscriptionId);
+      if (controller.signal.aborted) return false;
+      finishSession(reason);
+      return true;
+    } catch {
+      endingSession.current = false;
+      if (!controller.signal.aborted) void refresh({ logoutFailed: true });
+      return false;
+    } finally {
+      endingSession.current = false;
+      if (request.current === controller) request.current = null;
+    }
+  }
+
+  function finishSession(reason: SignedOutReason) {
+    request.current?.abort();
+    request.current = null;
+    signedIn.current = false;
+    rememberSession(false);
+    setCheckingSession(false);
+    setState({ kind: 'signed-out', reason });
+    notifySessionChange();
+  }
+
+  return { state, refresh, signOut, finishSession, workspaceRevision, checkingSession };
+}
