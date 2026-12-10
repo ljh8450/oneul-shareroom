@@ -1,4 +1,4 @@
-package com.oneul.shareroom.today;
+package com.oneul.shareroom.today.application;
 
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -12,6 +12,7 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
+import com.oneul.shareroom.today.domain.PlannerDay.PersonalTask;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -21,10 +22,10 @@ import tools.jackson.databind.ObjectMapper;
 import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
-import static com.oneul.shareroom.today.Routines.SEOUL;
+import static com.oneul.shareroom.today.application.Routines.SEOUL;
 
 @Service
-class Reflections {
+public class Reflections {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final TodayService today;
@@ -66,7 +67,7 @@ class Reflections {
             return get(owner, date);
         }
         var eligible = new HashSet<>(today.day(owner, date).tasks().stream().filter(task -> task.completedAt() == null)
-                .map(TodayService.PersonalTask::id).toList());
+                .map(PersonalTask::id).toList());
         UUID reflectionId = jdbc.queryForObject("""
                 INSERT INTO reflections (id, owner_id, reflection_date, target_date, note, updated_at) VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (owner_id, reflection_date) DO UPDATE
@@ -122,11 +123,11 @@ class Reflections {
         return jdbc.queryForList("SELECT task_id FROM reflection_moves WHERE reflection_id = ? ORDER BY task_id", UUID.class, reflectionId);
     }
 
-    record Move(UUID taskId, int expectedVersion) {}
-    record Plan(String note, LocalDate targetDate, List<Move> moveTasks) {}
-    record Reflection(LocalDate date, String note, LocalDate targetDate, List<UUID> movedTaskIds, Instant updatedAt) {}
-    record View(Reflection reflection, List<TodayService.PersonalTask> candidates) {}
-    record Count(LocalDate date, long planned, long completed, long routineCompleted) {}
-    record Week(LocalDate weekStart, LocalDate weekEndExclusive, List<Count> days) {}
+    public record Move(UUID taskId, int expectedVersion) {}
+    public record Plan(String note, LocalDate targetDate, List<Move> moveTasks) {}
+    public record Reflection(LocalDate date, String note, LocalDate targetDate, List<UUID> movedTaskIds, Instant updatedAt) {}
+    public record View(Reflection reflection, List<PersonalTask> candidates) {}
+    public record Count(LocalDate date, long planned, long completed, long routineCompleted) {}
+    public record Week(LocalDate weekStart, LocalDate weekEndExclusive, List<Count> days) {}
     private record Saved(UUID id, String note, LocalDate target, Instant updated) {}
 }

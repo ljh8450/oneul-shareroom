@@ -1,4 +1,4 @@
-package com.oneul.shareroom.today;
+package com.oneul.shareroom.today.application;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -22,10 +22,10 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.FORBIDDEN;
 import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
 import static com.oneul.shareroom.api.ApiFailure.Reason.SHARE_ALREADY_PUBLISHED;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
-import static com.oneul.shareroom.today.PersonalEvents.timestamp;
+import static com.oneul.shareroom.today.application.PersonalEvents.timestamp;
 
 @Service
-class TaskShares {
+public class TaskShares {
     private static final String SELECT = """
             SELECT id, shared_by_membership_id, title, due_at, shared_at FROM personal_task_shares
             WHERE team_id = ? AND meeting_id = ? AND revoked_at IS NULL
@@ -116,8 +116,8 @@ class TaskShares {
                 row.getString("title"), due == null ? null : due.toInstant(), row.getTimestamp("shared_at").toInstant());
     }
 
-    record Preview(UUID sourceTaskId, boolean shareDueAt, String expectedTitle, Instant expectedDueAt) {}
-    record Share(UUID id, UUID sharedByMembershipId, String title, Instant dueAt, Instant sharedAt) {}
-    record Shares(List<Share> items) {}
-    record Created(Share share, boolean created) {}
+    public record Preview(UUID sourceTaskId, boolean shareDueAt, String expectedTitle, Instant expectedDueAt) {}
+    public record Share(UUID id, UUID sharedByMembershipId, String title, Instant dueAt, Instant sharedAt) {}
+    public record Shares(List<Share> items) {}
+    public record Created(Share share, boolean created) {}
 }

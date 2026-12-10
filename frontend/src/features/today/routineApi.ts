@@ -1,4 +1,4 @@
-import { readTeamJson, write } from './shared/api/http';
+import { readTeamJson, write } from '../../shared/api/http';
 import type { PersonalTask } from './todayApi';
 
 export type RoutineItem = {

@@ -18,11 +18,11 @@ import { LiveMeeting } from './LiveMeeting';
 import { getTeam } from './features/team/teamApi';
 import type { TeamDetail } from './features/team/teamApi';
 import { meetingPath, minutesFragment, navigateTo, teamPath } from './teamEntry';
-import { capturePreparation } from './todayApi';
+import { capturePreparation } from './features/today/todayApi';
 import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
-import { getShares, revokeTaskShare } from './taskShareApi';
-import type { SharedTask } from './taskShareApi';
-import { SharedTaskList } from './SharedTaskList';
+import { getShares, revokeTaskShare } from './features/today/taskShareApi';
+import type { SharedTask } from './features/today/taskShareApi';
+import { SharedTaskList } from './features/today/SharedTaskList';
 import { NoticeComposer } from './NoticeComposer';
 
 type PageData = { team: TeamDetail; detail: MeetingDetail; carryForwardMaterials: Material[]; sharedTasks: SharedTask[] };

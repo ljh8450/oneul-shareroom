@@ -1,5 +1,5 @@
-import { readTeamJson, write } from './shared/api/http';
-import { teamApiPath } from './features/team/teamApi';
+import { readTeamJson, write } from '../../shared/api/http';
+import { teamApiPath } from '../team/teamApi';
 
 export type SharedTask = { id: string; sharedByMembershipId: string; title: string; dueAt: string | null; sharedAt: string };
 export type SharePreview = { sourceTaskId: string; shareDueAt: boolean; expectedTitle: string; expectedDueAt: string | null };

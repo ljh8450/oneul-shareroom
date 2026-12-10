@@ -1,7 +1,8 @@
-package com.oneul.shareroom.today;
+package com.oneul.shareroom.today.web;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
+import com.oneul.shareroom.today.application.TaskShares;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -21,7 +22,7 @@ import static com.oneul.shareroom.api.ApiRequest.requireObjectSize;
 import static com.oneul.shareroom.api.ApiRequest.requiredText;
 import static com.oneul.shareroom.api.ApiRequest.stringValue;
 import static com.oneul.shareroom.api.ApiRequest.timestamp;
-import static com.oneul.shareroom.today.PlannerController.response;
+import static com.oneul.shareroom.today.web.PlannerController.response;
 import static org.springframework.http.HttpStatus.CREATED;
 import static org.springframework.http.HttpStatus.NO_CONTENT;
 import static org.springframework.http.HttpStatus.OK;

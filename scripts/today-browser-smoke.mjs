@@ -63,6 +63,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
   const previousMemberUrl = member.url();
   const todayUrl = address + '/today';
   const todayApi = address + '/api/today';
+  const todayPageApi = todayApi + '?pagedUnplanned=true';
   const teamApi = address + '/api' + new URL(team).pathname;
   const clock = async day => {
     const url = new URL('/browser-fixture/clock', oidc);
@@ -79,7 +80,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     await leader.bringToFront();
     let release;
     const gate = new Promise(resolve => { release = resolve; });
-    await leader.route(todayApi, async route => { await gate; await route.fulfill(failure); }, { times: 1 });
+    await leader.route(todayPageApi, async route => { await gate; await route.fulfill(failure); }, { times: 1 });
     await goToday(leader);
     try {
       await leader.getByRole('status').filter({ hasText: /불러오/ }).waitFor();
@@ -89,7 +90,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     }
     const retry = byRole(leader, 'button', '오늘 다시 불러오기');
     await retry.waitFor();
-    const loaded = leader.waitForResponse(response => response.url() === todayApi && response.ok());
+    const loaded = leader.waitForResponse(response => response.url() === todayPageApi && response.ok());
     await press(leader, retry);
     const empty = await (await loaded).json();
     assert.deepEqual(empty.tasks, []);
@@ -129,7 +130,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     await press(leader, meetingLink);
     await byRole(leader, 'heading', title).waitFor();
     assert.equal(leader.url(), source);
-    assert.equal(await prep(leader, fixed).getByRole('button').count(), 0);
+    assert.equal(await byRole(prep(leader, fixed), 'button', '내 오늘에 담기').count(), 0);
     await press(leader, byRole(prep(leader, common), 'button', '내 오늘에 담기'));
     const desktopTask = task(leader, common);
     await expectFocus(leader, desktopTask);
@@ -144,7 +145,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
       await allowPatch.promise;
       await route.continue();
     }, { times: 1 });
-    await leader.route(todayApi, async route => {
+    await leader.route(todayPageApi, async route => {
       const upstream = await route.fetch();
       snapshot.resolve(await upstream.json());
       await allowRead.promise;
@@ -186,7 +187,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     await member.goto(source);
     const theirRow = prep(member, leaderOnly);
     await theirRow.getByText(/박여름/).waitFor();
-    assert.equal(await theirRow.getByRole('button').count(), 0);
+    assert.equal(await byRole(theirRow, 'button', '내 오늘에 담기').count(), 0);
     await prep(member, fixed).getByText(/김가을/).waitFor();
     const commonPrep = prep(member, common);
     const captureStatuses = [];
@@ -281,7 +282,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     await submit(member, byRole(mobileTask, 'button', '메모 저장'), 'PATCH', 503);
     await mobileTask.getByRole('alert').waitFor();
     await clock('tomorrow');
-    const onNewDay = member.waitForResponse(response => response.url() === todayApi && response.ok());
+    const onNewDay = member.waitForResponse(response => response.url() === todayPageApi && response.ok());
     await refreshSession(member);
     assert.deepEqual((await (await onNewDay).json()).tasks, []);
     await byRole(member, 'heading', '지난 완료').waitFor();

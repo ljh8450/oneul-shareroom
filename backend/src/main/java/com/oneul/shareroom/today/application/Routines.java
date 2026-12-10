@@ -1,4 +1,4 @@
-package com.oneul.shareroom.today;
+package com.oneul.shareroom.today.application;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -24,7 +24,7 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
 
 @Service
-class Routines {
+public class Routines {
     static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final TypeReference<List<Item>> ITEMS = new TypeReference<>() {};
     private static final String SELECT_ENTRY = """
@@ -50,7 +50,7 @@ class Routines {
         this.writes = writes;
     }
 
-    TemplateList templates(UUID owner) {
+    public TemplateList templates(UUID owner) {
         return new TemplateList(jdbc.query("""
                 SELECT t.*, d.template_id IS NOT NULL AS is_default FROM routine_templates t
                 LEFT JOIN routine_defaults d ON d.owner_id = t.owner_id AND d.template_id = t.id
@@ -197,15 +197,15 @@ class Routines {
                 row.getString("progress_memo"), row.getObject("recent_date", LocalDate.class), row.getString("recent_memo"), row.getInt("version"), row.getString("starts_local_time"));
     }
 
-    enum Repeat { DAILY, WEEKDAYS }
-    enum Status { PENDING, DONE, SKIPPED }
-    record Item(UUID id, String title, Repeat repeat, String startsLocalTime, String quantity) {}
-    record Template(UUID id, String title, List<Item> items, int version, boolean isDefault) {}
-    record TemplateList(List<Template> items) {}
-    record Created(Template template, boolean created) {}
-    record Selection(UUID templateId) {}
-    record Day(LocalDate date, UUID templateId, List<Entry> entries) {}
-    record Entry(UUID id, UUID routineItemId, String title, Status status, int position, String quantity,
+    public enum Repeat { DAILY, WEEKDAYS }
+    public enum Status { PENDING, DONE, SKIPPED }
+    public record Item(UUID id, String title, Repeat repeat, String startsLocalTime, String quantity) {}
+    public record Template(UUID id, String title, List<Item> items, int version, boolean isDefault) {}
+    public record TemplateList(List<Template> items) {}
+    public record Created(Template template, boolean created) {}
+    public record Selection(UUID templateId) {}
+    public record Day(LocalDate date, UUID templateId, List<Entry> entries) {}
+    public record Entry(UUID id, UUID routineItemId, String title, Status status, int position, String quantity,
                  String progressMemo, LocalDate recentDate, String recentMemo, int version, String startsLocalTime) {}
-    record Change(int version, String title, Status status, Integer position, boolean hasQuantity, String quantity, boolean hasMemo, String memo) {}
+    public record Change(int version, String title, Status status, Integer position, boolean hasQuantity, String quantity, boolean hasMemo, String memo) {}
 }

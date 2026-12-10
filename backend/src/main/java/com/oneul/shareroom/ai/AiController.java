@@ -16,9 +16,9 @@ import java.util.*;
 class AiController {
     private final AiJobs jobs;
     private final AiSources sources;
-    private final com.oneul.shareroom.today.AiPlannerEdits planner;
+    private final com.oneul.shareroom.today.application.AiPlannerEdits planner;
 
-    AiController(AiJobs jobs, AiSources sources, com.oneul.shareroom.today.AiPlannerEdits planner) {
+    AiController(AiJobs jobs, AiSources sources, com.oneul.shareroom.today.application.AiPlannerEdits planner) {
         this.jobs = jobs;
         this.sources = sources;
         this.planner = planner;
