@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
-import { MeetingDate, MeetingError } from './MeetingFields';
+import { SeoulDate } from './shared/ui/SeoulDate';
+import { RequestError } from './shared/ui/RequestError';
 import { getInbox, markNoticeRead } from './noticeApi';
 import type { InboxNotice } from './noticeApi';
 import { meetingPath, navigateTo, notificationsPath, supportPath, teamPath } from './teamEntry';
@@ -37,13 +38,13 @@ export function NoticeInbox({ accountId, active, checkSession }: {
       <a className="team-text-link" href={notificationsPath}>알림 설정</a>
     </div>
     {!data && query.checking && <p role="status">알림을 확인하고 있어요.</p>}
-    <MeetingError error={error ?? action.error} />
+    <RequestError error={error ?? action.error} />
     {data && (data.items.length ? <ul className="meeting-preparations catalog-items">
       {data.items.map(item => <li key={item.id} className={'notice-row' + (item.readAt ? '' : ' notice-unread')}>
         <div className="notice-heading"><strong>{item.title}</strong>
           <span className="team-meta">{item.readAt ? '읽음' : '읽지 않음'}</span></div>
         <p className="meeting-summary">{item.body}</p>
-        <p className="team-meta"><MeetingDate value={item.createdAt} /></p>
+        <p className="team-meta"><SeoulDate value={item.createdAt} /></p>
         <button type="button" className="team-text-button" disabled={busy}
           onClick={() => void action.run(signal => open(item, signal))}>
           {item.publicationId ? '회의록 열기' : item.meetingId ? '회차 열기' : '팀 열기'}

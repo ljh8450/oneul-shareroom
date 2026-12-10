@@ -1,5 +1,6 @@
 import { useCallback, useId, useState } from 'react';
-import { fromInputTime, MeetingError, toInputTime } from './MeetingFields';
+import { fromInputTime, toInputTime } from './shared/ui/SeoulDate';
+import { RequestError } from './shared/ui/RequestError';
 import { getOperatorPlan, getOperatorTeams, getUsage, plans, setOperatorPlan } from './entitlementApi';
 import type { PlanSettings, TeamEntitlement } from './entitlementApi';
 import { EntitlementSummary, featureKeys, planFeatures } from './TeamEntitlement';
@@ -26,7 +27,7 @@ export function EntitlementOperations(props: Access) {
   return <section className="team-card">
     <h2>팀 이용 범위와 사용 지표</h2>
     {teams.loading && <p role="status">담당 팀을 불러오고 있어요.</p>}
-    {teams.result.kind === 'error' && <MeetingError error={teams.result.error} />}
+    {teams.result.kind === 'error' && <RequestError error={teams.result.error} />}
     {!!items.length && <div className="meeting-fields"><label htmlFor={teamField}>담당 팀</label>
       <select id={teamField} value={selectedId} disabled={teams.checking} onChange={event => setSelected(event.target.value)}>
         {items.map(item => <option key={item.teamId} value={item.teamId}>{item.name}</option>)}
@@ -41,7 +42,7 @@ function ScopedTeam({ teamId, ...access }: Access & { teamId: string }) {
   const settings = useTeamQuery(read, access.active, access.checkSession);
   return <>
     {settings.loading && <p role="status">이용 범위를 불러오고 있어요.</p>}
-    {settings.result.kind === 'error' && <MeetingError error={settings.result.error} />}
+    {settings.result.kind === 'error' && <RequestError error={settings.result.error} />}
     {settings.result.kind === 'ready' && <SettingsForm teamId={teamId} {...access}
       configured={settings.result.data.configured ?? settings.result.data.effective} effective={settings.result.data.effective}
       save={(configured, effective) => settings.update(() => ({ configured, effective }))} />}
@@ -98,7 +99,7 @@ function SettingsForm({ teamId, accountId, active, checkSession, configured, eff
         <button type="submit" className="team-primary">이용 범위 저장</button>
       </fieldset>
     </form>
-    <MeetingError error={action.error} />
+    <RequestError error={action.error} />
     {saved && <p className="team-message" role="status">팀 이용 범위를 저장했어요.</p>}
   </div>;
 }
@@ -121,7 +122,7 @@ function UsageReport({ teamId, active, checkSession }: Access & { teamId: string
       <p className="team-meta">서울 기준으로 최근 14일을 표시해요. 최대 20일까지 조회할 수 있어요.</p>
       <button type="submit" className="team-secondary" disabled={!active || report.checking}>지표 조회</button>
     </form>
-    {report.result.kind === 'error' && <MeetingError error={report.result.error} />}
+    {report.result.kind === 'error' && <RequestError error={report.result.error} />}
     {report.result.kind === 'ready' && (items.length ? <dl className="support-diagnostics">
       {items.map(item => <div key={item.date + item.metric}>
         <dt>{item.date} · {metrics[item.metric]}</dt><dd>{item.count}건</dd>

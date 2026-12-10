@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
-import { CatalogMore, CatalogStatus } from './AttachmentPanel';
-import { MeetingDate } from './MeetingFields';
+import { CatalogMore, CatalogStatus } from './features/meeting/AttachmentPanel';
+import { SeoulDate } from './shared/ui/SeoulDate';
 import { getAudit, plans } from './entitlementApi';
 import type { TeamEntitlement } from './entitlementApi';
 import { meetingPath } from './teamEntry';
@@ -23,7 +23,7 @@ export function EntitlementSummary({ access }: { access: TeamEntitlement }) {
   return <dl className="support-diagnostics">
     <div><dt>현재 이용 범위</dt><dd>{plans[access.plan]}
       {access.expired && ' · ' + plans[access.configuredPlan] + ' 이용 기간 만료'}</dd></div>
-    <div><dt>이용 기간</dt><dd>{access.validUntil ? <MeetingDate value={access.validUntil} /> : '만료일 없음'}</dd></div>
+    <div><dt>이용 기간</dt><dd>{access.validUntil ? <SeoulDate value={access.validUntil} /> : '만료일 없음'}</dd></div>
     <div><dt>마무리·취소 회차</dt><dd>{access.historyDepth === null ? '전체' : '최근 ' + access.historyDepth + '개'}</dd></div>
     {featureKeys.map(key => <div key={key}><dt>{planFeatures[key]}</dt><dd>{access[key] ? '사용' : '사용 안 함'}</dd></div>)}
   </dl>;
@@ -39,7 +39,7 @@ export function TeamAudit({ teamId, active, checkSession }: { teamId: string; ac
       {catalog.data?.items.map(item => <li key={item.id}>
         <strong>{item.after ? '이용 범위 변경 · ' + plans[item.after.plan]
           : changeLabels[item.kind]}</strong>
-        <p className="team-meta">{item.actorName && item.actorName + ' · '}<MeetingDate value={item.occurredAt} /></p>
+        <p className="team-meta">{item.actorName && item.actorName + ' · '}<SeoulDate value={item.occurredAt} /></p>
         {item.newName && <p className="team-meta">{item.previousName} → {item.newName}</p>}
         {item.meetingId && <a className="team-text-link" href={meetingPath(teamId, item.meetingId)}>관련 회차 열기</a>}
         {item.after && <EntitlementSummary access={{ ...item.after, teamId, expired: false, configuredPlan: item.after.plan }} />}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MeetingDate } from '../../MeetingFields';
-import { getMeetings, meetingStatus } from '../../meetingApi';
+import { SeoulDate } from '../../shared/ui/SeoulDate';
+import { getMeetings, meetingStatus } from '../meeting/meetingApi';
 import { listTeams } from '../team/teamApi';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { meetingPath } from '../../teamEntry';
@@ -91,7 +91,7 @@ export function TaskShareDialog({ taskId, accountId, checkSession, onClose }: {
       {data && !error && (reviewing ? <section aria-label="팀에 공개할 내용">
         <p>{targetTeam?.name} · {target?.title}</p>
         <p><strong>{preview.expectedTitle}</strong></p>
-        <p>{preview.expectedDueAt ? <>공개 기한 <MeetingDate value={preview.expectedDueAt} /></> : '기한 공개 안 함'}</p>
+        <p>{preview.expectedDueAt ? <>공개 기한 <SeoulDate value={preview.expectedDueAt} /></> : '기한 공개 안 함'}</p>
       </section> : <>
         <label htmlFor="share-team">공유할 팀</label>
         <select id="share-team" value={teamId} disabled={busy} onChange={event => {

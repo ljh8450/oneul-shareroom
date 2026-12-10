@@ -11,7 +11,7 @@ import tools.jackson.databind.JsonNode;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.*;
 import static com.oneul.shareroom.api.ApiRequest.*;
-import static com.oneul.shareroom.meeting.TeamCatalogController.privateResponse;
+import static com.oneul.shareroom.meeting.web.TeamCatalogController.privateResponse;
 
 @RestController
 @RequestMapping("/api/teams/{teamId}/meetings/{meetingId}/media-session")

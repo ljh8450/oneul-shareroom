@@ -2,6 +2,7 @@ package com.oneul.shareroom.meeting;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
+import com.oneul.shareroom.meeting.domain.CatalogPage;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -28,7 +29,7 @@ import static com.oneul.shareroom.api.ApiRequest.requireObjectSize;
 import static com.oneul.shareroom.api.ApiRequest.requiredText;
 import static com.oneul.shareroom.api.ApiRequest.stringValue;
 import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
-import static com.oneul.shareroom.meeting.TeamCatalogController.privateResponse;
+import static com.oneul.shareroom.meeting.web.TeamCatalogController.privateResponse;
 
 @RestController
 class LiveMeetingController {

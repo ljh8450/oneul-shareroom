@@ -1,8 +1,8 @@
 import { AiPanel } from '../../AiPanel';
 import { useEffect, useRef, useState } from 'react';
-import { MeetingDate } from '../../MeetingFields';
+import { SeoulDate } from '../../shared/ui/SeoulDate';
 import { recordUsage } from '../../entitlementApi';
-import { AttachmentPanel } from '../../AttachmentPanel';
+import { AttachmentPanel } from '../meeting/AttachmentPanel';
 import { TodayLiveStages } from '../../LiveMeeting';
 import { PlannerEditor } from './PlannerEditor';
 import { PlannerCalendar } from './PlannerCalendar';
@@ -71,7 +71,7 @@ function ManualTask({ task, accountId, checkSession, onUpdate, edit, share, relo
     </div>
     <div className="today-source">
       <span>{task.plannedDate ? <>할 날짜 <time dateTime={task.plannedDate}>{task.plannedDate}</time> · 시간 미정</> : '할 날짜 미정'}</span>
-      <span>{task.dueAt ? <>기한 <MeetingDate value={task.dueAt} /></> : '기한 미정'}</span>
+      <span>{task.dueAt ? <>기한 <SeoulDate value={task.dueAt} /></> : '기한 미정'}</span>
     </div>
     {task.memo && <p className="planner-memo">{task.memo}</p>}
     <div className="team-actions">
@@ -233,9 +233,9 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
               {entry.type === 'meeting' ? <a className="team-text-link" href={meetingPath(entry.item.teamId, entry.item.id)}>{entry.item.title}</a>
                 : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'} autoFocus={location.hash.endsWith('-event-' + entry.item.id)}
                   onClick={() => setEditor({ kind: 'event', item: entry.item })}>{entry.item.title}</button>}
-              <MeetingDate value={entry.item.startsAt} />
+              <SeoulDate value={entry.item.startsAt} />
               {entry.type === 'event' && <ItemReminder kind="PERSONAL_EVENT" id={entry.item.id}/>}
-              {entry.type === 'event' && entry.item.endsAt && <span className="team-meta">종료 <MeetingDate value={entry.item.endsAt} /></span>}
+              {entry.type === 'event' && entry.item.endsAt && <span className="team-meta">종료 <SeoulDate value={entry.item.endsAt} /></span>}
               {entry.type === 'event' && entry.item.memo && <p className="planner-memo">{entry.item.memo}</p>}
             </li>)}
           </ul> : <p>{date ? '예정된 일정이 없어요.' : '오늘 예정된 일정이 없어요.'}</p>}

@@ -4,7 +4,7 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.*;
 import static com.oneul.shareroom.api.ApiRequest.*;
 
 import com.oneul.shareroom.api.*;
-import com.oneul.shareroom.meeting.AiMeetingEdits;
+import com.oneul.shareroom.meeting.application.AiMeetingEdits;
 import com.oneul.shareroom.today.application.AiPlannerEdits;
 
 import org.springframework.jdbc.core.JdbcTemplate;

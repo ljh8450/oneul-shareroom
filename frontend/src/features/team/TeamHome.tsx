@@ -4,17 +4,17 @@ import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import type { IssuedInvite, TeamMember } from './teamApi';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 import { navigateTo } from '../../teamEntry';
-import { MeetingOverview } from '../../MeetingOverview';
-import { AttachmentPanel } from '../../AttachmentPanel';
-import { TeamHistory } from '../../TeamHistory';
-import { TeamTemplateLibrary } from '../../TeamTemplates';
+import { MeetingOverview } from '../meeting/MeetingOverview';
+import { AttachmentPanel } from '../meeting/AttachmentPanel';
+import { TeamHistory } from '../meeting/TeamHistory';
+import { TeamTemplateLibrary } from '../meeting/TeamTemplates';
 import { TeamNoticeSettings } from '../../TeamNoticeSettings';
 import { TeamNotices } from '../../TeamNotices';
 import { LeaderReviews } from '../support/LeaderReviews';
 import { getEntitlement } from '../../entitlementApi';
 import { EntitlementSummary, TeamAudit } from '../../TeamEntitlement';
 import { TeamBillingPanel } from '../../TeamBillingPanel';
-import { MeetingError } from '../../MeetingFields';
+import { RequestError } from '../../shared/ui/RequestError';
 
 type Confirmation =
   | { kind: 'replace' }
@@ -237,7 +237,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
       {team.role === 'LEADER' && <section className="team-card">
         <h2>팀 이용 범위</h2>
         {entitlement && <EntitlementSummary access={entitlement} />}
-        {access.result.kind === 'error' && <><MeetingError error={access.result.error} />
+        {access.result.kind === 'error' && <><RequestError error={access.result.error} />
           <button className="team-secondary" type="button" onClick={access.reload}>다시 시도</button></>}
       </section>}
       {team.role === 'LEADER' && teamVisible && <TeamBillingPanel key={teamId + accountId} teamId={teamId}

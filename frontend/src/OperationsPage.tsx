@@ -1,8 +1,10 @@
 import { useCallback, useId, useState } from 'react';
 import { AiUsagePanel, ServiceRoles } from './ServiceOperations';
-import { CatalogMore, CatalogStatus } from './AttachmentPanel';
+import { CatalogMore, CatalogStatus } from './features/meeting/AttachmentPanel';
 import { EntitlementOperations } from './EntitlementOperations';
-import { MeetingDate, MeetingError, MeetingHeading } from './MeetingFields';
+import { SeoulDate } from './shared/ui/SeoulDate';
+import { RequestError } from './shared/ui/RequestError';
+import { PageHeading } from './shared/ui/PageHeading';
 import { IncidentConsole, TicketIncidentPanel } from './IncidentConsole';
 import { TicketDetails } from './features/support/SupportPage';
 import { getOperatorTicket, getRun, getTimeline, listOperatorTickets, listRuns, replyTicket, requestReview, retryDelivery,
@@ -38,9 +40,9 @@ function Filter({ label, value, choices, change }: {
 function DeliveryDetails({ delivery }: { delivery: Delivery }) {
   return <dl className="support-diagnostics">
     <div><dt>발송 상태</dt><dd>{eventLabel(delivery.state)} · {delivery.attempts}회 시도</dd></div>
-    <div><dt>예약 시각</dt><dd><MeetingDate value={delivery.dueAt} /></dd></div>
+    <div><dt>예약 시각</dt><dd><SeoulDate value={delivery.dueAt} /></dd></div>
     <div><dt>기기 구독</dt><dd>{delivery.subscriptionState === 'ACTIVE' ? '활성' : '해제'}</dd></div>
-    <div><dt>공급자 접수</dt><dd>{delivery.acceptedAt ? <MeetingDate value={delivery.acceptedAt} /> : '접수 기록 없음'}</dd></div>
+    <div><dt>공급자 접수</dt><dd>{delivery.acceptedAt ? <SeoulDate value={delivery.acceptedAt} /> : '접수 기록 없음'}</dd></div>
     <div><dt>단말 표시</dt><dd>{delivery.deviceDisplayState === 'CONFIRMED' ? '확인' : '확인되지 않음'}</dd></div>
     {delivery.lastErrorCode && <div><dt>발송 오류</dt><dd>{delivery.lastErrorCode}</dd></div>}
   </dl>;
@@ -58,7 +60,7 @@ function OperatorTickets(props: Props) {
       <CatalogStatus catalog={catalog} empty="이 상태의 문의가 없어요." />
       <ul className="meeting-preparations catalog-items">
         {catalog.data?.items.map(ticket => <li className="notice-heading" key={ticket.id}>
-          <div><strong>{ticket.title}</strong><p className="team-meta">{ticketStates[ticket.status]} · <MeetingDate value={ticket.createdAt} /></p></div>
+          <div><strong>{ticket.title}</strong><p className="team-meta">{ticketStates[ticket.status]} · <SeoulDate value={ticket.createdAt} /></p></div>
           <button className="team-secondary" type="button" aria-pressed={selected === ticket.id}
             onClick={() => setSelected(ticket.id)}>문의 열기</button>
         </li>)}
@@ -86,7 +88,7 @@ function OperatorTicket({ id, onReply, accountId, active, checkSession }: Props 
   return <section className="team-card catalog-panel" aria-label="문의 상세">
     <h2>{result?.ticket.title ?? '문의 상세'}</h2>
     {!result && query.checking && <p role="status">문의와 발송 이력을 확인하고 있어요.</p>}
-    <MeetingError error={query.result.kind === 'error' ? query.result.error : query.result.kind === 'ready'
+    <RequestError error={query.result.kind === 'error' ? query.result.error : query.result.kind === 'ready'
       ? query.result.refreshFailure?.error : null} />
     {result && <>
       <TicketDetails ticket={result.ticket} />
@@ -112,8 +114,8 @@ function OperatorTicket({ id, onReply, accountId, active, checkSession }: Props 
           {result.timeline.items.map((entry, index) => <li key={entry.at + '-' + index}>
             <strong>{eventLabel(entry.type)}{entry.reasonCode ? ' · ' + eventLabel(entry.reasonCode) : ''}</strong>
             {entry.scheduleRevision !== null && <p className="team-meta">일정 버전 {entry.scheduleRevision} · {entry.startsAt
-              ? <MeetingDate value={entry.startsAt} /> : '미정'}</p>}
-            <p className="team-meta">{entry.actorName && `${entry.actorName} · `}<MeetingDate value={entry.at} /></p>
+              ? <SeoulDate value={entry.startsAt} /> : '미정'}</p>}
+            <p className="team-meta">{entry.actorName && `${entry.actorName} · `}<SeoulDate value={entry.at} /></p>
           </li>)}
         </ul>
       </section>
@@ -140,7 +142,7 @@ function OperatorTicket({ id, onReply, accountId, active, checkSession }: Props 
         </fieldset>
       </form>}
     </>}
-    <MeetingError error={action.error} />
+    <RequestError error={action.error} />
     {notice && <p className="team-message" role="status">{notice}</p>}
     <button className="team-text-button" type="button" disabled={!enabled} onClick={query.reload}>문의 새로고침</button>
   </section>;
@@ -159,7 +161,7 @@ function RunConsole(props: Props) {
       <ul className="meeting-preparations catalog-items">
         {catalog.data?.items.map(run => <li className="notice-heading" key={run.id}>
           <div><strong>{jobKinds[run.kind] ?? run.kind}</strong> · {runStates[run.status]}
-            <p className="team-meta"><MeetingDate value={run.updatedAt} /> · {run.attempts}회 시도</p></div>
+            <p className="team-meta"><SeoulDate value={run.updatedAt} /> · {run.attempts}회 시도</p></div>
           <button className="team-secondary" type="button" aria-pressed={selected === run.id}
             onClick={() => setSelected(run.id)}>실행 이력 열기</button>
         </li>)}
@@ -183,7 +185,7 @@ function RunPanel({ id, active, accountId, checkSession, onChange }: Props & { i
   return <section className="team-card catalog-panel" aria-label="실행 상세">
     <h2>실행 이력</h2>
     {!data && query.checking && <p role="status">실행 이력을 불러오고 있어요.</p>}
-    <MeetingError error={query.result.kind === 'error' ? query.result.error : query.result.kind === 'ready'
+    <RequestError error={query.result.kind === 'error' ? query.result.error : query.result.kind === 'ready'
       ? query.result.refreshFailure?.error : null} />
     {data && <>
       <p><strong>{jobKinds[data.run.kind] ?? data.run.kind}</strong> · {runStates[data.run.status]}</p>
@@ -200,7 +202,7 @@ function RunPanel({ id, active, accountId, checkSession, onChange }: Props & { i
         {data.events.map((entry, index) => <li key={entry.at + '-' + index}>
           <strong>{eventLabel(entry.event)}</strong>
           <p className="team-meta">{entry.actorName && `${entry.actorName} · `}
-            {entry.attempt !== null && `${entry.attempt}회 · `}<MeetingDate value={entry.at} /></p>
+            {entry.attempt !== null && `${entry.attempt}회 · `}<SeoulDate value={entry.at} /></p>
         </li>)}
       </ul>
       {data.run.meetingId && <form className="meeting-editor" onSubmit={event => {
@@ -228,7 +230,7 @@ function RunPanel({ id, active, accountId, checkSession, onChange }: Props & { i
         </fieldset>
       </form>}
     </>}
-    <MeetingError error={action.error} />
+    <RequestError error={action.error} />
     {notice && <p className="team-message" role="status">{notice}</p>}
     <button type="button" className="team-text-button" disabled={!enabled} onClick={query.reload}>실행 이력 새로고침</button>
   </section>;
@@ -236,10 +238,10 @@ function RunPanel({ id, active, accountId, checkSession, onChange }: Props & { i
 
 export function OperationsPage({ permitted, master, aiUsage, incidentAccess, ...props }: Props & { permitted: boolean; master: boolean; aiUsage: boolean; incidentAccess: boolean }) {
   const [tab, setTab] = useState<'tickets' | 'runs' | 'entitlements' | 'usage' | 'roles' | 'incidents'>(permitted ? 'tickets' : incidentAccess ? 'incidents' : 'usage');
-  if (!permitted && !aiUsage && !incidentAccess) return <section className="team-card"><MeetingHeading>운영 화면을 열 수 없어요</MeetingHeading>
+  if (!permitted && !aiUsage && !incidentAccess) return <section className="team-card"><PageHeading>운영 화면을 열 수 없어요</PageHeading>
     <p>현재 계정의 운영 권한을 확인해 주세요.</p></section>;
   return <>
-    <div className="team-page-heading"><MeetingHeading>서비스 운영</MeetingHeading></div>
+    <div className="team-page-heading"><PageHeading>서비스 운영</PageHeading></div>
     <div className="team-actions operations-tabs" aria-label="서비스 운영 화면">
       {permitted && <>
       <button type="button" className="team-secondary" aria-pressed={tab === 'tickets'} onClick={() => setTab('tickets')}>운영 문의함</button>

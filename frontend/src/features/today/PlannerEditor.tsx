@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { fromInputTime, MeetingDate, toInputTime } from '../../MeetingFields';
+import { fromInputTime, SeoulDate, toInputTime } from '../../shared/ui/SeoulDate';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { deletePlannerItem, getPlannerItem, savePlannerItem } from './todayApi';
 import type { PlannerItem, PlannerKind, PlanFields } from './todayApi';
@@ -134,8 +134,8 @@ export function PlannerEditor({ kind, item, date, accountId, checkSession, close
         <p role="alert">다른 기기에서 이 항목을 바꿨어요. 최신 값을 확인해 주세요.</p>
         <strong>{latest.title}</strong>
         <p>{'startsAt' in latest ? <>
-          시작 <MeetingDate value={latest.startsAt} />{latest.endsAt && <> · 종료 <MeetingDate value={latest.endsAt} /></>}
-        </> : <>할 날짜 {latest.plannedDate ?? '미정'} · {latest.dueAt ? <MeetingDate value={latest.dueAt} /> : '기한 미정'}</>}</p>
+          시작 <SeoulDate value={latest.startsAt} />{latest.endsAt && <> · 종료 <SeoulDate value={latest.endsAt} /></>}
+        </> : <>할 날짜 {latest.plannedDate ?? '미정'} · {latest.dueAt ? <SeoulDate value={latest.dueAt} /> : '기한 미정'}</>}</p>
         <p>메모 {latest.memo || '없음'}</p>
         <div className="team-actions">
           <button type="button" className="team-secondary" onClick={() => continueEditing(false)}>최신 값 불러오기</button>

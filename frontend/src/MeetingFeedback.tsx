@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { CatalogMore, CatalogStatus } from './AttachmentPanel';
-import { fileContent, getAttachments } from './catalogApi';
-import type { FileAsset } from './catalogApi';
+import { CatalogMore, CatalogStatus } from './features/meeting/AttachmentPanel';
+import { fileContent, getAttachments } from './features/meeting/catalogApi';
+import type { FileAsset } from './features/meeting/catalogApi';
 import type { LiveAccess } from './LiveMeeting';
-import { MeetingDate, MeetingError } from './MeetingFields';
+import { SeoulDate } from './shared/ui/SeoulDate';
+import { RequestError } from './shared/ui/RequestError';
 import { getFeedback, getTransfers, historyCursor, moveFeedback, postFeedback, setFeedbackStatus } from './liveMeetingApi';
 import type { Anchor, Feedback, FeedbackKind, Stage, TransferTarget } from './liveMeetingApi';
-import type { Material } from './meetingApi';
+import type { Material } from './features/meeting/meetingApi';
 import { readTeamFile, TeamApiError } from './shared/api/http';
 import { teamApiPath } from './features/team/teamApi';
 import { meetingPath } from './teamEntry';
@@ -89,7 +90,7 @@ export function MeetingFeedbackPanel({ stage, materials, revision, canWrite, ...
                 </div>
               </div>
               <p className="team-meta">{members.find(member => member.membershipId === item.authorMembershipId)?.displayName ?? '이전 멤버'}
-                {' · '}<MeetingDate value={item.createdAt} /></p>
+                {' · '}<SeoulDate value={item.createdAt} /></p>
               {canWrite && (leader || membershipId === item.authorMembershipId) && <button type="button" className="team-text-button"
                 disabled={!enabled} onClick={() => void action.run(async signal => {
                   try {
@@ -140,7 +141,7 @@ export function MeetingFeedbackPanel({ stage, materials, revision, canWrite, ...
         <button className="team-text-button" type="button" onClick={() => setPicked([])}>선택 해제</button>
       </div>
     </form>}
-    <MeetingError error={action.error ?? (history.result.kind === 'error' ? history.result.error : history.result.kind === 'ready'
+    <RequestError error={action.error ?? (history.result.kind === 'error' ? history.result.error : history.result.kind === 'ready'
       ? history.result.refreshFailure?.error : null)} />
     {!!currentHistory?.items.length && <details className="meeting-help">
       <summary>피드백 이동 이력</summary>
@@ -267,7 +268,7 @@ function FeedbackComposer({ teamId, meetingId, accountId, verified, checkSession
         <button type="button" className="team-secondary" onClick={close}>닫기</button>
       </div>
     </fieldset>
-    <MeetingError error={action.error ?? files.error} />
+    <RequestError error={action.error ?? files.error} />
   </form>;
 }
 
@@ -293,6 +294,6 @@ function CapturePreview({ file, x, y, checkSession, select }: {
       }} />
       {x !== null && y !== null && <span aria-hidden="true" className="live-capture-pin" style={{ left: x * 100 + '%', top: y * 100 + '%' }} />}
     </div>}
-    {result.kind === 'error' && <MeetingError error={result.error} />}
+    {result.kind === 'error' && <RequestError error={result.error} />}
   </>;
 }

@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
-import { CatalogMore, CatalogStatus } from '../../AttachmentPanel';
-import { MeetingDate, MeetingError } from '../../MeetingFields';
+import { CatalogMore, CatalogStatus } from '../meeting/AttachmentPanel';
+import { SeoulDate } from '../../shared/ui/SeoulDate';
+import { RequestError } from '../../shared/ui/RequestError';
 import { listReviews, resolveReview, reviewReasons } from './supportApi';
 import { meetingPath } from '../../teamEntry';
 import { useCatalog } from '../../shared/api/useCatalog';
@@ -20,7 +21,7 @@ export function LeaderReviews({ teamId, accountId, verified, checkSession }: {
       {catalog.data?.items.map(request => <li key={request.id}>
         <strong>{reviewReasons[request.reason]} · {request.status === 'RESOLVED' ? '완료' : '확인 대기'}</strong>
         <p className="meeting-summary">{request.message}</p>
-        <p className="team-meta"><MeetingDate value={request.resolvedAt ?? request.createdAt} /></p>
+        <p className="team-meta"><SeoulDate value={request.resolvedAt ?? request.createdAt} /></p>
         <div className="team-actions">
           <a className="team-text-link" href={meetingPath(teamId, request.meetingId)}>관련 회차 열기</a>
           {request.status === 'OPEN' && <button className="team-secondary" type="button"
@@ -37,7 +38,7 @@ export function LeaderReviews({ teamId, accountId, verified, checkSession }: {
       </li>)}
     </ul>
     <CatalogMore catalog={catalog} />
-    <MeetingError error={action.error} />
+    <RequestError error={action.error} />
     {message && <p role="status" className="team-message">{message}</p>}
   </section>;
 }

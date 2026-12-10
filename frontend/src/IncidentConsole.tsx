@@ -1,7 +1,9 @@
 import { FailureLookup } from './FailureLookup';
 import { useCallback, useId, useState } from 'react';
-import { CatalogMore, CatalogStatus } from './AttachmentPanel';
-import { ConfirmationDialog, MeetingDate, MeetingError } from './MeetingFields';
+import { CatalogMore, CatalogStatus } from './features/meeting/AttachmentPanel';
+import { ConfirmationDialog } from './shared/ui/ConfirmationDialog';
+import { SeoulDate } from './shared/ui/SeoulDate';
+import { RequestError } from './shared/ui/RequestError';
 import { closeIncident, getIncident, getTicketIncident, incidentComponents, incidentImpacts, incidentKinds,
   incidentStates, listIncidents, promoteIncident, retryIncident } from './incidentApi';
 import type { Incident, IncidentClass } from './incidentApi';
@@ -19,8 +21,8 @@ function IncidentSummary({ incident }: { incident: Incident }) {
   return <>
     <p>{incident.environment} · {incidentKinds[incident.kind]} · {incidentComponents[incident.component]} · {incidentImpacts[incident.impact]}</p>
     <p className="team-meta" role="status">{incidentStates[incident.state]} · {incident.recoveredAt ? '복구 확인' : '조사 중'}</p>
-    <p className="team-meta">탐지 · <MeetingDate value={incident.detectedAt} />
-      {incident.recoveredAt && <> · 복구 <MeetingDate value={incident.recoveredAt} /></>}
+    <p className="team-meta">탐지 · <SeoulDate value={incident.detectedAt} />
+      {incident.recoveredAt && <> · 복구 <SeoulDate value={incident.recoveredAt} /></>}
     </p>
     {incident.githubNumber && incident.githubUrl && <a href={incident.githubUrl} target="_blank" rel="noopener noreferrer"
       className="team-text-link">GitHub 이슈 #{incident.githubNumber} ↗</a>}
@@ -70,7 +72,7 @@ export function TicketIncidentPanel({ id, accountId, active, checkSession }: Pro
           setReview(false);
         });
       }} />}
-    <MeetingError error={query.result.kind === 'error' ? query.result.error
+    <RequestError error={query.result.kind === 'error' ? query.result.error
       : query.result.kind === 'ready' ? query.result.refreshFailure?.error : null} />
     <button className="team-text-button" type="button" disabled={busy} onClick={query.reload}>이슈 연결 상태 새로고침</button>
   </section>;
@@ -129,7 +131,7 @@ function IncidentDetail({ id, accountId, active, checkSession, onChange }: Props
       <ul className="meeting-preparations catalog-items" aria-label="장애 조치 이력">
         {data.actions.map((entry, index) => <li key={entry.at + '-' + index}>
           <strong>{actionLabels[entry.action] ?? entry.action}</strong>
-          <p className="team-meta"><MeetingDate value={entry.at} />{entry.errorCode && ` · ${entry.errorCode}`}</p>
+          <p className="team-meta"><SeoulDate value={entry.at} />{entry.errorCode && ` · ${entry.errorCode}`}</p>
         </li>)}
       </ul>
     </>}
@@ -145,10 +147,10 @@ function IncidentDetail({ id, accountId, active, checkSession, onChange }: Props
           onChange();
         });
       }} />}
-    {!confirmRecovery && <MeetingError error={action.error} />}
-    {query.result.kind === 'error' && <><MeetingError error={query.result.error} />
+    {!confirmRecovery && <RequestError error={action.error} />}
+    {query.result.kind === 'error' && <><RequestError error={query.result.error} />
       <button type="button" className="team-text-button" disabled={busy} onClick={query.reload}>상세 다시 불러오기</button></>}
-    {query.result.kind === 'ready' && query.result.refreshFailure && <><MeetingError error={query.result.refreshFailure.error} />
+    {query.result.kind === 'ready' && query.result.refreshFailure && <><RequestError error={query.result.refreshFailure.error} />
       <button type="button" className="team-text-button" disabled={busy} onClick={query.reload}>상세 다시 불러오기</button></>}
   </section>;
 }

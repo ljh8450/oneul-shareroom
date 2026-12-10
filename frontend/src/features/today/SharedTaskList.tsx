@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ConfirmationDialog, MeetingDate } from '../../MeetingFields';
+import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
+import { SeoulDate } from '../../shared/ui/SeoulDate';
 import type { SharedTask } from './taskShareApi';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 
@@ -15,7 +16,7 @@ export function SharedTaskList({ items, membershipId, enabled, checkSession, onR
     {items.length ? <ul className="team-rows">
       {items.map(item => <li key={item.id} className="planner-routine-row">
         <strong>{item.title}</strong>
-        {item.dueAt && <p>기한 <MeetingDate value={item.dueAt} /></p>}
+        {item.dueAt && <p>기한 <SeoulDate value={item.dueAt} /></p>}
         {membershipId === item.sharedByMembershipId && <div className="team-actions">
           <button className="team-text-button team-danger-text" type="button" disabled={!enabled || action.busy}
             aria-label={item.title + ' 공유 철회'} onClick={() => { action.setError(null); setSelected(item.id); }}>공유 철회</button>

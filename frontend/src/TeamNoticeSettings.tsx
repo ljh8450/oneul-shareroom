@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { MeetingError } from './MeetingFields';
+import { RequestError } from './shared/ui/RequestError';
 import { readTeamJson, write } from './shared/api/http';
 import { teamApiPath } from './features/team/teamApi';
 import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
@@ -58,7 +58,7 @@ export function TeamNoticeSettings({ teamId, accountId, role, active, checkSessi
   return <section className="team-card catalog-panel team-auto-notice" aria-label="팀 자동 안내">
     <h2>팀 자동 안내</h2>
     {query.result.kind === 'loading' && <p role="status">안내 설정을 확인하고 있어요.</p>}
-    {query.result.kind === 'error' && <><MeetingError error={query.result.error}/><button onClick={query.reload}>다시 확인</button></>}
+    {query.result.kind === 'error' && <><RequestError error={query.result.error}/><button onClick={query.reload}>다시 확인</button></>}
     {data && policy && <>
       {role === 'LEADER' && <form aria-label="팀 안내 정책" onSubmit={event => { event.preventDefault(); save(true); }}>
         <fieldset disabled={disabled}><legend>팀 안내 정책</legend>
@@ -83,6 +83,6 @@ export function TeamNoticeSettings({ teamId, accountId, role, active, checkSessi
       </form>
       <a className="team-text-link" href="/notifications">이 기기의 푸시 설정</a>
     </>}
-    {message && <p role="status">{message}</p>}<MeetingError error={action.error}/>
+    {message && <p role="status">{message}</p>}<RequestError error={action.error}/>
   </section>;
 }
