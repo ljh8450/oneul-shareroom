@@ -9,7 +9,7 @@ import { PlannerSession, ReminderDestination } from './ConnectedPlanner';
 import { NotificationSettings } from './NotificationSettings';
 import { NoticeInbox } from './NoticeInbox';
 import { ProfileSettings } from './ProfileSettings';
-import { SupportPage } from './SupportPage';
+import { SupportPage } from './features/support/SupportPage';
 import { OperationsPage } from './OperationsPage';
 import { acceptInvite, TeamApiError, teamErrorMessage } from './teamApi';
 import { clearInvite, clearTeamReturn, navigateTo, inboxPath, notificationsPath, operationsPath, profilePath, teamPath, workspaceLink } from './teamEntry';
@@ -18,7 +18,7 @@ import { useTeamAction } from './useTeamRequests';
 import './teams.css';
 import './meetings.css';
 import './notices.css';
-import './support.css';
+import './features/support/support.css';
 
 const TodayPage = lazy(() => import('./TodayPage').then(module => ({ default: module.TodayPage })));
 

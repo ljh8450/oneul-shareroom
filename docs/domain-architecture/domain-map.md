@@ -23,7 +23,7 @@ DB 열은 대표 쓰기 대상이다. HTTP 밖에서 시작하는 작업과 외�
 
 ## 대표 요청 · 문의 한 건 접수
 
-1. [SupportPage](../../frontend/src/SupportPage.tsx)는 선택된 팀과 제목·본문을 확인한다. [useSupportAction](../../frontend/src/useSupportAction.ts)은 입력 내용이 같으면 실패 뒤 재시도에서도 같은 키를 사용한다. createTicket은 계정, 요청 중단 신호, Idempotency-Key를 쓰기 함수에 전달해 `POST /api/support/tickets`로 보낸다.
+1. [SupportPage](../../frontend/src/features/support/SupportPage.tsx)는 선택된 팀과 제목·본문을 확인한다. [useSupportAction](../../frontend/src/features/support/useSupportAction.ts)은 입력 내용이 같으면 실패 뒤 재시도에서도 같은 키를 사용한다. createTicket은 계정, 요청 중단 신호, Idempotency-Key를 쓰기 함수에 전달해 `POST /api/support/tickets`로 보낸다.
 2. [SupportController](https://github.com/ljh8450/oneul-shareroom/blob/fe3d29d0a93f4a840e53312f0bd7fdb7c1fb5b28/backend/src/main/java/com/oneul/shareroom/support/SupportController.java)는 로그인 사용자와 헤더 키, 본문을 해석한다. [SupportTickets.create](https://github.com/ljh8450/oneul-shareroom/blob/fe3d29d0a93f4a840e53312f0bd7fdb7c1fb5b28/backend/src/main/java/com/oneul/shareroom/support/SupportTickets.java)는 팀 멤버십을 잠근 뒤 `WriteRequests.claimSingle`을 호출한다. 같은 요청이면 기존 문의를 돌려준다. 키만 같고 내용이 다르면 공통 API 오류로 끝난다.
 3. 새 요청에 회차가 지정됐으면 같은 팀의 조회 가능한 회차인지 검사한다. 통과한 경우에만 support_tickets에 기록한다. 회차 검증 또는 저장이 실패하면 같은 트랜잭션의 write_requests 기록도 롤백된다. 최초 성공은 HTTP 201, 같은 요청 재처리는 200이다. 화면은 접수 성공 뒤 제목·본문을 비우고 내 문의 목록을 다시 읽는다.
 
@@ -106,7 +106,7 @@ React에서는 SupportPage·supportApi·useSupportAction을 `features/support`�
 | [ProfileSettings.tsx](../../frontend/src/ProfileSettings.tsx), [DataSettings.tsx](../../frontend/src/DataSettings.tsx) | features/account | #85 |
 | [teamApi.ts](../../frontend/src/teamApi.ts), [useTeamRequests.ts](../../frontend/src/useTeamRequests.ts), [useCatalog.ts](../../frontend/src/useCatalog.ts) | 공용 요청·취소·오류·페이지 조회는 shared/api, 팀 전용 엔드포인트는 features/team | #84·#85 |
 | [TeamList.tsx](../../frontend/src/TeamList.tsx), [TeamHome.tsx](../../frontend/src/TeamHome.tsx), [teams.css](../../frontend/src/teams.css) | features/team | #85 |
-| [SupportPage.tsx](../../frontend/src/SupportPage.tsx), [supportApi.ts](../../frontend/src/supportApi.ts), [useSupportAction.ts](../../frontend/src/useSupportAction.ts), [support.css](../../frontend/src/support.css), [LeaderReviews.tsx](../../frontend/src/LeaderReviews.tsx) | features/support · 문의와 운영 확인 요청 | #84 |
+| [SupportPage.tsx](../../frontend/src/features/support/SupportPage.tsx), [supportApi.ts](../../frontend/src/features/support/supportApi.ts), [useSupportAction.ts](../../frontend/src/features/support/useSupportAction.ts), [support.css](../../frontend/src/features/support/support.css), [LeaderReviews.tsx](../../frontend/src/features/support/LeaderReviews.tsx) | features/support · 문의와 운영 확인 요청 | #84 |
 | [IncidentConsole.tsx](../../frontend/src/IncidentConsole.tsx), [incidentApi.ts](../../frontend/src/incidentApi.ts), [FailureLookup.tsx](../../frontend/src/FailureLookup.tsx) | features/incident · 문의 연결 및 회차 실패 조회 | #84·#87 |
 | [OperationsPage.tsx](../../frontend/src/OperationsPage.tsx), [ServiceOperations.tsx](../../frontend/src/ServiceOperations.tsx) | features/operations · 운영 탭 조립, 각 기능 패널 호출 | #84·#90·#91 |
 | [TodayPage.tsx](../../frontend/src/TodayPage.tsx), [TodayTask.tsx](../../frontend/src/TodayTask.tsx), [todayApi.ts](../../frontend/src/todayApi.ts), [PlannerCalendar.tsx](../../frontend/src/PlannerCalendar.tsx), [PlannerEditor.tsx](../../frontend/src/PlannerEditor.tsx), [FocusTimer.tsx](../../frontend/src/FocusTimer.tsx), [RoutinePanel.tsx](../../frontend/src/RoutinePanel.tsx), [routineApi.ts](../../frontend/src/routineApi.ts), [ReflectionPanel.tsx](../../frontend/src/ReflectionPanel.tsx), [today.css](../../frontend/src/today.css) | features/today | #86 |
@@ -132,7 +132,9 @@ React에서는 SupportPage·supportApi·useSupportAction을 `features/support`�
 
 첫 이동을 검토할 때는 OidcSessionIntegrationTest의 `investigatesScopedSupportTicketsAndKeepsDeliveryAndLeaderReviewHistory`와 `promotesOnlyScopedTicketsAndLeavesPrivateTextOutOfIncidentRecords`를 먼저 찾는다. 각각 문의·발송·팀장 확인 이력과 장애 승격의 공개 범위를 검증한다. 브라우저에서는 [문의 스모크](../../scripts/support-browser-smoke.mjs)의 장애 시나리오도 활성화해 문의 등록 → 운영 답변 → 이슈 연결 → 복구 조회를 대조한다.
 
-## #84에서 적용한 서버 경계
+## #84에서 적용한 경계
+
+문의 화면과 팀장 확인 화면, API, 재시도 훅, 스타일을 [features/support](../../frontend/src/features/support)에 모았다. 기존 문의 동작을 기준으로 폴더를 먼저 옮겼다. 후속 일반 문의 기능(초안 25)은 이 위치에서 적용한다. 운영 탭과 팀 홈은 필요한 화면·함수만 이 폴더에서 가져온다.
 
 [TicketController](../../backend/src/main/java/com/oneul/shareroom/support/web/TicketController.java)가 문의 생성·답변의 JSON 형식과 HTTP 상태를 처리한다. [SupportTickets](../../backend/src/main/java/com/oneul/shareroom/support/application/SupportTickets.java)는 팀 권한과 잠금을 확인한 뒤 재시도 키, 문의·답변 저장, 운영 감사 기록을 기존 트랜잭션에서 처리한다. [TicketRepository](../../backend/src/main/java/com/oneul/shareroom/support/infrastructure/TicketRepository.java)는 같은 트랜잭션에 참여하며, [Ticket](../../backend/src/main/java/com/oneul/shareroom/support/domain/Ticket.java)은 종료 상태와 답변 수 제한을 검사한다.
 

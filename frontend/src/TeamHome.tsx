@@ -11,7 +11,7 @@ import { TeamHistory } from './TeamHistory';
 import { TeamTemplateLibrary } from './TeamTemplates';
 import { TeamNoticeSettings } from './TeamNoticeSettings';
 import { TeamNotices } from './TeamNotices';
-import { LeaderReviews } from './LeaderReviews';
+import { LeaderReviews } from './features/support/LeaderReviews';
 import { getEntitlement } from './entitlementApi';
 import { EntitlementSummary, TeamAudit } from './TeamEntitlement';
 import { TeamBillingPanel } from './TeamBillingPanel';

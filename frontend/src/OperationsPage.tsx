@@ -4,12 +4,12 @@ import { CatalogMore, CatalogStatus } from './AttachmentPanel';
 import { EntitlementOperations } from './EntitlementOperations';
 import { MeetingDate, MeetingError, MeetingHeading } from './MeetingFields';
 import { IncidentConsole, TicketIncidentPanel } from './IncidentConsole';
-import { TicketDetails } from './SupportPage';
+import { TicketDetails } from './features/support/SupportPage';
 import { getOperatorTicket, getRun, getTimeline, listOperatorTickets, listRuns, replyTicket, requestReview, retryDelivery,
-  retryRun, reviewReasons, runStates, ticketStates } from './supportApi';
-import type { Delivery, ReviewReason } from './supportApi';
+  retryRun, reviewReasons, runStates, ticketStates } from './features/support/supportApi';
+import type { Delivery, ReviewReason } from './features/support/supportApi';
 import { useCatalog } from './useCatalog';
-import { useSupportAction } from './useSupportAction';
+import { useSupportAction } from './features/support/useSupportAction';
 import { useTeamQuery } from './useTeamRequests';
 
 const events: Record<string, string> = {

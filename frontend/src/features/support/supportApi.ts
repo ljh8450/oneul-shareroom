@@ -1,4 +1,4 @@
-import { readTeamJson, teamApiPath, write } from './teamApi';
+import { readTeamJson, teamApiPath, write } from '../../teamApi';
 
 export const ticketCategories = { PUSH_MISSING: '알림 미수신', SCHEDULE: '일정', ACCESS: '팀 접근', OTHER: '기타' };
 export const ticketStates = { OPEN: '접수', IN_PROGRESS: '답변 중', CLOSED: '완료' };
