@@ -12,9 +12,13 @@ export const emptyCall = (): CallView => ({ joined: false, peers: [], local: {},
 const labels = { microphone: '마이크', camera: '카메라', screen: '화면 공유' };
 const interrupted = '연결이 끊겨 통화를 종료했어요. 네트워크를 확인한 뒤 다시 입장해 주세요.';
 
+export function canShareScreen() {
+  return typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+}
+
 function capture(source: Source) {
   if (source === 'screen') {
-    if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('이 브라우저에서는 화면 공유를 시작할 수 없어요. 데스크톱 브라우저에서 다시 시도해 주세요.');
+    if (!canShareScreen()) throw new Error('이 브라우저에서는 내 화면을 공유할 수 없어요.');
     return navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
   }
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('HTTPS 주소와 브라우저의 장치 사용 설정을 확인해 주세요.');
@@ -228,7 +232,7 @@ export class MeetingCall {
   private async deviceEnded(source: Source, track: MediaStreamTrack) {
     if (this.local[source]?.getTracks()[0] !== track) return;
     this.busy.add(source);
-    this.message = labels[source] + ' 송출이 중단됐어요. 장치를 확인하고 다시 켜 주세요.';
+    this.message = source === 'screen' ? '화면 공유가 종료됐어요.' : labels[source] + ' 송출이 중단됐어요. 장치를 확인하고 다시 켜 주세요.';
     try { await this.unpublish(source); }
     catch (error) { this.fail(error); }
     finally { this.busy.delete(source); this.show(); }

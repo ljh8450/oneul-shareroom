@@ -21,6 +21,7 @@ async function instrument(tab, address) {
       return stream;
     };
     devices.getDisplayMedia = async () => {
+      if (state.denyScreen) throw new DOMException('fixture', 'NotAllowedError');
       const canvas = document.createElement('canvas');
       canvas.width = 640; canvas.height = 360;
       const ctx = canvas.getContext('2d');
@@ -32,10 +33,12 @@ async function instrument(tab, address) {
       draw();
       const stream = canvas.captureStream(10);
       const [track] = stream.getVideoTracks();
+      state.screenTrack = track;
       const timer = setInterval(() => { if (track.readyState === 'ended') clearInterval(timer); else draw(); }, 100);
       state.tracks.push(track);
       return stream;
     };
+    if (sessionStorage.getItem('qa-no-display-media')) devices.getDisplayMedia = undefined;
     const RTC = window.RTCPeerConnection;
     window.RTCPeerConnection = class extends RTC {
       constructor(config) {
@@ -170,10 +173,16 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
   await b.evaluate(() => { window.testMedia.cameraError = null; });
   await Promise.all([click(a, '카메라 켜기'), click(b, '카메라 켜기')]);
   await Promise.all([flowing(a, 'camera'), flowing(b, 'camera')]);
+  await a.evaluate(() => { window.testMedia.denyScreen = true; });
+  await click(a, '화면 공유 시작');
+  await panel(a).getByRole('status').filter({ hasText: /권한을 허용/ }).waitFor();
+  await a.evaluate(() => { window.testMedia.denyScreen = false; });
   await click(a, '화면 공유 시작');
   await flowing(b, 'screen');
   await api(b, media + '/' + ids.get(b) + '/sources/SCREEN', 'PUT', { enabled: true }, 409);
   await panel(b).locator('video[aria-label$="공유 화면"]').waitFor();
+  assert.equal(await panel(b).getByRole('button', { name: '화면 공유 시작' }).isDisabled(), true);
+  await panel(b).getByText(/님이 화면을 공유하고 있어요/).waitFor();
   await panel(b).screenshot({ path: resolve(output, '54-camera-and-screen-mobile.png') });
   await click(a, '카메라 끄기');
   await panel(b).locator('video[aria-label$=" 카메라"]').waitFor({ state: 'detached' });
@@ -189,6 +198,35 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
   await panel(b).locator('video[aria-label$="공유 화면"]').waitFor({ state: 'detached' });
   await click(b, '화면 공유 시작');
   await flowing(a, 'screen');
+  await b.evaluate(() => {
+    const track = window.testMedia.screenTrack;
+    track.stop();
+    track.dispatchEvent(new Event('ended'));
+  });
+  await panel(b).getByText('화면 공유가 종료됐어요.').waitFor();
+  await panel(a).locator('video[aria-label$="공유 화면"]').waitFor({ state: 'detached' });
+  // Reopen the member's meeting in the capability state measured on the Galaxy.
+  await click(b, '통화 나가기');
+  await b.evaluate(() => sessionStorage.setItem('qa-no-display-media', '1'));
+  await b.reload();
+  const presentation = panel(b).getByRole('link', { name: '회차 자료 발표로 이동' });
+  await presentation.click();
+  assert.equal(await b.evaluate(() => document.activeElement?.id), 'meeting-presentation');
+  await click(b, '통화 입장');
+  await panel(b).getByRole('button', { name: '통화 나가기' }).waitFor();
+  assert.equal(await panel(b).getByRole('button', { name: '화면 공유 시작' }).count(), 0);
+  await click(a, '화면 공유 시작');
+  await flowing(b, 'screen');
+  const watchScreen = panel(b).getByRole('link', { name: '공유 화면 보기' });
+  await watchScreen.click();
+  assert.equal(await b.evaluate(() => document.activeElement?.id), 'meeting-shared-screen');
+  await watchScreen.click();
+  assert.equal(await b.evaluate(() => document.activeElement?.id), 'meeting-shared-screen');
+  await panel(b).screenshot({ path: resolve(output, '102-screen-receiver-mobile.png') });
+  await flowing(b, 'microphone');
+  await click(a, '화면 공유 중지');
+  await panel(b).getByRole('link', { name: '공유 화면 보기' }).waitFor({ state: 'detached' });
+  console.log('PASS #102 capability fallback, slide and stream navigation, permission retry, OS stop and presenter handoff');
   console.log('PASS #54 permission and missing-device recovery, dual cameras, single presenter, independent screen/audio and device loss');
 
   await b.context().setOffline(true);
