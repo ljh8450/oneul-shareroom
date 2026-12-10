@@ -14,6 +14,7 @@
             </intent-filter>
         </activity>
         <activity android:name="com.google.androidbrowserhelper.trusted.FocusActivity" android:exported="false"/>
+        <service android:name="androidx.browser.customtabs.PostMessageService" android:exported="true"/>
         <service android:name="com.google.androidbrowserhelper.trusted.DelegationService" android:exported="true">
             <meta-data android:name="android.support.customtabs.trusted.SMALL_ICON" android:resource="@drawable/notification_icon"/>
             <intent-filter><action android:name="android.support.customtabs.trusted.TRUSTED_WEB_ACTIVITY_SERVICE"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
