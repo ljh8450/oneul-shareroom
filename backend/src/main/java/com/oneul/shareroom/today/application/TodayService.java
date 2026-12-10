@@ -10,7 +10,7 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
-import com.oneul.shareroom.entitlement.UsageMetrics;
+import com.oneul.shareroom.entitlement.application.UsageMetrics;
 import com.oneul.shareroom.team.application.TeamService;
 import com.oneul.shareroom.today.domain.PlannerChanges;
 import com.oneul.shareroom.today.domain.PlannerDay;

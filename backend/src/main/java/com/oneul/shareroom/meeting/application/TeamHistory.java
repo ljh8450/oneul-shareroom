@@ -3,7 +3,7 @@ package com.oneul.shareroom.meeting.application;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
-import com.oneul.shareroom.entitlement.TeamEntitlements;
+import com.oneul.shareroom.entitlement.application.TeamEntitlements;
 import com.oneul.shareroom.meeting.domain.CatalogPage;
 import com.oneul.shareroom.team.application.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;

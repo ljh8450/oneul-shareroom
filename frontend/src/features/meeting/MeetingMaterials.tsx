@@ -5,7 +5,7 @@ import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
 import { RequestError } from '../../shared/ui/RequestError';
 import { meetingPath } from '../../teamEntry';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
-import { recordUsage } from '../../entitlementApi';
+import { recordUsage } from '../entitlement/entitlementApi';
 
 export function MaterialsPanel({ title, teamId, meetingId, accountId, items, revoke, canConfirm, checkSession }: {
   title: string; teamId: string; meetingId?: string; accountId: string; items: Material[];

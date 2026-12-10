@@ -1,4 +1,4 @@
-package com.oneul.shareroom.support;
+package com.oneul.shareroom.entitlement.web;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
@@ -7,12 +7,16 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
-import com.oneul.shareroom.entitlement.TeamEntitlements;
-import com.oneul.shareroom.entitlement.UsageMetrics;
+import com.oneul.shareroom.entitlement.application.TeamEntitlements;
+import com.oneul.shareroom.entitlement.application.UsageMetrics;
 import com.oneul.shareroom.team.application.TeamService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.oneul.shareroom.entitlement.infrastructure.EntitlementRepository;
+import com.oneul.shareroom.entitlement.infrastructure.EntitlementRepository.TeamOption;
+import com.oneul.shareroom.entitlement.domain.TeamEntitlement;
+import com.oneul.shareroom.support.OperatorScope;
+import com.oneul.shareroom.support.OpsPage;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,20 +45,20 @@ class EntitlementController {
     private final UsageMetrics metrics;
     private final OperatorScope operators;
     private final TeamService teams;
-    private final JdbcTemplate jdbc;
+    private final EntitlementRepository repository;
 
     EntitlementController(TeamEntitlements entitlements, UsageMetrics metrics, OperatorScope operators,
-            TeamService teams, JdbcTemplate jdbc) {
+            TeamService teams, EntitlementRepository repository) {
         this.entitlements = entitlements;
         this.metrics = metrics;
         this.operators = operators;
         this.teams = teams;
-        this.jdbc = jdbc;
+        this.repository = repository;
     }
 
     @GetMapping("/teams/{teamId}/entitlement")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public ResponseEntity<TeamEntitlements.View> current(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String teamId) {
+    public ResponseEntity<TeamEntitlement.View> current(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String teamId) {
         UUID id = parseUuid(teamId);
         teams.requireMember(id, accountId(user));
         return ok(entitlements.current(id));
@@ -64,10 +68,7 @@ class EntitlementController {
     public ResponseEntity<OperatorTeams> list(@AuthenticationPrincipal AccountOidcUser user) {
         UUID actor = accountId(user);
         operators.requireOperator(actor);
-        return ok(new OperatorTeams(jdbc.query("""
-                SELECT t.id, t.name FROM operator_roles r JOIN teams t ON t.id = r.team_id
-                WHERE r.account_id = ? AND r.revoked_at IS NULL ORDER BY t.name, t.id
-                """, (row, index) -> new TeamOption(row.getObject("id", UUID.class), row.getString("name")), actor)));
+        return ok(new OperatorTeams(repository.operatorTeams(actor)));
     }
 
     @GetMapping("/operator/teams/{teamId}/entitlement")
@@ -79,28 +80,28 @@ class EntitlementController {
 
     @PutMapping("/operator/teams/{teamId}/entitlement")
     @Transactional
-    public ResponseEntity<TeamEntitlements.View> apply(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String teamId,
+    public ResponseEntity<TeamEntitlement.View> apply(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String teamId,
             @RequestBody JsonNode body) {
         UUID id = operatorTeam(user, teamId);
-        return ok(entitlements.apply(id, accountId(user), TeamEntitlements.parse(body)));
+        return ok(entitlements.apply(id, accountId(user), EntitlementInput.parse(body)));
     }
 
     @GetMapping("/teams/{teamId}/audit")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public ResponseEntity<OpsPage.Page<TeamEntitlements.Change>> history(@AuthenticationPrincipal AccountOidcUser user,
+    public ResponseEntity<OpsPage.Page<TeamEntitlement.Change>> history(@AuthenticationPrincipal AccountOidcUser user,
             @PathVariable String teamId, @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "30") String limit) {
         UUID id = auditTeam(user, teamId);
         OpsPage page = OpsPage.parse(cursor, limit);
-        return ok(page.page(entitlements.history(id, page.before(), page.beforeId(), page.limit() + 1),
-                TeamEntitlements.Change::occurredAt, TeamEntitlements.Change::id));
+        return ok(page.page(repository.history(id, page.before(), page.beforeId(), page.limit() + 1),
+                TeamEntitlement.Change::occurredAt, TeamEntitlement.Change::id));
     }
 
     @GetMapping("/teams/{teamId}/audit/{eventId}")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public ResponseEntity<TeamEntitlements.Change> audit(@AuthenticationPrincipal AccountOidcUser user,
+    public ResponseEntity<TeamEntitlement.Change> audit(@AuthenticationPrincipal AccountOidcUser user,
             @PathVariable String teamId, @PathVariable String eventId) {
-        return ok(entitlements.auditItem(auditTeam(user, teamId), parseUuid(eventId)));
+        return ok(repository.auditItem(auditTeam(user, teamId), parseUuid(eventId)));
     }
 
     @PostMapping("/usage/events")
@@ -153,7 +154,6 @@ class EntitlementController {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).body(body);
     }
 
-    public record TeamOption(UUID teamId, String name) {}
     public record OperatorTeams(List<TeamOption> items) {}
-    public record OperatorView(TeamEntitlements.Settings configured, TeamEntitlements.View effective) {}
+    public record OperatorView(TeamEntitlement.Settings configured, TeamEntitlement.View effective) {}
 }

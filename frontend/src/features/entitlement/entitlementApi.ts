@@ -1,5 +1,5 @@
-import { readTeamJson, write } from './shared/api/http';
-import { teamApiPath } from './features/team/teamApi';
+import { readTeamJson, write } from '../../shared/api/http';
+import { teamApiPath } from '../team/teamApi';
 
 export const plans = { FREE: '무료', PAID: '유료', PILOT: '파일럿' };
 type Plan = keyof typeof plans;

@@ -1,10 +1,10 @@
 import { useCallback } from 'react';
-import { CatalogMore, CatalogStatus } from './features/meeting/AttachmentPanel';
-import { SeoulDate } from './shared/ui/SeoulDate';
+import { CatalogMore, CatalogStatus } from '../meeting/AttachmentPanel';
+import { SeoulDate } from '../../shared/ui/SeoulDate';
 import { getAudit, plans } from './entitlementApi';
 import type { TeamEntitlement } from './entitlementApi';
-import { meetingPath } from './teamEntry';
-import { useCatalog } from './shared/api/useCatalog';
+import { meetingPath } from '../../teamEntry';
+import { useCatalog } from '../../shared/api/useCatalog';
 
 export const planFeatures = {
   searchEnabled: '자료 검색',

@@ -1,10 +1,10 @@
 import { useCallback, useId, useState } from 'react';
-import { fromInputTime, toInputTime } from './shared/ui/SeoulDate';
-import { RequestError } from './shared/ui/RequestError';
+import { fromInputTime, toInputTime } from '../../shared/ui/SeoulDate';
+import { RequestError } from '../../shared/ui/RequestError';
 import { getOperatorPlan, getOperatorTeams, getUsage, plans, setOperatorPlan } from './entitlementApi';
 import type { PlanSettings, TeamEntitlement } from './entitlementApi';
 import { EntitlementSummary, featureKeys, planFeatures } from './TeamEntitlement';
-import { useTeamAction, useTeamQuery } from './shared/api/useTeamRequests';
+import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 
 type Access = { accountId: string; active: boolean; checkSession: () => void };
 const defaults: Record<PlanSettings['plan'], Pick<PlanSettings,

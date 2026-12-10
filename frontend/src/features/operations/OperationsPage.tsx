@@ -1,19 +1,19 @@
 import { useCallback, useId, useState } from 'react';
 import { ServiceRoles } from './ServiceOperations';
-import { AiUsagePanel } from './features/ai/AiUsagePanel';
-import { CatalogMore, CatalogStatus } from './features/meeting/AttachmentPanel';
-import { EntitlementOperations } from './EntitlementOperations';
-import { SeoulDate } from './shared/ui/SeoulDate';
-import { RequestError } from './shared/ui/RequestError';
-import { PageHeading } from './shared/ui/PageHeading';
-import { IncidentConsole, TicketIncidentPanel } from './IncidentConsole';
-import { TicketDetails } from './features/support/SupportPage';
+import { AiUsagePanel } from '../ai/AiUsagePanel';
+import { CatalogMore, CatalogStatus } from '../meeting/AttachmentPanel';
+import { EntitlementOperations } from '../entitlement/EntitlementOperations';
+import { SeoulDate } from '../../shared/ui/SeoulDate';
+import { RequestError } from '../../shared/ui/RequestError';
+import { PageHeading } from '../../shared/ui/PageHeading';
+import { IncidentConsole, TicketIncidentPanel } from '../../IncidentConsole';
+import { TicketDetails } from '../support/SupportPage';
 import { getOperatorTicket, getRun, getTimeline, listOperatorTickets, listRuns, replyTicket, requestReview, retryDelivery,
-  retryRun, reviewReasons, runStates, ticketStates } from './features/support/supportApi';
-import type { Delivery, ReviewReason } from './features/support/supportApi';
-import { useCatalog } from './shared/api/useCatalog';
-import { useSupportAction } from './features/support/useSupportAction';
-import { useTeamQuery } from './shared/api/useTeamRequests';
+  retryRun, reviewReasons, runStates, ticketStates } from '../support/supportApi';
+import type { Delivery, ReviewReason } from '../support/supportApi';
+import { useCatalog } from '../../shared/api/useCatalog';
+import { useSupportAction } from '../support/useSupportAction';
+import { useTeamQuery } from '../../shared/api/useTeamRequests';
 
 const events: Record<string, string> = {
   MEETING_UPDATED: '회차 변경', MEETING_CANCELED: '회차 취소', DELIVERY_QUEUED: '발송 예약',

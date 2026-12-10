@@ -1,4 +1,4 @@
-package com.oneul.shareroom.support;
+package com.oneul.shareroom.support.web;
 
 import java.time.Instant;
 import java.util.List;

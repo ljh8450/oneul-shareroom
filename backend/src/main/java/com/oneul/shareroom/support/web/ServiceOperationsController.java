@@ -1,4 +1,6 @@
-package com.oneul.shareroom.support;
+package com.oneul.shareroom.support.web;
+
+import com.oneul.shareroom.support.OperatorScope;
 
 import java.util.List;
 import java.util.UUID;

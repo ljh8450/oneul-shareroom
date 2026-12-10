@@ -5474,8 +5474,8 @@ class OidcSessionIntegrationTest {
     @TestConfiguration(proxyBeanMethods = false)
     static class ProviderConfiguration {
         @Bean @org.springframework.context.annotation.Primary
-        com.oneul.shareroom.billing.StripeBilling localBilling(MockOidcProvider server, Clock clock) {
-            return new com.oneul.shareroom.billing.StripeBilling("sk_test_fixture","whsec_fixture","price_fixture",
+        com.oneul.shareroom.billing.infrastructure.StripeBilling localBilling(MockOidcProvider server, Clock clock) {
+            return new com.oneul.shareroom.billing.infrastructure.StripeBilling("sk_test_fixture","whsec_fixture","price_fixture",
                     "http://localhost:5174","test",14900,clock,URI.create(server.origin()));
         }
 

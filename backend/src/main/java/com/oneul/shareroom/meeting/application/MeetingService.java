@@ -11,7 +11,7 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
-import com.oneul.shareroom.entitlement.UsageMetrics;
+import com.oneul.shareroom.entitlement.application.UsageMetrics;
 import com.oneul.shareroom.meeting.domain.Material;
 import com.oneul.shareroom.meeting.domain.Meeting.Preparation;
 import com.oneul.shareroom.meeting.domain.Meeting.Status;

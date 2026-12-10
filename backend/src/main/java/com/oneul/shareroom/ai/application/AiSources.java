@@ -5,7 +5,7 @@ import com.oneul.shareroom.ai.domain.AiValues;
 import static com.oneul.shareroom.api.ApiFailure.Reason.*;
 
 import com.oneul.shareroom.api.ApiFailure;
-import com.oneul.shareroom.entitlement.TeamEntitlements;
+import com.oneul.shareroom.entitlement.application.TeamEntitlements;
 import com.oneul.shareroom.team.application.TeamService;
 
 import org.springframework.jdbc.core.JdbcTemplate;

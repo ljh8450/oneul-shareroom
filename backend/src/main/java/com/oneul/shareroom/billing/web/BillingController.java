@@ -1,4 +1,7 @@
-package com.oneul.shareroom.billing;
+package com.oneul.shareroom.billing.web;
+
+import com.oneul.shareroom.billing.application.TeamBilling;
+import com.oneul.shareroom.billing.infrastructure.StripeBilling;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 import static com.oneul.shareroom.api.ApiRequest.*;
@@ -82,7 +85,8 @@ class BillingController {
         stripe.verify(body, signature);
         try {
             var event = json.readTree(body);
-            TeamBilling.require(event != null && event.isObject() && event.path("type").isString());
+            if (event == null || !event.isObject() || !event.path("type").isString())
+                throw new ApiFailure(VALIDATION_FAILED);
             billing.receive(event);
         } catch (JacksonException ex) {
             throw new ApiFailure(VALIDATION_FAILED);

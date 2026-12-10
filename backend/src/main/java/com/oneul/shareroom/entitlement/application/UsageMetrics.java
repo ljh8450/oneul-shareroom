@@ -1,4 +1,4 @@
-package com.oneul.shareroom.entitlement;
+package com.oneul.shareroom.entitlement.application;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -9,7 +9,8 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.team.application.TeamService;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.oneul.shareroom.entitlement.infrastructure.UsageRepository;
+import com.oneul.shareroom.entitlement.infrastructure.UsageRepository.Count;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -20,13 +21,13 @@ import static com.oneul.shareroom.api.ApiRequest.*;
 @Service
 public class UsageMetrics {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
-    private final JdbcTemplate jdbc;
+    private final UsageRepository usage;
     private final TeamService teams;
     private final TeamEntitlements entitlements;
     private final Clock clock;
 
-    UsageMetrics(JdbcTemplate jdbc, TeamService teams, TeamEntitlements entitlements, Clock clock) {
-        this.jdbc = jdbc;
+    UsageMetrics(UsageRepository usage, TeamService teams, TeamEntitlements entitlements, Clock clock) {
+        this.usage = usage;
         this.teams = teams;
         this.entitlements = entitlements;
         this.clock = clock;
@@ -36,12 +37,7 @@ public class UsageMetrics {
     public void record(UUID actor, Event request) {
         if (request.teamId() == null) {
             // A Today navigation counts once in each joined team that enabled pilot metrics.
-            jdbc.update("""
-                    INSERT INTO team_usage_events (team_id, kind, event_id, event_date)
-                    SELECT m.team_id, 'TODAY_OPENED', ?, ? FROM memberships m
-                    JOIN effective_team_entitlements e ON e.team_id = m.team_id AND e.metrics_enabled
-                    WHERE m.account_id = ? AND m.revoked_at IS NULL ON CONFLICT DO NOTHING
-                    """, request.eventId(), today(), actor);
+            usage.recordToday(actor, request.eventId(), today());
             return;
         }
         teams.lockForMember(request.teamId(), actor);
@@ -64,29 +60,15 @@ public class UsageMetrics {
             var eventId = UUID.nameUUIDFromBytes((destinationMeetingId + "/" + id).getBytes(StandardCharsets.UTF_8));
             return new Object[] { eventId, date, teamId };
         }).toList();
-        jdbc.batchUpdate("""
-                INSERT INTO team_usage_events (team_id, kind, event_id, event_date)
-                SELECT team_id, 'MATERIAL_REUSED', ?, ? FROM effective_team_entitlements WHERE team_id = ? AND metrics_enabled
-                ON CONFLICT DO NOTHING
-                """, rows);
+        usage.recordReused(rows);
     }
 
     private void insert(UUID teamId, String kind, UUID eventId) {
-        jdbc.update("""
-                INSERT INTO team_usage_events (team_id, kind, event_id, event_date)
-                SELECT team_id, ?, ?, ? FROM effective_team_entitlements WHERE team_id = ? AND metrics_enabled
-                ON CONFLICT DO NOTHING
-                """, kind, eventId, today(), teamId);
+        usage.insert(teamId, kind, eventId, today());
     }
 
     public Report report(UUID operatorId, UUID teamId, LocalDate from, LocalDate to) {
-        return new Report(jdbc.query("""
-                SELECT e.kind, e.event_date, count(*) AS count FROM team_usage_events e
-                JOIN operator_roles r ON r.team_id = e.team_id AND r.account_id = ? AND r.revoked_at IS NULL
-                WHERE (?::uuid IS NULL OR e.team_id = ?) AND e.event_date BETWEEN ? AND ?
-                GROUP BY e.kind, e.event_date ORDER BY e.event_date DESC, e.kind
-                """, (row, index) -> new Count(row.getString("kind"), row.getObject("event_date", LocalDate.class), row.getLong("count")),
-                operatorId, teamId, teamId, from, to));
+        return new Report(usage.counts(operatorId, teamId, from, to));
     }
 
     public LocalDate today() { return LocalDate.ofInstant(clock.instant(), SEOUL); }
@@ -107,6 +89,5 @@ public class UsageMetrics {
 
     public enum ClientKind { TODAY_OPENED, SOURCE_OPENED, PREPARATION_STARTED }
     public record Event(UUID eventId, ClientKind kind, UUID teamId, UUID meetingId) {}
-    public record Count(String metric, LocalDate date, long count) {}
     public record Report(List<Count> items) {}
 }
