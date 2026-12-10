@@ -1,5 +1,6 @@
 import { useCallback, useId, useState } from 'react';
-import { AiUsagePanel, ServiceRoles } from './ServiceOperations';
+import { ServiceRoles } from './ServiceOperations';
+import { AiUsagePanel } from './features/ai/AiUsagePanel';
 import { CatalogMore, CatalogStatus } from './features/meeting/AttachmentPanel';
 import { EntitlementOperations } from './EntitlementOperations';
 import { SeoulDate } from './shared/ui/SeoulDate';

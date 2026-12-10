@@ -1,4 +1,4 @@
-import { AiPanel } from '../../AiPanel';
+import { AiPanel } from '../ai/AiPanel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeviceKind } from '../push/devicePush';
 import { cancelMeeting, getMaterials, getMeeting, hasErrorStatus, isOpenMeeting, isUncertainWrite, revokeMaterial, updateSchedule } from './meetingApi';

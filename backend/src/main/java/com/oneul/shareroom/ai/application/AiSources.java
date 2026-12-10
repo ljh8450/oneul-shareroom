@@ -1,4 +1,6 @@
-package com.oneul.shareroom.ai;
+package com.oneul.shareroom.ai.application;
+
+import com.oneul.shareroom.ai.domain.AiValues;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.*;
 
@@ -15,7 +17,7 @@ import tools.jackson.databind.JsonNode;
 import java.util.*;
 
 @Service
-class AiSources {
+public class AiSources {
     static final String POLICY = "meeting-audio-v1";
     private final JdbcTemplate db;
     private final TeamService teams;
@@ -84,7 +86,7 @@ class AiSources {
     List<Map<String, Object>> resolve(
             UUID actor, UUID team, UUID meeting, JsonNode input, boolean includeContents) {
         var sources = new ArrayList<Map<String, Object>>();
-        for (UUID id : AiInput.ids(input, "sourceMaterialIds", 30)) {
+        for (UUID id : AiValues.ids(input, "sourceMaterialIds", 30)) {
             var rows =
                     db.queryForList(
                             "SELECT id,title,url FROM visible_team_materials WHERE id=? AND team_id=?",
@@ -92,7 +94,7 @@ class AiSources {
                             team);
             sources.add(one(rows));
         }
-        UUID publication = AiInput.id(input, "previousDecisionId");
+        UUID publication = AiValues.id(input, "previousDecisionId");
         if (publication != null)
             sources.add(
                     one(
@@ -107,7 +109,7 @@ class AiSources {
                                     meeting,
                                     team,
                                     publication)));
-        for (UUID id : AiInput.ids(input, "feedbackIds", 100)) {
+        for (UUID id : AiValues.ids(input, "feedbackIds", 100)) {
             sources.add(
                     one(
                             db.queryForList(
@@ -117,7 +119,7 @@ class AiSources {
                                     meeting)));
         }
         long totalBytes = 0;
-        for (UUID id : AiInput.ids(input, "assetIds", 12)) {
+        for (UUID id : AiValues.ids(input, "assetIds", 12)) {
             String scope =
                     team == null
                             ? " FROM file_assets WHERE revoked_at IS NULL AND team_id IS NULL AND owner_id=?"

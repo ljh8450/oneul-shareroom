@@ -455,6 +455,43 @@ class OidcSessionIntegrationTest {
         com.oneul.shareroom.RecoveryDrill.mark("ai consent withdrawal complete and late result discarded");
     }
 
+    @Autowired
+    private com.oneul.shareroom.ai.infrastructure.AiCallUsage aiUsage;
+
+    @Test
+    void exhaustedDailyBudgetKeepsOriginalAndCountsOnlyTheRetriedProviderCall() throws Exception {
+        var actor = signIn("ai-quota", "한도 검토자");
+        String csrf = csrfToken(actor);
+        var day = LocalDate.now(SEOUL).minusDays(17);
+        var noon = day.atTime(12, 0).atZone(SEOUL);
+        when(clock.instant()).thenReturn(noon.toInstant());
+        int limit = aiUsage.report(day).currentDailyLimit();
+        for (int i = 0; i < limit; i++) aiUsage.reserve("PERSONAL_PLAN", "GENERATION");
+
+        String memo = "한도 복구 검증 메모";
+        var input = json.createObjectNode().put("kind", "PERSONAL_PLAN")
+                .put("externalConsent", true).put("text", memo);
+        String job = aiStart(actor, csrf, input);
+        var blocked = aiReady(actor, job);
+        assertThat(blocked.path("status").asString()).isEqualTo("FAILED");
+        assertThat(blocked.path("errorCode").asString()).isEqualTo("DAILY_API_LIMIT");
+        assertThat(blocked.path("input").path("text").asString()).isEqualTo(memo);
+        assertThat(provider.quotaMemoCalls.get()).isZero();
+        assertThat(aiUsage.report(day).total()).isEqualTo(limit);
+
+        when(clock.instant()).thenReturn(noon.plusDays(1).toInstant());
+        assertThat(actor.write(job + "/retry", "POST", csrf, "{}").statusCode()).isEqualTo(202);
+        var reviewed = aiReady(actor, job);
+        assertThat(reviewed.path("status").asString()).isEqualTo("REVIEW");
+        assertThat(reviewed.path("id")).isEqualTo(blocked.path("id"));
+        assertThat(reviewed.path("input").path("text").asString()).isEqualTo(memo);
+        assertThat(provider.quotaMemoCalls.get()).isOne();
+        var report = aiUsage.report(day.plusDays(1));
+        assertThat(report.total()).isOne();
+        assertThat(report.features()).containsExactly(
+                new com.oneul.shareroom.ai.infrastructure.AiCallUsage.Feature("PERSONAL_PLAN", "GENERATION", 1));
+    }
+
     @Test
     void aiFailedJobKeepsOriginalAndRetriesWithSameId() throws Exception {
         var actor=signIn("ai-retry","입력자");String csrf=csrfToken(actor);
@@ -5448,8 +5485,8 @@ class OidcSessionIntegrationTest {
         }
 
         @Bean @org.springframework.context.annotation.Primary
-        com.oneul.shareroom.ai.AiProvider localAiProvider(ObjectMapper json,MockOidcProvider server) {
-            return new com.oneul.shareroom.ai.AiProvider(json,server.origin(),"test-only","text-fixture","audio-fixture");
+        com.oneul.shareroom.ai.infrastructure.AiProvider localAiProvider(ObjectMapper json,MockOidcProvider server) {
+            return new com.oneul.shareroom.ai.infrastructure.AiProvider(json,server.origin(),"test-only","text-fixture","audio-fixture");
         }
 
         @Bean
@@ -5473,6 +5510,7 @@ class OidcSessionIntegrationTest {
 
     static final class MockOidcProvider implements AutoCloseable {
         private final java.util.concurrent.CountDownLatch aiStarted=new java.util.concurrent.CountDownLatch(1),aiRelease=new java.util.concurrent.CountDownLatch(1),aiReturned=new java.util.concurrent.CountDownLatch(1);
+        private final java.util.concurrent.atomic.AtomicInteger quotaMemoCalls = new java.util.concurrent.atomic.AtomicInteger();
         private final java.util.concurrent.atomic.AtomicBoolean failFirstAi=new java.util.concurrent.atomic.AtomicBoolean(true);
         private final HttpServer server;
         private final RSAKey key = new RSAKeyGenerator(2048).keyID("test-key").generate();
@@ -5519,6 +5557,7 @@ class OidcSessionIntegrationTest {
                 var parts=payload.path("messages").path(1).path("content");
                 var input=mapper.readTree(parts.path(parts.size()-1).path("text").asString());
                 String memo=input.path("text").asString("");
+                if (memo.equals("한도 복구 검증 메모")) quotaMemoCalls.incrementAndGet();
                 if(memo.contains("최초 실패") && failFirstAi.getAndSet(false)) {respond(request,503,"{}");return;}
                 if(memo.contains("응답 대기")) {
                     aiStarted.countDown();try {aiRelease.await(10,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}

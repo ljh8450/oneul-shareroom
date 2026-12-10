@@ -1,4 +1,7 @@
-package com.oneul.shareroom.ai;
+package com.oneul.shareroom.ai.application;
+
+import com.oneul.shareroom.ai.domain.AiJobRequest;
+import com.oneul.shareroom.ai.domain.AiValues;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.*;
 import static com.oneul.shareroom.api.ApiRequest.*;
@@ -53,7 +56,7 @@ public class AiJobs {
             String errorCode,
             Instant createdAt) {}
 
-    record View(
+    public record View(
             UUID id,
             String kind,
             String status,
@@ -63,7 +66,7 @@ public class AiJobs {
             JsonNode input,
             List<Application> applications) {}
 
-    record Application(
+    public record Application(
             UUID id,
             UUID jobId,
             List<UUID> changedResourceIds,
@@ -71,22 +74,22 @@ public class AiJobs {
             Instant appliedAt,
             Instant undoneAt) {}
 
-    record Applied(Application application, boolean created) {}
+    public record Applied(Application application, boolean created) {}
 
     record Work(Job job, UUID token, List<Map<String, Object>> sources) {}
 
     static final Set<String> MINUTES = Set.of("TEAM_MINUTES", "MEETING_TRANSCRIPT");
 
     @Transactional
-    public View start(UUID actor, UUID key, JsonNode request) {
-        var kind = enumValue(AiInput.Kind.class, request.path("kind").asString(""));
-        UUID team = AiInput.id(request, "teamId"), meeting = AiInput.id(request, "meetingId");
-        if ((team == null) != (meeting == null)) throw new ApiFailure(VALIDATION_FAILED);
+    public View start(UUID actor, UUID key, AiJobRequest command) {
+        var kind = command.kind();
+        UUID team = command.teamId(), meeting = command.meetingId();
+        JsonNode request = command.body();
         UUID member = team == null ? null : sources.member(team, meeting, actor);
         UUID id = UUID.randomUUID();
         var prior = writes.claimSingle(actor, "startAiJob", key, request.toString(), id);
         if (prior.isPresent()) return get(actor, prior.get());
-        AiInput.validate(request, kind, team != null);
+        command.validate();
         var original = json.createObjectNode();
         for (String field :
                 List.of(
@@ -103,18 +106,18 @@ public class AiJobs {
                         "recordingEpoch",
                         "sketchTarget"))
             if (request.hasNonNull(field)) original.set(field, request.get(field));
-        String sketch = AiInput.field(original, "sketchTarget", 20);
+        String sketch = AiValues.field(original, "sketchTarget", 20);
         if (sketch != null
-                && (kind != AiInput.Kind.INK_OR_SKETCH
+                && (kind != AiJobRequest.Kind.INK_OR_SKETCH
                         || team == null
                         || !Set.of("TEAM_MINUTES", "TEAM_SLIDES").contains(sketch)))
             throw new ApiFailure(VALIDATION_FAILED);
         String docKind = sketch == null ? kind.name() : sketch;
         if (team != null && MINUTES.contains(docKind))
             original.put("minutesVersion", meetings.minutesVersion(team, meeting, actor));
-        if (kind == AiInput.Kind.MEETING_TRANSCRIPT)
+        if (kind == AiJobRequest.Kind.MEETING_TRANSCRIPT)
             sources.checkRecording(actor, team, meeting, original);
-        UUID target = AiInput.id(request, "targetId");
+        UUID target = AiValues.id(request, "targetId");
         if (target != null) {
             if (team != null) throw new ApiFailure(VALIDATION_FAILED);
             original.set(
@@ -221,7 +224,7 @@ public class AiJobs {
         var target = job.input.path("target");
         if (target.isObject())
             return planner.target(
-                    actor, target.get("resource").asString(), AiInput.id(target, "id"));
+                    actor, target.get("resource").asString(), AiValues.id(target, "id"));
         if (job.team != null && MINUTES.contains(job.input.path("sketchTarget").asString(job.kind)))
             return meetings.currentMinutes(job.team, job.meeting, actor);
         return json.nullNode();
@@ -242,7 +245,7 @@ public class AiJobs {
                 input.put("minutesVersion", current.path("version").asInt(1));
         }
         if (body.has("correctedTranscript")) {
-            String text = AiInput.required(body, "correctedTranscript", 12000);
+            String text = AiValues.required(body, "correctedTranscript", 12000);
             if (!Set.of("PERSONAL_AUDIO", "MEETING_TRANSCRIPT").contains(job.kind))
                 throw new ApiFailure(VALIDATION_FAILED);
             input.put("correctedTranscript", text);
@@ -359,11 +362,11 @@ public class AiJobs {
         var changes = result.putArray("proposals");
         var blocks = result.putArray("blocks");
         var segments = result.putArray("transcript");
-        String transcript = AiInput.field(response, "transcriptText", 12000);
+        String transcript = AiValues.field(response, "transcriptText", 12000);
         if (transcript != null) {
             result.put("transcriptText", transcript);
             for (var segment : response.path("segments")) {
-                String part = AiInput.field(segment, "text", 4000);
+                String part = AiValues.field(segment, "text", 4000);
                 long start = Math.round(segment.path("start").asDouble(-1) * 1000),
                         end = Math.round(segment.path("end").asDouble(-1) * 1000);
                 if (part != null
@@ -379,18 +382,18 @@ public class AiJobs {
             }
         }
         var clusters = result.putArray("clusters");
-        var feedback = AiInput.ids(job.input, "feedbackIds", 100);
+        var feedback = AiValues.ids(job.input, "feedbackIds", 100);
         for (var group : response.path("clusters")) {
-            var ids = AiInput.ids(group, "feedbackIds", 50);
+            var ids = AiValues.ids(group, "feedbackIds", 50);
             if (!ids.isEmpty() && feedback.containsAll(ids) && clusters.size() < 30) {
                 var cluster =
-                        clusters.addObject().put("label", AiInput.required(group, "label", 120));
+                        clusters.addObject().put("label", AiValues.required(group, "label", 120));
                 cluster.set("feedbackIds", json.valueToTree(ids));
             }
         }
         result.set(
                 "sourceMaterialIds",
-                json.valueToTree(AiInput.ids(job.input, "sourceMaterialIds", 30)));
+                json.valueToTree(AiValues.ids(job.input, "sourceMaterialIds", 30)));
         JsonNode target = job.input.path("target");
         for (var item : response.path("items")) {
             if (target.isObject() && !changes.isEmpty()) break;
@@ -420,9 +423,9 @@ public class AiJobs {
             }
             if (after.path("note").isNull() && target.hasNonNull("memo"))
                 after.set("note", target.get("memo"));
-            after.put("title", AiInput.required(item, "title", 120));
+            after.put("title", AiValues.required(item, "title", 120));
             if (MINUTES.contains(job.input.path("sketchTarget").asString(job.kind))) {
-                after.put("decision", AiInput.field(item, "decision", 1000));
+                after.put("decision", AiValues.field(item, "decision", 1000));
             }
             boolean remove =
                     target.isObject()
@@ -435,7 +438,7 @@ public class AiJobs {
                             .put(
                                     "action",
                                     remove ? "REMOVE" : target.isObject() ? "UPDATE" : "CREATE");
-            String quote=AiInput.field(item,"evidence",400);
+            String quote=AiValues.field(item,"evidence",400);
             if (quote!=null && !quote.isBlank() && (job.input.path("text").asString("").contains(quote)
                     || (transcript!=null && transcript.contains(quote))
                     || job.input.path("sources").valueStream().anyMatch(s->s.path("body").asString("").contains(quote))))
@@ -510,7 +513,7 @@ public class AiJobs {
         int minutesVersion = MINUTES.contains(docKind) ? db.queryForObject(
                 "SELECT coalesce(minutes_head,?) FROM ai_jobs WHERE id=?",Integer.class,job.input.path("minutesVersion").asInt(1),jobId) : 0;
         for (var selection : items) {
-            UUID change = AiInput.id(selection, "changeId");
+            UUID change = AiValues.id(selection, "changeId");
             var p =
                     job.result
                             .path("proposals")
@@ -547,7 +550,7 @@ public class AiJobs {
                                             value,
                                             minutesVersion,
                                             change,
-                                            AiInput.ids(job.input, "sourceMaterialIds", 30));
+                                            AiValues.ids(job.input, "sourceMaterialIds", 30));
             if (MINUTES.contains(docKind)) minutesVersion = edit.version();
             db.update(
                     "INSERT INTO ai_applied_changes VALUES(?,?,?,?,?,?,?::jsonb)",

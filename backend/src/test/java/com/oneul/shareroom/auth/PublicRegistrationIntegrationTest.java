@@ -4,7 +4,7 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
-import com.oneul.shareroom.ai.AiCallUsage;
+import com.oneul.shareroom.ai.infrastructure.AiCallUsage;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;

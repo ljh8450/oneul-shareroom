@@ -2,7 +2,7 @@ package com.oneul.shareroom.meeting.application;
 
 import java.util.*;
 
-import com.oneul.shareroom.ai.AiInput;
+import com.oneul.shareroom.ai.domain.AiValues;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.meeting.domain.MeetingDraftWrite;
 import com.oneul.shareroom.team.application.TeamService;
@@ -58,8 +58,8 @@ public class AiMeetingEdits {
             int expected,
             UUID key,
             List<UUID> materials) {
-        String title = AiInput.required(value, "title", 120);
-        String body = AiInput.required(value, "note", 1000);
+        String title = AiValues.required(value, "title", 120);
+        String body = AiValues.required(value, "note", 1000);
         if (kind.equals("TEAM_MINUTES") || kind.equals("MEETING_TRANSCRIPT")) {
             var prior = minutes.draft(team, meeting, actor).draft();
             if ((prior == null ? 1 : prior.version()) != expected)
@@ -74,7 +74,7 @@ public class AiMeetingEdits {
                             : old.notes() + "\n" + body;
             if (notes.length() > 4000) throw new ApiFailure(VALIDATION_FAILED);
             String decision=old.decision();
-            String suggested=AiInput.field(value,"decision",1000);
+            String suggested=AiValues.field(value,"decision",1000);
             if(suggested!=null && !suggested.isBlank())
                 decision=(decision==null || decision.isBlank())?suggested:decision+"\n"+suggested;
             if(decision!=null && decision.length()>4000) throw new ApiFailure(VALIDATION_FAILED);

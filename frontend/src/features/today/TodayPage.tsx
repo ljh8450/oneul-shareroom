@@ -1,4 +1,4 @@
-import { AiPanel } from '../../AiPanel';
+import { AiPanel } from '../ai/AiPanel';
 import { useEffect, useRef, useState } from 'react';
 import { SeoulDate } from '../../shared/ui/SeoulDate';
 import { recordUsage } from '../../entitlementApi';

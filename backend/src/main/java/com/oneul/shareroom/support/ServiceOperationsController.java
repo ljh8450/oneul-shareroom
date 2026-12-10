@@ -1,11 +1,9 @@
 package com.oneul.shareroom.support;
 
-import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
 import com.oneul.shareroom.account.infrastructure.AccountRepository;
-import com.oneul.shareroom.ai.AiCallUsage;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import org.springframework.http.HttpHeaders;
@@ -22,22 +20,13 @@ import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 @RequestMapping("/api/operator")
 class ServiceOperationsController {
     private final OperatorScope scope;
-    private final AiCallUsage usage;
     private final JdbcTemplate db;
     private final AccountRepository accounts;
 
-    ServiceOperationsController(OperatorScope scope, AiCallUsage usage, JdbcTemplate db, AccountRepository accounts) {
+    ServiceOperationsController(OperatorScope scope, JdbcTemplate db, AccountRepository accounts) {
         this.scope = scope;
-        this.usage = usage;
         this.db = db;
         this.accounts = accounts;
-    }
-
-    @GetMapping("/ai-usage")
-    ResponseEntity<AiCallUsage.Report> usage(@AuthenticationPrincipal AccountOidcUser user,
-            @RequestParam(required = false) LocalDate date) {
-        if (!scope.canReadAiUsage(user)) throw new ApiFailure(FORBIDDEN);
-        return privateResult(usage.report(date));
     }
 
     record Team(UUID id, String name) {}

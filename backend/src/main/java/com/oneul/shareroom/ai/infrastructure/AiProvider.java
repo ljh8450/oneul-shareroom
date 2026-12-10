@@ -1,4 +1,6 @@
-package com.oneul.shareroom.ai;
+package com.oneul.shareroom.ai.infrastructure;
+
+import com.oneul.shareroom.ai.domain.AiValues;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
@@ -61,7 +63,7 @@ public class AiProvider {
                         .build();
     }
 
-    JsonNode generate(String kind, JsonNode original, List<Map<String, Object>> sources, java.util.function.Consumer<String> beforeCall) {
+    public JsonNode generate(String kind, JsonNode original, List<Map<String, Object>> sources, java.util.function.Consumer<String> beforeCall) {
         if (!configured) throw new IllegalStateException("PROVIDER_UNCONFIGURED");
         var content = new ArrayList<Map<String, Object>>();
         var context = json.createObjectNode();
@@ -69,12 +71,12 @@ public class AiProvider {
                 List.of("text", "area", "target", "minutesVersion", "date", "sketchTarget"))
             if (original.hasNonNull(field)) context.set(field, original.get(field));
         context.put("kind", kind);
-        String transcript = AiInput.field(original, "correctedTranscript", 12000);
+        String transcript = AiValues.field(original, "correctedTranscript", 12000);
         JsonNode speech = null;
         if ((transcript == null || transcript.isBlank()) && original.hasNonNull("audio")) {
             beforeCall.accept("TRANSCRIPTION");
             speech = transcribe(original.get("audio").asString());
-            transcript = AiInput.field(speech, "text", 12000);
+            transcript = AiValues.field(speech, "text", 12000);
             if (transcript == null || transcript.isBlank())
                 throw new IllegalStateException("EMPTY_TRANSCRIPT");
         }
