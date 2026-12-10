@@ -17,16 +17,20 @@ function receive(message: unknown) {
   } catch { /* Ignore unrelated channel traffic. */ }
 }
 window.addEventListener('message', event => {
-  if (event.origin !== location.origin || event.data !== 'shareroom-capture-v1') return;
+  // Chrome transfers a port in an empty, browser-generated event after Digital Asset Links validation.
+  if (!event.isTrusted || event.source !== null || event.origin !== 'android-app://' + location.hostname
+      || event.data !== '' || event.ports.length !== 1) return;
   const incoming = event.ports[0];
-  if (incoming && incoming !== port) {
-    active?.finish('앱 연결이 바뀌었어요. 다시 공유해 주세요.');
-    port?.close();
-    port = incoming;
-    port.onmessage = message => receive(message.data);
-    for (const listener of listeners) listener();
-  }
-  port?.postMessage('ready');
+  incoming.onmessage = message => {
+    if (port !== incoming) {
+      if (message.data !== 'shareroom-capture-v1') return;
+      active?.finish('앱 연결이 바뀌었어요. 다시 공유해 주세요.');
+      port?.close();
+      port = incoming;
+      for (const listener of listeners) listener();
+    }
+    receive(message.data);
+  };
 });
 
 export class AndroidScreen {
