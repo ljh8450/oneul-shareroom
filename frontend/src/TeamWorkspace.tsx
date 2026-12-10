@@ -91,6 +91,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
     if (!(link instanceof HTMLAnchorElement) || (link.target && link.target !== '_self') || link.hasAttribute('download')) return;
+    if (link.getAttribute('href')?.startsWith('#')) return;
     const url = new URL(link.href);
     if (!workspaceLink(url)) return;
     event.preventDefault();

@@ -131,7 +131,9 @@ export function LiveMeeting({ meeting, materials, recheck, ...access }: LiveAcce
   const joinUrl = new URL(meetingPath(teamId, meetingId) + '#live-stage', window.location.origin).href;
   const fragment = window.location.hash;
   useEffect(() => {
-    if (verified && (fragment === '#live-stage' || (loaded && (fragment === '#meeting-feedback' || fragment.startsWith('#agenda-'))))) {
+    const section = ['#meeting-presentation', '#meeting-shared-screen', '#meeting-feedback'].includes(fragment)
+      || fragment.startsWith('#agenda-');
+    if (verified && (fragment === '#live-stage' || (loaded && section))) {
       document.getElementById(fragment.slice(1))?.focus();
     }
   }, [fragment, loaded, verified]);
@@ -197,7 +199,7 @@ function StagePanel({ stage, canControl, onSaved, reload, revision, ...access }:
   const enabled = verified && !action.busy;
   return <section className="live-stage-card" aria-label="현재 발표">
     <div className="meeting-section-heading">
-      <h3>현재 발표</h3>
+      <h3 id="meeting-presentation" tabIndex={-1}>현재 발표</h3>
       <span className="team-meta">{stage.status === 'LIVE' ? modes[stage.mode] + ' 모드'
         : stage.status === 'ENDED' ? '발표 종료' : '시작 전'}</span>
     </div>

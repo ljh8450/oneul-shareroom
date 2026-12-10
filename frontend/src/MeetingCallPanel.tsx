@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TeamMember } from './teamApi';
-import { emptyCall, MeetingCall } from './meetingCall';
+import { canShareScreen, emptyCall, MeetingCall } from './meetingCall';
 import type { Source } from './meetingCall';
 
 function Playback({ stream, label, sound = false, primary = false }: {
@@ -59,26 +59,37 @@ export function MeetingCallPanel({ teamId, meetingId, accountId, members, verifi
   }
 
   const names = (id: string) => members.find(m => m.membershipId === id)?.displayName ?? '팀 멤버';
+  const captureAvailable = canShareScreen();
+  const presenter = view.peers.find(peer => peer.screen);
   const sharing = view.peers.find(peer => peer.screen && peer.streams.screen);
   const button = (source: Source, off: string, on: string) => <button type="button" className="team-secondary"
-    disabled={view.busy.includes(source) || (source === 'screen' && !view.local.screen && view.peers.some(p => p.screen))}
+    disabled={view.busy.includes(source) || (source === 'screen' && !view.local.screen && !!presenter)}
     aria-pressed={!!view.local[source]} onClick={() => void session.current?.toggle(source)}>{view.local[source] ? on : off}</button>;
 
   return <section className="meeting-summary-block" aria-label="회차 통화">
     <h3>회차 통화</h3>
+    {!captureAvailable && <p className="team-meta">
+      이 브라우저에서는 내 화면을 공유할 수 없어요. 통화에 입장하면 상대가 공유하는 화면을 볼 수 있어요.
+      {verified && <> <a className="team-text-link" href="#meeting-presentation">회차 자료 발표로 이동</a></>}
+    </p>}
     {!view.joined ? <>
-      <p className="team-meta">입장 후 마이크, 카메라, 화면 공유를 각각 켤 수 있어요.</p>
+      <p className="team-meta">{captureAvailable ? '입장 후 마이크, 카메라, 화면 공유를 각각 켤 수 있어요.' : '입장 후 마이크와 카메라를 각각 켤 수 있어요.'}</p>
       <button type="button" className="team-primary" disabled={joining || !verified} onClick={enter}>{joining ? '입장 중…' : '통화 입장'}</button>
     </> : <>
       <div className="team-actions">
         {button('microphone', '마이크 켜기', '마이크 끄기')}
         {button('camera', '카메라 켜기', '카메라 끄기')}
-        {button('screen', '화면 공유 시작', '화면 공유 중지')}
+        {captureAvailable && button('screen', '화면 공유 시작', '화면 공유 중지')}
         <button type="button" className="team-text-button" onClick={() => session.current?.close('통화에서 나왔어요.')}>통화 나가기</button>
       </div>
       <p className="team-meta">참가자 {view.peers.length + 1}명 · 내 카메라 {view.local.camera ? '켜짐' : '꺼짐'}</p>
+      {presenter && <p className="team-meta">{names(presenter.membershipId)}님이 화면을 공유하고 있어요.
+        {sharing && <> <a className="team-text-link" href="#meeting-shared-screen">공유 화면 보기</a></>}
+      </p>}
       {view.local.screen && <Playback primary stream={view.local.screen} label="내 공유 화면" />}
-      {sharing && <Playback key={sharing.id} primary stream={sharing.streams.screen!} label={names(sharing.membershipId) + ' 공유 화면'} />}
+      {sharing && <div id="meeting-shared-screen" tabIndex={-1}>
+        <Playback key={sharing.id} primary stream={sharing.streams.screen!} label={names(sharing.membershipId) + ' 공유 화면'} />
+      </div>}
       <div className="call-participants">
         {view.local.camera && <Playback stream={view.local.camera} label="내 카메라 미리보기" />}
         {view.peers.map(peer => <div key={peer.id}>
