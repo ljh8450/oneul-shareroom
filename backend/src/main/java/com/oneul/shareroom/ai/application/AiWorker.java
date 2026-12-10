@@ -1,4 +1,7 @@
-package com.oneul.shareroom.ai;
+package com.oneul.shareroom.ai.application;
+
+import com.oneul.shareroom.ai.infrastructure.AiCallUsage;
+import com.oneul.shareroom.ai.infrastructure.AiProvider;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;

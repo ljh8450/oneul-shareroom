@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import com.oneul.shareroom.auth.AccountOidcUser;
+import com.oneul.shareroom.ai.web.AiUsageController;
 import com.oneul.shareroom.api.ApiFailure;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -24,6 +25,7 @@ class ServiceRolesIntegrationTest {
     @Container @ServiceConnection
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17.12");
     @Autowired ServiceOperationsController operations;
+    @Autowired AiUsageController usage;
     @Autowired JdbcTemplate db;
 
     private AccountOidcUser principal(UUID id, String email, boolean verified, String issuer) {
@@ -50,14 +52,14 @@ class ServiceRolesIntegrationTest {
             assertThatThrownBy(() -> operations.set(denied,target,grant)).isInstanceOf(ApiFailure.class);
         assertThat(operations.set(master,target,grant).getBody().aiUsage()).isTrue();
         operations.set(master,target,grant);
-        assertThat(operations.usage(member,null).getBody()).isNotNull();
+        assertThat(usage.usage(member,null).getBody()).isNotNull();
         assertThatThrownBy(() -> operations.roles(member,target)).isInstanceOf(ApiFailure.class);
         assertThat(operations.set(master,target,new ServiceOperationsController.Change("TEAM_OPERATOR",team,true))
                 .getBody().teams()).hasSize(1);
         assertThat(operations.set(master,target,new ServiceOperationsController.Change("TEAM_OPERATOR",team,false))
                 .getBody().teams()).isEmpty();
         operations.set(master,target,new ServiceOperationsController.Change("AI_USAGE",null,false));
-        assertThatThrownBy(() -> operations.usage(member,null)).isInstanceOf(ApiFailure.class);
+        assertThatThrownBy(() -> usage.usage(member,null)).isInstanceOf(ApiFailure.class);
         assertThat(db.queryForObject("SELECT count(*) FROM service_role_changes",Integer.class)).isEqualTo(4);
     }
 }

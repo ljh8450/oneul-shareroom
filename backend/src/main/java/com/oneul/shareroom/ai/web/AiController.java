@@ -1,4 +1,7 @@
-package com.oneul.shareroom.ai;
+package com.oneul.shareroom.ai.web;
+
+import com.oneul.shareroom.ai.application.AiJobs;
+import com.oneul.shareroom.ai.application.AiSources;
 
 import static com.oneul.shareroom.api.ApiRequest.accountId;
 
@@ -51,7 +54,7 @@ class AiController {
             @AuthenticationPrincipal AccountOidcUser user,
             @RequestHeader("Idempotency-Key") UUID key,
             @RequestBody JsonNode body) {
-        return jobs.start(accountId(user), key, body);
+        return jobs.start(accountId(user), key, AiInput.parse(body));
     }
 
     @GetMapping("/api/ai/jobs/{id}/current")

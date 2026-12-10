@@ -3,7 +3,7 @@ package com.oneul.shareroom.today.application;
 import java.time.*;
 import java.util.*;
 
-import com.oneul.shareroom.ai.AiInput;
+import com.oneul.shareroom.ai.domain.AiValues;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.today.domain.PlannerChanges;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -92,9 +92,9 @@ public class AiPlannerEdits {
     }
 
     public Edit apply(UUID owner, String type, JsonNode value, JsonNode before, UUID key) {
-        String title = AiInput.required(value, "title", 120);
-        String note = AiInput.field(value, "note", 1000);
-        UUID id = AiInput.id(before, "id");
+        String title = AiValues.required(value, "title", 120);
+        String note = AiValues.field(value, "note", 1000);
+        UUID id = AiValues.id(before, "id");
         int version = before.path("version").asInt(0);
         if (id != null && !type.equals(before.path("resource").asString()))
             throw new ApiFailure(VALIDATION_FAILED);
@@ -203,7 +203,7 @@ public class AiPlannerEdits {
     }
 
     public Edit remove(UUID owner, String type, JsonNode snapshot) {
-        UUID id = AiInput.id(snapshot, "id");
+        UUID id = AiValues.id(snapshot, "id");
         int version = snapshot.get("version").asInt();
         var previous = (ObjectNode) snapshot.deepCopy();
         previous.put("removed", true);
@@ -231,15 +231,15 @@ public class AiPlannerEdits {
                             """,
                             id,
                             owner,
-                            AiInput.required(before, "title", 120),
+                            AiValues.required(before, "title", 120),
                             PersonalEvents.timestamp(instant(before, "startsAt")),
                             PersonalEvents.timestamp(instant(before, "endsAt")),
-                            AiInput.field(before, "memo", 1000),
+                            AiValues.field(before, "memo", 1000),
                             version + 1)
                     != 1) throw new ApiFailure(VERSION_CONFLICT);
             return;
         }
-        boolean created = AiInput.id(before, "id") == null;
+        boolean created = AiValues.id(before, "id") == null;
         switch (type) {
             case "TASK" -> {
                 if (created) tasks.deleteManualTask(id, owner, version);
@@ -252,7 +252,7 @@ public class AiPlannerEdits {
                                             before.get("title").asString(),
                                             date(before),
                                             instant(before, "dueAt"),
-                                            AiInput.field(before, "memo", 1000)),
+                                            AiValues.field(before, "memo", 1000)),
                                     before.hasNonNull("completedAt"),
                                     version));
                     if (before.hasNonNull("completedAt"))
@@ -274,7 +274,7 @@ public class AiPlannerEdits {
                                             before.get("title").asString(),
                                             instant(before, "startsAt"),
                                             instant(before, "endsAt"),
-                                            AiInput.field(before, "memo", 1000)),
+                                            AiValues.field(before, "memo", 1000)),
                                     version));
             }
             case "ROUTINE" -> {
@@ -285,7 +285,7 @@ public class AiPlannerEdits {
                             id,
                             new Routines.Change(
                                     version,
-                                    AiInput.required(before, "title", 120),
+                                    AiValues.required(before, "title", 120),
                                     enumValue(
                                             Routines.Status.class,
                                             before.path("routineStatus").asString()),
@@ -293,7 +293,7 @@ public class AiPlannerEdits {
                                     false,
                                     null,
                                     true,
-                                    AiInput.field(before, "memo", 1000)));
+                                    AiValues.field(before, "memo", 1000)));
                     return;
                 }
                 Routines.lockOwner(db, owner);
@@ -318,7 +318,7 @@ public class AiPlannerEdits {
                             date(before),
                             UUID.randomUUID(),
                             new Reflections.Plan(
-                                    AiInput.field(before, "memo", 1000),
+                                    AiValues.field(before, "memo", 1000),
                                     LocalDate.parse(before.get("targetDate").asString()),
                                     List.of()));
                     return;

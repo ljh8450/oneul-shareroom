@@ -1,4 +1,4 @@
-package com.oneul.shareroom.ai;
+package com.oneul.shareroom.ai.infrastructure;
 
 import java.time.Clock;
 import java.time.LocalDate;

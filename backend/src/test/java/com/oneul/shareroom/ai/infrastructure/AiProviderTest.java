@@ -1,4 +1,4 @@
-package com.oneul.shareroom.ai;
+package com.oneul.shareroom.ai.infrastructure;
 
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
