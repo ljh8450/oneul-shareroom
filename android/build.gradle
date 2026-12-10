@@ -5,14 +5,20 @@ if (!(hostName ==~ /[a-z0-9]+([.-][a-z0-9]+)*/)) throw new GradleException('Expe
 android {
     namespace 'com.oneul.shareroom.mobile'
     compileSdk 35
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     defaultConfig {
         applicationId 'com.oneul.shareroom.mobile'
         minSdk 24
         targetSdk 35
-        versionCode 1
-        versionName '0.1'
+        versionCode 2
+        versionName '0.2'
+        resValue 'string', 'meeting_origin', "https://${hostName}"
         manifestPlaceholders = [appHost: hostName, launchUrl: "https://${hostName}/today?source=android"]
         resValue 'string', 'asset_statements', """[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://${hostName}\"}}]""".replace('"', '\\"')
     }
 }
-dependencies { implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0' }
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+    implementation 'androidx.browser:browser:1.8.0'
+    implementation 'io.github.webrtc-sdk:android:144.7559.12'
+}

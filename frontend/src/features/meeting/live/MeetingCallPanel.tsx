@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { hasAndroidScreen, observeAndroidScreen } from './androidScreen';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { TeamMember } from '../../team/teamApi';
 import { canShareScreen, emptyCall, MeetingCall } from './meetingCall';
 import type { Source } from './meetingMediaSession';
@@ -59,6 +60,7 @@ export function MeetingCallPanel({ teamId, meetingId, accountId, members, verifi
   }
 
   const names = (id: string) => members.find(m => m.membershipId === id)?.displayName ?? '팀 멤버';
+  const androidScreen = useSyncExternalStore(observeAndroidScreen, hasAndroidScreen);
   const captureAvailable = canShareScreen();
   const presenter = view.peers.find(peer => peer.screen);
   const sharing = view.peers.find(peer => peer.screen && peer.streams.screen);
@@ -79,9 +81,13 @@ export function MeetingCallPanel({ teamId, meetingId, accountId, members, verifi
       <div className="team-actions">
         {button('microphone', '마이크 켜기', '마이크 끄기')}
         {button('camera', '카메라 켜기', '카메라 끄기')}
-        {captureAvailable && button('screen', '화면 공유 시작', '화면 공유 중지')}
+        {view.chooseApp ? <>
+          <a className="team-primary" href={view.chooseApp}>공유할 앱 선택</a>
+          <button type="button" className="team-secondary" onClick={() => void session.current?.toggle('screen')}>공유 취소</button>
+        </> : captureAvailable && button('screen', androidScreen ? '앱 화면 공유 시작' : '화면 공유 시작', '화면 공유 중지')}
         <button type="button" className="team-text-button" onClick={() => session.current?.close('통화에서 나왔어요.')}>통화 나가기</button>
       </div>
+      {view.chooseApp && <p className="team-meta">시스템 선택기에서 ‘앱 하나 공유’를 선택하세요.</p>}
       <p className="team-meta">참가자 {view.peers.length + 1}명 · 내 카메라 {view.local.camera ? '켜짐' : '꺼짐'}</p>
       {presenter && <p className="team-meta">{names(presenter.membershipId)}님이 화면을 공유하고 있어요.
         {sharing && <> <a className="team-text-link" href="#meeting-shared-screen">공유 화면 보기</a></>}
