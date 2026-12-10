@@ -76,6 +76,7 @@ public final class CaptureService extends Service {
                     .addAction(new Notification.Action.Builder(null, "공유 중지", stop).build()).build(),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
             startCapture(consent);
+            CaptureLink.captureStarted();
         } catch (RuntimeException error) { failed(); }
         return START_NOT_STICKY;
     }

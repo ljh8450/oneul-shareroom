@@ -5205,6 +5205,55 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /api/teams/{teamId}/meetings/{meetingId}/media-session/{id}/native-screen:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - $ref: "#/components/parameters/MeetingId"
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: ["음성과 참여"]
+      summary: "본인 회차에서 Android 화면 발표를 점유하고 이번 공유의 갱신 권한 발급"
+      operationId: startNativeScreen
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-02]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      responses:
+        "200":
+          description: "현재 화면 발표를 갱신하거나 중지할 수 있는 단일 발표 전용 값"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [grant]
+                properties:
+                  grant: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/native-screen/lease:
+    post:
+      tags: ["음성과 참여"]
+      summary: "Android가 현재 발표 권한과 수신 가능한 회차 참가자를 확인하거나 공유를 중지"
+      operationId: checkNativeScreen
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-02]
+      security:
+        - screenGrant: []
+      parameters:
+        - { in: query, name: stop, schema: { type: boolean, default: false } }
+      responses:
+        "200":
+          description: "현재 다른 참가자들의 일시적인 연결 ID. 중지한 경우 빈 배열"
+          content:
+            application/json:
+              schema: { type: array, items: { type: string, format: uuid } }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/teams/{teamId}/meetings/{meetingId}/media-session/{id}/signals/{recipient}:
     parameters:
       - $ref: "#/components/parameters/TeamId"
@@ -6385,6 +6434,10 @@ paths:
       x-design-status: "구현 계약"
 components:
   securitySchemes:
+    screenGrant:
+      type: http
+      scheme: bearer
+      description: "현재 참가 세션의 활성 화면 발표에 한정되며 퇴장·중지·발표 교체 시 만료된다."
     sessionCookie:
       type: apiKey
       in: cookie

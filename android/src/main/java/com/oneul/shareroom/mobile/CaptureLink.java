@@ -16,6 +16,7 @@ final class CaptureLink {
     private static CustomTabsSession channel;
     private static String request;
     private static boolean choosing;
+    private static NativeScreenLease nativeLease;
     private static long reservedAt;
     private static final Runnable expired = () -> end("회차 연결이 만료되어 공유를 중지했어요.");
     private static final Runnable hello = new Runnable() {
@@ -56,16 +57,34 @@ final class CaptureLink {
             String id = UUID.fromString(data.getString("id")).toString();
             String type = data.getString("type");
             if ("reserve".equals(type) && request == null) {
+                String value = data.optString("value", "");
+                if (!value.isEmpty()) {
+                    var grant = new JSONObject(value);
+                    nativeLease = new NativeScreenLease(app.getString(R.string.meeting_origin),
+                            grant.getString("grant"), grant.getJSONArray("receivers"));
+                }
                 request = id;
                 reservedAt = SystemClock.elapsedRealtime();
                 renew();
                 send(id, "reserved", "");
             } else if (active(id)) {
-                if ("lease".equals(type)) renew();
+                if ("lease".equals(type)) {
+                    if (nativeLease != null) nativeLease.receivers(new org.json.JSONArray(data.getString("value")));
+                    if (nativeLease == null || !nativeLease.started()) renew();
+                }
                 if ("stop".equals(type)) end("화면 공유를 중지했어요.");
                 if ("answer".equals(type)) CaptureService.answer(id, data.getString("value"));
             }
         } catch (org.json.JSONException | IllegalArgumentException ignored) { }
+    }
+    static void captureStarted() {
+        if (nativeLease != null) nativeLease.start();
+    }
+    static void checked(NativeScreenLease lease) {
+        if (nativeLease == lease) renew();
+    }
+    static void denied(NativeScreenLease lease) {
+        if (nativeLease == lease) end("회차 참가자 또는 발표 권한이 바뀌어 공유를 중지했어요.");
     }
     private static void renew() {
         main.removeCallbacks(expired);
@@ -74,6 +93,10 @@ final class CaptureLink {
     static void end(String reason) {
         if (request == null) return;
         send(request, "ended", reason);
+        if (nativeLease != null) {
+            nativeLease.close();
+            nativeLease = null;
+        }
         request = null;
         choosing = false;
         main.removeCallbacks(expired);

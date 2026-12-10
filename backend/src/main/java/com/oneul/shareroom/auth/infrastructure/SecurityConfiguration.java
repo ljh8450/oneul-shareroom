@@ -38,9 +38,11 @@ class SecurityConfiguration {
         Assert.state(pilot == null || registration != null, "Google OAuth must be configured for the pilot");
         var billingWebhook = org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher
                 .withDefaults().matcher(org.springframework.http.HttpMethod.POST, "/api/billing/events");
-        http.csrf(csrf -> csrf.ignoringRequestMatchers(billingWebhook))
+        var nativeScreen = org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher
+                .withDefaults().matcher(org.springframework.http.HttpMethod.POST, "/api/native-screen/lease");
+        http.csrf(csrf -> csrf.ignoringRequestMatchers(billingWebhook, nativeScreen))
                 .authorizeHttpRequests(auth -> {
-                    auth.requestMatchers(billingWebhook).permitAll();
+                    auth.requestMatchers(billingWebhook, nativeScreen).permitAll();
                     if (pilot == null) {
                         auth.requestMatchers("/api/**").authenticated();
                     } else {

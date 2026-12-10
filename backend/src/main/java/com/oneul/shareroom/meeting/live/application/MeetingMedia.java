@@ -1,6 +1,11 @@
 package com.oneul.shareroom.meeting.live.application;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.sql.Timestamp;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -25,6 +30,7 @@ public class MeetingMedia {
     public record State(UUID selfId, List<Peer> peers, List<Signal> signals, MediaIce.Configuration ice) {}
     public enum Source { MICROPHONE, CAMERA, SCREEN }
 
+    private static final SecureRandom RANDOM = new SecureRandom();
     private final JdbcTemplate jdbc;
     private final MediaIce ice;
 
@@ -109,7 +115,53 @@ public class MeetingMedia {
                     """, Boolean.class, a.meeting(), id))) throw new ApiFailure(SCREEN_IN_USE);
         }
         String column = source.name().toLowerCase(Locale.ROOT);
-        jdbc.update("UPDATE meeting_media_peers SET " + column + " = ? WHERE id = ?", enabled, id);
+        jdbc.update("UPDATE meeting_media_peers SET " + column + " = ?"
+                + (source == Source.SCREEN ? ", screen_grant_hash = NULL" : "") + " WHERE id = ?", enabled, id);
+    }
+
+    // A device receives only this publication's random grant. The login remains in Chrome.
+    @Transactional
+    public String startNativeScreen(Access room, UUID id) {
+        publish(room, id, Source.SCREEN, true);
+        byte[] entropy = new byte[32];
+        RANDOM.nextBytes(entropy);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(entropy);
+        jdbc.update("UPDATE meeting_media_peers SET screen_grant_hash = ? WHERE id = ?", hash(token), id);
+        return token;
+    }
+
+    private static byte[] hash(String token) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Transactional
+    public List<UUID> checkNativeScreen(String token, boolean stop) {
+        if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) throw new ApiFailure(AUTH_REQUIRED);
+        byte[] digest = hash(token);
+        var room = jdbc.query("""
+                SELECT r.team_id, live.meeting_id, live.account_id, live.session_id
+                FROM meeting_media_peers p JOIN active_meeting_media_peers live ON live.id = p.id
+                JOIN meetings r ON r.id = p.meeting_id WHERE p.screen_grant_hash = ? AND p.screen
+                """, (rs, n) -> new Access(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                rs.getObject(3, UUID.class), rs.getString(4)), digest).stream().findFirst()
+                .orElseThrow(() -> new ApiFailure(NOT_FOUND));
+        lockRoom(room);
+        var id = jdbc.query("""
+                SELECT p.id FROM meeting_media_peers p JOIN active_meeting_media_peers live ON live.id = p.id
+                WHERE p.screen_grant_hash = ? AND p.screen AND live.meeting_id = ? AND live.session_id = ?
+                """, (rs, n) -> rs.getObject(1, UUID.class), digest, room.meeting(), room.session())
+                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+        if (stop) {
+            jdbc.update("UPDATE meeting_media_peers SET screen = FALSE, screen_grant_hash = NULL WHERE id = ?", id);
+            return List.of();
+        }
+        jdbc.update("UPDATE meeting_media_peers SET expires_at = clock_timestamp() + interval '20 seconds' WHERE id = ?", id);
+        return jdbc.queryForList("SELECT id FROM active_meeting_media_peers WHERE meeting_id = ? AND id <> ?",
+                UUID.class, room.meeting(), id);
     }
 
     @Transactional
