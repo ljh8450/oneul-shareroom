@@ -1,4 +1,4 @@
-package com.oneul.shareroom.meeting;
+package com.oneul.shareroom.meeting.live.application;
 
 import java.sql.Timestamp;
 import java.util.List;
@@ -6,6 +6,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.meeting.live.infrastructure.MediaIce;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -16,13 +17,13 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.*;
 
 @Service
 @EnableScheduling
-class MeetingMedia {
-    record Access(UUID team, UUID meeting, UUID account, String session) {}
+public class MeetingMedia {
+    public record Access(UUID team, UUID meeting, UUID account, String session) {}
     record Grant(UUID membership, Timestamp joined, String sessionKey) {}
-    record Peer(UUID id, UUID membershipId, boolean microphone, boolean camera, boolean screen) {}
-    record Signal(long sequence, UUID sender, String type, String sdp) {}
-    record State(UUID selfId, List<Peer> peers, List<Signal> signals, MediaIce.Configuration ice) {}
-    enum Source { MICROPHONE, CAMERA, SCREEN }
+    public record Peer(UUID id, UUID membershipId, boolean microphone, boolean camera, boolean screen) {}
+    public record Signal(long sequence, UUID sender, String type, String sdp) {}
+    public record State(UUID selfId, List<Peer> peers, List<Signal> signals, MediaIce.Configuration ice) {}
+    public enum Source { MICROPHONE, CAMERA, SCREEN }
 
     private final JdbcTemplate jdbc;
     private final MediaIce ice;

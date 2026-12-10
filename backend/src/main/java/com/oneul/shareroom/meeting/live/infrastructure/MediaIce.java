@@ -1,4 +1,4 @@
-package com.oneul.shareroom.meeting;
+package com.oneul.shareroom.meeting.live.infrastructure;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -14,9 +14,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 @Component
-class MediaIce {
-    record Server(List<String> urls, String username, String credential) {}
-    record Configuration(List<Server> iceServers, String iceTransportPolicy) {}
+public class MediaIce {
+    public record Server(List<String> urls, String username, String credential) {}
+    public record Configuration(List<Server> iceServers, String iceTransportPolicy) {}
 
     private final List<String> stun;
     private final List<String> turn;
@@ -39,7 +39,7 @@ class MediaIce {
         }).toList();
     }
 
-    Configuration forPeer(UUID peer) {
+    public Configuration forPeer(UUID peer) {
         var servers = new ArrayList<Server>();
         if (!stun.isEmpty()) servers.add(new Server(stun, null, null));
         if (!turn.isEmpty()) {

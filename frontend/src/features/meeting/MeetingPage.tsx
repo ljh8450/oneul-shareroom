@@ -18,7 +18,7 @@ import { MeetingMinutes } from './MeetingMinutes';
 import { AttachmentPanel } from './AttachmentPanel';
 import { MeetingTemplates } from './TeamTemplates';
 import { MeetingDraftPanel } from './MeetingDraftPanel';
-import { LiveMeeting } from '../../LiveMeeting';
+import { LiveMeeting } from './live/LiveMeeting';
 import { getTeam } from '../team/teamApi';
 import type { TeamDetail } from '../team/teamApi';
 import { meetingPath, minutesFragment, navigateTo, teamPath } from '../../teamEntry';

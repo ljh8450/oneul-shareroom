@@ -4,7 +4,7 @@ import { AudioCapture, InkCapture } from './AiCapture';
 import type { InkInput } from './AiCapture';
 import { getAttachments } from './features/meeting/catalogApi';
 import { getMinutes } from './features/meeting/meetingApi';
-import { getFeedback } from './liveMeetingApi';
+import { getFeedback } from './features/meeting/live/liveMeetingApi';
 
 export const kinds = {PERSONAL_PLAN:'메모에서 개인 계획',PERSONAL_AUDIO:'음성 메모',INK_OR_SKETCH:'필기·스케치',TEAM_AGENDA:'안건 초안',
   TEAM_MINUTES:'회의록 초안',TEAM_SLIDES:'발표 초안',SEMANTIC_FEEDBACK:'유사 피드백 묶기',MEETING_TRANSCRIPT:'회의 녹음·전사'} as const;

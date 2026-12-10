@@ -1,14 +1,10 @@
-import { readAccount, readCsrfToken, sessionRequest } from './shared/api/session';
-import { TeamApiError } from './shared/api/http';
-import { teamApiPath } from './features/team/teamApi';
+import { TeamApiError } from '../../../shared/api/http';
+import { MeetingMediaSession } from './meetingMediaSession';
+import type { Description, Participant, RoomState, Source } from './meetingMediaSession';
 
-export type Source = 'microphone' | 'camera' | 'screen';
 const sources: Source[] = ['microphone', 'camera', 'screen'];
 type Streams = Partial<Record<Source, MediaStream>>;
-type Participant = { id: string; membershipId: string } & Record<Source, boolean>;
 export type Remote = Participant & { streams: Streams; connection: RTCPeerConnectionState };
-type Description = { sequence: number; sender: string; type: 'offer' | 'answer'; sdp: string };
-type RoomState = { selfId: string; peers: Participant[]; signals: Description[]; ice: RTCConfiguration };
 type Link = { pc: RTCPeerConnection; streams: Streams; slots: RTCRtpTransceiver[]; abort: AbortController; deadline?: number };
 export type CallView = { joined: boolean; peers: Remote[]; local: Streams; busy: Source[]; message: string };
 
@@ -40,8 +36,7 @@ function stop(stream?: MediaStream) { stream?.getTracks().forEach(track => track
 // Each pair negotiates audio, camera and screen once. Adding a source only replaces its sender track.
 export class MeetingCall {
   private id = '';
-  private readonly joinKey = crypto.randomUUID();
-  private readonly path: string;
+  private readonly session: MeetingMediaSession;
   private readonly abort = new AbortController();
   private readonly links = new Map<string, Link>();
   private readonly local: Streams = {};
@@ -50,13 +45,12 @@ export class MeetingCall {
   private members: Participant[] = [];
   private cursor = 0;
   private timer?: number;
-  private token: string | null = null;
   private joined = false;
   private message = '';
 
-  constructor(team: string, meeting: string, private actor: string, private notify: (view: CallView) => void,
+  constructor(team: string, meeting: string, actor: string, private notify: (view: CallView) => void,
       private ended: (message: string, accessChanged: boolean) => void) {
-    this.path = teamApiPath(team) + '/meetings/' + encodeURIComponent(meeting) + '/media-session';
+    this.session = new MeetingMediaSession(team, meeting, actor, this.abort.signal);
   }
 
   private show() {
@@ -68,26 +62,11 @@ export class MeetingCall {
       }) });
   }
 
-  private async request(path: string, method: string, body?: object) {
-    const headers = new Headers({ 'X-CSRF-TOKEN': this.token! });
-    if (!path) headers.set('Idempotency-Key', this.joinKey);
-    if (body) headers.set('Content-Type', 'application/json');
-    const response = await sessionRequest(this.path + path, AbortSignal.any([this.abort.signal, AbortSignal.timeout(8000)]), {
-      method, headers,
-      body: body && JSON.stringify(body),
-    });
-    if (!response.ok) throw new TeamApiError(response.status, (await response.json().catch(() => null))?.code ?? '');
-    return response;
-  }
-
   async join() {
     window.addEventListener('offline', this.disconnected);
     window.addEventListener('pagehide', this.disconnected);
     try {
-      const [token, account] = await Promise.all([readCsrfToken(this.abort.signal), readAccount(this.abort.signal)]);
-      if (!token || account?.id !== this.actor) throw new TeamApiError(401, 'AUTH_REQUIRED');
-      this.token = token;
-      const state: RoomState = await (await this.request('', 'POST')).json();
+      const state = await this.session.join();
       if (this.abort.signal.aborted) return;
       this.id = state.selfId;
       this.joined = true;
@@ -100,7 +79,7 @@ export class MeetingCall {
     if (this.abort.signal.aborted) return;
     this.timer = window.setTimeout(async () => {
       try {
-        const state: RoomState = await (await this.request('/' + this.id + '/sync?after=' + this.cursor, 'POST')).json();
+        const state = await this.session.sync(this.id, this.cursor);
         if (this.abort.signal.aborted) return;
         this.apply(state);
         this.schedule();
@@ -181,7 +160,7 @@ export class MeetingCall {
       pc.addEventListener('icegatheringstatechange', changed);
       link.abort.signal.addEventListener('abort', finish, { once: true });
     });
-    if (!link.abort.signal.aborted) await this.request('/' + this.id + '/signals/' + peer, 'PUT', pc.localDescription!.toJSON());
+    if (!link.abort.signal.aborted) await this.session.sendDescription(this.id, peer, pc.localDescription!.toJSON());
   }
 
   private linkError(peer: string, link: Link, error: unknown) {
@@ -206,10 +185,6 @@ export class MeetingCall {
     link.streams = {};
   }
 
-  private publish(source: Source, enabled: boolean) {
-    return this.request('/' + this.id + '/sources/' + source.toUpperCase(), 'PUT', { enabled });
-  }
-
   private replace(source: Source, track: MediaStreamTrack | null) {
     const i = sources.indexOf(source);
     return Promise.all([...this.links.values()].map(link => link.slots[i]?.sender.replaceTrack(track).catch(error => {
@@ -231,7 +206,7 @@ export class MeetingCall {
         if (this.abort.signal.aborted) return;
         this.pending.add(acquired);
         const track = acquired.getTracks()[0];
-        await this.publish(source, true);
+        await this.session.publish(this.id, source, true);
         if (this.abort.signal.aborted) return;
         this.local[source] = acquired;
         this.pending.delete(acquired);
@@ -264,7 +239,7 @@ export class MeetingCall {
     delete this.local[source];
     if (stream) for (const track of stream.getTracks()) { track.onended = null; track.stop(); }
     this.show();
-    try { await Promise.all([this.replace(source, null), this.publish(source, false)]); }
+    try { await Promise.all([this.replace(source, null), this.session.publish(this.id, source, false)]); }
     catch (error) { this.fail(error); }
   }
 
@@ -284,8 +259,7 @@ export class MeetingCall {
     for (const source of sources) { stop(this.local[source]); delete this.local[source]; }
     this.pending.forEach(stop);
     this.pending.clear();
-    if (this.token && this.id) void fetch(this.path + '/' + this.id, { method: 'DELETE', credentials: 'same-origin',
-      keepalive: true, headers: { 'X-CSRF-TOKEN': this.token } }).catch(() => {});
+    this.session.leave(this.id);
     this.ended(message, accessChanged);
   }
 }

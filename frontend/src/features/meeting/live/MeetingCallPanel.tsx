@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { TeamMember } from './features/team/teamApi';
+import type { TeamMember } from '../../team/teamApi';
 import { emptyCall, MeetingCall } from './meetingCall';
-import type { Source } from './meetingCall';
+import type { Source } from './meetingMediaSession';
 
 function Playback({ stream, label, sound = false, primary = false }: {
   stream: MediaStream; label: string; sound?: boolean; primary?: boolean;

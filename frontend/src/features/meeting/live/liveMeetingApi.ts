@@ -1,7 +1,7 @@
-import type { CatalogPage } from './features/meeting/catalogApi';
-import type { DraftBlock } from './features/meeting/meetingDraftApi';
-import { readTeamJson, write } from './shared/api/http';
-import { teamApiPath } from './features/team/teamApi';
+import type { CatalogPage } from '../catalogApi';
+import type { DraftBlock } from '../meetingDraftApi';
+import { readTeamJson, write } from '../../../shared/api/http';
+import { teamApiPath } from '../../team/teamApi';
 
 export type StageMode = 'SLIDES' | 'DISCUSSION';
 export type Stage = {
