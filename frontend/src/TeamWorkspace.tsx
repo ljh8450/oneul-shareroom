@@ -146,7 +146,9 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {entry.kind === 'notifications' && <NotificationSettings device={device} active={active} />}
             {entry.kind === 'inbox' && <NoticeInbox accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'support' && <SupportPage accountId={account.id} active={active} checkSession={checkSession} />}
-            {entry.kind === 'operations' && <OperationsPage accountId={account.id} active={active}
+            {entry.kind === 'operations' && <OperationsPage
+              key={JSON.stringify([account.id, account.operator, account.aiUsage, account.incidentOperator, account.master])}
+              accountId={account.id} active={active}
               checkSession={checkSession} permitted={account.operator === true} incidentAccess={!!account.incidentOperator} master={!!account.master} aiUsage={!!account.aiUsage} />}
             {entry.kind === 'profile' && <ProfileSettings account={account} active={active} checkSession={checkSession}
               accountDeleted={accountDeleted} />}

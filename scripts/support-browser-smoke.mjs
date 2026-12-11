@@ -26,6 +26,15 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
     return response.json();
   }
 
+  const overviewSmoke = process.env.SHAREROOM_OVERVIEW_BROWSER_SMOKE === '1';
+  const [aiReader, incidentReader] = overviewSmoke ? await Promise.all(['repeat-e', 'repeat-f'].map(async account => {
+    const tab = await page({ width: 390, height: 844 });
+    await tab.goto(address);
+    await signIn(tab, account);
+    await tab.getByRole('heading', { name: '내 팀', exact: true }).waitFor();
+    return tab;
+  })) : [];
+  const accountId = async tab => (await (await tab.request.get(address + '/api/me')).json()).id;
   const team = await write(leader, '/api/teams', 'POST', { name: '문의 검증 팀' }, 201, true);
   const teamPath = '/api/teams/' + team.id;
   const invite = await write(leader, teamPath + '/invitations', 'POST', undefined, 201);
@@ -48,7 +57,8 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   const operatorAccount = await (await operator.request.get(address + '/api/me')).json();
   const fixture = await fetch(new URL('/browser-fixture/support', oidc), {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ teamId: team.id, operatorId: operatorAccount.id, dispatchId: dispatch.id }),
+    body: JSON.stringify({ teamId: team.id, operatorId: operatorAccount.id, dispatchId: dispatch.id,
+      ...(overviewSmoke ? { aiReaderId: await accountId(aiReader), incidentReaderId: await accountId(incidentReader) } : {}) }),
   });
   assert.equal(fixture.status, 200);
 
@@ -62,10 +72,56 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   await button(form, '문의 보내기').click();
   await status(form, '문의를 접수했어요.').waitFor();
   await operator.reload();
+  if (overviewSmoke) await operator.clock.install();
   await link(operator, '운영').click();
-  await button(operator, '문의 열기').click();
+  const unanswered = section(operator, '미답변 문의');
+  const failed = section(operator, '발송 실패');
+  const incidentQueue = section(operator, '진행 중 장애');
+  if (overviewSmoke) {
+    await unanswered.getByText('1건', { exact: true }).waitFor();
+    await unanswered.getByText('최장 대기', { exact: false }).waitFor();
+    await failed.getByText('1건', { exact: true }).waitFor();
+    await failed.getByText('예약 후 최장 지연', { exact: false }).waitFor();
+    assert.equal(await section(operator, 'AI 실패와 한도').count(), 0);
+    await operator.screenshot({ path: resolve(output, '110-operations-overview-desktop.png') });
+    await operator.clock.fastForward(61000);
+    await status(operator, '집계 후 1분이 지났어요').waitFor();
+    assert.equal(await failed.count(), 0);
+    const api = '**/api/operator/overview';
+    await operator.route(api, route => route.fulfill({ status: 503, json: { code: 'SERVER_ERROR' } }));
+    await button(operator, '요약 새로고침').click();
+    await operator.getByRole('alert').filter({ hasText: '연결을 확인하고 다시 시도해 주세요' }).waitFor();
+    assert.equal(await unanswered.count(), 0);
+    await operator.unroute(api);
+    await button(operator, '요약 새로고침').click();
+    await button(failed, '가장 오래된 발송 실패 열기').click();
+    const runDetail = section(operator, '실행 상세');
+    await runDetail.getByRole('definition').filter({ hasText: 'HTTP_503' }).waitFor();
+    await button(runDetail, '실패 작업 재시도').click();
+    await status(runDetail, '실패 작업을 다시 예약했어요.').waitFor();
+    await button(operator, '운영 요약').click();
+    await failed.getByText('0건', { exact: true }).waitFor();
+    await button(unanswered, '가장 오래된 문의 열기').click();
+
+    for (const tab of [aiReader, incidentReader]) await tab.goto(address + '/operations');
+    const aiCard = section(aiReader, 'AI 실패와 한도');
+    await aiCard.getByText('호출 수 출처 · 내부 호출 원장', { exact: true }).waitFor();
+    await aiCard.getByText('공급자 비용 · 결제 데이터 미연결', { exact: true }).waitFor();
+    assert.equal(await section(aiReader, '미답변 문의').count(), 0);
+    assert.equal(await section(aiReader, '진행 중 장애').count(), 0);
+    assert.equal(await aiReader.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await aiReader.screenshot({ path: resolve(output, '110-ai-reader-mobile.png') });
+    await button(aiCard, 'AI 호출 통계 열기').click();
+    await section(aiReader, 'AI 호출 통계').getByText('현재 하루 한도', { exact: false }).waitFor();
+    await section(incidentReader, '진행 중 장애').getByText('0건', { exact: true }).waitFor();
+    assert.equal(await section(incidentReader, '발송 실패').count(), 0);
+    assert.equal(await section(incidentReader, 'AI 실패와 한도').count(), 0);
+  } else {
+    await button(operator, '운영 문의함').click();
+    await button(operator, '문의 열기').click();
+  }
   const ticket = section(operator, '문의 상세');
-  await ticket.getByText('HTTP_503', { exact: true }).waitFor();
+  if (!overviewSmoke) await ticket.getByText('HTTP_503', { exact: true }).waitFor();
   await ticket.getByText('확인되지 않음', { exact: true }).waitFor();
   const inlineCheckbox = await field(ticket, '문의도 완료 처리').evaluate(input =>
     getComputedStyle(input.parentElement).display === 'flex'
@@ -92,8 +148,10 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
     await button(incidentPanel, '이슈 연결 상태 새로고침').click();
     await link(incidentPanel, 'GitHub 이슈 #77 ↗').waitFor();
   }
-  await button(ticket, '실패 발송 재시도').click();
-  await status(ticket, '실패한 발송을 다시 예약했어요.').waitFor();
+  if (!overviewSmoke) {
+    await button(ticket, '실패 발송 재시도').click();
+    await status(ticket, '실패한 발송을 다시 예약했어요.').waitFor();
+  }
   await field(ticket, '답변').fill('발송을 다시 예약했어요. 알림함에서 공지를 확인할 수 있어요.');
   await field(ticket, '문의도 완료 처리').check();
   await button(ticket, '답변 저장').click();
@@ -106,6 +164,12 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   await reply.evaluate(node => node.scrollIntoView({ block: 'center' }));
   await member.screenshot({ path: resolve(output, '50-member-reply-mobile.png') });
 
+  if (overviewSmoke) {
+    await button(operator, '운영 요약').click();
+    await unanswered.getByText('0건', { exact: true }).waitFor();
+    await failed.getByText('0건', { exact: true }).waitFor();
+    await incidentQueue.getByText('1건', { exact: true }).waitFor();
+  }
   await button(operator, '자동화 현황').click();
   await button(operator, '실행 이력 열기').click();
   const run = section(operator, '실행 상세');
@@ -127,16 +191,34 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   await button(run, '실행 이력 새로고침').click();
   await run.getByText('팀장 확인 완료', { exact: true }).waitFor();
   if (process.env.SHAREROOM_INCIDENT_BROWSER_SMOKE === '1') {
-    await button(operator, '서비스 장애').click();
-    const incidentRow = section(operator, '장애 기록').getByRole('listitem')
-      .filter({ has: operator.getByText('발송 지연·실패 · 푸시', { exact: true }) });
-    await button(incidentRow, '장애 열기').click();
+    if (overviewSmoke) {
+      await incidentReader.reload();
+      const card = section(incidentReader, '진행 중 장애');
+      await card.getByText('1건', { exact: true }).waitFor();
+      assert.equal(await incidentReader.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      await incidentReader.screenshot({ path: resolve(output, '110-incident-reader-mobile.png') });
+      await button(incidentReader, '장애 목록 열기').click();
+      await section(incidentReader, '장애 기록').getByText('발송 지연·실패 · 푸시', { exact: true }).waitFor();
+      await button(operator, '운영 요약').click();
+      await button(incidentQueue, '가장 오래된 장애 열기').click();
+    } else {
+      await button(operator, '서비스 장애').click();
+      const incidentRow = section(operator, '장애 기록').getByRole('listitem')
+        .filter({ has: operator.getByText('발송 지연·실패 · 푸시', { exact: true }) });
+      await button(incidentRow, '장애 열기').click();
+    }
     const incidentDetail = section(operator, '장애 상세');
     await button(incidentDetail, '복구 확인').click();
     await button(operator.getByRole('dialog'), '복구 기록').click();
     await status(incidentDetail, '복구 확인').waitFor();
     await link(incidentDetail, 'GitHub 이슈 #77 ↗').waitFor();
     await operator.screenshot({ path: resolve(output, '51-incident-recovered.png'), fullPage: true });
+    if (overviewSmoke) {
+      await button(operator, '운영 요약').click();
+      await incidentQueue.getByText('0건', { exact: true }).waitFor();
+      await operator.screenshot({ path: resolve(output, '110-operations-overview-resolved.png') });
+      await button(operator, '서비스 장애').click();
+    }
     console.log('PASS sanitized incident promotion, GitHub link visibility and retained recovery history');
     const failureTeam = await write(leader, '/api/teams', 'POST', { name: '회차 오류 확인 팀' }, 201, true);
     const failure = await write(leader, '/api/teams/' + failureTeam.id + '/meetings', 'POST', {
@@ -169,5 +251,9 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   await member.goto(address + '/operations');
   await member.getByRole('heading', { name: '운영 화면을 열 수 없어요', exact: true }).waitFor();
   console.log('PASS scoped support ticket, operator retry and reply, leader confirmation and mobile member response');
+  if (overviewSmoke) {
+    console.log('PASS operator overview scopes, stale and failed reads, one-click actions, and counts after reply, retry and recovery');
+    await Promise.all([aiReader.close(), incidentReader.close()]);
+  }
   await Promise.all([leader.close(), member.close(), operator.close()]);
 }

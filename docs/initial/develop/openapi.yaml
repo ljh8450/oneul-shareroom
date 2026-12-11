@@ -4374,6 +4374,42 @@ paths:
       x-priority: "중"
       x-feature-ids: [OPS-01]
       x-design-status: "구현 계약"
+  /api/operator/overview:
+    get:
+      tags: ["서비스 운영"]
+      operationId: getOperatorOverview
+      summary: "운영 권한에 따라 대기 문의, 실패 발송, AI 호출 및 진행 중 장애를 요약"
+      description: "각 요약은 현재 운영 권한이 있을 때 제공한다. 팀 요약은 담당 팀에 한정한다."
+      responses:
+        "200":
+          description: "권한별 조회 시점 집계"
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "private, no-store" }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [viewerId, asOf]
+                properties:
+                  viewerId: { type: string, format: uuid, description: "응답을 요청한 현재 세션 계정" }
+                  asOf: { type: string, format: date-time }
+                  unanswered: { $ref: "#/components/schemas/OperatorOverviewQueue" }
+                  failedDeliveries: { $ref: "#/components/schemas/OperatorOverviewQueue" }
+                  activeIncidents: { $ref: "#/components/schemas/OperatorOverviewQueue" }
+                  ai:
+                    type: object
+                    required: [failed, limited, day, calls, dailyLimit, usageSource, costStatus]
+                    properties:
+                      failed: { type: integer, format: int64, minimum: 0, description: "보관 중인 실패 작업에서 일일 한도 제외" }
+                      limited: { type: integer, format: int64, minimum: 0, description: "보관 중인 일일 한도 도달 작업" }
+                      day: { type: string, format: date, description: "호출 원장을 집계한 서울 날짜" }
+                      calls: { type: integer, minimum: 0 }
+                      dailyLimit: { type: integer, minimum: 0 }
+                      usageSource: { type: string, enum: [INTERNAL_CALL_LEDGER] }
+                      costStatus: { type: string, enum: [NOT_CONNECTED] }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/operator/ai-usage:
     get:
       tags: ["서비스 운영"]
@@ -6872,6 +6908,13 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
   schemas:
+    OperatorOverviewQueue:
+      type: object
+      required: [count]
+      properties:
+        count: { type: integer, format: int64, minimum: 0 }
+        oldestId: { type: string, format: uuid, description: "상세로 이동할 가장 오래된 항목 ID" }
+        oldestAt: { type: string, format: date-time, description: "문의 접수, 발송 예약 또는 장애 탐지 시각" }
     PreparationUpdate:
       type: object
       additionalProperties: false

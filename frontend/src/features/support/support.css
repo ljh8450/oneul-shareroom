@@ -52,6 +52,29 @@
   background: var(--team-accent);
 }
 
+.operations-content {
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.operations-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 0.85rem;
+}
+
+.operations-overview-card {
+  align-content: start;
+  min-width: 0;
+}
+
+.operations-overview-card .operations-count {
+  font-size: 1.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 640px) {
   .workspace-nav:has(a[href='/operations']) {
     grid-template-columns: repeat(5, minmax(0, 1fr));

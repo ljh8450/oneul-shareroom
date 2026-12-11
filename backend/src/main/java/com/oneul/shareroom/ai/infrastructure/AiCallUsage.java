@@ -1,6 +1,7 @@
 package com.oneul.shareroom.ai.infrastructure;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -25,7 +26,11 @@ public class AiCallUsage {
     }
 
     public LocalDate today() {
-        return LocalDate.ofInstant(clock.instant(), ZoneId.of("Asia/Seoul"));
+        return dayOf(clock.instant());
+    }
+
+    public LocalDate dayOf(Instant instant) {
+        return LocalDate.ofInstant(instant, ZoneId.of("Asia/Seoul"));
     }
 
     @Transactional

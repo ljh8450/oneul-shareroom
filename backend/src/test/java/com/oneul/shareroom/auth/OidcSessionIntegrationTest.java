@@ -3700,6 +3700,21 @@ class OidcSessionIntegrationTest {
         assertError(operator.get("/api/operator/runs/" + foreignDelivery), 404, "NOT_FOUND");
         assertError(operator.postWithKey(ops + "/deliveries/" + foreignDelivery + "/retry", UUID.randomUUID().toString(), opsCsrf, null),
                 404, "NOT_FOUND");
+        var overview = operator.get("/api/operator/overview");
+        assertThat(overview.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(overview);
+        assertThat(overview.body()).doesNotContain(foreignDelivery.toString(),
+                json.readTree(foreignTicket.body()).path("id").asString(), "시작 알림을 못 받았어요");
+        var summary = json.readTree(overview.body());
+        assertThat(summary.path("viewerId").asString()).isEqualTo(account.toString());
+        assertThat(Instant.parse(summary.path("asOf").asString())).isNotNull();
+        assertThat(summary.at("/unanswered/count").asLong()).isEqualTo(1);
+        assertThat(summary.at("/unanswered/oldestId").asString()).isEqualTo(ticket.toString());
+        assertThat(summary.at("/failedDeliveries/count").asLong()).isEqualTo(2);
+        assertThat(summary.at("/failedDeliveries/oldestId").asString()).isEqualTo(notice.toString());
+        assertThat(summary.has("ai")).isFalse();
+        assertThat(summary.has("activeIncidents")).isFalse();
+        assertError(leader.get("/api/operator/overview"), 403, "FORBIDDEN");
         assertPrivateNoStore(operator.get(ops));
         var timeline = operator.get(ops + "/timeline");
         assertThat(timeline.statusCode()).isEqualTo(200);
@@ -3715,6 +3730,9 @@ class OidcSessionIntegrationTest {
         assertThat(operator.postWithKey(retry, retryKey, opsCsrf, null).statusCode()).isEqualTo(202);
         assertError(operator.postWithKey(retry, UUID.randomUUID().toString(), opsCsrf, null), 409, "DELIVERY_NOT_RETRYABLE");
         String runPath = "/api/operator/runs/" + notice;
+        var remaining = json.readTree(operator.get("/api/operator/overview").body()).path("failedDeliveries");
+        assertThat(remaining.path("count").asLong()).isEqualTo(1);
+        assertThat(remaining.path("oldestId").asString()).isEqualTo(notice.toString());
         var review = operator.postWithKey(runPath + "/review-requests", UUID.randomUUID().toString(), opsCsrf,
                 "{\"reason\":\"ATTENDANCE_UNCONFIRMED\",\"message\":\"참석 기록을 확인해 주세요\"}");
         assertThat(review.statusCode()).isEqualTo(201);
@@ -3749,7 +3767,11 @@ class OidcSessionIntegrationTest {
                 .contains("TICKET_VIEWED", "TIMELINE_VIEWED", "DELIVERY_REQUEUED", "CLOSED");
         assertThat(jdbc.queryForList("SELECT status FROM delivery_status_events WHERE delivery_id = ? ORDER BY id",
                 String.class, reminder)).containsSubsequence("PENDING", "FAILED", "PENDING");
+        var empty = json.readTree(operator.get("/api/operator/overview").body()).path("unanswered");
+        assertThat(empty.path("count").asLong()).isZero();
+        assertThat(empty.has("oldestId")).isFalse();
         jdbc.update("UPDATE operator_roles SET revoked_at = CURRENT_TIMESTAMP WHERE account_id = ? AND team_id = ?", account, teamId);
+        assertError(operator.get("/api/operator/overview"), 403, "FORBIDDEN");
         assertError(operator.get(ops), 403, "FORBIDDEN");
     }
 
@@ -4155,9 +4177,59 @@ class OidcSessionIntegrationTest {
         assertPrivateNoStore(history);
         assertThat(history.body()).contains("TICKET_PROMOTED").doesNotContain("외부로 나가면 안 되는 원문");
         assertThat(json.readTree(incidentOperator.get("/api/operator/incidents").body()).path("items")).hasSize(1);
+        var overview = json.readTree(incidentOperator.get("/api/operator/overview").body());
+        assertThat(overview.has("unanswered")).isFalse();
+        assertThat(overview.has("failedDeliveries")).isFalse();
+        assertThat(overview.has("ai")).isFalse();
+        long openCount = overview.at("/activeIncidents/count").asLong();
+        assertThat(openCount).isPositive();
         var recovered = incidentOperator.write(detail + "/recovered", "PUT", managerCsrf, null);
+        var after = json.readTree(incidentOperator.get("/api/operator/overview").body());
+        assertThat(after.at("/activeIncidents/count").asLong()).isEqualTo(openCount - 1);
         assertThat(recovered.statusCode()).isEqualTo(200);
         assertThat(json.readTree(recovered.body()).path("recoveredAt").isString()).isTrue();
+    }
+
+    @Test
+    void limitsOverviewToAiReadersAndSeparatesFailuresFromTheDailyLimit() throws Exception {
+        var reader = signIn("overview-ai-reader", "AI 통계 운영자");
+        UUID viewer = accountId(reader);
+        String overview = "/api/operator/overview";
+        assertError(reader.get(overview), 403, "FORBIDDEN");
+        try (var anonymous = HttpClient.newHttpClient()) {
+            assertError(anonymous.send(HttpRequest.newBuilder(app(overview)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()), 401, "AUTH_REQUIRED");
+        }
+        jdbc.update("INSERT INTO ai_usage_readers (account_id) VALUES (?)", viewer);
+        var previous = json.readTree(reader.get(overview).body()).path("ai");
+        var failed = UUID.randomUUID();
+        var limited = UUID.randomUUID();
+        try {
+            jdbc.update("""
+                    INSERT INTO ai_jobs(id, owner_id, kind, status, error_code)
+                    VALUES (?, ?, 'PERSONAL_TEXT', 'FAILED', 'PROVIDER_FAILED'),
+                           (?, ?, 'PERSONAL_TEXT', 'FAILED', 'DAILY_API_LIMIT')
+                    """, failed, viewer, limited, viewer);
+            var response = reader.get(overview);
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertPrivateNoStore(response);
+            var report = json.readTree(response.body());
+            assertThat(report.has("unanswered")).isFalse();
+            assertThat(report.has("failedDeliveries")).isFalse();
+            assertThat(report.has("activeIncidents")).isFalse();
+            assertThat(report.at("/ai/failed").asLong()).isEqualTo(previous.path("failed").asLong() + 1);
+            assertThat(report.at("/ai/limited").asLong()).isEqualTo(previous.path("limited").asLong() + 1);
+            assertThat(report.at("/ai/costStatus").asString()).isEqualTo("NOT_CONNECTED");
+            assertThat(report.at("/ai/usageSource").asString()).isEqualTo("INTERNAL_CALL_LEDGER");
+            assertThat(response.body()).doesNotContain(failed.toString(), limited.toString());
+            assertThat(reader.get("/api/operator/ai-usage").statusCode()).isEqualTo(200);
+            assertError(reader.get("/api/operator/runs"), 403, "FORBIDDEN");
+            assertError(reader.get("/api/operator/incidents"), 403, "FORBIDDEN");
+        } finally {
+            jdbc.update("DELETE FROM ai_jobs WHERE id IN (?, ?)", failed, limited);
+            jdbc.update("DELETE FROM ai_usage_readers WHERE account_id = ?", viewer);
+        }
+        assertError(reader.get(overview), 403, "FORBIDDEN");
     }
 
     private String incidentTicket(Browser writer, String csrf, UUID team) throws Exception {
@@ -5144,6 +5216,14 @@ class OidcSessionIntegrationTest {
             UUID operator = UUID.fromString(fixture.path("operatorId").asString());
             jdbc.update("INSERT INTO operator_roles (account_id, team_id) VALUES (?, ?)", operator, team);
             if (verifyIncidents) jdbc.update("INSERT INTO incident_operators (account_id) VALUES (?) ON CONFLICT DO NOTHING", operator);
+            if (fixture.hasNonNull("incidentReaderId")) {
+                jdbc.update("INSERT INTO incident_operators (account_id) VALUES (?) ON CONFLICT DO NOTHING",
+                        UUID.fromString(fixture.path("incidentReaderId").asString()));
+            }
+            if (fixture.hasNonNull("aiReaderId")) {
+                jdbc.update("INSERT INTO ai_usage_readers (account_id) VALUES (?) ON CONFLICT DO NOTHING",
+                        UUID.fromString(fixture.path("aiReaderId").asString()));
+            }
             if (verifyIncidents) jdbc.execute("""
                     ALTER TABLE meetings ADD CONSTRAINT smoke_meeting_error
                     CHECK (title <> 'smoke-failed-meeting') NOT VALID
