@@ -1,5 +1,6 @@
 package com.oneul.shareroom.incident;
 
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.file.Files;
@@ -20,7 +21,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import static com.oneul.shareroom.incident.IncidentData.Environment;
 
-/** Runs outside the application JVM and uses the application database after Flyway has applied V19. */
+/** Runs outside the application JVM and uses the application database after the application has applied Flyway migrations. */
 public final class IncidentRelay {
     private static final Logger LOG = LoggerFactory.getLogger(IncidentRelay.class);
 
@@ -44,7 +45,10 @@ public final class IncidentRelay {
         var environment = Environment.valueOf(System.getenv().getOrDefault("SHAREROOM_INCIDENT_ENVIRONMENT", "LOCAL"));
         String repo = System.getenv("SHAREROOM_INCIDENT_GITHUB_REPOSITORY");
         String health = System.getenv("SHAREROOM_INCIDENT_HEALTH_URL");
-        if (repo == null && health == null) throw new IllegalArgumentException("Configure a GitHub repository or a health URL");
+        String alertTokenFile = System.getenv("SHAREROOM_INCIDENT_ALERT_TOKEN_FILE");
+        if (repo == null && health == null && alertTokenFile == null) {
+            throw new IllegalArgumentException("Configure GitHub, public health or an alert receiver");
+        }
 
         var config = new HikariConfig();
         config.setJdbcUrl(required("SPRING_DATASOURCE_URL"));
@@ -58,7 +62,8 @@ public final class IncidentRelay {
              var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4))
                      .followRedirects(HttpClient.Redirect.NEVER).build();
              var monitor = health == null ? null : new HealthMonitor(Path.of(required("SHAREROOM_INCIDENT_MONITOR_STATE")),
-                     json, clock, environment, count("SHAREROOM_INCIDENT_FAILURE_SAMPLES", 3), count("SHAREROOM_INCIDENT_RECOVERY_SAMPLES", 2));
+                     json, clock, environment, count("SHAREROOM_INCIDENT_FAILURE_SAMPLES", environment == Environment.PILOT ? 5 : 3),
+                     count("SHAREROOM_INCIDENT_RECOVERY_SAMPLES", 2));
              var tasks = Executors.newScheduledThreadPool(2)) {
             var jdbc = new JdbcTemplate(db);
             jdbc.setQueryTimeout(10);
@@ -68,7 +73,7 @@ public final class IncidentRelay {
                         Long.parseLong(required("SHAREROOM_INCIDENT_GITHUB_APP_ID")),
                         Long.parseLong(required("SHAREROOM_INCIDENT_GITHUB_INSTALLATION_ID")),
                         GitHubIssues.privateKey(Files.readString(Path.of(required("SHAREROOM_INCIDENT_GITHUB_KEY_FILE")))),
-                        client, json, clock);
+                        client, json, clock, System.getenv("SHAREROOM_INCIDENT_GITHUB_ASSIGNEE"));
                 var delivery = new IncidentDelivery(store, github, environment, clock);
                 tasks.scheduleWithFixedDelay(() -> runOne(delivery::processNext), 0, 2, TimeUnit.SECONDS);
             }
@@ -83,11 +88,17 @@ public final class IncidentRelay {
                     monitor.deliverPending(store);
                 }), 0, count("SHAREROOM_INCIDENT_HEALTH_INTERVAL_SECONDS", 60), TimeUnit.SECONDS);
             }
-            LOG.info("Incident relay running for {}", environment);
-            var stopped = new CountDownLatch(1);
-            Runtime.getRuntime().addShutdownHook(new Thread(stopped::countDown));
-            stopped.await();
-            tasks.shutdownNow();
+            try (var webhook = alertTokenFile == null ? null : new AlertWebhook(
+                    new InetSocketAddress(System.getenv().getOrDefault("SHAREROOM_INCIDENT_ALERT_BIND", "127.0.0.1"),
+                            count("SHAREROOM_INCIDENT_ALERT_PORT", 8081)),
+                    Files.readString(Path.of(alertTokenFile)).strip(), store, environment, clock, json,
+                    AlertWebhook.prometheus(URI.create(required("SHAREROOM_INCIDENT_PROMETHEUS_URL")), client, json))) {
+                LOG.info("Incident relay running for {}", environment);
+                var stopped = new CountDownLatch(1);
+                Runtime.getRuntime().addShutdownHook(new Thread(stopped::countDown));
+                stopped.await();
+                tasks.shutdownNow();
+            }
         }
     }
 

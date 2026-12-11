@@ -32,7 +32,7 @@ final class IncidentDelivery {
         State stop = checking ? State.MANUAL : State.BLOCKED;
 
         switch (result.outcome()) {
-            case LINKED -> store.finish(work, State.LINKED, null, now, result.link(), null);
+            case LINKED -> store.finish(work, State.LINKED, result.error(), now, result.link(), null);
             case REJECTED -> store.finish(work, stop, result.error(), now, null, null);
             case RETRY -> store.finish(work, exhausted ? stop : retry, result.error(), delay, null, null);
             case RATE_LIMIT -> {

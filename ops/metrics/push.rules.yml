@@ -1,0 +1,18 @@
+groups:
+  - name: push
+    rules:
+      - record: shareroom:push_backlog_clear
+        expr: |
+          (count(shareroom_push_oldest_delay_seconds{job="shareroom"} >= 0) == bool 4)
+          * (max(shareroom_push_oldest_delay_seconds{job="shareroom"} >= 0) < bool 300)
+          * (min(up{job="shareroom"}) == bool 1)
+      - alert: ShareRoomPushBacklog
+        expr: |
+          max(shareroom_push_oldest_delay_seconds{job="shareroom"} >= 0) >= 300
+          and on() (max(up{job="shareroom"}) == 1)
+        for: 2m
+        keep_firing_for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "푸시 발송 적체"

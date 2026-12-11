@@ -1,0 +1,16 @@
+route:
+  receiver: incident-relay
+  group_by: [alertname]
+  group_wait: 5s
+  group_interval: 15s
+  repeat_interval: 5m
+receivers:
+  - name: incident-relay
+    webhook_configs:
+      - url: http://relay:8081/internal/alertmanager
+        send_resolved: true
+        timeout: 10s
+        http_config:
+          follow_redirects: false
+          authorization:
+            credentials_file: /run/secrets/INCIDENT_ALERT_TOKEN

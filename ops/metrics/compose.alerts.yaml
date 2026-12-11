@@ -1,0 +1,44 @@
+services:
+  prometheus:
+    volumes:
+      - ./prometheus-alerts.yml:/etc/prometheus/prometheus.yml:ro
+      - ./push.rules.yml:/etc/prometheus/push.rules.yml:ro
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager", "--cluster.listen-address="]
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager:/alertmanager
+    secrets: [INCIDENT_ALERT_TOKEN]
+    networks: [metrics]
+  relay:
+    image: eclipse-temurin:25.0.5.1_2-jre-noble
+    command: ["java", "-Dloader.main=com.oneul.shareroom.incident.IncidentRelay", "-cp", "/app/shareroom.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/metrics
+      SPRING_DATASOURCE_USERNAME: metrics
+      SPRING_DATASOURCE_PASSWORD: metrics-local
+      SHAREROOM_INCIDENT_HEALTH_URL: http://app:8080/actuator/health
+      SHAREROOM_INCIDENT_MONITOR_STATE: /relay/health.json
+      SHAREROOM_INCIDENT_ALERT_TOKEN_FILE: /run/secrets/INCIDENT_ALERT_TOKEN
+      SHAREROOM_INCIDENT_ALERT_BIND: 0.0.0.0
+      SHAREROOM_INCIDENT_PROMETHEUS_URL: http://prometheus:9090
+    volumes:
+      - type: bind
+        source: ../../backend/build/libs/oneul-shareroom-backend-0.1.0-SNAPSHOT.jar
+        target: /app/shareroom.jar
+        read_only: true
+        bind:
+          create_host_path: false
+      - relay:/relay
+    secrets: [INCIDENT_ALERT_TOKEN]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [metrics]
+volumes:
+  alertmanager:
+  relay:
+secrets:
+  INCIDENT_ALERT_TOKEN:
+    file: "${SHAREROOM_INCIDENT_ALERT_TOKEN_FILE:?Set path to the local incident webhook token file}"

@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.KeyPair;
@@ -16,6 +18,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -57,6 +60,7 @@ class IncidentRelayIntegrationTest {
     @BeforeEach
     void prepare() {
         when(clock.instant()).thenAnswer(call -> time.get());
+        jdbc.update("DELETE FROM incident_delivery_alerts");
         jdbc.update("DELETE FROM incident_actions");
         jdbc.update("DELETE FROM incident_monitor_events");
         jdbc.update("DELETE FROM incidents");
@@ -234,6 +238,92 @@ class IncidentRelayIntegrationTest {
         }
     }
 
+    @Test
+    void receivesBacklogAndHealthAlertsWithoutDuplicateAssigneeNotifications() throws Exception {
+        var clear = new AtomicBoolean(false);
+        var token = UUID.randomUUID().toString();
+        Path state = folder.resolve("cold-start.json");
+        try (var client = HttpClient.newHttpClient();
+             var webhook = new AlertWebhook(new InetSocketAddress("127.0.0.1", 0), token, store, Environment.PILOT,
+                     clock, json, clear::get);
+             var provider = new MockGitHub(Reply.SUCCESS);
+             var monitor = new HealthMonitor(state, json, clock, Environment.PILOT, 5, 2)) {
+            var sender = provider.delivery(client, "oncall-fixture");
+            var started = NOW.minusSeconds(2).plusNanos(123_456_789);
+            assertThat(alert(client, webhook, "wrong", "ShareRoomPushBacklog", "firing", started)).isEqualTo(401);
+            assertThat(alert(client, webhook, token, "OtherAlert", "firing", started)).isEqualTo(400);
+            assertThat(alert(client, webhook, token, "ShareRoomPushBacklog", "firing", started)).isEqualTo(204);
+            UUID push = onlyIncident();
+            assertThat(store.get(push).kind()).isEqualTo(Kind.DELIVERY_DELAY);
+            assertThat(alert(client, webhook, token, "ShareRoomPushBacklog", "firing", started)).isEqualTo(204);
+            assertThat(alert(client, webhook, token, "ShareRoomPushBacklog", "resolved", started)).isEqualTo(503);
+            assertThat(store.get(push).recoveredAt()).isNull();
+            assertThat(sender.processNext()).isTrue();
+            assertThat(sender.processNext()).isFalse();
+            assertThat(provider.issue.get().path("assignees").get(0).path("login").asString()).isEqualTo("oncall-fixture");
+            assertThat(provider.issue.get().path("body").asString()).doesNotContain("synthetic-raw-label");
+            assertThat(store.get(push).errorCode()).isNull();
+
+            // Alertmanager reevaluation or restart can give repeated firing a newer start time.
+            var replacement = started.plusSeconds(1);
+            assertThat(alert(client, webhook, token, "ShareRoomPushBacklog", "firing", replacement)).isEqualTo(204);
+            assertThat(onlyIncident()).isEqualTo(push);
+            clear.set(true);
+            assertThat(alert(client, webhook, token, "ShareRoomPushBacklog", "resolved", started)).isEqualTo(204);
+            assertThat(store.get(push).recoveredAt()).isNull();
+            time.set(NOW.plusSeconds(10));
+            assertThat(alert(client, webhook, token, "ShareRoomPushBacklog", "resolved", replacement)).isEqualTo(204);
+            assertThat(alert(client, webhook, token, "ShareRoomPushBacklog", "firing", replacement)).isEqualTo(204);
+            assertThat(store.get(push).recoveredAt()).isEqualTo(time.get());
+            assertThat(store.history(push)).extracting(Action::action)
+                    .containsExactly("RECOVERY_CONFIRMED", "MONITOR_RECOVERED", "LINKED", "ISSUE_REQUEST_STARTED", "MONITOR_DETECTED");
+
+            // Four stalled probes followed by a good one represent a cold startup within the pilot tolerance.
+            for (int sample = 0; sample < 4; sample++) monitor.sample(false);
+            monitor.sample(true);
+            monitor.deliverPending(store);
+            assertThat(onlyIncident()).isEqualTo(push);
+            for (int sample = 0; sample < 6; sample++) monitor.sample(false);
+            monitor.deliverPending(store);
+            var outage = jdbc.queryForObject("SELECT id FROM incidents WHERE kind='UNAVAILABLE'", UUID.class);
+            assertThat(outage).isNotEqualTo(push);
+            assertThat(sender.processNext()).isTrue();
+            assertThat(sender.processNext()).isFalse();
+            assertThat(provider.creates.get()).isEqualTo(2);
+            assertThat(provider.issue.get().path("assignees").get(0).path("login").asString()).isEqualTo("oncall-fixture");
+            time.set(NOW.plusSeconds(20));
+            monitor.sample(true);
+            monitor.deliverPending(store);
+            assertThat(store.get(outage).recoveredAt()).isNull();
+            monitor.sample(true);
+            monitor.deliverPending(store);
+            assertThat(store.get(outage).recoveredAt()).isEqualTo(time.get());
+            assertThat(store.history(outage)).extracting(Action::action).contains("MONITOR_DETECTED", "LINKED", "MONITOR_RECOVERED");
+        }
+    }
+
+    @Test
+    void keepsIssueLinkAndRecordsThatGitHubDidNotApplyTheAssignee() throws Exception {
+        detect(UUID.randomUUID());
+        try (var provider = new MockGitHub(Reply.ASSIGNEE_IGNORED); var client = HttpClient.newHttpClient()) {
+            assertThat(provider.delivery(client, "oncall-fixture").processNext()).isTrue();
+            var incident = store.get(onlyIncident());
+            assertThat(incident.state()).isEqualTo(State.LINKED);
+            assertThat(incident.errorCode()).isEqualTo("GITHUB_ASSIGNEE_NOT_APPLIED");
+        }
+    }
+
+    private int alert(HttpClient client, AlertWebhook webhook, String token, String name, String status, Instant started)
+            throws IOException, InterruptedException {
+        var body = json.createObjectNode();
+        var alert = body.putArray("alerts").addObject().put("status", status).put("startsAt", started.toString());
+        alert.putObject("labels").put("alertname", name).put("example", "synthetic-raw-label");
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + webhook.port() + "/internal/alertmanager"))
+                .header("Authorization", "Bearer " + token)
+                .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
+        return client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+
     private void detect(UUID episode) { store.observe(Environment.PILOT, new Observation(episode, time.get(), false)); }
     private void recover(UUID episode) { store.observe(Environment.PILOT, new Observation(episode, time.get(), true)); }
     private UUID onlyIncident() {
@@ -247,7 +337,7 @@ class IncidentRelayIntegrationTest {
         try (request) { request.getResponseBody().write(bytes); }
     }
 
-    enum Reply { SUCCESS, RATE_LIMIT, DENIED, LOST_WITH_RECEIPT }
+    enum Reply { SUCCESS, RATE_LIMIT, DENIED, LOST_WITH_RECEIPT, ASSIGNEE_IGNORED }
 
     private final class MockGitHub implements AutoCloseable {
         private final HttpServer server;
@@ -269,8 +359,12 @@ class IncidentRelayIntegrationTest {
         }
 
         IncidentDelivery delivery(HttpClient client) {
+            return delivery(client, null);
+        }
+
+        IncidentDelivery delivery(HttpClient client, String assignee) {
             return new IncidentDelivery(store, new GitHubIssues(URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
-                    "ops-fixture/incidents", 41, 42, key.getPrivate(), client, json, clock), Environment.PILOT, clock);
+                    "ops-fixture/incidents", 41, 42, key.getPrivate(), client, json, clock, assignee), Environment.PILOT, clock);
         }
 
         private void token(HttpExchange request) throws IOException {
@@ -312,9 +406,13 @@ class IncidentRelayIntegrationTest {
                     respond(request, 429, "{}");
                 }
                 case DENIED -> respond(request, 403, "{}");
-                case SUCCESS, LOST_WITH_RECEIPT -> {
+                case SUCCESS, LOST_WITH_RECEIPT, ASSIGNEE_IGNORED -> {
                     var accepted = json.createObjectNode().put("number", 77).put("body", payload.path("body").asString());
                     accepted.putObject("performed_via_github_app").put("id", 41);
+                    if (next.get() != Reply.ASSIGNEE_IGNORED) {
+                        var assignees = accepted.putArray("assignees");
+                        for (var name : payload.path("assignees")) assignees.addObject().put("login", name.asString());
+                    }
                     issue.set(accepted);
                     if (next.get() == Reply.LOST_WITH_RECEIPT) request.close();
                     else respond(request, 201, json.writeValueAsString(accepted));
