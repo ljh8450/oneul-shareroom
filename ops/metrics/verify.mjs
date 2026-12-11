@@ -50,7 +50,7 @@ const ai = 'sum(shareroom_ai_jobs_completed_total{outcome=~"failed|unconfigured"
 const scalar = async expression => (await query(expression))[0]?.value;
 const dashboard = await fetch(grafana + '/api/dashboards/uid/' + dashboardUid, { headers: grafanaHeaders });
 assert.equal(dashboard.status, 200);
-assert.equal((await dashboard.json()).dashboard.panels.length, 6);
+assert.equal((await dashboard.json()).dashboard.panels.length, 7);
 assert.equal(await status(grafana + '/api/dashboards/uid/' + dashboardUid), 401);
 assert.equal(await status(app + '/actuator/health'), 200);
 assert.equal(await status(app + '/actuator/prometheus'), 401);
@@ -119,7 +119,7 @@ try {
   const allowedLabels = new Set(['route', 'method', 'status', 'le', 'queue', 'outcome', 'pool']);
   const labels = [...raw.matchAll(/([A-Za-z_][A-Za-z0-9_]*)="/g)].map(match => match[1]);
   assert.ok(labels.every(label => allowedLabels.has(label)));
-  const result = { status: 'passed', before, after, exposedLabels: [...new Set(labels)].sort(), panels: 6 };
+  const result = { status: 'passed', before, after, exposedLabels: [...new Set(labels)].sort(), panels: 7 };
   if (output) await writeFile(output, JSON.stringify(result, null, 2) + '\n');
   console.log(JSON.stringify(result));
 } finally {

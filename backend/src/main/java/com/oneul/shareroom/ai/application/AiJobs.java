@@ -1,5 +1,7 @@
 package com.oneul.shareroom.ai.application;
 
+import com.oneul.shareroom.monitoring.ObservedJob;
+import com.oneul.shareroom.monitoring.ObservedJob.Outcome;
 import com.oneul.shareroom.ai.domain.AiJobRequest;
 import com.oneul.shareroom.ai.domain.AiValues;
 
@@ -334,10 +336,9 @@ public class AiJobs {
         authorize(job);
     }
 
-    enum Completion { SUCCESS, DAILY_LIMIT, UNCONFIGURED, FAILED }
-
     @Transactional
-    public Completion finish(Work work, JsonNode response, String error) {
+    @ObservedJob(ObservedJob.Kind.AI)
+    public Outcome finish(Work work, JsonNode response, String error) {
         var job = locked(work.job.owner, work.job.id);
         if (!job.status.equals("RUNNING")) return null;
         JsonNode result = null;
@@ -357,11 +358,11 @@ public class AiJobs {
                 job.id,
                 work.token);
         if (completed == 0) return null;
-        if (error == null) return Completion.SUCCESS;
+        if (error == null) return Outcome.SUCCESS;
         return switch (error) {
-            case "DAILY_API_LIMIT" -> Completion.DAILY_LIMIT;
-            case "PROVIDER_UNCONFIGURED" -> Completion.UNCONFIGURED;
-            default -> Completion.FAILED;
+            case "DAILY_API_LIMIT" -> Outcome.DAILY_LIMIT;
+            case "PROVIDER_UNCONFIGURED" -> Outcome.UNCONFIGURED;
+            default -> Outcome.FAILED;
         };
     }
 

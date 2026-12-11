@@ -3,11 +3,6 @@ package com.oneul.shareroom.ai.application;
 import com.oneul.shareroom.ai.infrastructure.AiCallUsage;
 import com.oneul.shareroom.ai.infrastructure.AiProvider;
 
-import io.micrometer.core.instrument.Counter;
-import io.micrometer.core.instrument.MeterRegistry;
-import java.util.EnumMap;
-import java.util.Locale;
-import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -23,17 +18,12 @@ class AiWorker {
     private final JdbcTemplate db;
 
     private final AiCallUsage usage;
-    private final Map<AiJobs.Completion, Counter> completed = new EnumMap<>(AiJobs.Completion.class);
 
-    AiWorker(AiJobs jobs, AiProvider provider, JdbcTemplate db, AiCallUsage usage, MeterRegistry registry) {
+    AiWorker(AiJobs jobs, AiProvider provider, JdbcTemplate db, AiCallUsage usage) {
         this.usage = usage;
         this.jobs = jobs;
         this.provider = provider;
         this.db = db;
-        for (var outcome : AiJobs.Completion.values()) {
-            completed.put(outcome, registry.counter("shareroom.ai.jobs.completed",
-                    "outcome", outcome.name().toLowerCase(Locale.ROOT)));
-        }
     }
 
     private final java.util.concurrent.atomic.AtomicBoolean busy =
@@ -67,22 +57,18 @@ class AiWorker {
                 usage.reserve(work.job().kind(), operation);
             });
         } catch (AiCallUsage.LimitReached limit) {
-            observe(jobs.finish(work, null, "DAILY_API_LIMIT"));
+            jobs.finish(work, null, "DAILY_API_LIMIT");
             return;
         } catch (RuntimeException failed) {
-            observe(jobs.finish(
+            jobs.finish(
                     work,
                     null,
                     "PROVIDER_UNCONFIGURED".equals(failed.getMessage())
                             ? "PROVIDER_UNCONFIGURED"
-                            : "PROVIDER_FAILED"));
+                            : "PROVIDER_FAILED");
             return;
         }
-        observe(jobs.finish(work, result, null));
-    }
-
-    private void observe(AiJobs.Completion outcome) {
-        if (outcome != null) completed.get(outcome).increment();
+        jobs.finish(work, result, null);
     }
 
     @Scheduled(fixedDelay = 3600000)

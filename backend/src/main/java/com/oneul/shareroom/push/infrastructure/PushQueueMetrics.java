@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -37,11 +38,14 @@ class PushQueueMetrics {
 
     private final JdbcTemplate jdbc;
     private final Clock clock;
-    private volatile Map<String, Sample> samples = Map.of();
+    private final Duration maxAge;
+    private volatile Snapshot snapshot = new Snapshot(Instant.MIN, Map.of());
 
-    PushQueueMetrics(JdbcTemplate jdbc, Clock clock, MeterRegistry registry) {
+    PushQueueMetrics(JdbcTemplate jdbc, Clock clock, MeterRegistry registry,
+            @Value("${shareroom.metrics.push-refresh-ms:30000}") long refreshMillis) {
         this.jdbc = jdbc;
         this.clock = clock;
+        this.maxAge = Duration.ofMillis(refreshMillis).multipliedBy(2);
         for (String queue : QUEUES) {
             Gauge.builder("shareroom.push.backlog", this, metrics -> metrics.sample(queue).pending())
                     .tag("queue", queue).description("Due push work by queue").register(registry);
@@ -55,7 +59,7 @@ class PushQueueMetrics {
         Instant now = clock.instant();
         Timestamp at = Timestamp.from(now);
         try {
-            samples = jdbc.query(ROW_COUNTS, rows -> {
+            Map<String, Sample> samples = jdbc.query(ROW_COUNTS, rows -> {
                 var next = new java.util.HashMap<String, Sample>();
                 while (rows.next()) {
                     Timestamp oldest = rows.getTimestamp("oldest");
@@ -64,16 +68,23 @@ class PushQueueMetrics {
                 }
                 return Map.copyOf(next);
             }, at, at, at, at, at, Timestamp.from(now.minusSeconds(3600)), at);
+            snapshot = new Snapshot(now, samples);
         } catch (DataAccessException failure) {
-            samples = Map.of();
+            snapshot = new Snapshot(now, Map.of());
             LoggerFactory.getLogger(PushQueueMetrics.class).warn("Push queue metrics unavailable ({})",
                     failure.getClass().getSimpleName());
         }
     }
 
     private Sample sample(String queue) {
-        return samples.getOrDefault(queue, new Sample(Double.NaN, Double.NaN));
+        Snapshot current = snapshot;
+        if (current.sampledAt().isBefore(clock.instant().minus(maxAge))) return Sample.MISSING;
+        return current.samples().getOrDefault(queue, Sample.MISSING);
     }
 
-    private record Sample(double pending, double delay) {}
+    private record Snapshot(Instant sampledAt, Map<String, Sample> samples) {}
+
+    private record Sample(double pending, double delay) {
+        private static final Sample MISSING = new Sample(Double.NaN, Double.NaN);
+    }
 }
