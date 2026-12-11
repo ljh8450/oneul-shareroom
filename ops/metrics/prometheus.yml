@@ -1,0 +1,10 @@
+global:
+  scrape_interval: 15s
+  scrape_timeout: 5s
+scrape_configs:
+  - job_name: shareroom
+    metrics_path: /actuator/prometheus
+    authorization:
+      credentials_file: /run/secrets/SHAREROOM_METRICS_TOKEN
+    static_configs:
+      - targets: ["app:8080"]

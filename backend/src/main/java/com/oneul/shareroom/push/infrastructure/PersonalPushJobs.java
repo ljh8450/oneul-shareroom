@@ -15,12 +15,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class PersonalPushJobs {
-    private static final String DEVICES = """
+    static final String DEVICES = """
             FROM personal_reminder_schedule r JOIN push_subscriptions s ON s.account_id=r.owner_id AND s.revoked_at IS NULL
             LEFT JOIN personal_reminder_deliveries d ON (d.reminder_id,d.subscription_id,d.due_at)=(r.id,s.id,r.remind_at)
             WHERE r.enabled AND r.remind_at<=? AND r.remind_at>?
             """;
-    private static final String AVAILABLE = " AND (d.outcome IS NULL OR (d.outcome IN ('RETRY','PREPARING') AND d.retry_at<=?))";
+    static final String AVAILABLE = " AND (d.outcome IS NULL OR (d.outcome IN ('RETRY','PREPARING') AND d.retry_at<=?))";
     private static final String KEY = " WHERE reminder_id=? AND subscription_id=? AND due_at=?";
     private final JdbcTemplate jdbc;
     private final Clock clock;

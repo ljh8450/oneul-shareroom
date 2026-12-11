@@ -59,6 +59,15 @@ class ShareroomApplicationTest {
     }
 
     @Test
+    void leavesPrometheusUnexposedWithoutTheMetricsProfile() {
+        var status = RestClient.create("http://127.0.0.1:" + port)
+                .get().uri("/actuator/prometheus")
+                .exchange((request, response) -> response.getStatusCode());
+
+        assertThat(status).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
     void appliesFlywayMigrationsToAnEmptyDatabase() {
         var versions = jdbc.queryForList("""
                 SELECT version

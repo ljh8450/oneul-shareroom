@@ -334,10 +334,12 @@ public class AiJobs {
         authorize(job);
     }
 
+    enum Completion { SUCCESS, DAILY_LIMIT, UNCONFIGURED, FAILED }
+
     @Transactional
-    public void finish(Work work, JsonNode response, String error) {
+    public Completion finish(Work work, JsonNode response, String error) {
         var job = locked(work.job.owner, work.job.id);
-        if (!job.status.equals("RUNNING")) return;
+        if (!job.status.equals("RUNNING")) return null;
         JsonNode result = null;
         if (error == null) {
             try {
@@ -347,13 +349,20 @@ public class AiJobs {
                 error = "SOURCE_OR_RESULT_INVALID";
             }
         }
-        db.update(
+        int completed = db.update(
                 "UPDATE ai_jobs SET result=?::jsonb,status=?,error_code=?,attempt=NULL WHERE id=? AND attempt=?",
                 result == null ? null : result.toString(),
                 error == null ? "REVIEW" : "FAILED",
                 error,
                 job.id,
                 work.token);
+        if (completed == 0) return null;
+        if (error == null) return Completion.SUCCESS;
+        return switch (error) {
+            case "DAILY_API_LIMIT" -> Completion.DAILY_LIMIT;
+            case "PROVIDER_UNCONFIGURED" -> Completion.UNCONFIGURED;
+            default -> Completion.FAILED;
+        };
     }
 
     private ObjectNode review(Job job, JsonNode response) {
