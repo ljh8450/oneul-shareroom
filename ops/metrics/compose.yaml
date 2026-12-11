@@ -1,0 +1,79 @@
+name: shareroom-metrics
+
+services:
+  postgres:
+    image: postgres:17.12
+    environment:
+      POSTGRES_DB: metrics
+      POSTGRES_USER: metrics
+      POSTGRES_PASSWORD: metrics-local
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U metrics -d metrics"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+    networks: [metrics]
+  app:
+    image: eclipse-temurin:25.0.5.1_2-jre-noble
+    command: ["java", "-jar", "/app/shareroom.jar"]
+    environment:
+      SPRING_PROFILES_ACTIVE: metrics
+      SPRING_CONFIG_IMPORT: configtree:/run/secrets/
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/metrics
+      SPRING_DATASOURCE_USERNAME: metrics
+      SPRING_DATASOURCE_PASSWORD: metrics-local
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: 2
+      SHAREROOM_AI_API_KEY: ""
+      SHAREROOM_PUSH_WORKER_ENABLED: "false"
+      SHAREROOM_NOTICES_SCHEDULER_ENABLED: "false"
+    volumes:
+      - type: bind
+        source: ../../backend/build/libs/oneul-shareroom-backend-0.1.0-SNAPSHOT.jar
+        target: /app/shareroom.jar
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets: [SHAREROOM_METRICS_TOKEN]
+    ports: ["127.0.0.1:18080:8080"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [metrics, ui]
+  prometheus:
+    image: prom/prometheus:v3.13.7
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    secrets: [SHAREROOM_METRICS_TOKEN]
+    networks: [metrics]
+  grafana:
+    image: grafana/grafana:13.4.0-ubuntu
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/GRAFANA_PASSWORD
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports: ["127.0.0.1:13000:3000"]
+    volumes:
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./dashboard.json:/etc/shareroom-metrics/dashboard.json:ro
+      - grafana:/var/lib/grafana
+    secrets: [GRAFANA_PASSWORD]
+    networks: [metrics, ui]
+
+networks:
+  metrics:
+    internal: true
+    enable_ipv6: false
+  ui:
+    enable_ipv6: false
+volumes:
+  prometheus:
+  grafana:
+secrets:
+  SHAREROOM_METRICS_TOKEN:
+    file: "${SHAREROOM_METRICS_TOKEN_FILE:?Set path to the local scraper token file}"
+  GRAFANA_PASSWORD:
+    file: "${SHAREROOM_GRAFANA_PASSWORD_FILE:?Set path to the local Grafana password file}"
