@@ -29,6 +29,22 @@ Prometheus와 PostgreSQL은 Compose 내부망에 있고 호스트 포트를 게�
 3. 푸시 건수와 최장 지연을 함께 확인해 대량 유입과 처리 정체를 구분한다. AI는 한도 도달과 공급자 오류를 구별한다.
 4. 서비스 앱의 운영 화면에서 문의, 발송 이력, AI 사용량을 권한별로 열어 조치한다. Prometheus Bearer 토큰은 수집기에 두고 React 화면에는 연결하지 않는다.
 
+## 발송 적체 경보와 복구 리허설
+
+리허설은 전용 Docker 프로젝트에서 다음 순서로 실행한다. Alertmanager와 장애 릴레이는 내부망에 배치한다. 앱 서버를 중단해도 릴레이·Prometheus·Alertmanager·PostgreSQL은 계속 실행된다.
+
+1. 위의 토큰과 비밀번호 파일에 더해 32자 이상 임의 문자열을 담은 별도 파일을 준비한다. `SHAREROOM_INCIDENT_ALERT_TOKEN_FILE`에 파일 경로를 지정한다.
+2. 검증용 JAR를 만든 뒤 `docker compose -p shareroom-alerts-drill -f ops/metrics/compose.yaml -f ops/metrics/compose.alerts.yaml up -d`를 실행한다.
+3. `node ops/metrics/verify-alerts.mjs shareroom-alerts-drill timeline.json`을 실행한다. 합성 발송을 만들고 앱을 중단한 뒤 재시작한다. Grafana의 인증된 데이터 소스에서 규칙을 확인하고, 두 장애의 탐지·복구 시각과 이력을 JSON에 남긴다. 이미 장애 기록이 있는 프로젝트는 새 이름으로 시작한다.
+4. 같은 두 Compose 파일과 프로젝트 이름으로 `stop`을 실행한다. 리허설 기록은 볼륨에 남는다.
+
+| 신호 | 최초 임계값 | 복구 판단 |
+| --- | --- | --- |
+| 발송 적체 | 대기 중인 발송의 최장 지연이 300초 이상이고 앱 수집이 정상인 상태가 2분 지속 | 30초 유지 구간 뒤 Alertmanager가 resolved를 전달한다. 릴레이는 앱이 수집되고 네 큐 모두 유효하며 최장 지연이 300초 미만일 때에만 복구한다. |
+| 앱 중단 | 격리·일반 환경은 60초 간격으로 연속 3회 실패. 파일럿 기본값은 콜드 스타트 여유를 위해 연속 5회 실패 | `/actuator/health`의 `200 UP`을 연속 2회 확인한다. |
+
+리허설의 담당자 통지는 합성 GitHub 수신기에 보내 검증한다. 실제 환경에서 지정 담당자가 받은 시각과 장애 상세를 연 시각은 파일럿 운영 인수 때 별도로 기록한다. [Alertmanager 웹훅 설정](https://prometheus.io/docs/alerting/latest/configuration/#webhook_config) · [GitHub 장애 이슈 연동](../../docs/incident-relay.md)
+
 ## 파일럿 운영
 
 Render Free에서는 비공개 인바운드가 지원되지 않고 인바운드 요청이 15분 없으면 앱이 절전한다. 15초 간격 상시 수집은 이 절전 동작에 영향을 주므로 Free 파일럿에는 수집기를 새로 붙이지 않는다. 격리 환경은 기존 로컬 Docker를 사용해 추가 클라우드 청구가 없다. 상시 수집이 필요한 운영 환경에서는 앱과 같은 리전의 비공개 수집기와 영속 디스크 비용을 배포 때 함께 확정한다. [Render Free 동작](https://render.com/docs/free) · [Grafana 프로비저닝](https://grafana.com/docs/grafana/latest/administration/provisioning/)

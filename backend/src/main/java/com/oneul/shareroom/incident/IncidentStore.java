@@ -22,6 +22,7 @@ import static com.oneul.shareroom.incident.IncidentData.*;
 @Repository
 public class IncidentStore {
     private static final Classification HEALTH = new Classification(Kind.UNAVAILABLE, Component.WEB, Impact.SERVICE_WIDE);
+    private static final Classification PUSH = new Classification(Kind.DELIVERY_DELAY, Component.PUSH, Impact.PARTIAL);
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final Clock clock;
@@ -52,24 +53,63 @@ public class IncidentStore {
     }
 
     void observe(Environment environment, Observation observation) {
+        tx.executeWithoutResult(status -> observe(environment, HEALTH, observation));
+    }
+
+    private void observe(Environment environment, Classification type, Observation observation) {
+        lockFingerprint(environment, type);
+        var previous = jdbc.queryForList("""
+                SELECT e.incident_id FROM incident_monitor_events e JOIN incidents i ON i.id = e.incident_id
+                WHERE e.episode_id = ? AND i.environment = ?
+                """, UUID.class, observation.episodeId(), environment.name()).stream().findFirst();
+        if (observation.recovered()) {
+            if (previous.isPresent()) recoverMonitor(previous.get(), observation);
+            return;
+        }
+        if (previous.isPresent()) return;
+        UUID incident = open(environment, type, observation.at());
+        jdbc.update("INSERT INTO incident_monitor_events (episode_id, incident_id) VALUES (?, ?)",
+                observation.episodeId(), incident);
+        action(incident, null, "MONITOR_DETECTED", observation.at(), null);
+    }
+
+    boolean deliveryAlertResolutionPending(Environment environment, Instant started) {
+        Instant timestamp = started.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        return readDeliveryAlert(environment).map(previous -> timestamp.isAfter(previous.started())
+                || timestamp.equals(previous.started()) && previous.activeEpisode() != null).orElse(true);
+    }
+
+    void observeDeliveryAlert(Environment environment, Instant started, boolean resolved, Instant received) {
+        // PostgreSQL stores microseconds. Normalize before comparing a redelivery to its stored watermark.
+        Instant timestamp = started.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         tx.executeWithoutResult(status -> {
-            // Reports and recovery serialize on the same fingerprint that has the partial unique index.
-            lockFingerprint(environment, HEALTH);
-            var previous = jdbc.queryForList("""
-                    SELECT e.incident_id FROM incident_monitor_events e JOIN incidents i ON i.id = e.incident_id
-                    WHERE e.episode_id = ? AND i.environment = ?
-                    """, UUID.class, observation.episodeId(), environment.name()).stream().findFirst();
-            if (observation.recovered()) {
-                if (previous.isPresent()) recoverMonitor(previous.get(), observation);
-                return;
+            lockFingerprint(environment, PUSH);
+            var previous = readDeliveryAlert(environment).orElse(null);
+            if (previous != null && (timestamp.isBefore(previous.started())
+                    || timestamp.equals(previous.started()) && (!resolved || previous.activeEpisode() == null))) return;
+
+            UUID episode = previous == null ? null : previous.activeEpisode();
+            if (episode == null) {
+                episode = UUID.randomUUID();
+                // A resolved webhook can be the only receipt for a brief outage.
+                observe(environment, PUSH, new Observation(episode, timestamp, false));
             }
-            if (previous.isPresent()) return;
-            UUID incident = open(environment, HEALTH, observation.at());
-            jdbc.update("INSERT INTO incident_monitor_events (episode_id, incident_id) VALUES (?, ?)",
-                    observation.episodeId(), incident);
-            action(incident, null, "MONITOR_DETECTED", observation.at(), null);
+            if (resolved) observe(environment, PUSH, new Observation(episode, received, true));
+            jdbc.update("""
+                    INSERT INTO incident_delivery_alerts(environment, starts_at, episode_id) VALUES (?, ?, ?)
+                    ON CONFLICT (environment) DO UPDATE SET starts_at=EXCLUDED.starts_at, episode_id=EXCLUDED.episode_id
+                    """, environment.name(), at(timestamp), resolved ? null : episode);
         });
     }
+
+    private Optional<DeliveryAlert> readDeliveryAlert(Environment environment) {
+        return jdbc.query("""
+                SELECT starts_at, episode_id FROM incident_delivery_alerts WHERE environment = ?
+                """, (row, n) -> new DeliveryAlert(row.getTimestamp(1).toInstant(), row.getObject(2, UUID.class)),
+                environment.name()).stream().findFirst();
+    }
+
+    private record DeliveryAlert(Instant started, UUID activeEpisode) {}
 
     private void recoverMonitor(UUID incident, Observation observation) {
         jdbc.queryForObject("SELECT id FROM incidents WHERE id = ? FOR UPDATE", UUID.class, incident);

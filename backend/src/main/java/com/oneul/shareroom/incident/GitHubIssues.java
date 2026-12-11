@@ -38,10 +38,20 @@ final class GitHubIssues {
     private final HttpClient client;
     private final ObjectMapper json;
     private final Clock clock;
+    private final String assignee;
     private InstallationToken token;
 
     GitHubIssues(URI origin, String repository, long appId, long installationId, PrivateKey key,
             HttpClient client, ObjectMapper json, Clock clock) {
+        this(origin, repository, appId, installationId, key, client, json, clock, null);
+    }
+
+    GitHubIssues(URI origin, String repository, long appId, long installationId, PrivateKey key,
+            HttpClient client, ObjectMapper json, Clock clock, String assignee) {
+        if (assignee != null && !assignee.matches("[A-Za-z0-9][A-Za-z0-9-]{0,38}")) {
+            throw new IllegalArgumentException("Invalid GitHub incident assignee");
+        }
+        this.assignee = assignee;
         if (!REPOSITORY.matcher(repository).matches() || repository.endsWith("/.") || repository.endsWith("/..")
                 || appId < 1 || installationId < 1) throw new IllegalArgumentException("Invalid GitHub App configuration");
         this.origin = origin;
@@ -61,7 +71,7 @@ final class GitHubIssues {
             var response = send("/repos/" + repository + "/issues", bearer, payload);
             if (response.statusCode() == 201) {
                 var issue = read(response.body());
-                return issue == null ? uncertain("CREATE_RESPONSE_INVALID") : linked(issue.path("number").asLong(0));
+                return issue == null ? uncertain("CREATE_RESPONSE_INVALID") : linked(issue);
             }
             return responseFailure(response, true);
         } catch (Preflight failed) {
@@ -75,7 +85,7 @@ final class GitHubIssues {
     Result reconcile(IncidentData.Claim claim) throws InterruptedException {
         try {
             var bearer = installationToken();
-            long match = 0;
+            JsonNode match = null;
             String since = java.net.URLEncoder.encode(claim.firstAttemptAt().minusSeconds(120).toString(), StandardCharsets.UTF_8);
             for (int page = 1; page <= 5; page++) {
                 var response = send("/repos/" + repository + "/issues?state=all&sort=created&direction=desc&per_page=100&since="
@@ -87,11 +97,11 @@ final class GitHubIssues {
                     if (issue.has("pull_request") || issue.path("performed_via_github_app").path("id").asLong(0) != appId
                             || !issue.path("body").asString("").contains(marker(claim.incident().id()))) continue;
                     long number = issue.path("number").asLong(0);
-                    if (number < 1 || (match > 0 && match != number)) return uncertain("LOOKUP_MULTIPLE_MATCHES");
-                    match = number;
+                    if (number < 1 || (match != null && match.path("number").asLong(0) != number)) return uncertain("LOOKUP_MULTIPLE_MATCHES");
+                    match = issue;
                 }
                 if (response.headers().firstValue("Link").stream().noneMatch(value -> value.contains("rel=\"next\""))) {
-                    return match > 0 ? linked(match) : uncertain("LOOKUP_NOT_FOUND");
+                    return match != null ? linked(match) : uncertain("LOOKUP_NOT_FOUND");
                 }
             }
             return uncertain("LOOKUP_PAGE_LIMIT");
@@ -102,9 +112,9 @@ final class GitHubIssues {
         }
     }
 
-    private Map<String, String> payload(IncidentData.View incident) {
-        return Map.of("title", "fix: " + incident.environment() + " " + incident.component() + " 운영 장애",
-                "body", """
+    private Map<String, Object> payload(IncidentData.View incident) {
+        String title = "fix: " + incident.environment() + " " + incident.component() + " 운영 장애";
+        String body = """
                         ## 배경
 
                         - 환경 · %s
@@ -119,7 +129,9 @@ final class GitHubIssues {
                         - [ ] 영향 경로가 복구됐는지 확인한다.
                         - [ ] 운영 기록에 복구 결과를 남긴다.
                         """.formatted(incident.environment(), incident.kind(), incident.component(), incident.impact(),
-                        incident.detectedAt(), marker(incident.id())));
+                        incident.detectedAt(), marker(incident.id()));
+        return assignee == null ? Map.of("title", title, "body", body)
+                : Map.of("title", title, "body", body, "assignees", List.of(assignee));
     }
 
     private static String marker(UUID id) { return "추적 키 `" + id + "`"; }
@@ -176,9 +188,21 @@ final class GitHubIssues {
         return new Result(Outcome.REJECTED, null, "GITHUB_HTTP_" + status, null);
     }
 
-    private Result linked(long number) {
+    private Result linked(JsonNode issue) {
+        long number = issue.path("number").asLong(0);
         if (number < 1) return uncertain("ISSUE_NUMBER_INVALID");
-        return new Result(Outcome.LINKED, new Link(number, "https://github.com/" + repository + "/issues/" + number), null, null);
+        String error = null;
+        if (assignee != null) {
+            boolean assigned = false;
+            for (var account : issue.path("assignees")) {
+                if (assignee.equalsIgnoreCase(account.path("login").asString(""))) {
+                    assigned = true;
+                    break;
+                }
+            }
+            if (!assigned) error = "GITHUB_ASSIGNEE_NOT_APPLIED";
+        }
+        return new Result(Outcome.LINKED, new Link(number, "https://github.com/" + repository + "/issues/" + number), error, null);
     }
 
     private static Result uncertain(String code) { return new Result(Outcome.UNCERTAIN, null, code, null); }
