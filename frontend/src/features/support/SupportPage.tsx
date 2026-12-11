@@ -28,7 +28,7 @@ export function TicketDetails({ ticket }: { ticket: Ticket }) {
 export function SupportPage({ accountId, active, checkSession }: {
   accountId: string; active: boolean; checkSession: () => void;
 }) {
-  const [draft, setDraft] = useState<TicketWrite>({ teamId: '', meetingId: null, category: 'PUSH_MISSING', title: '', body: '' });
+  const [draft, setDraft] = useState<TicketWrite>({ teamId: '', meetingId: null, category: 'OTHER', title: '', body: '' });
   const [notice, setNotice] = useState('');
   const teams = useTeamQuery(listTeams, active, checkSession);
   const readMeetings = useCallback((signal: AbortSignal) => getMeetings(draft.teamId, signal), [draft.teamId]);
