@@ -1,4 +1,6 @@
-import { useCallback, useId, useState } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
+import { OperatorOverview } from './OperatorOverview';
+import type { OverviewDestination } from './OperatorOverview';
 import { ServiceRoles } from './ServiceOperations';
 import { AiUsagePanel } from '../ai/AiUsagePanel';
 import { CatalogMore, CatalogStatus } from '../meeting/AttachmentPanel';
@@ -27,6 +29,7 @@ const events: Record<string, string> = {
 const jobKinds: Record<string, string> = { MEETING_REMINDER: '회차 알림', NOTICE: '팀 공지', ABSENT_MINUTES: '불참 안내' };
 const eventLabel = (value: string) => events[value] ?? value;
 type Props = { accountId: string; active: boolean; checkSession: () => void };
+type SelectableProps = Props & { initialSelection?: string };
 
 function Filter({ label, value, choices, change }: {
   label: string; value: string; choices: Record<string, string>; change: (value: string) => void;
@@ -49,12 +52,14 @@ function DeliveryDetails({ delivery }: { delivery: Delivery }) {
   </dl>;
 }
 
-function OperatorTickets(props: Props) {
+function OperatorTickets(props: SelectableProps) {
   const [filter, setFilter] = useState('');
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(props.initialSelection ?? null);
   const read = useCallback((cursor: string | null, signal: AbortSignal) => listOperatorTickets(filter, cursor, signal), [filter]);
   const catalog = useCatalog(read, props.active, props.checkSession);
+  const detail = selected && <OperatorTicket key={selected} {...props} id={selected} onReply={catalog.reload} />;
   return <>
+    {props.initialSelection && detail}
     <section className="team-card catalog-panel" aria-label="운영 문의함">
       <h2>문의함</h2>
       <Filter label="문의 상태" value={filter} choices={ticketStates} change={value => { setFilter(value); setSelected(null); }} />
@@ -68,7 +73,7 @@ function OperatorTickets(props: Props) {
       </ul>
       <CatalogMore catalog={catalog} />
     </section>
-    {selected && <OperatorTicket key={selected} {...props} id={selected} onReply={catalog.reload} />}
+    {!props.initialSelection && detail}
   </>;
 }
 
@@ -149,12 +154,14 @@ function OperatorTicket({ id, onReply, accountId, active, checkSession }: Props 
   </section>;
 }
 
-function RunConsole(props: Props) {
+function RunConsole(props: SelectableProps) {
   const [filter, setFilter] = useState('');
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(props.initialSelection ?? null);
   const read = useCallback((cursor: string | null, signal: AbortSignal) => listRuns(filter, cursor, signal), [filter]);
   const catalog = useCatalog(read, props.active, props.checkSession);
+  const detail = selected && <RunPanel key={selected} {...props} id={selected} onChange={catalog.reload} />;
   return <>
+    {props.initialSelection && detail}
     <section className="team-card catalog-panel" aria-label="자동화 현황">
       <h2>자동화 현황</h2>
       <Filter label="작업 상태" value={filter} choices={runStates} change={value => { setFilter(value); setSelected(null); }} />
@@ -169,7 +176,7 @@ function RunConsole(props: Props) {
       </ul>
       <CatalogMore catalog={catalog} />
     </section>
-    {selected && <RunPanel key={selected} {...props} id={selected} onChange={catalog.reload} />}
+    {!props.initialSelection && detail}
   </>;
 }
 
@@ -238,12 +245,20 @@ function RunPanel({ id, active, accountId, checkSession, onChange }: Props & { i
 }
 
 export function OperationsPage({ permitted, master, aiUsage, incidentAccess, ...props }: Props & { permitted: boolean; master: boolean; aiUsage: boolean; incidentAccess: boolean }) {
-  const [tab, setTab] = useState<'tickets' | 'runs' | 'entitlements' | 'usage' | 'roles' | 'incidents'>(permitted ? 'tickets' : incidentAccess ? 'incidents' : 'usage');
+  type Tab = 'overview' | OverviewDestination | 'entitlements' | 'roles';
+  const [{ tab, id }, setDestination] = useState<{ tab: Tab; id?: string }>({ tab: 'overview' });
+  const focusDestination = useRef(false);
+  function setTab(tab: Tab, id?: string) {
+    focusDestination.current = true;
+    setDestination({ tab, id });
+  }
   if (!permitted && !aiUsage && !incidentAccess) return <section className="team-card"><PageHeading>운영 화면을 열 수 없어요</PageHeading>
     <p>현재 계정의 운영 권한을 확인해 주세요.</p></section>;
   return <>
     <div className="team-page-heading"><PageHeading>서비스 운영</PageHeading></div>
     <div className="team-actions operations-tabs" aria-label="서비스 운영 화면">
+      <button type="button" className="team-secondary" aria-pressed={tab === 'overview'}
+        onClick={() => setTab('overview')}>운영 요약</button>
       {permitted && <>
       <button type="button" className="team-secondary" aria-pressed={tab === 'tickets'} onClick={() => setTab('tickets')}>운영 문의함</button>
       <button type="button" className="team-secondary" aria-pressed={tab === 'runs'} onClick={() => setTab('runs')}>자동화 현황</button>
@@ -254,11 +269,19 @@ export function OperationsPage({ permitted, master, aiUsage, incidentAccess, ...
       {incidentAccess && <button type="button" className="team-secondary" aria-pressed={tab === 'incidents'}
         onClick={() => setTab('incidents')}>서비스 장애</button>}
     </div>
-    {incidentAccess && tab === 'incidents' && <IncidentConsole {...props} />}
-    {aiUsage && tab === 'usage' && <AiUsagePanel {...props} />}
-    {master && tab === 'roles' && <ServiceRoles {...props} />}
-    {permitted && tab === 'tickets' && <OperatorTickets {...props} />}
-    {permitted && tab === 'runs' && <RunConsole {...props} />}
-    {permitted && tab === 'entitlements' && <EntitlementOperations {...props} />}
+    <div className="operations-content" key={tab + (id ?? '')} tabIndex={-1} ref={element => {
+      if (element && focusDestination.current) {
+        focusDestination.current = false;
+        element.focus();
+      }
+    }}>
+      {tab === 'overview' && <OperatorOverview {...props} {...{ permitted, aiUsage, incidentAccess }} open={setTab} />}
+      {incidentAccess && tab === 'incidents' && <IncidentConsole {...props} initialSelection={id} />}
+      {aiUsage && tab === 'usage' && <AiUsagePanel {...props} />}
+      {master && tab === 'roles' && <ServiceRoles {...props} />}
+      {permitted && tab === 'tickets' && <OperatorTickets {...props} initialSelection={id} />}
+      {permitted && tab === 'runs' && <RunConsole {...props} initialSelection={id} />}
+      {permitted && tab === 'entitlements' && <EntitlementOperations {...props} />}
+    </div>
   </>;
 }

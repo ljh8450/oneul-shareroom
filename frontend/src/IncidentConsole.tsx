@@ -78,10 +78,12 @@ export function TicketIncidentPanel({ id, accountId, active, checkSession }: Pro
   </section>;
 }
 
-export function IncidentConsole(props: Props) {
+export function IncidentConsole(props: Props & { initialSelection?: string }) {
   const catalog = useCatalog(listIncidents, props.active, props.checkSession);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(props.initialSelection ?? null);
+  const detail = selected && <IncidentDetail key={selected} {...props} id={selected} onChange={catalog.reload} />;
   return <>
+    {props.initialSelection && detail}
     <section className="team-card catalog-panel" aria-label="장애 기록">
       <h2>장애 기록</h2>
       <FailureLookup key={props.accountId} checkSession={props.checkSession} active={props.active} onIncident={setSelected} />
@@ -98,7 +100,7 @@ export function IncidentConsole(props: Props) {
       <div className="team-actions"><CatalogMore catalog={catalog} />
         <button className="team-text-button" type="button" disabled={catalog.checking} onClick={catalog.reload}>장애 목록 새로고침</button></div>
     </section>
-    {selected && <IncidentDetail key={selected} {...props} id={selected} onChange={catalog.reload} />}
+    {!props.initialSelection && detail}
   </>;
 }
 
