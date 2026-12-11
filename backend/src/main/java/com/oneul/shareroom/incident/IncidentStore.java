@@ -86,15 +86,15 @@ public class IncidentStore {
             lockFingerprint(environment, PUSH);
             var previous = readDeliveryAlert(environment).orElse(null);
             if (previous != null && (timestamp.isBefore(previous.started())
-                    || timestamp.equals(previous.started()) && previous.activeEpisode() == null)) return;
+                    || timestamp.equals(previous.started()) && (!resolved || previous.activeEpisode() == null))) return;
 
             UUID episode = previous == null ? null : previous.activeEpisode();
-            if (resolved && episode != null) {
-                observe(environment, PUSH, new Observation(episode, received, true));
-            } else if (!resolved && episode == null) {
+            if (episode == null) {
                 episode = UUID.randomUUID();
+                // A resolved webhook can be the only receipt for a brief outage.
                 observe(environment, PUSH, new Observation(episode, timestamp, false));
             }
+            if (resolved) observe(environment, PUSH, new Observation(episode, received, true));
             jdbc.update("""
                     INSERT INTO incident_delivery_alerts(environment, starts_at, episode_id) VALUES (?, ?, ?)
                     ON CONFLICT (environment) DO UPDATE SET starts_at=EXCLUDED.starts_at, episode_id=EXCLUDED.episode_id

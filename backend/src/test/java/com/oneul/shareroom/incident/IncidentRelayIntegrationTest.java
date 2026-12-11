@@ -303,6 +303,30 @@ class IncidentRelayIntegrationTest {
     }
 
     @Test
+    void recordsAnAlertResolvedBeforeItsFiringWebhook() throws Exception {
+        var token = UUID.randomUUID().toString();
+        try (var client = HttpClient.newHttpClient();
+             var webhook = new AlertWebhook(new InetSocketAddress("127.0.0.1", 0), token, store, Environment.PILOT,
+                     clock, json, () -> true);
+             var provider = new MockGitHub(Reply.SUCCESS)) {
+            var started = NOW.minusSeconds(120);
+            assertThat(alert(client, webhook, token, "ShareRoomPushBacklog", "resolved", started)).isEqualTo(204);
+            var incident = onlyIncident();
+            assertThat(store.get(incident).detectedAt()).isEqualTo(started);
+            assertThat(store.get(incident).recoveredAt()).isEqualTo(NOW);
+            assertThat(alert(client, webhook, token, "ShareRoomPushBacklog", "firing", started)).isEqualTo(204);
+            assertThat(alert(client, webhook, token, "ShareRoomPushBacklog", "resolved", started)).isEqualTo(204);
+            assertThat(onlyIncident()).isEqualTo(incident);
+            assertThat(store.history(incident)).extracting(Action::action)
+                    .containsExactly("RECOVERY_CONFIRMED", "MONITOR_RECOVERED", "MONITOR_DETECTED");
+            var sender = provider.delivery(client, "oncall-fixture");
+            assertThat(sender.processNext()).isTrue();
+            assertThat(sender.processNext()).isFalse();
+            assertThat(provider.creates.get()).isEqualTo(1);
+        }
+    }
+
+    @Test
     void keepsIssueLinkAndRecordsThatGitHubDidNotApplyTheAssignee() throws Exception {
         detect(UUID.randomUUID());
         try (var provider = new MockGitHub(Reply.ASSIGNEE_IGNORED); var client = HttpClient.newHttpClient()) {
