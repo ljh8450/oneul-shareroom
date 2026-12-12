@@ -15,12 +15,16 @@ def check(data):
         raise ValueError("Synthetic credential found")
 
 
+ARCHIVES = (".jar", ".zip", ".apk")
+
+
 def scan_zip(data):
     check(data)
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         for entry in archive.infolist():
+            check(entry.filename.encode())
             content = archive.read(entry)
-            if entry.filename.endswith((".jar", ".zip", ".apk")):
+            if entry.filename.lower().endswith(ARCHIVES):
                 scan_zip(content)
             else:
                 check(content)
@@ -45,9 +49,10 @@ def scan_image(path):
                     if entry.isfile():
                         content = layer.extractfile(entry).read()
                         check(content)
-                        if entry.name.endswith(".jar"):
+                        if entry.name.lower().endswith(ARCHIVES):
                             scan_zip(content)
-                            jars += 1
+                            if entry.name.lower().endswith(".jar"):
+                                jars += 1
         if not jars:
             raise ValueError("No JAR files in image")
         print("PASS image layers", len(entries[0]["Layers"]), "JAR files", jars)
@@ -64,7 +69,7 @@ if __name__ == "__main__":
         for path in paths:
             if path.suffix == ".tar":
                 scan_image(path)
-            elif path.suffix in (".apk", ".jar", ".zip"):
+            elif path.suffix.lower() in ARCHIVES:
                 scan_zip(path.read_bytes())
             else:
                 check(path.read_bytes())

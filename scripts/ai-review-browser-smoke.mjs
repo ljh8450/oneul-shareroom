@@ -45,19 +45,12 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   const review=panel.getByRole('region',{name:'초안 검토'});
   await review.getByText(/AI 연결을 확인할 수 없어요/).waitFor({timeout:20000});
   assert.ok(!(await review.innerText()).includes('revoked-test-sentinel'));
-  const replies = await Promise.all(probes);
-  assert.ok(replies.some(reply => reply.text?.includes('PROVIDER_UNCONFIGURED')));
-  for (const reply of replies) {
-    assert.ok(!reply.failed, 'AI response body unavailable');
-    inspect(reply.text);
-  }
   const cacheCount = await tab.evaluate(async () => {
     await navigator.serviceWorker.register('/push-worker.js');
     await navigator.serviceWorker.ready;
     return (await caches.keys()).length;
   });
   assert.equal(cacheCount, 0, 'Unexpected cache entries in the isolated profile');
-  console.log('PASS browser requests, AI responses and empty worker cache', replies.length);
   await review.screenshot({path:resolve(output,'provider-denied.png')});
   await review.getByRole('button',{name:'같은 작업 다시 시도'}).click();
   await review.getByRole('checkbox',{name:'보고서 검토'}).check({timeout:20000});
@@ -146,5 +139,12 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await review.getByRole('button',{name:'되돌리기',exact:true}).click();
   await newTemplate.waitFor({state:'detached'});
   console.log('PASS routine title, status, memo and template options refresh after AI apply and undo');
+  const replies = await Promise.all(probes);
+  assert.ok(replies.some(reply => reply.text?.includes('PROVIDER_UNCONFIGURED')));
+  for (const reply of replies) {
+    assert.ok(!reply.failed, 'AI response body unavailable');
+    inspect(reply.text);
+  }
+  console.log('PASS browser requests, AI responses and empty worker cache', replies.length);
   await tab.close();
 }
