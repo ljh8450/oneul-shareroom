@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import googleLogo from './assets/google-g.png';
-import { clearDeviceAfterLogout, receiptFor } from './features/push/devicePush';
+import { clearDeviceAfterLogout, clearPendingPush, receiptFor } from './features/push/devicePush';
 import { googleLoginPath } from './features/account/session';
 import { captureInvite, clearInvite, clearTeamReturn, readTeamEntry, rememberTeamReturn, teamNavigation } from './teamEntry';
 import { TeamWorkspace } from './TeamWorkspace';
@@ -52,6 +52,7 @@ export function App() {
   }
 
   function resetWorkspace(device: ReturnType<typeof receiptFor>) {
+    if (account) clearPendingPush(account.id);
     if (device) void clearDeviceAfterLogout(device).catch(() => {});
     clearInvite();
     clearTeamReturn();

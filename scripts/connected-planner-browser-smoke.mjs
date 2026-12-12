@@ -15,15 +15,16 @@ export async function exerciseConnectedPlanner({ page, signIn, address, output }
   assert.equal(await tab.getByRole('button', { name: 'Google 캘린더 연결' }).count(), 0);
   assert.equal((await tab.request.get(address + '/api/calendar/connections')).status(), 404);
   console.log('PASS native planner opens without external calendar access');
-  await tab.goto(address + '/notifications');
   await tab.evaluate(() => localStorage.setItem('qa:notification-choice', 'denied'));
-  await tab.getByRole('button', { name: '이 기기 알림 켜기' }).click();
+  await tab.getByRole('button', { name: '알림 받기', exact: true }).click();
+  await tab.goto(address + '/notifications');
   await tab.getByText(/알림이 차단됐어요/).waitFor();
-  await tab.evaluate(() => localStorage.setItem('qa:notification-permission', 'granted'));
-  await tab.getByRole('button', { name: '다시 확인' }).click();
   const bind = tab.waitForResponse(r => r.url().includes('/api/push/native-devices/') && r.request().method() === 'PUT', { timeout: 12000 });
-  await tab.getByRole('button', { name: '이 기기 알림 켜기' }).click();
-  console.log('Registering Android delivery');
+  await tab.evaluate(() => {
+    localStorage.setItem('qa:notification-permission', 'granted');
+    window.dispatchEvent(new Event('focus'));
+  });
+  console.log('Resuming Android registration after system permission grant');
   const binding = await bind;
   assert.equal(binding.status(), 200);
   await tab.getByRole('button', { name: '이 기기 알림 끄기' }).waitFor();
@@ -83,6 +84,11 @@ export async function exerciseConnectedPlanner({ page, signIn, address, output }
   await tab.goto(address + '/notifications');
   await tab.getByRole('button', { name: '이 기기 알림 끄기' }).click();
   await tab.getByRole('button', { name: '이 기기 알림 켜기' }).waitFor();
+  await tab.reload();
+  await tab.getByRole('button', { name: '이 기기 알림 켜기' }).waitFor();
+  await tab.goto(address + '/today');
+  await tab.getByRole('heading', { name: '오늘', exact: true }).waitFor();
+  assert.equal(await tab.getByRole('button', { name: '알림 받기', exact: true }).count(), 0);
   assert.equal((await tab.request.get(address + '/api/push/subscriptions/' + device)).status(), 404);
   assert.equal((await tab.request.put(deviceUrl, { headers, data: { platform: 'ANDROID', deliveryToken: device } })).status(), 404);
   console.log('PASS personal push opens its item; another account, disabled reminder and revoked device are blocked');

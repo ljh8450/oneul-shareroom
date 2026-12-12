@@ -135,6 +135,14 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             <span className="spinner" aria-hidden="true" />화면을 준비하고 있어요.
           </p>}
           <PlannerSession.Provider value={{ accountId: account.id, checkSession }}><div hidden={!active}>
+            {device.offer && entry.kind !== 'notifications' && <section className="team-card" aria-label="기기 알림">
+              <p>이 기기에서 {account.displayName}님의 일정 알림을 받을까요?</p>
+              <div className="team-actions">
+                <button className="team-primary" disabled={device.busy} onClick={device.enable}>알림 받기</button>
+                <button className="team-secondary" disabled={device.busy} onClick={device.dismiss}>나중에</button>
+              </div>
+              {device.error != null && <p role="alert">기기 등록을 완료하지 못했어요. 알림 설정에서 다시 시도해 주세요.</p>}
+            </section>}
             {active && entry.kind === 'personal-reminder' && <ReminderDestination key={entry.id} id={entry.id}/>}
             {logoutFailed && <p className="team-message team-error" role="alert">로그아웃을 완료하지 못했어요. 다시 시도해 주세요.</p>}
             {entry.kind === 'invite' && <Invite key={entry.token} token={entry.token} account={account} checkSession={checkSession} />}
