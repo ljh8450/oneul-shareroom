@@ -58,6 +58,8 @@ export async function exercisePlanner({ page, signIn, address, output }) {
   const name = '하루 계획에 한 번만 표시';
   await button(wide, '할 일 추가').click();
   const create = dialog(wide, '할 일 추가');
+  assert.equal(await label(create, '할 날짜').isVisible(), false);
+  await button(create, '선택 항목 펼치기').click();
   assert.equal(await label(create, '할 날짜').inputValue(), firstDay);
   await label(create, '할 일 제목').fill(name);
   await label(create, '기한 (선택)').fill(firstDay + 'T20:00');
@@ -90,6 +92,9 @@ export async function exercisePlanner({ page, signIn, address, output }) {
   const previous = (await readDay(desktop, firstDay)).tasks[0];
   await button(wide, name + ' 편집').click();
   const edit = dialog(wide, '할 일 편집');
+  assert.equal(await label(edit, '할 날짜').isVisible(), false);
+  assert.match(await edit.locator('#planner-options-summary').innerText(), /처음 입력한 메모/);
+  await button(edit, '선택 항목 펼치기').click();
   await label(edit, '할 날짜').fill(nextDay);
   await write(mobile, planner + '/tasks/' + previous.id, 'PUT', {
     title: previous.title, plannedDate: previous.plannedDate, dueAt: previous.dueAt,
@@ -124,7 +129,14 @@ export async function exercisePlanner({ page, signIn, address, output }) {
   const event = dialog(narrow, '개인 약속 추가');
   await label(event, '개인 약속 제목').fill('오전 산책');
   await label(event, '시작 시각').fill(firstDay + 'T09:30');
+  await button(event, '선택 항목 펼치기').click();
   await label(event, '종료 시각 (선택)').fill(firstDay + 'T10:00');
+  await button(event, '선택 항목 접기').click();
+  await label(event, '시작 시각').fill(firstDay + 'T10:30');
+  await event.getByRole('alert').filter({ hasText: '종료 시각은 시작 시각 이후' }).waitFor();
+  assert.equal(await label(event, '종료 시각 (선택)').isVisible(), true);
+  assert.equal(await button(event, '저장').isEnabled(), false);
+  await label(event, '시작 시각').fill(firstDay + 'T09:30');
   await narrow.route(address + planner + '/events', route => route.fulfill({ status: 503, json: { code: 'SERVER_ERROR' } }), { times: 1 });
   await button(event, '저장').click();
   await event.getByRole('alert').waitFor();
