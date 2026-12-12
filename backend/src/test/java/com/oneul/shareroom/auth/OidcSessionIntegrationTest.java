@@ -496,7 +496,7 @@ class OidcSessionIntegrationTest {
             assertThat(row.audioSeconds()).isNull();
             assertThat(row.missingUsage()).isZero();
         });
-        assertThat(json.writeValueAsString(report)).doesNotContain(memo, "test-only", "data:audio");
+        assertThat(json.writeValueAsString(report)).doesNotContain(memo, "oneul-synthetic-131-no-credential", "data:audio");
         assertThat(report.features()).containsExactly(
                 new com.oneul.shareroom.ai.infrastructure.AiCallUsage.Feature("PERSONAL_PLAN", "GENERATION", 1));
     }
@@ -5615,7 +5615,7 @@ class OidcSessionIntegrationTest {
 
         @Bean @org.springframework.context.annotation.Primary
         com.oneul.shareroom.ai.infrastructure.AiProvider localAiProvider(ObjectMapper json,MockOidcProvider server) {
-            return new com.oneul.shareroom.ai.infrastructure.AiProvider(json,server.origin(),"test-only","text-fixture","audio-fixture");
+            return new com.oneul.shareroom.ai.infrastructure.AiProvider(json,server.origin(),"oneul-synthetic-131-no-credential","text-fixture","audio-fixture");
         }
 
         @Bean

@@ -3,6 +3,22 @@ import { resolve } from 'node:path';
 
 export async function exerciseAiReview({page,signIn,address,output}) {
   const tab=await page({width:820,height:1040});
+  const marker = 'oneul-synthetic-131-no-credential';
+  const probes = [];
+  const inspect = value => {
+    assert.ok(!value.includes(marker) && !value.includes('revoked-test-sentinel'), 'AI credential fixture in client data');
+  };
+  tab.on('request', request => {
+    inspect(request.url());
+    inspect(JSON.stringify(request.headers()));
+    inspect(request.postData() ?? '');
+  });
+  tab.on('response', response => {
+    if (new URL(response.url()).pathname.startsWith('/api/ai/jobs')) {
+      inspect(JSON.stringify(response.headers()));
+      probes.push(response.text().then(text => ({text}), () => ({failed:true})));
+    }
+  });
   await tab.goto(address+'/today');await signIn(tab,'repeat-e');await tab.getByRole('heading',{name:'오늘',exact:true}).waitFor();
   const panel=tab.locator('details.ai-review');
   await panel.locator('summary').first().click();
@@ -29,6 +45,19 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   const review=panel.getByRole('region',{name:'초안 검토'});
   await review.getByText(/AI 연결을 확인할 수 없어요/).waitFor({timeout:20000});
   assert.ok(!(await review.innerText()).includes('revoked-test-sentinel'));
+  const replies = await Promise.all(probes);
+  assert.ok(replies.some(reply => reply.text?.includes('PROVIDER_UNCONFIGURED')));
+  for (const reply of replies) {
+    assert.ok(!reply.failed, 'AI response body unavailable');
+    inspect(reply.text);
+  }
+  const cacheCount = await tab.evaluate(async () => {
+    await navigator.serviceWorker.register('/push-worker.js');
+    await navigator.serviceWorker.ready;
+    return (await caches.keys()).length;
+  });
+  assert.equal(cacheCount, 0, 'Unexpected cache entries in the isolated profile');
+  console.log('PASS browser requests, AI responses and empty worker cache', replies.length);
   await review.screenshot({path:resolve(output,'provider-denied.png')});
   await review.getByRole('button',{name:'같은 작업 다시 시도'}).click();
   await review.getByRole('checkbox',{name:'보고서 검토'}).check({timeout:20000});
