@@ -424,7 +424,7 @@ try {
   }
   if (process.env.SHAREROOM_CONNECTED_PLANNER_SMOKE === '1') {
     const { exerciseConnectedPlanner } = await import('./connected-planner-browser-smoke.mjs');
-    await exerciseConnectedPlanner({ page, signIn, address, output });
+    await exerciseConnectedPlanner({ page, signIn, address, output, allowExternal: tab => externalPopups.add(tab.context()) });
   }
   if (mediaSmoke) {
     const { exerciseMeetingMedia } = await import('./meeting-media-browser-smoke.mjs');

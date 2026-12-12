@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { mockBrowserPush, deliverPush, verifyWorkerClickPaths } from './push-browser-smoke.mjs';
 
-export async function exerciseConnectedPlanner({ page, signIn, address, output }) {
+export async function exerciseConnectedPlanner({ page, signIn, address, output, allowExternal }) {
   console.log('START connected planner acceptance');
   const tab = await page({ width: 390, height: 844 });
   const other = await page({ width: 390, height: 844 });
@@ -16,6 +16,7 @@ export async function exerciseConnectedPlanner({ page, signIn, address, output }
   assert.equal((await tab.request.get(address + '/api/calendar/connections')).status(), 404);
   console.log('PASS native planner opens without external calendar access');
   // Keep the server acknowledgement in flight while the same user changes their choice in another window.
+  allowExternal(tab);
   const enrolling = await tab.context().newPage();
   await mockBrowserPush(enrolling);
   await enrolling.goto(address + '/today?source=android');
