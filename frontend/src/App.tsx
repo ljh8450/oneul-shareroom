@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import googleLogo from './assets/google-g.png';
-import { clearDeviceAfterLogout, clearPendingPush, receiptFor } from './features/push/devicePush';
+import { clearDeviceAfterLogout, receiptFor } from './features/push/devicePush';
 import { googleLoginPath } from './features/account/session';
 import { captureInvite, clearInvite, clearTeamReturn, readTeamEntry, rememberTeamReturn, teamNavigation } from './teamEntry';
 import { TeamWorkspace } from './TeamWorkspace';
@@ -48,12 +48,11 @@ export function App() {
     if (!account) return;
     const device = receiptFor(account.id);
     if (!await signOut(account.id, device?.id)) return;
-    resetWorkspace(device);
+    resetWorkspace();
   }
 
-  function resetWorkspace(device: ReturnType<typeof receiptFor>) {
-    if (account) clearPendingPush(account.id);
-    if (device) void clearDeviceAfterLogout(device).catch(() => {});
+  function resetWorkspace() {
+    if (account) void clearDeviceAfterLogout(account.id).catch(() => {});
     clearInvite();
     clearTeamReturn();
     window.history.replaceState(window.history.state, '', '/');
@@ -129,7 +128,7 @@ export function App() {
               accountDeleted={() => {
                 finishSession('account-deleted');
                 try { localStorage.removeItem('shareroom.today-visited.' + account.id); } catch { /* Storage can be blocked. */ }
-                resetWorkspace(receiptFor(account.id));
+                resetWorkspace();
               }} />
           </WorkspaceRefresh.Provider>
         </div>
