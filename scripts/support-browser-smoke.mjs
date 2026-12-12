@@ -116,6 +116,17 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
     await aiReader.screenshot({ path: resolve(output, '110-ai-reader-mobile.png') });
     await button(aiCard, 'AI 호출 통계 열기').click();
     await section(aiReader, 'AI 호출 통계').getByText('현재 하루 한도', { exact: false }).waitFor();
+    const stats = section(aiReader, 'AI 호출 통계');
+    await stats.getByText(/대조 구간/).waitFor();
+    assert.equal(await aiReader.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    if (process.env.SHAREROOM_AI_BROWSER_SMOKE === '1') {
+      await stats.getByText(/음성 1\.5초/).first().waitFor();
+      await stats.getByText(/출력 토큰 0/).first().waitFor();
+      assert.ok(!(await stats.innerText()).includes('필기 중 선택한 부분'));
+    }
+    await aiReader.setViewportSize({ width: 390, height: 2200 });
+    await stats.screenshot({path:resolve(output,'usage-report.png')});
+    await aiReader.setViewportSize({ width: 390, height: 844 });
     await section(incidentReader, '진행 중 장애').getByText('0건', { exact: true }).waitFor();
     assert.equal(await section(incidentReader, '발송 실패').count(), 0);
     assert.equal(await section(incidentReader, 'AI 실패와 한도').count(), 0);

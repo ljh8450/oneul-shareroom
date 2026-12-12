@@ -52,9 +52,10 @@ class AiWorker {
         if (work == null) return;
         tools.jackson.databind.JsonNode result;
         try {
-            result = provider.generate(work.job().kind(), work.job().input(), work.sources(), operation -> {
+            result = provider.generateTracked(work.job().kind(), work.job().input(), work.sources(), (operation, model) -> {
                 jobs.checkBeforeTransfer(work);
-                usage.reserve(work.job().kind(), operation);
+                var attempt = usage.begin(work.job().kind(), operation, model);
+                return (success, metrics) -> usage.finish(attempt, success, metrics);
             });
         } catch (AiCallUsage.LimitReached limit) {
             jobs.finish(work, null, "DAILY_API_LIMIT");

@@ -72,6 +72,41 @@ public class AiProvider {
     }
 
     public JsonNode generate(String kind, JsonNode original, List<Map<String, Object>> sources, java.util.function.Consumer<String> beforeCall) {
+        return generateTracked(kind, original, sources, (operation, model) -> {
+            beforeCall.accept(operation);
+            return (success, usage) -> {};
+        });
+    }
+
+    @FunctionalInterface
+    public interface Meter {
+        java.util.function.BiConsumer<Boolean, AiCallUsage.Usage> begin(String operation, String model);
+    }
+
+    private static Long tokens(JsonNode usage, String primary, String alternate) {
+        var value = usage.path(usage.hasNonNull(primary) ? primary : alternate);
+        return value.isIntegralNumber() && value.canConvertToLong() && value.asLong() >= 0 ? value.asLong() : null;
+    }
+
+    private JsonNode call(Meter meter, String operation, String model, java.util.function.Supplier<JsonNode> send) {
+        var complete = meter.begin(operation, model);
+        JsonNode response;
+        try {
+            response = Objects.requireNonNull(send.get());
+        } catch (RuntimeException failure) {
+            complete.accept(false, new AiCallUsage.Usage(null, null, null));
+            throw failure;
+        }
+        var usage = response.path("usage");
+        var duration = usage.path("seconds");
+        Double seconds = duration.isNumber() && Double.isFinite(duration.asDouble()) && duration.asDouble() >= 0
+                ? duration.asDouble() : null;
+        complete.accept(true, new AiCallUsage.Usage(tokens(usage, "prompt_tokens", "input_tokens"),
+                tokens(usage, "completion_tokens", "output_tokens"), seconds));
+        return response;
+    }
+
+    public JsonNode generateTracked(String kind, JsonNode original, List<Map<String, Object>> sources, Meter meter) {
         if (!configured) throw new IllegalStateException("PROVIDER_UNCONFIGURED");
         var content = new ArrayList<Map<String, Object>>();
         var context = json.createObjectNode();
@@ -82,8 +117,7 @@ public class AiProvider {
         String transcript = AiValues.field(original, "correctedTranscript", 12000);
         JsonNode speech = null;
         if ((transcript == null || transcript.isBlank()) && original.hasNonNull("audio")) {
-            beforeCall.accept("TRANSCRIPTION");
-            speech = transcribe(original.get("audio").asString());
+            speech = call(meter, "TRANSCRIPTION", speechModel, () -> transcribe(original.get("audio").asString()));
             transcript = AiValues.field(speech, "text", 12000);
             if (transcript == null || transcript.isBlank())
                 throw new IllegalStateException("EMPTY_TRANSCRIPT");
@@ -123,8 +157,8 @@ public class AiProvider {
                     Use evidence only for a short exact quote. Never invent people or dates.
                     """;
         }
-        beforeCall.accept("GENERATION");
-        JsonNode response =
+        String instruction = prompt;
+        JsonNode response = call(meter, "GENERATION", model, () ->
                 client.post()
                         .uri("/chat/completions")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -136,10 +170,10 @@ public class AiProvider {
                                         personalPlan ? personalPlanFormat : Map.of("type", "json_object"),
                                         "messages",
                                         List.of(
-                                                Map.of("role", "system", "content", prompt),
+                                                Map.of("role", "system", "content", instruction),
                                                 Map.of("role", "user", "content", content))))
                         .retrieve()
-                        .body(JsonNode.class);
+                        .body(JsonNode.class));
         var result =
                 json.readTree(
                         response.path("choices")

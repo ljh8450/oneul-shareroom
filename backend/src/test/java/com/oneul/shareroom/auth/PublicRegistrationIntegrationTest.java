@@ -43,7 +43,13 @@ class PublicRegistrationIntegrationTest extends PilotSignInSupport {
 
     @Test
     void concurrentCallsAcrossFeaturesRespectTheSharedCap() throws Exception {
-        usage.reserve("MEETING_TRANSCRIPT", "TRANSCRIPTION");
+        var id = usage.begin("MEETING_TRANSCRIPT", "TRANSCRIPTION", "audio");
+        usage.finish(id, false, new AiCallUsage.Usage(null, null, null));
+        usage.finish(id, true, new AiCallUsage.Usage(null, null, 0.0));
+        var failed = usage.report(null).breakdown().getFirst();
+        assertThat(failed.failures()).isOne();
+        assertThat(failed.missingUsage()).isOne();
+        assertThat(failed.audioSeconds()).isNull();
         try (var pool = Executors.newFixedThreadPool(6)) {
             var results = pool.invokeAll(IntStream.range(0, 10).mapToObj(i -> (Callable<Boolean>) () -> {
                 try { usage.reserve("PERSONAL_PLAN", "GENERATION"); return true; }
