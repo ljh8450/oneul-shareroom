@@ -60,7 +60,7 @@ export function NoticeInbox({ accountId, active, checkSession }: {
             ? { ...older, items: [...previous.items, ...older.items] } : previous);
         })}>지난 알림 더 보기</button>}
       <button type="button" className="team-text-button" disabled={busy} onClick={query.reload}>알림함 새로고침</button>
-      <a className="team-text-link" href={supportPath}>알림 문의하기</a>
+      <a className="team-text-link" href={supportPath}>일반 문의</a>
     </div>
   </section>;
 }

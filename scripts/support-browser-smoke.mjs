@@ -63,8 +63,11 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   assert.equal(fixture.status, 200);
 
   await link(member, '알림함').click();
-  await link(member, '알림 문의하기').click();
+  await link(member, '일반 문의').click();
   const form = section(member, '문의 등록');
+  await field(form, '문의 유형').waitFor();
+  assert.equal(await field(form, '문의 유형').inputValue(), 'OTHER');
+  await field(form, '문의 유형').selectOption('PUSH_MISSING');
   await field(form, '팀').selectOption(team.id);
   await field(form, '관련 회차').selectOption(meeting.id);
   await field(form, '문의 제목').fill('기기에서 알림을 받지 못했어요');
@@ -248,6 +251,38 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
     await status(myTickets, '장애 복구를 확인했어요').waitFor();
     await leader.screenshot({ path: resolve(output, '68-user-recovery.png'), fullPage: true });
   }
+  await member.goto(address + '/support');
+  const general = section(member, '문의 등록');
+  await field(general, '팀').selectOption(team.id);
+  assert.equal(await field(general, '관련 회차').inputValue(), '');
+  assert.equal(await field(general, '문의 유형').inputValue(), 'OTHER');
+  const title = '회차 없이 보내는 일반 문의';
+  await field(general, '문의 제목').fill(title);
+  await field(general, '문의 내용').fill('팀 자료의 이용 범위를 알고 싶어요.');
+  const sent = member.waitForResponse(response => response.request().method() === 'POST'
+    && response.url().endsWith('/api/support/tickets') && response.status() === 201);
+  await button(general, '문의 보내기').click();
+  const response = await sent;
+  const creation = response.request().postDataJSON();
+  assert.equal(creation.category, 'OTHER');
+  assert.equal(creation.meetingId, null);
+  await status(general, '문의를 접수했어요.').waitFor();
+  const record = section(member, '내 문의').getByRole('listitem').filter({ hasText: title });
+  await record.waitFor();
+  assert.equal(await record.count(), 1);
+  await operator.goto(address + '/operations');
+  await button(operator, '운영 문의함').click();
+  await button(operator.getByRole('listitem').filter({ hasText: title }), '문의 열기').click();
+  const generalDetail = section(operator, '문의 상세');
+  const answer = '팀 자료의 공개 범위는 자료 상세에서 확인해 주세요.';
+  await field(generalDetail, '답변').fill(answer);
+  await field(generalDetail, '문의도 완료 처리').check();
+  await button(generalDetail, '답변 저장').click();
+  await status(generalDetail, '답변을 남기고 문의를 완료했어요.').waitFor();
+  await button(member, '내 문의 새로고침').click();
+  await record.locator('summary').filter({ hasText: '완료' }).click();
+  await record.getByText(answer, { exact: true }).waitFor();
+  console.log('PASS meeting-free general support and completed reply');
   await member.goto(address + '/operations');
   await member.getByRole('heading', { name: '운영 화면을 열 수 없어요', exact: true }).waitFor();
   console.log('PASS scoped support ticket, operator retry and reply, leader confirmation and mobile member response');
