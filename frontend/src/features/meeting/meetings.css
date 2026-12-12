@@ -347,6 +347,13 @@
   color: var(--team-muted);
 }
 
+.meeting-carry summary {
+  cursor: pointer;
+  padding-block: .75rem;
+  font-weight: 700;
+  color: var(--team-primary);
+}
+
 .meeting-finalization-grid .meeting-plain > button {
   justify-self: start;
 }

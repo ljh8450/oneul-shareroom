@@ -26,6 +26,8 @@ export function MeetingFinalization({ meeting, materials, members, accountId, ch
   const [posted, setPosted] = useState(false);
   const pending = useRef<Pending | null>(null);
   const recoveryButton = useRef<HTMLButtonElement>(null);
+  const missingButton = useRef<HTMLButtonElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const noticeRef = useRef<HTMLParagraphElement>(null);
   const action = useTeamAction(checkSession);
   const open = isOpenMeeting(meeting);
@@ -33,9 +35,18 @@ export function MeetingFinalization({ meeting, materials, members, accountId, ch
   const missing = selected.filter(id => !materials.some(material => material.id === id));
 
   useEffect(() => {
-    if (!action.busy && (recovery === 'check' || recovery === 'completed')) recoveryButton.current?.focus();
-    if (!action.busy && recovery === 'retry') noticeRef.current?.focus();
-  }, [recovery, action.busy]);
+    if (action.busy) return;
+    if (open && recovery !== 'check' && missing.length) {
+      missingButton.current?.focus();
+      return;
+    }
+    if (action.error && recovery !== 'check' && recovery !== 'completed') {
+      errorRef.current?.focus();
+      return;
+    }
+    if (recovery === 'check' || recovery === 'completed') recoveryButton.current?.focus();
+    if (notice && recovery === 'retry') noticeRef.current?.focus();
+  }, [recovery, action.busy, action.error, missing.length, open, notice]);
 
   function save(request: Pending) {
     setPosted(true);
@@ -89,7 +100,7 @@ export function MeetingFinalization({ meeting, materials, members, accountId, ch
         setNotice('');
         save(pending.current);
       }}>
-        <RequestError error={action.error} />
+        {action.error != null && <div ref={errorRef} tabIndex={-1}><RequestError error={action.error} /></div>}
         {recovery === 'check' && <div className="meeting-recovery">
           <p>입력을 보관했어요. 다시 저장하기 전에 결과를 확인하세요.</p>
           <button className="team-secondary" type="button" ref={recoveryButton} disabled={action.busy} onClick={inspect}>
@@ -109,29 +120,31 @@ export function MeetingFinalization({ meeting, materials, members, accountId, ch
         {(open || posted) && <fieldset className="meeting-plain" disabled={action.busy || recovery === 'check' || !open}>
           <div className="meeting-field">
             <label htmlFor="meeting-summary">이번 회차 요약</label>
-            <textarea id="meeting-summary" required rows={4} value={summary} onChange={event => setSummary(event.target.value)} />
+            <textarea id="meeting-summary" required rows={2} value={summary} onChange={event => setSummary(event.target.value)} />
           </div>
           <div className="meeting-form-section">
             <h2>다음 회차</h2>
             <MeetingFields draft={next} onChange={setNext} members={members} titleLabel="다음 회차 제목" />
           </div>
-          <fieldset className="meeting-group">
-            <legend>다음 회차에 가져올 자료</legend>
-            {materials.length ? <ul className="meeting-material-options">
-              {materials.map(item => <li key={item.id}><label className="meeting-check">
-                <input type="checkbox" checked={selected.includes(item.id)} onChange={event => {
-                  setSelected(event.target.checked ? [...selected, item.id] : selected.filter(id => id !== item.id));
-                }} disabled={selected.length >= 30 && !selected.includes(item.id)} />
-                <span><strong>{item.title}</strong><small>{item.sourceMeetingTitle}</small></span>
-              </label></li>)}
-            </ul> : <p>가져올 팀 자료가 없어요.</p>}
-            {missing.length > 0 && <div>
-              <p className="team-error">선택한 자료 중 {missing.length}건을 열 수 없어요.</p>
-              <button className="team-secondary" type="button" onClick={() => setSelected(selected.filter(id => !missing.includes(id)))}>
-                열 수 없는 자료 선택 해제
-              </button>
-            </div>}
-          </fieldset>
+          {missing.length > 0 && <div>
+            <p className="team-error">선택한 자료 중 {missing.length}건을 열 수 없어요.</p>
+            <button ref={missingButton} className="team-secondary" type="button" onClick={() => setSelected(selected.filter(id => !missing.includes(id)))}>
+              열 수 없는 자료 선택 해제
+            </button>
+          </div>}
+          <details className="meeting-carry">
+            <summary>다음 회차에 가져올 자료 · {selected.length}건 선택</summary>
+            <fieldset className="meeting-group" aria-label="다음 회차에 가져올 자료">
+              {materials.length ? <ul className="meeting-material-options">
+                {materials.map(item => <li key={item.id}><label className="meeting-check">
+                  <input type="checkbox" checked={selected.includes(item.id)} onChange={event => {
+                    setSelected(event.target.checked ? [...selected, item.id] : selected.filter(id => id !== item.id));
+                  }} disabled={selected.length >= 30 && !selected.includes(item.id)} />
+                  <span><strong>{item.title}</strong><small>{item.sourceMeetingTitle}</small></span>
+                </label></li>)}
+              </ul> : <p>가져올 팀 자료가 없어요.</p>}
+            </fieldset>
+          </details>
           <button className="team-primary" disabled={Boolean(missing.length)}>
             {action.busy ? '저장 중' : recovery === 'retry' ? '다시 저장' : '마무리 저장'}
           </button>

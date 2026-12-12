@@ -215,6 +215,9 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await link(leader, '회차 마무리').click();
   await heading(leader, '회차 마무리').waitFor();
   const finalizeUrl = leader.url();
+  const carryToggle = leader.locator('summary').filter({ hasText: '다음 회차에 가져올 자료' });
+  assert.match(await carryToggle.innerText(), /0건 선택/);
+  await carryToggle.click();
   const carryChoices = leader.getByRole('group', { name: '다음 회차에 가져올 자료' }).getByRole('checkbox');
   const originalChoice = carryChoices.and(leader.getByRole('checkbox', { name: /발표 양식/ }));
   assert.equal(await carryChoices.count(), 51);
@@ -224,6 +227,10 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await summaryInput.fill(summary);
   await field(leader, '다음 회차 제목').fill('인덱스 실행 계획');
   await originalChoice.check();
+  await carryToggle.click();
+  assert.match(await carryToggle.innerText(), /1건 선택/);
+  await carryToggle.click();
+  assert.ok(await originalChoice.isChecked());
   await button(leader, '준비 추가').click();
   await field(leader, '준비 제목').fill('실습 문제 한 개 풀기');
   await field(leader, '담당자').selectOption({ label: '김가을' });
@@ -310,6 +317,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   console.log('PASS AT-07 and AT-08 successor, stable request keys and input after a lost response and refresh failures');
 
   await leader.goto(next + '/finalize');
+  await carryToggle.click();
   await heading(leader, '회차 마무리').waitFor();
   assert.equal(await carryChoices.count(), 51);
   assert.equal(await originalChoice.and(carryChoices.first()).count(), 1);
@@ -365,6 +373,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
     assert.equal(await member.getByRole('checkbox', { name: '발표 양식', exact: true }).count(), 0);
   }
   await leader.goto(next + '/finalize');
+  await carryToggle.click();
   await heading(leader, '회차 마무리').waitFor();
   assert.equal(await carryChoices.count(), 50);
   assert.equal(await originalChoice.count(), 0);
