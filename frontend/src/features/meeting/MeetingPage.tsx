@@ -1,3 +1,4 @@
+import { MobileHelp } from '../push/MobileHelp';
 import { Welcome } from '../account/RoleHelp';
 import { AiPanel } from '../ai/AiPanel';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -174,6 +175,7 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
       <PageHeading>{meeting.title}</PageHeading>
       <MeetingBadge meeting={meeting} />
     </div>
+    {open && myMembership && <MobileHelp key={accountId} accountId={accountId} meeting />}
     {leader && open && <Welcome role="leader" teamId={teamId} />}
     {notice && <p className="team-message" role="status">{notice}</p>}
     <div className="meeting-home-grid">

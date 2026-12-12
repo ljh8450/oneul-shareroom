@@ -42,6 +42,7 @@ function nativeAndroid() {
   } catch { return false; }
 }
 const android = nativeAndroid();
+export { android as androidApp };
 const subscriptions = '/api/push/subscriptions';
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 type DeviceReceipt = { accountId: string; id: string; digest: string; epoch?: string; native?: boolean };

@@ -1,3 +1,4 @@
+import { MobileHelp } from '../push/MobileHelp';
 import { useState } from 'react';
 import type { Account } from '../../shared/api/session';
 import { teamErrorMessage, write } from '../../shared/api/http';
@@ -46,6 +47,7 @@ export function ProfileSettings({ account, active, checkSession, accountDeleted 
     <a className="team-text-link" href={supportPath}>내 문의</a>
   </section>
     <p>내 계정 ID · <code>{account.id}</code></p>
+    <MobileHelp key={account.id} accountId={account.id} />
     <RoleHelp />
     <DataSettings accountId={account.id} active={active} checkSession={checkSession} accountDeleted={accountDeleted} />
   </>;

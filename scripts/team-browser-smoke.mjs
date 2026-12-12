@@ -243,7 +243,7 @@ try {
 
   const meeting = process.env.SHAREROOM_MEETING_BROWSER_SMOKE === '1'
     ? await (await import('./meeting-browser-smoke.mjs')).exerciseMeetings({
-      leader, member, team, address, output, page, signIn, openLink, invite, allowExternal: tab => externalPopups.add(tab.context()),
+      leader, member, team, address, output, page, signIn, openLink, invite, browser, oidc, allowExternal: tab => externalPopups.add(tab.context()),
     }) : null;
 
   const today = process.env.SHAREROOM_TODAY_BROWSER_SMOKE === '1'

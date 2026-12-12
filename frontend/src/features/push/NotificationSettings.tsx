@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { useDevicePush } from './devicePush';
+import { androidApp, type useDevicePush } from './devicePush';
 import { installApp, useInstallState } from '../../pwa';
 import './notifications.css';
 
@@ -49,7 +49,7 @@ export function NotificationSettings({ device, active }: { device: ReturnType<ty
     </section>
     <section className="team-card" aria-labelledby="app-install-title">
       <h2 id="app-install-title" ref={installHeading} tabIndex={-1}>앱 설치</h2>
-      {installation === 'installed' ? <p role="status">앱이 설치됐어요.</p>
+      {androidApp || installation === 'installed' ? <p role="status">앱이 설치됐어요.</p>
         : installation === 'available' ? <button className="team-secondary" type="button" onClick={() => {
           setInstallError(false);
           void installApp().catch(() => setInstallError(true)).finally(() => installHeading.current?.focus());

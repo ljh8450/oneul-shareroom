@@ -418,3 +418,16 @@
   margin-block: 0 1rem;
   border-left: .25rem solid var(--team-primary);
 }
+
+.mobile-help {
+  margin-bottom: 1rem;
+  border-left: .25rem solid var(--team-primary);
+  overflow-wrap: anywhere;
+}
+.mobile-help summary {
+  padding-block: .8rem;
+  color: var(--team-primary);
+  font-weight: 700;
+  cursor: pointer;
+}
+.mobile-help > .team-secondary { margin-block: .5rem; }
