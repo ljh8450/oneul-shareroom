@@ -37,6 +37,18 @@
 .planner-memo { white-space: pre-wrap; }
 .planner-editor { width: min(100% - 2rem, 32rem); max-height: calc(100dvh - 2rem); }
 .planner-form, .planner-fields, .planner-fields label, .planner-memo-field { display: grid; gap: .5rem; }
+.planner-fields[hidden] { display: none; }
+.planner-options-heading { border-top: 1px solid var(--team-line); min-width: 0; }
+.planner-options-heading .team-text-button { padding-inline: 0; }
+.planner-options-heading p { margin: 0; overflow-wrap: anywhere; }
+@media (pointer: coarse) and (max-width: 60rem) {
+  .planner-quick-entry {
+    inset-block-start: var(--planner-viewport-top, 0px);
+    margin-block-start: max(.5rem, env(safe-area-inset-top));
+    max-height: calc(var(--planner-visible-height, 100dvh) - 1rem - env(safe-area-inset-top));
+    overflow-y: auto;
+  }
+}
 .planner-fields .today-check { display: inline-flex; }
 .planner-form { margin-top: .8rem; }
 .planner-fields { border: 0; min-width: 0; padding: 0; margin: 0; }
