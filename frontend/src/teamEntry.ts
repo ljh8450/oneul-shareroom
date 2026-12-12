@@ -36,10 +36,11 @@ export function workspaceLink(url: URL) {
       || teamRoute.test(url.pathname) || meetingRoute.test(url.pathname));
 }
 
-export function navigateTo(path: string, { replace = false } = {}) {
+export function navigateTo(path: string, { replace = false, guide }: { replace?: boolean; guide?: 'leader' | 'member' } = {}) {
   if (path === window.location.pathname + window.location.search + window.location.hash) return;
-  if (replace) window.history.replaceState(null, '', path);
-  else window.history.pushState(null, '', path);
+  const state = guide ? { guide } : null;
+  if (replace) window.history.replaceState(state, '', path);
+  else window.history.pushState(state, '', path);
   window.scrollTo(0, 0);
   window.dispatchEvent(new Event(teamNavigation));
 }

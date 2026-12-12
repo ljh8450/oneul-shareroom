@@ -231,7 +231,11 @@ try {
   assert.equal(await member.evaluate(() => Object.keys(sessionStorage).includes('shareroom:pending-invite')), false);
   assert.equal(await member.getByRole('button', { name: '초대 링크 발급' }).count(), 0);
   assert.equal(await member.evaluate(() => document.documentElement.scrollWidth), 390);
+  await member.getByText('내 준비 확인 방법', { exact: true }).click();
+  await member.getByRole('region', { name: '시작 안내' }).getByRole('link', { name: '일반 문의' }).waitFor();
   await member.screenshot({ path: resolve(output, '04-member-home-mobile.png') });
+  await member.getByRole('button', { name: '안내 건너뛰기' }).click();
+  await heading(member, '현재 회차').waitFor();
   await openLink(member, invite);
   await member.getByRole('button', { name: '초대 수락' }).click();
   await heading(member, '데이터베이스 스터디').waitFor();
@@ -239,7 +243,7 @@ try {
 
   const meeting = process.env.SHAREROOM_MEETING_BROWSER_SMOKE === '1'
     ? await (await import('./meeting-browser-smoke.mjs')).exerciseMeetings({
-      leader, member, team, address, output, allowExternal: tab => externalPopups.add(tab.context()),
+      leader, member, team, address, output, page, signIn, openLink, invite, allowExternal: tab => externalPopups.add(tab.context()),
     }) : null;
 
   const today = process.env.SHAREROOM_TODAY_BROWSER_SMOKE === '1'

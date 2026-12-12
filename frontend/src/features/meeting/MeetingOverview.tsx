@@ -1,3 +1,4 @@
+import { Welcome } from '../account/RoleHelp';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createMeeting, getMeeting, getMeetings, getMaterials, hasErrorStatus, isOpenMeeting, revokeMaterial } from './meetingApi';
 import type { TeamDetail } from '../team/teamApi';
@@ -46,6 +47,7 @@ export function MeetingOverview({ data, accountId, active, checkSession, reloadT
   }
 
   return <div className="meeting-overview">
+    {!leader && <Welcome role="member" teamId={teamId} />}
     <div className="meeting-home-grid">
       <section className="team-card meeting-hero" aria-labelledby="current-meeting">
         <div className="meeting-section-heading">
@@ -71,7 +73,7 @@ export function MeetingOverview({ data, accountId, active, checkSession, reloadT
           void action.run(async signal => {
             try {
               const meeting = await createMeeting(teamId, accountId, meetingWrite(draft), signal);
-              if (!signal.aborted) navigateTo(meetingPath(teamId, meeting.id));
+              if (!signal.aborted) navigateTo(meetingPath(teamId, meeting.id), { guide: recent.length ? undefined : 'leader' });
             } catch (error) {
               if (!signal.aborted && hasErrorStatus(error, 403, 404)) reloadTeam();
               throw error;

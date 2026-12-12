@@ -43,7 +43,7 @@ function Invite({ token, account, checkSession }: {
         if (signal.aborted) return;
         clearInvite();
         clearTeamReturn();
-        navigateTo(teamPath(team.id), { replace: true });
+        navigateTo(teamPath(team.id), { replace: true, guide: 'member' });
       } catch (error) {
         if (!signal.aborted && error instanceof TeamApiError && [400, 404, 409, 410].includes(error.status)) clearInvite();
         throw error;
