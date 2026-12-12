@@ -1,10 +1,28 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { activePushWorker, canRegisterWorker } from '../../pwa';
 import { readTeamJson, TeamApiError, write } from '../../shared/api/http';
 import { readAccount, sessionRequest } from '../../shared/api/session';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 
 const receiptKey = 'shareroom:push-device';
+const pendingKey = 'shareroom:push-permission-request';
+const onboardingKey = 'shareroom:push-onboarding:';
+// A browser grant is shared by accounts. Resume only the account's own request.
+function pendingAccount() {
+  try { return localStorage.getItem(pendingKey); } catch { return null; }
+}
+
+export function clearPendingPush(accountId: string) {
+  try { if (pendingAccount() === accountId) localStorage.removeItem(pendingKey); } catch { /* Storage unavailable. */ }
+}
+
+function hideOnboarding(accountId: string) {
+  try { localStorage.setItem(onboardingKey + accountId, '1'); } catch { /* Storage unavailable. */ }
+}
+
+function onboardingHidden(accountId: string) {
+  try { return localStorage.getItem(onboardingKey + accountId) === '1'; } catch { return false; }
+}
 function nativeAndroid() {
   try {
     if (new URLSearchParams(location.search).get('source') === 'android'
@@ -15,7 +33,7 @@ function nativeAndroid() {
 const android = nativeAndroid();
 const subscriptions = '/api/push/subscriptions';
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-type DeviceReceipt = { accountId: string; id: string; digest: string };
+type DeviceReceipt = { accountId: string; id: string; digest: string; native?: boolean };
 export type DeviceKind = 'checking' | 'unsupported' | 'denied' | 'off' | 'registered' | 'unavailable';
 let memoryReceipt: DeviceReceipt | null = null;
 let memoryOnly = false;
@@ -109,10 +127,10 @@ async function subscriptionActive(receipt: DeviceReceipt, signal: AbortSignal) {
   throw new TeamApiError(response.status, '');
 }
 
-async function inspectDevice(accountId: string, signal: AbortSignal): Promise<DeviceKind> {
+async function inspectDevice(accountId: string, signal: AbortSignal, releaseOther = true): Promise<DeviceKind> {
   if (!canPush()) return 'unsupported';
   const previous = storedReceipt();
-  if (previous && previous.accountId !== accountId) {
+  if (releaseOther && previous && previous.accountId !== accountId) {
     await withDeviceLock(async () => {
       // A different tab may already have signed in and registered the browser.
       if ((await readAccount(signal))?.id !== accountId) return;
@@ -148,7 +166,8 @@ async function register(accountId: string, subscription: PushSubscription, signa
   const { id } = await response.json();
   if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Invalid Web Push subscription ID.');
   signal.throwIfAborted();
-  storeReceipt({ accountId, id, digest: fingerprint });
+  const receipt = { accountId, id, digest: fingerprint };
+  storeReceipt(receipt);
   if (android) {
     const registration = await write('/api/push/native-devices/' + id, accountId, signal, {
       method: 'PUT', body: JSON.stringify({ platform: 'ANDROID', deliveryToken: id }),
@@ -157,6 +176,8 @@ async function register(accountId: string, subscription: PushSubscription, signa
     if (device.id !== id || device.active !== true || device.platform !== 'ANDROID') {
       throw new Error('Invalid Android registration.');
     }
+    signal.throwIfAborted();
+    storeReceipt({ ...receipt, native: true });
   }
 }
 
@@ -198,9 +219,45 @@ async function enableDevice(accountId: string, signal: AbortSignal) {
 }
 
 export function useDevicePush(accountId: string, active: boolean, checkSession: () => void) {
-  const read = useCallback((signal: AbortSignal) => inspectDevice(accountId, signal), [accountId]);
-  const { result, update, reload } = useTeamQuery(read, active, checkSession, true);
+  const read = useCallback(async (signal: AbortSignal) => {
+    const other = pendingAccount();
+    if (other && other !== accountId && (await readAccount(signal))?.id === accountId) clearPendingPush(other);
+    const state = await inspectDevice(accountId, signal);
+    if (!canPush() || Notification.permission !== 'granted') return state;
+    const needsNative = () => android && !receiptFor(accountId)?.native;
+    if (pendingAccount() !== accountId && !(state === 'registered' && needsNative())) return state;
+    return withDeviceLock(async () => {
+      signal.throwIfAborted();
+      const current = await inspectDevice(accountId, signal, false);
+      if (pendingAccount() !== accountId && !(current === 'registered' && needsNative())) return current;
+      if (current !== 'registered' || needsNative()) await enableDevice(accountId, signal);
+      clearPendingPush(accountId);
+      hideOnboarding(accountId);
+      return 'registered' as const;
+    });
+  }, [accountId]);
+  const [permissionRevision, setPermissionRevision] = useState(0);
+  const { result, update, reload } = useTeamQuery(read, active, checkSession, true, permissionRevision);
   const action = useTeamAction(checkSession);
+  const [dismissed, setDismissed] = useState(() => onboardingHidden(accountId));
+  useEffect(() => {
+    if (!active || !canPush()) return;
+    let mounted = true;
+    let status: PermissionStatus | undefined;
+    const changed = () => { if (mounted) setPermissionRevision(value => value + 1); };
+    const resume = () => { if (document.visibilityState === 'visible' && pendingAccount() === accountId) changed(); };
+    void navigator.permissions?.query({ name: 'notifications' }).then(result => {
+      if (mounted) { status = result; status.addEventListener('change', changed); }
+    }).catch(() => {});
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('focus', resume);
+    return () => {
+      mounted = false;
+      status?.removeEventListener('change', changed);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('focus', resume);
+    };
+  }, [active, accountId]);
 
   useEffect(() => {
     function recheck(event: StorageEvent) {
@@ -213,6 +270,7 @@ export function useDevicePush(accountId: string, active: boolean, checkSession: 
   function enable() {
     void action.run(async signal => {
       if (!canPush()) return;
+      try { localStorage.setItem(pendingKey, accountId); } catch { /* Direct grant still works. */ }
       // Start the browser permission prompt directly in the click or keyboard event.
       if (Notification.permission === 'default') await Notification.requestPermission();
       signal.throwIfAborted();
@@ -220,12 +278,19 @@ export function useDevicePush(accountId: string, active: boolean, checkSession: 
         update(() => Notification.permission === 'denied' ? 'denied' : 'off');
         return;
       }
-      await withDeviceLock(() => enableDevice(accountId, signal));
+      await withDeviceLock(async () => {
+        const current = await inspectDevice(accountId, signal, false);
+        if (current !== 'registered' || (android && !receiptFor(accountId)?.native)) await enableDevice(accountId, signal);
+        clearPendingPush(accountId);
+        hideOnboarding(accountId);
+        setDismissed(true);
+      });
       if (!signal.aborted) update(() => 'registered');
     });
   }
 
   function disable() {
+    dismiss();
     void action.run(signal => withDeviceLock(async () => {
       const receipt = receiptFor(accountId);
       if (!receipt) return;
@@ -237,5 +302,13 @@ export function useDevicePush(accountId: string, active: boolean, checkSession: 
 
   const state: DeviceKind = result.kind === 'loading' ? 'checking'
     : result.kind === 'error' || result.refreshFailure ? 'unavailable' : result.data;
-  return { state, busy: action.busy, error: action.error, canDisable: Boolean(receiptFor(accountId)), enable, disable, reload };
+  function dismiss() {
+    clearPendingPush(accountId);
+    hideOnboarding(accountId);
+    setDismissed(true);
+  }
+  const installed = android || window.matchMedia('(display-mode: standalone)').matches
+    || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  return { state, busy: action.busy, error: action.error, canDisable: Boolean(receiptFor(accountId)),
+    offer: installed && !dismissed && !onboardingHidden(accountId) && state === 'off', dismiss, enable, disable, reload };
 }
