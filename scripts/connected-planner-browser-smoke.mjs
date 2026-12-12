@@ -3,6 +3,20 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { mockBrowserPush, deliverPush, verifyWorkerClickPaths } from './push-browser-smoke.mjs';
 
+async function holdRegistration(context, address) {
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  let posted;
+  const registered = new Promise(resolve => { posted = resolve; });
+  await context.route(address + '/api/push/subscriptions', async route => {
+    const response = await route.fetch();
+    posted((await response.json()).id);
+    await delayed;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  return { registered, release };
+}
+
 export async function exerciseConnectedPlanner({ page, signIn, address, output, allowExternal }) {
   console.log('START connected planner acceptance');
   const tab = await page({ width: 390, height: 844 });
@@ -20,21 +34,12 @@ export async function exerciseConnectedPlanner({ page, signIn, address, output, 
   const enrolling = await tab.context().newPage();
   await mockBrowserPush(enrolling);
   await enrolling.goto(address + '/today?source=android');
-  let acknowledge;
-  const delayed = new Promise(resolve => { acknowledge = resolve; });
-  let posted;
-  const registered = new Promise(resolve => { posted = resolve; });
-  await tab.context().route(address + '/api/push/subscriptions', async route => {
-    const response = await route.fetch();
-    posted((await response.json()).id);
-    await delayed;
-    await route.fulfill({ response });
-  }, { times: 1 });
+  const cancellation = await holdRegistration(tab.context(), address);
   await enrolling.getByRole('button', { name: '알림 받기', exact: true }).click();
-  const lateId = await registered;
+  const lateId = await cancellation.registered;
   try {
     await tab.getByRole('button', { name: '나중에', exact: true }).click();
-  } finally { acknowledge(); }
+  } finally { cancellation.release(); }
   await tab.waitForFunction(async id => (await fetch('/api/push/subscriptions/' + id)).status === 404, lateId);
   await tab.waitForFunction(() => !localStorage.getItem('qa:browser-push-subscription')
     && !localStorage.getItem('shareroom:push-device'));
@@ -119,6 +124,17 @@ export async function exerciseConnectedPlanner({ page, signIn, address, output, 
   assert.equal((await tab.request.get(address + '/api/push/subscriptions/' + device)).status(), 404);
   assert.equal((await tab.request.put(deviceUrl, { headers, data: { platform: 'ANDROID', deliveryToken: device } })).status(), 404);
   console.log('PASS personal push opens its item; another account, disabled reminder and revoked device are blocked');
+  await tab.goto(address + '/notifications');
+  const signingOut = await holdRegistration(tab.context(), address);
+  await tab.getByRole('button', { name: '이 기기 알림 켜기' }).click();
+  await signingOut.registered;
+  try {
+    await tab.getByRole('button', { name: '로그아웃', exact: true }).click();
+    await tab.getByRole('link', { name: 'Google로 로그인' }).waitFor();
+  } finally { signingOut.release(); }
+  await tab.waitForFunction(() => !localStorage.getItem('qa:browser-push-subscription')
+    && !localStorage.getItem('shareroom:push-device'));
+  console.log('PASS logout releases late enrollment in the original browser session');
   await other.context().close();
   await tab.context().close();
 }

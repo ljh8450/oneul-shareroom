@@ -12,7 +12,7 @@ function pendingAccount() {
   try { return localStorage.getItem(pendingKey); } catch { return null; }
 }
 
-export function clearPendingPush(accountId: string) {
+function clearPendingPush(accountId: string) {
   try { if (pendingAccount() === accountId) localStorage.removeItem(pendingKey); } catch { /* Storage unavailable. */ }
 }
 
@@ -27,6 +27,13 @@ function choice(accountId: string) {
   try { return localStorage.getItem(onboardingKey + accountId) ?? memoryChoice.get(accountId); }
   catch { return memoryChoice.get(accountId); }
 }
+const logoutEpochKey = 'shareroom:push-logout:';
+const memoryEpoch = new Map<string, string>();
+function sessionEpoch(accountId: string) {
+  try { return localStorage.getItem(logoutEpochKey + accountId) ?? memoryEpoch.get(accountId) ?? ''; }
+  catch { return memoryEpoch.get(accountId) ?? ''; }
+}
+
 function nativeAndroid() {
   try {
     if (new URLSearchParams(location.search).get('source') === 'android'
@@ -37,7 +44,7 @@ function nativeAndroid() {
 const android = nativeAndroid();
 const subscriptions = '/api/push/subscriptions';
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-type DeviceReceipt = { accountId: string; id: string; digest: string; native?: boolean };
+type DeviceReceipt = { accountId: string; id: string; digest: string; epoch?: string; native?: boolean };
 export type DeviceKind = 'checking' | 'unsupported' | 'denied' | 'off' | 'registered' | 'unavailable';
 let memoryReceipt: DeviceReceipt | null = null;
 let memoryOnly = false;
@@ -110,8 +117,16 @@ async function releaseReceipt(receipt: DeviceReceipt) {
   if (sameReceipt(receipt)) storeReceipt(null);
 }
 
-export async function clearDeviceAfterLogout(receipt: DeviceReceipt) {
-  await withDeviceLock(() => releaseReceipt(receipt));
+export async function clearDeviceAfterLogout(accountId: string) {
+  const ended = sessionEpoch(accountId);
+  const next = crypto.randomUUID();
+  memoryEpoch.set(accountId, next);
+  try { localStorage.setItem(logoutEpochKey + accountId, next); } catch { /* Use the in-tab epoch. */ }
+  clearPendingPush(accountId);
+  await withDeviceLock(async () => {
+    const receipt = receiptFor(accountId);
+    if (receipt && (receipt.epoch ?? '') === ended) await releaseReceipt(receipt);
+  });
 }
 
 async function revokeReceipt(receipt: DeviceReceipt, signal: AbortSignal) {
@@ -164,7 +179,7 @@ async function pushKey(signal: AbortSignal) {
   return Uint8Array.from(atob(publicKey.replaceAll('-', '+').replaceAll('_', '/') + '='), char => char.charCodeAt(0));
 }
 
-async function register(accountId: string, subscription: PushSubscription, signal: AbortSignal) {
+async function register(accountId: string, epoch: string, subscription: PushSubscription, signal: AbortSignal) {
   const { keys } = subscription.toJSON();
   if (!keys?.p256dh || !keys.auth) throw new Error('Incomplete browser subscription.');
   const fingerprint = await digest(subscription.endpoint);
@@ -174,7 +189,7 @@ async function register(accountId: string, subscription: PushSubscription, signa
   const { id } = await response.json();
   if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Invalid Web Push subscription ID.');
   signal.throwIfAborted();
-  const receipt = { accountId, id, digest: fingerprint };
+  const receipt = { accountId, id, digest: fingerprint, epoch };
   storeReceipt(receipt);
   if (android) {
     const registration = await write('/api/push/native-devices/' + id, accountId, signal, {
@@ -189,7 +204,7 @@ async function register(accountId: string, subscription: PushSubscription, signa
   }
 }
 
-async function enableDevice(accountId: string, signal: AbortSignal) {
+async function enableDevice(accountId: string, epoch: string, signal: AbortSignal) {
   const { pushManager } = await activePushWorker();
   const key = await pushKey(signal);
   if ((await readAccount(signal))?.id !== accountId) throw new TeamApiError(401, 'AUTH_REQUIRED');
@@ -218,17 +233,19 @@ async function enableDevice(accountId: string, signal: AbortSignal) {
   let current = subscription ?? await subscribe();
   try {
     try {
-      await register(accountId, current, signal);
+      await register(accountId, epoch, current, signal);
     } catch (error) {
       if (!(error instanceof TeamApiError) || error.status !== 409 || error.code !== 'PUSH_ENDPOINT_CONFLICT') throw error;
       signal.throwIfAborted();
       await unsubscribe(pushManager, current);
       current = await subscribe();
-      await register(accountId, current, signal);
+      await register(accountId, epoch, current, signal);
     }
   } finally {
     // The server may have accepted a POST even if its acknowledgement was lost.
-    if (choice(accountId) === 'off') await unsubscribe(pushManager, current);
+    if (choice(accountId) === 'off' || sessionEpoch(accountId) !== epoch) {
+      if ((await pushManager.getSubscription())?.endpoint === current.endpoint) await unsubscribe(pushManager, current);
+    }
   }
 }
 
@@ -243,23 +260,30 @@ async function finishOptOut(accountId: string, signal: AbortSignal): Promise<Dev
   return canPush() ? (Notification.permission === 'denied' ? 'denied' : 'off') : 'unsupported';
 }
 
-async function finishEnrollment(accountId: string, signal: AbortSignal): Promise<DeviceKind> {
+async function finishEnrollment(accountId: string, epoch: string, signal: AbortSignal): Promise<DeviceKind> {
   signal.throwIfAborted();
+  if (sessionEpoch(accountId) !== epoch) return 'off';
   if (choice(accountId) === 'off') return finishOptOut(accountId, signal);
   // Once registration starts, finish recording its receipt even if a UI refresh aborts the read.
   const transaction = AbortSignal.timeout(60_000);
   try {
-    await enableDevice(accountId, transaction);
+    await enableDevice(accountId, epoch, transaction);
   } finally {
-    if (choice(accountId) === 'off') await finishOptOut(accountId, AbortSignal.timeout(60_000));
+    if (sessionEpoch(accountId) !== epoch) {
+      const receipt = receiptFor(accountId);
+      if (receipt?.epoch === epoch) await releaseReceipt(receipt);
+    } else if (choice(accountId) === 'off') {
+      await finishOptOut(accountId, AbortSignal.timeout(60_000));
+    }
   }
-  if (choice(accountId) === 'off') return 'off';
+  if (sessionEpoch(accountId) !== epoch || choice(accountId) === 'off') return 'off';
   clearPendingPush(accountId);
   return 'registered';
 }
 
 export function useDevicePush(accountId: string, active: boolean, checkSession: () => void) {
   const read = useCallback(async (signal: AbortSignal) => {
+    const epoch = sessionEpoch(accountId);
     const other = pendingAccount();
     if (other && other !== accountId && (await readAccount(signal))?.id === accountId) clearPendingPush(other);
     if (choice(accountId) === 'off' && receiptFor(accountId)) {
@@ -275,7 +299,7 @@ export function useDevicePush(accountId: string, active: boolean, checkSession: 
       const current = await inspectDevice(accountId, signal, false);
       if (pendingAccount() !== accountId && !(current === 'registered' && needsNative())) return current;
       if (choice(accountId) === 'off') return finishOptOut(accountId, signal);
-      if (current !== 'registered' || needsNative()) return finishEnrollment(accountId, signal);
+      if (current !== 'registered' || needsNative()) return finishEnrollment(accountId, epoch, signal);
       clearPendingPush(accountId);
       return current;
     });
@@ -314,6 +338,7 @@ export function useDevicePush(accountId: string, active: boolean, checkSession: 
   function enable() {
     void action.run(async signal => {
       if (!canPush()) return;
+      const epoch = sessionEpoch(accountId);
       setChoice(accountId, '1');
       try { localStorage.setItem(pendingKey, accountId); } catch { /* Direct grant still works. */ }
       // Start the browser permission prompt directly in the click or keyboard event.
@@ -326,7 +351,8 @@ export function useDevicePush(accountId: string, active: boolean, checkSession: 
       const state = await withDeviceLock(async () => {
         const current = await inspectDevice(accountId, signal, false);
         if (choice(accountId) === 'off') return finishOptOut(accountId, signal);
-        if (current !== 'registered' || (android && !receiptFor(accountId)?.native)) return finishEnrollment(accountId, signal);
+        if (sessionEpoch(accountId) !== epoch) return 'off' as const;
+        if (current !== 'registered' || (android && !receiptFor(accountId)?.native)) return finishEnrollment(accountId, epoch, signal);
         clearPendingPush(accountId);
         return current;
       });
