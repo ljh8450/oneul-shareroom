@@ -15,9 +15,35 @@ export async function exerciseConnectedPlanner({ page, signIn, address, output }
   assert.equal(await tab.getByRole('button', { name: 'Google 캘린더 연결' }).count(), 0);
   assert.equal((await tab.request.get(address + '/api/calendar/connections')).status(), 404);
   console.log('PASS native planner opens without external calendar access');
-  await tab.evaluate(() => localStorage.setItem('qa:notification-choice', 'denied'));
-  await tab.getByRole('button', { name: '알림 받기', exact: true }).click();
+  // Keep the server acknowledgement in flight while the same user changes their choice in another window.
+  const enrolling = await tab.context().newPage();
+  await mockBrowserPush(enrolling);
+  await enrolling.goto(address + '/today?source=android');
+  let acknowledge;
+  const delayed = new Promise(resolve => { acknowledge = resolve; });
+  let posted;
+  const registered = new Promise(resolve => { posted = resolve; });
+  await tab.context().route(address + '/api/push/subscriptions', async route => {
+    const response = await route.fetch();
+    posted((await response.json()).id);
+    await delayed;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await enrolling.getByRole('button', { name: '알림 받기', exact: true }).click();
+  const lateId = await registered;
+  try {
+    await tab.getByRole('button', { name: '나중에', exact: true }).click();
+  } finally { acknowledge(); }
+  await tab.waitForFunction(async id => (await fetch('/api/push/subscriptions/' + id)).status === 404, lateId);
+  await tab.waitForFunction(() => !localStorage.getItem('qa:browser-push-subscription')
+    && !localStorage.getItem('shareroom:push-device'));
+  await enrolling.close();
   await tab.goto(address + '/notifications');
+  await tab.evaluate(() => {
+    localStorage.removeItem('qa:notification-permission');
+    localStorage.setItem('qa:notification-choice', 'denied');
+  });
+  await tab.getByRole('button', { name: '이 기기 알림 켜기' }).click();
   await tab.getByText(/알림이 차단됐어요/).waitFor();
   const bind = tab.waitForResponse(r => r.url().includes('/api/push/native-devices/') && r.request().method() === 'PUT', { timeout: 12000 });
   await tab.evaluate(() => {
