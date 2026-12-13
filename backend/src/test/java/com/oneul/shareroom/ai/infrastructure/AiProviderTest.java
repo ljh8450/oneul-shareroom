@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -18,6 +19,49 @@ class AiProviderTest {
     static AiPipeline pipeline(OpenAiClient api) {
         return new AiPipeline(
                 new OpenAiDraftGenerator(api), new OpenAiTranscriber(api));
+    }
+
+    @Test
+    void generationPreservesStructuredOutputAndRejectsTruncatedDrafts() throws Exception {
+        var json = new ObjectMapper();
+        var requests = new java.util.concurrent.LinkedBlockingQueue<tools.jackson.databind.JsonNode>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/chat/completions", exchange -> {
+            var body = json.readTree(exchange.getRequestBody());
+            requests.add(body);
+            var choice = Map.of("finish_reason", body.has("reasoning_effort") ? "stop" : "length",
+                    "message", Map.of("content", "{\"items\":[]}"));
+            byte[] response = json.writeValueAsBytes(Map.of("choices", List.of(choice)));
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, response.length);
+            try (var stream = exchange.getResponseBody()) { stream.write(response); }
+        });
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort();
+            var generator = new OpenAiDraftGenerator(new OpenAiClient(json, url, "fixture", "gpt-6-luna", "unused"));
+            var input = json.createObjectNode().put("image", "data:image/png;base64,AQID");
+            generator.generate("PERSONAL_PLAN", input, List.of(), (operation, model) -> {
+                assertThat(operation).isEqualTo("GENERATION");
+                assertThat(model).isEqualTo("gpt-6-luna");
+                return (ok, usage) -> {};
+            });
+            var body = requests.remove();
+            assertThat(body.path("model").asString()).isEqualTo("gpt-6-luna");
+            assertThat(body.path("reasoning_effort").asString()).isEqualTo("none");
+            assertThat(body.path("max_completion_tokens").asInt()).isEqualTo(8192);
+            assertThat(body.at("/response_format/json_schema/strict").asBoolean()).isTrue();
+            assertThat(body.at("/messages/1/content/0/type").asString()).isEqualTo("image_url");
+            var alternate = new OpenAiDraftGenerator(new OpenAiClient(json, url, "fixture", "alternate", "unused"));
+            assertThatThrownBy(() -> alternate.generate("TEAM", json.createObjectNode(), List.of(),
+                    (op, model) -> (ok, usage) -> {})).hasMessage("INVALID_RESULT");
+            var fallback = requests.remove();
+            assertThat(fallback.has("reasoning_effort")).isFalse();
+            assertThat(fallback.has("max_completion_tokens")).isFalse();
+            assertThat(fallback.at("/response_format/type").asString()).isEqualTo("json_object");
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test
