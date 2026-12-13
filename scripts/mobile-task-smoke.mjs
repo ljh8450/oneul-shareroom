@@ -6,7 +6,7 @@ const { chromium } = await import(pathToFileURL(resolve(process.argv[2])));
 const dist = resolve('frontend/dist');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
-  for (const [width, height, count] of [[320, 640, 8], [360, 740, 8], [390, 844, 0], [390, 844, 8], [1366, 900, 8]]) {
+  for (const [width, height, count, live] of [[320, 640, 8, true], [360, 740, 8, true], [390, 844, 8, true], [320, 640, 8], [360, 740, 8], [390, 844, 0], [390, 844, 8], [1366, 900, 8]]) {
     const page = await browser.newPage({ hasTouch: width <= 390, viewport: { width, height }, serviceWorkers: 'block' });
     page.setDefaultTimeout(3500);
     const date = '2026-12-13';
@@ -27,6 +27,7 @@ try {
         '/api/csrf': { token: 'qa', headerName: 'X-CSRF-TOKEN' },
         '/api/me': { id: 'qa', displayName: '테스트', timeZone: 'Asia/Seoul', today: date },
         '/api/teams': { items: meetings.map(m => ({id: m.teamId, name: '독서팀'})) },
+        '/api/today/live-stages': { items: live ? [{teamId:'t0',meetingId:'m0',title:'책 3장 독서 토론',stage:{title:'함께 읽는 책 3장',slideIndex:2,slideCount:3}}] : [] },
         '/api/today': { date, meetings, tasks, events: [], unplannedTasks: [], progress: {total: 4, done: 0} },
       };
       if (path.startsWith('/api/planner/days/')) return route.fulfill({json: {...data['/api/today'], date: path.split('/').pop()}});
@@ -37,15 +38,25 @@ try {
     const add = button('할 일 추가');
     await add.waitFor();
     assert.equal(await add.count(), 1);
+    if (live) {
+      const stage = page.getByRole('link',{name:/책 3장 독서 토론/});
+      await stage.waitFor();
+      const title = await stage.locator('strong').boundingBox(), slide = await stage.locator('span').boundingBox();
+      assert.ok(title.y + title.height <= slide.y && slide.x + slide.width <= width);
+    }
+    assert.equal(await button('개인 약속 추가').count(), 1);
     const box = await add.boundingBox(), event = await button('개인 약속 추가').boundingBox();
-    console.log({width, count, task: box.y, event: event.y});
+    console.log({width, count, live, task: box.y, event: event.y});
     const nav = await page.locator('.workspace-nav').boundingBox();
     const bottom = width <= 640 ? nav.y : height;
     assert.ok(box.y >= 0 && box.y + box.height < bottom);
     assert.ok(event.y + event.height < bottom);
     if (width > 768) assert.ok(box.x > event.x && Math.abs(box.y - event.y) < 2);
-    if (count && width >= 390) assert.ok((await page.locator('.today-schedule li').first().boundingBox()).y < bottom);
-    await page.screenshot({path:resolve(process.argv[3], width+'-'+count+'.png')});
+    if (!live && count && width >= 390) assert.ok((await page.locator('.today-schedule li').first().boundingBox()).y < bottom);
+    await page.screenshot({path:resolve(process.argv[3], width+'-'+count+(live?'-live':'')+'.png')});
+    await button('개인 약속 추가').click();
+    await button('닫기').click();
+    assert.ok(await button('개인 약속 추가').evaluate(e => e === document.activeElement));
     await add.click();
     await button('닫기').click();
     assert.ok(await add.evaluate(e => e === document.activeElement));

@@ -31,7 +31,7 @@ export function TodayLiveStages({ active, checkSession }: { active: boolean; che
     return () => window.clearInterval(timer);
   }, [active]);
   if (!active || query.result.kind !== 'ready' || query.result.refreshFailure || !query.result.data.items.length) return null;
-  return <section className="team-card catalog-panel" aria-label="진행 중인 발표">
+  return <section className="team-card catalog-panel today-live-stages" aria-label="진행 중인 발표">
     <h2>진행 중인 발표</h2>
     <ul className="team-rows">
       {query.result.data.items.map(item => <li key={item.meetingId}>
