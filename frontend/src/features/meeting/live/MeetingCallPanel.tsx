@@ -70,7 +70,7 @@ export function MeetingCallPanel({ teamId, meetingId, accountId, members, verifi
 
   return <section className="meeting-summary-block" aria-label="회차 통화">
     <h3>회차 통화</h3>
-    {!captureAvailable && <p className="team-meta">
+    {!view.joined && !captureAvailable && <p className="team-meta">
       이 브라우저에서는 내 화면을 공유할 수 없어요. 통화에 입장하면 상대가 공유하는 화면을 볼 수 있어요.
       {verified && <> <a className="team-text-link" href="#meeting-presentation">회차 자료 발표로 이동</a></>}
     </p>}
@@ -87,10 +87,14 @@ export function MeetingCallPanel({ teamId, meetingId, accountId, members, verifi
         </> : captureAvailable && button('screen', androidScreen ? '앱 화면 공유 시작' : '화면 공유 시작', '화면 공유 중지')}
         <button type="button" className="team-text-button" onClick={() => session.current?.close('통화에서 나왔어요.')}>통화 나가기</button>
       </div>
-      {view.chooseApp && <p className="team-meta">시스템 선택기에서 ‘앱 하나 공유’를 선택하세요.</p>}
+      {view.chooseApp && <p className="team-meta">시스템 선택기에서 ‘앱 하나 공유’를 선택하세요. 다른 앱에서는 화면 공유 알림에서 공유를 중지할 수 있어요.</p>}
       <p className="team-meta">참가자 {view.peers.length + 1}명 · 내 카메라 {view.local.camera ? '켜짐' : '꺼짐'}</p>
       {presenter && <p className="team-meta">{names(presenter.membershipId)}님이 화면을 공유하고 있어요.
         {sharing && <> <a className="team-text-link" href="#meeting-shared-screen">공유 화면 보기</a></>}
+      </p>}
+      {verified && <p className="team-meta">
+        {!captureAvailable && !presenter && '이 브라우저에서는 상대가 공유한 화면만 볼 수 있어요. '}
+        팀에 올린 발표 자료는 <a className="team-text-link" href="#meeting-presentation">회차 자료 발표로 이동</a>에서 확인하세요.
       </p>}
       {view.local.screen && <Playback primary stream={view.local.screen} label="내 공유 화면" />}
       {sharing && <div id="meeting-shared-screen" tabIndex={-1}>

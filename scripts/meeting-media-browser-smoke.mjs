@@ -218,6 +218,11 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
   await click(a, '화면 공유 시작');
   await flowing(b, 'screen');
   const watchScreen = panel(b).getByRole('link', { name: '공유 화면 보기' });
+  await watchScreen.waitFor();
+  assert.equal(await panel(b).getByText(/통화에 입장하면/).count(), 0);
+  await panel(a).getByRole('link', { name: '회차 자료 발표로 이동' }).waitFor();
+  assert.deepEqual(await panel(b).locator('a[href^="#meeting-"]').allTextContents(),
+    ['공유 화면 보기', '회차 자료 발표로 이동']);
   await watchScreen.click();
   assert.equal(await b.evaluate(() => document.activeElement?.id), 'meeting-shared-screen');
   await watchScreen.click();
