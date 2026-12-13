@@ -405,3 +405,27 @@
     grid-template-columns: 1fr;
   }
 }
+
+.team-account, .team-account-actions { flex-wrap: wrap; max-width: 100%; }
+.team-account > div { min-width: 0; }
+.team-account h2, .team-account time, .today-date {
+  word-break: keep-all;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.team-account-actions { gap: .5rem; }
+@media (max-width: 640px) {
+  .team-account { row-gap: .25rem; }
+  .team-account-actions { margin-inline-start: auto; }
+  .workspace-nav a { white-space: normal; text-align: center; word-break: keep-all; overflow-wrap: anywhere; }
+}
+
+@media (max-width: 640px) {
+  .team-main :is(.team-secondary, .team-text-button, .team-primary) {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: keep-all;
+  }
+}
