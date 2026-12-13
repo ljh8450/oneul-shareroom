@@ -101,7 +101,7 @@ function Workbench({dataRevision,previousMeetingId,date,accountId,teamId,meeting
       <p>{consent?.ready?'모두 동의했어요.':'참가자 동의를 기다리고 있어요.'}</p>
       <button disabled={busy || !consent} onClick={()=>void run(async()=>setConsent(await send<Consent>(agreement,'PUT',{
         allowed:!consent!.allowed,policyVersion:consent!.policyVersion} )))}>{consent?.allowed?'녹음 동의 철회':'이 회차 녹음에 동의'}</button></fieldset>}
-    <label>초안 종류 <select value={kind} onChange={e=>{setKind(e.target.value as Kind);setAudio(null);setApproved(false);}}>{formats.map(k=><option key={k} value={k}>{kinds[k]}</option>)}</select></label>
+    <label>초안 종류 <select value={kind} onChange={e=>{setKind(e.target.value as Kind);setInk(null);setAudio(null);setApproved(false);}}>{formats.map(k=><option key={k} value={k}>{kinds[k]}</option>)}</select></label>
     {kind==='INK_OR_SKETCH' && <>{teamId && <label>스케치 용도 <select value={sketchTarget} onChange={e=>setSketchTarget(e.target.value)}>
       <option value="TEAM_SLIDES">발표</option>{leader && <option value="TEAM_MINUTES">회의록</option>}</select></label>}
       <InkCapture storageKey={inkKey} onInput={setInk}/></>}
@@ -116,7 +116,7 @@ function Workbench({dataRevision,previousMeetingId,date,accountId,teamId,meeting
       {allTargets.map(t=><option key={t.id} value={t.id}>{names[t.resource]} · {t.title}</option>)}</select></label>}
     {sourcesList(decisions,'이전 회의록의 결정')}{sourcesList(materials,'참고 자료')}{sourcesList(files,'첨부 원본')}{sourcesList(feedback,'참고할 질문·피드백')}
     <label><input type="checkbox" checked={approved} onChange={e=>setApproved(e.target.checked)}/>선택한 원본의 외부 AI 처리에 동의합니다. 작업은 최대 30일 보관됩니다.</label>
-    <button className="team-primary" disabled={busy || !approved || (kind==='MEETING_TRANSCRIPT' && !consent?.ready)}
+    <button className="team-primary" disabled={busy || !approved || (kind==='INK_OR_SKETCH' && !ink) || (kind==='MEETING_TRANSCRIPT' && !consent?.ready)}
       onClick={()=>void run(async()=>show(await send<Job>(jobsPath,'POST',{kind,teamId:teamId??null,meetingId:meetingId??null,text,
         previousDecisionId:ids(decisions)[0]??null,assetIds:ids(files),feedbackIds:ids(feedback),sourceMaterialIds:ids(materials),externalConsent:approved,
         ...(kind==='INK_OR_SKETCH'?{...ink,sketchTarget:teamId?sketchTarget:null}:{}),audio:audio?.data??null,recordingEpoch:audio?.epoch??consent?.epoch,
@@ -125,7 +125,8 @@ function Workbench({dataRevision,previousMeetingId,date,accountId,teamId,meeting
     {job && <section aria-label="초안 검토"><h3>{kinds[job.kind]} · {names[job.status]}</h3>
       {job.input && !job.input.deleted && <details><summary>사용한 원본</summary><p>{job.input.text}</p>
         {job.input.audio && <audio controls src={job.input.audio}/>}
-        {(job.input.photo||job.input.image) && <img alt="입력한 필기·사진" src={job.input.photo||job.input.image}/>}
+        {job.input.image && <figure><figcaption>AI 분석용 필기 이미지</figcaption><img style={{maxWidth:'100%'}} alt="AI 분석용 필기" src={job.input.image}/></figure>}
+        {job.input.photo && <details><summary>보관된 전체 사진 보기</summary><img style={{maxWidth:'100%'}} alt="사진 원본" src={job.input.photo}/></details>}
         {job.input.ink && <a download="strokes.json" href={'data:application/json;charset=utf-8,'+encodeURIComponent(job.input.ink)}>원본 획 내려받기</a>}
         {job.input.sources?.map(s=><p key={s.id}>{s.url?<a href={s.url} rel="noreferrer">{s.title}</a>:s.body||s.name}</p>)}
         {job.input.area && <p>선택 영역 · 가로 {Math.round(job.input.area.width*100)}%, 세로 {Math.round(job.input.area.height*100)}%</p>}
@@ -141,7 +142,7 @@ function Workbench({dataRevision,previousMeetingId,date,accountId,teamId,meeting
           const value=selected[p.id]??p.after;
           function change(key:string,v:string) {setConfirmed(c=>({...c,[p.id]:false}));setSelected(all=>({...all,[p.id]:{...value,[key]:v||null}}));}
           return <fieldset key={p.id} disabled={transcriptChanged || job.applications.some(a=>a.appliedChangeIds.includes(p.id))}><legend>{names[p.resource]}{p.action==='REMOVE'?' 삭제':p.action==='UPDATE'?' 수정':' 추가'}{job.applications.some(a=>a.appliedChangeIds.includes(p.id))?' · 적용 이력 있음':''}</legend>
-            <label><input type="checkbox" checked={!!selected[p.id]} onChange={e=>{const next={...selected};if(e.target.checked)next[p.id]={...p.after};else delete next[p.id];setSelected(next);}}/>{p.after.title}</label>
+            <label><input type="checkbox" checked={!!selected[p.id]} onChange={e=>{setConfirmed(c=>({...c,[p.id]:false}));const next={...selected};if(e.target.checked)next[p.id]={...p.after};else delete next[p.id];setSelected(next);}}/>{p.after.title}</label>
             {p.action==='REMOVE' && <p>적용하면 선택한 항목과 연결된 개인 알림을 해제합니다. 되돌리면 항목을 복원합니다.</p>}
             {p.before && <p>변경 전 · {p.before.title} · {p.before.plannedDate||p.before.startsAt||'예정일 없음'} · 원래 기한 {p.before.dueAt||'없음'}</p>}
             {p.evidence && <blockquote>{p.evidence}</blockquote>}
