@@ -1,7 +1,7 @@
 import { AiPanel } from '../ai/AiPanel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeviceKind } from '../push/devicePush';
-import { cancelMeeting, getMaterials, getMeeting, hasErrorStatus, isOpenMeeting, isUncertainWrite, revokeMaterial, updateSchedule } from './meetingApi';
+import { meetingStatus, cancelMeeting, getMaterials, getMeeting, hasErrorStatus, isOpenMeeting, isUncertainWrite, revokeMaterial, updateSchedule } from './meetingApi';
 import type { Material, Meeting, MeetingDetail } from './meetingApi';
 import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
 import { fromInputTime, SeoulDate, toInputTime } from '../../shared/ui/SeoulDate';
@@ -28,6 +28,32 @@ import { getShares, revokeTaskShare } from '../today/taskShareApi';
 import type { SharedTask } from '../today/taskShareApi';
 import { SharedTaskList } from '../today/SharedTaskList';
 import { NoticeComposer } from '../notice/NoticeComposer';
+
+function NextMeeting({ teamId, id, checkSession }: {
+  teamId: string; id: string; checkSession: () => void;
+}) {
+  const read = useCallback(async (signal: AbortSignal) =>
+    (await getMeeting(teamId, id, signal)).meeting, [teamId, id]);
+  const { result, checking, reload } = useTeamQuery(read, true, checkSession);
+  if (checking || result.kind === 'loading') return <span role="status">다음 회차 확인 중…</span>;
+  if (result.kind === 'error') return <div>
+    <p role="alert">{hasErrorStatus(result.error, 403, 404)
+      ? '다음 회차에 접근할 수 없어요.' : '다음 회차 일정을 불러오지 못했어요.'}</p>
+    <button type="button" className="team-secondary" onClick={reload}>다음 회차 다시 확인</button>
+  </div>;
+
+  const next = result.data;
+  return <div className="team-actions">
+    <div id="next-meeting-info">
+      <strong>{next.title}</strong>
+      <p className="team-meta">
+        {meetingStatus[next.status]}
+        {next.startsAt && next.status !== 'CANCELED' && <> · <SeoulDate value={next.startsAt} /></>}
+      </p>
+    </div>
+    <a className="team-primary" href={meetingPath(teamId, id)} aria-describedby="next-meeting-info">다음 회차 보기</a>
+  </div>;
+}
 
 type PageData = { team: TeamDetail; detail: MeetingDetail; carryForwardMaterials: Material[]; sharedTasks: SharedTask[] };
 
@@ -215,7 +241,8 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
         </div>}
         {(meeting.previousMeetingId || meeting.nextMeetingId) && <div className="team-actions">
           {meeting.previousMeetingId && <a className="team-text-link" href={meetingPath(teamId, meeting.previousMeetingId)}>이전 회차 보기</a>}
-          {meeting.nextMeetingId && <a className="team-primary" href={meetingPath(teamId, meeting.nextMeetingId)}>다음 회차 보기</a>}
+          {verified && meeting.nextMeetingId && <NextMeeting key={teamId + meeting.nextMeetingId + ':' + coordinationRevision}
+            teamId={teamId} id={meeting.nextMeetingId} checkSession={checkSession} />}
         </div>}
       </section>
       <section className="team-card" aria-label="회차 준비">
