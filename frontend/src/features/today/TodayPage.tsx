@@ -108,19 +108,28 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   const [sharingTaskId, setSharingTaskId] = useState<string | null>(null);
   const [reflectionRevision, setReflectionRevision] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
+  const targetEvent = useRef<HTMLButtonElement>(null);
+  const lastEvent = useRef<string | null>(null);
   const focused = useRef<string | null>(null);
   const restoreFocus = useRef(false);
-  useEffect(() => { setNotice(null); }, [date, taskId]);
+  useEffect(() => {
+    setNotice(null);
+    lastEvent.current = null;
+  }, [date, taskId, eventId]);
   useEffect(() => {
     if (!visible) return;
-    if (taskId && focused.current !== taskId) {
+    if (eventId && targetEvent.current && lastEvent.current !== eventId) {
+      lastEvent.current = eventId;
+      targetEvent.current.focus({ preventScroll: true });
+      targetEvent.current.scrollIntoView({ block: 'center' });
+    } else if (taskId && focused.current !== taskId) {
       (document.getElementById('task-' + taskId) ?? heading.current)?.focus();
     } else if (restoreFocus.current) {
       heading.current?.focus();
     }
     focused.current = taskId;
     restoreFocus.current = false;
-  }, [taskId, visible]);
+  }, [taskId, visible, eventId, data?.events]);
 
   function refreshReflection() {
     setReflectionRevision(current => current + 1);
@@ -220,7 +229,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       }}>오늘 다시 불러오기</button>
       {date && <button className="team-secondary" type="button" onClick={() => chooseDay(null)}>오늘 보기</button>}
     </section>}
-    {visible && notice && <p className="team-message" role="status">
+    {active && notice && <p className="team-message" role="status">
       {notice.message}
       {notice.event && <> <time className="saved-event-date" dateTime={notice.event.date}>{notice.event.date} · 서울 기준</time>{' '}
         <button type="button" className="team-text-button" onClick={() => {
@@ -250,8 +259,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
                 {entry.type === 'meeting' ? (query.checking ? '팀 확인 중' : data.labels.get(entry.item.teamId) ?? '팀 이름 확인 불가') : '개인 약속'}
               </span>
               {entry.type === 'meeting' ? <a className="team-text-link" aria-describedby={'source-meeting' + entry.item.id} href={meetingPath(entry.item.teamId, entry.item.id)}>{entry.item.title}</a>
-                : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'} autoFocus={eventId === entry.item.id}
-                  onFocus={eventId === entry.item.id ? event => event.currentTarget.scrollIntoView({ block: 'center' }) : undefined}
+                : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'} ref={eventId === entry.item.id ? targetEvent : null}
                   onClick={() => setEditor({ kind: 'event', item: entry.item })}>{entry.item.title}</button>}
               <SeoulDate value={entry.item.startsAt} />
               {entry.type === 'event' && <ItemReminder kind="PERSONAL_EVENT" id={entry.item.id}/>}
