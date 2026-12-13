@@ -23,7 +23,7 @@ function asTime(value: string, original: string | null): string | null {
 
 export function PlannerEditor({ kind, item, date, accountId, checkSession, close, onSaved }: {
   kind: PlannerKind; item: PlannerItem | null; date: string; accountId: string; checkSession: () => void;
-  close: () => void; onSaved: (message: string) => void;
+  close: () => void; onSaved: (message: string, saved?: PlannerItem) => void;
 }) {
   const [baseline, setBaseline] = useState(item);
   const [draft, setDraft] = useState(() => initialDraft(item, date));
@@ -120,9 +120,10 @@ export function PlannerEditor({ kind, item, date, accountId, checkSession, close
     const key = pending.current.key;
     void action.run(async signal => {
       try {
+        let saved: PlannerItem | undefined;
         if (deleting && baseline) await deletePlannerItem(kind, accountId, baseline, signal);
-        else await savePlannerItem(kind, accountId, fields, baseline, key, signal);
-        if (!signal.aborted) onSaved(deleting ? `${label}을 삭제했어요.` : `${label}을 저장했어요.`);
+        else saved = await savePlannerItem(kind, accountId, fields, baseline, key, signal);
+        if (!signal.aborted) onSaved(deleting ? `${label}을 삭제했어요.` : `${label}을 저장했어요.`, saved);
       } catch (error) {
         if (signal.aborted) return;
         if (baseline && error instanceof TeamApiError && error.code === 'VERSION_CONFLICT') {
