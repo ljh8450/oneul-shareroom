@@ -49,11 +49,21 @@ export async function exerciseTaskSharing({ page, signIn, address, output }) {
     const editor = dialog(tab, '할 일 공유');
     await label(editor, '공유할 팀').selectOption(team.id);
     await label(editor, '공유할 회차').selectOption(meeting.id);
-    if (includeDue) await label(editor, '기한도 공유').click();
+    if (includeDue) {
+      const due = label(editor, '기한도 공유');
+      await due.check();
+      await label(editor, '공유할 회차').selectOption('');
+      assert.ok(!await due.isChecked());
+      assert.ok(await due.isDisabled());
+      await label(editor, '공유할 회차').selectOption(meeting.id);
+      assert.ok(!await due.isChecked());
+      await due.check();
+    }
     await button(editor, '공개 내용 미리 보기').click();
     const reviewed = dialog(tab, '공유 내용 확인');
     await reviewed.getByText(title, { exact: true }).waitFor();
     assert.equal(await reviewed.getByText(note, { exact: true }).count(), 0);
+    await reviewed.getByText(/개인 메모와 완료 상태는 공개하지/).waitFor();
     return reviewed;
   }
 
@@ -99,11 +109,35 @@ export async function exerciseTaskSharing({ page, signIn, address, output }) {
   await member.tab.reload();
   await panel.getByText(taskTitle, { exact: true }).waitFor();
   assert.equal(await panel.getByText('공개하지 않은 새 제목', { exact: true }).count(), 0);
+  const before = await (await owner.tab.request.get(address + teamApi)).json();
+  const idOf = actor => before.members.find(m => m.accountId === actor.account.id).membershipId;
+  const transfer = teamApi + '/leadership/transfer';
+  await write(owner, transfer, 'POST', { membershipId: idOf(member) }, 200, true);
+  await member.tab.reload();
+  await panel.getByText(taskTitle, { exact: true }).waitFor();
+  assert.equal(await button(panel, taskTitle + ' 공유 철회').count(), 0);
+  assert.equal((await member.tab.request.get(address + privatePath)).status(), 404);
+  await write(member, shareApi + '/' + publicTask.id, 'DELETE', undefined, 403);
+  assert.deepEqual(await (await member.tab.request.get(address + shareApi + '/' + publicTask.id)).json(), publicTask);
+  await owner.tab.reload();
   await button(sharesRegion(owner.tab), taskTitle + ' 공유 철회').click();
   await button(dialog(owner.tab, '할 일 공유를 철회할까요?'), '공유 철회 확정').click();
   await owner.tab.getByText('할 일 공유를 철회했어요.', { exact: true }).waitFor();
   assert.equal((await member.tab.request.get(address + shareApi + '/' + publicTask.id)).status(), 404);
   assert.equal((await (await owner.tab.request.get(address + privatePath)).json()).memo, note);
+
+  // Return to the already open meeting before doing a full navigation.
+  await member.tab.bringToFront();
+  await member.tab.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const empty = panel.getByText('공유된 할 일이 없어요.', { exact: true });
+  await empty.waitFor();
+  assert.equal(await panel.getByText(taskTitle, { exact: true }).count(), 0);
+  assert.equal(await panel.locator('time').count(), 0);
+  await member.tab.reload();
+  await empty.waitFor();
+  await panel.screenshot({ path: resolve(output, '154-withdrawn.png') });
+  await write(member, transfer, 'POST', { membershipId: idOf(owner) }, 200, true);
+  console.log('PASS new leader denied private original and withdrawal, former leader withdrew own snapshot');
 
   const phoneTask = await write(member, '/api/planner/tasks', 'POST', {
     title: '모바일에서 고른 준비', plannedDate: null, dueAt: null, memo: '폰의 비공개 메모',
