@@ -11,7 +11,7 @@ const originalUrl = 'https://study.example.test/template';
 const focused = locator => locator.evaluate(element => element === document.activeElement);
 const refreshSession = tab => tab.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
-export async function exerciseMeetings({ leader, member, team, address, output, allowExternal }) {
+export async function exerciseMeetings({ leader, member, team, address, output, page, signIn, openLink, invite, allowExternal }) {
   const api = address + '/api' + new URL(team).pathname;
   const shot = (tab, file) => tab.screenshot({ path: resolve(output, file), fullPage: true });
   const active = tab => tab.getByRole('region', { name: '현재 회차' });
@@ -102,6 +102,13 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   const detail = leader.url();
   const detailApi = address + '/api' + new URL(detail).pathname;
   assert.equal(await focused(heading(leader, '트랜잭션 격리 수준')), true);
+  await text(leader, '멤버 초대와 발표 방법').click();
+  await link(leader, '팀 홈에서 초대하기').waitFor();
+  const welcome = leader.getByRole('region', {name:'시작 안내'});
+  await welcome.getByText(/이전 링크가 취소/).waitFor();
+  await welcome.getByText(/발표자료 인터뷰.*이 버전 공유/).waitFor();
+  await leader.screenshot({ path: resolve(output, 'leader-help.png') });
+  await button(leader, '안내 건너뛰기').click();
   await link(leader, '‹ 데이터베이스 스터디').click();
   await active(leader).getByText('격리 수준 비교').waitFor();
   await shot(leader, '06-meeting-team-home-desktop.png');
@@ -120,6 +127,36 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await field(leader, '외부 회의 링크').fill('https://study.example.test/meeting');
   await button(leader, '일정 저장').click();
   await text(leader, '회차 일정을 저장했어요.').waitFor();
+  const desktop = await page({ width: 1366, height: 900 });
+  await openLink(desktop, invite);
+  await heading(desktop, '팀 초대').waitFor();
+  await signIn(desktop, 'b');
+  await button(desktop, '초대 수락').click();
+  await text(desktop, '내 준비 확인 방법').click();
+  await active(desktop).getByText('격리 수준 비교').waitFor();
+  await desktop.screenshot({ path: resolve(output, 'member-help.png') });
+  await button(desktop, '안내 건너뛰기').click();
+  await link(desktop, '회차 상세').click();
+  await desktop.getByRole('region', { name: '회차 준비' }).getByText('격리 수준 비교').waitFor();
+  await desktop.reload();
+  await heading(desktop, '트랜잭션 격리 수준').waitFor();
+  assert.equal(await desktop.getByRole('region', { name: '시작 안내' }).count(), 0);
+  for (const [tab, guide] of [[desktop, '멤버 · 회차 준비 확인'], [leader, '팀장 · 초대와 발표']]) {
+    await link(tab, '프로필 설정').click();
+    await text(tab, guide).click();
+    await link(tab, '일반 문의').click();
+    await heading(tab, '문의 등록').waitFor();
+    await heading(tab, '내 문의').waitFor();
+    await tab.goBack();
+    await heading(tab, '팀 이용 도움말').waitFor();
+    await tab.goBack();
+    await heading(tab, '트랜잭션 격리 수준').waitFor();
+  }
+  // The expiry fixture expects exactly one remaining session for member B.
+  await button(desktop, '로그아웃').click();
+  await desktop.getByText('로그아웃했어요.').waitFor();
+  await desktop.context().close();
+  console.log('PASS desktop member invite return, preparations, role help, support and back navigation');
   await member.goto(detail);
   await heading(member, '트랜잭션 격리 수준').waitFor();
   assert.equal(await button(member, '일정 편집').count(), 0);

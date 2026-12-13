@@ -3,6 +3,7 @@ import type { Account } from '../../shared/api/session';
 import { teamErrorMessage, write } from '../../shared/api/http';
 import { supportPath } from '../../teamEntry';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
+import { RoleHelp } from './RoleHelp';
 import { DataSettings } from './DataSettings';
 
 export function ProfileSettings({ account, active, checkSession, accountDeleted }: {
@@ -45,6 +46,7 @@ export function ProfileSettings({ account, active, checkSession, accountDeleted 
     <a className="team-text-link" href={supportPath}>내 문의</a>
   </section>
     <p>내 계정 ID · <code>{account.id}</code></p>
+    <RoleHelp />
     <DataSettings accountId={account.id} active={active} checkSession={checkSession} accountDeleted={accountDeleted} />
   </>;
 }

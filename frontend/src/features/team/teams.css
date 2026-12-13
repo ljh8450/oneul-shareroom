@@ -406,6 +406,19 @@
   }
 }
 
+.team-settings summary {
+  cursor: pointer;
+  padding-block: .75rem;
+  font-weight: 700;
+  color: var(--team-primary);
+}
+
+.team-settings.role-welcome {
+  max-width: none;
+  margin-block: 0 1rem;
+  border-left: .25rem solid var(--team-primary);
+}
+
 .team-account, .team-account-actions { flex-wrap: wrap; max-width: 100%; }
 .team-account > div { min-width: 0; }
 .team-account h2, .team-account time, .today-date {

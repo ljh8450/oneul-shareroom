@@ -1,3 +1,4 @@
+import { Welcome } from '../account/RoleHelp';
 import { AiPanel } from '../ai/AiPanel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeviceKind } from '../push/devicePush';
@@ -199,6 +200,7 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
       <PageHeading>{meeting.title}</PageHeading>
       <MeetingBadge meeting={meeting} />
     </div>
+    {leader && open && <Welcome role="leader" teamId={teamId} />}
     {notice && <p className="team-message" role="status">{notice}</p>}
     <div className="meeting-home-grid">
       <section className="team-card meeting-hero" aria-label="회차 일정">
