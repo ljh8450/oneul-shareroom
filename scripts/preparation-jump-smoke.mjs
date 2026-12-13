@@ -51,7 +51,6 @@ try {
     return route.fulfill({ status: data[path] ? 200 : 404, json: data[path] ?? {} });
   });
   const button = name => page.getByRole('button', { name, exact: true });
-  const capture = name => page.screenshot({ path: resolve(process.argv[3], name + '.png'), fullPage: true });
   await page.goto('https://qa.invalid/today');
   const two = button('내 목록에 담은 준비 2건');
   await two.waitFor();
@@ -60,7 +59,10 @@ try {
   const labels = await two.evaluate(el => el.getAttribute('aria-describedby').split(' ').map(id => document.getElementById(id).textContent));
   assert.deepEqual(labels.slice(0,2), ['독서팀', '주간 회의']);
   assert.match(labels[2], /9:00.*서울/);
-  await capture('schedule');
+  const heights = await page.locator('.today-schedule li').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().height));
+  console.log('Meeting row heights', heights);
+  assert.equal(heights[1], heights[2]);
+  await page.screenshot({path:resolve(process.argv[3],'schedule.png')});
   await two.click();
   const focus = () => page.evaluate(() => document.activeElement.id);
   assert.equal(await focus(), 'task-a');
