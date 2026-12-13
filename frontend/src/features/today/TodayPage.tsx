@@ -179,6 +179,8 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     ...data.meetings.map(meeting => ({ type: 'meeting' as const, item: meeting })),
     ...data.events.map(event => ({ type: 'event' as const, item: event })),
   ].sort((first, second) => Date.parse(first.item.startsAt) - Date.parse(second.item.startsAt)) : [];
+  const addTask = <button type="button" className="team-secondary planner-add-task"
+    onClick={() => setEditor({ kind: 'task', item: null })}>할 일 추가</button>;
   const manualTasks = data?.tasks.filter(task => !task.capturedDate) ?? [];
   const capturedTasks = data?.tasks.filter(task => !!task.capturedDate) ?? [];
 
@@ -203,6 +205,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       <button className="team-secondary" type="button" disabled={!date} onClick={() => chooseDay(null)}>오늘로</button>
       <button className="team-secondary" type="button" aria-expanded={calendarOpen}
         onClick={() => setCalendarOpen(open => !open)}>월간 캘린더</button>
+      {visible && addTask}
     </div>}
     {calendarOpen && visible && data && <PlannerCalendar key={accountId + data.date.slice(0, 7)}
       selected={data.date} today={accountToday} revision={aiRevision}
@@ -244,7 +247,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
           <section aria-label="할 일">
             <div className="today-task-heading">
               <h2>할 일</h2>
-              <button className="team-secondary" type="button" onClick={() => setEditor({ kind: 'task', item: null })}>할 일 추가</button>
+              {addTask}
             </div>
             <p className="team-meta">날짜별 진행률 {data.progress.done} / {data.progress.total} 완료</p>
             {manualTasks.length ? manualTasks.map(manualRow) : <p>이 날짜에 계획했거나 기한이 있는 개인 할 일이 없어요.</p>}

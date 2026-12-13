@@ -63,6 +63,9 @@
 .planner-section select, .planner-section textarea, .planner-form select { width: 100%; min-height: 44px; padding: .55rem .75rem; border: 1px solid #82978b; border-radius: .55rem; background: #fff; color: inherit; font: inherit; }
 .planner-routine-row { border-top: 1px solid var(--team-line); padding-block: .8rem; overflow-wrap: anywhere; }
 .planner-routine-row + .planner-routine-row { margin-top: .45rem; }
+.planner-date-nav .planner-add-task { display: none; }
 @media (max-width: 48rem) {
+  .planner-date-nav .planner-add-task { display: inline-flex; align-items: center; }
+  .today-tasks .planner-add-task { display: none; }
   .today-columns, .planner-day-sections { grid-template-columns: minmax(0, 1fr); }
 }
