@@ -106,12 +106,15 @@ export function App() {
                   <img src={googleLogo} alt="" width="18" height="18" />
                   <span>Google로 로그인</span>
                 </a>
+                <p>창을 닫아도 최대 30일 동안 로그인 상태가 유지돼요. 공용 기기에서는 사용 후 오른쪽 위 로그아웃을 눌러 주세요.</p>
               </div>
             )}
             {state.kind === 'unavailable' && (
               <div className="session-content">
                 <h2>연결을 확인해 주세요</h2>
-                <p className="notice" role="alert">로그인 상태를 확인하지 못했어요.</p>
+                <p className="notice" role="alert">{state.logoutFailed
+                  ? '로그아웃 완료를 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.'
+                  : '로그인 상태를 확인하지 못했어요.'}</p>
                 <button className="secondary-button" type="button" onClick={() => void refresh()}>
                   다시 시도
                 </button>

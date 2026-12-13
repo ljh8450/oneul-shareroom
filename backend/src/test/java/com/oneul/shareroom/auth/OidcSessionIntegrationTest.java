@@ -533,6 +533,9 @@ class OidcSessionIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session WHERE principal_name = ?",
                 Long.class, accountId)).isEqualTo(1);
 
+        assertThat(jdbc.queryForObject("SELECT max_inactive_interval FROM spring_session WHERE principal_name = ?",
+                Integer.class, accountId)).isEqualTo(2592000);
+
         var second = signIn("repeat-subject", "변경된 Google 이름");
         var repeated = json.readTree(second.get("/api/me").body());
         assertThat(repeated.get("id").asString()).isEqualTo(accountId);
@@ -753,6 +756,8 @@ class OidcSessionIntegrationTest {
         var logout = browser.postLogout(token.get("token").asString());
         assertThat(logout.statusCode()).isEqualTo(204);
         assertThat(logout.body()).isEmpty();
+        assertThat(logout.headers().allValues("set-cookie")).anySatisfy(cookie ->
+                assertThat(cookie).contains("SESSION=", "Max-Age=0"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session WHERE principal_name = ?",
                 Long.class, accountId)).isZero();
         assertError(browser.get("/api/me"), 401, "AUTH_REQUIRED");
@@ -5373,6 +5378,7 @@ class OidcSessionIntegrationTest {
         assertThat(start.statusCode()).isEqualTo(302);
         assertThat(start.headers().allValues("set-cookie").getFirst())
                 .contains("SESSION=", "HttpOnly", "SameSite=Lax");
+        assertThat(start.headers().allValues("set-cookie").getFirst()).doesNotContain("Max-Age=2592000");
         String anonymousSession = browser.sessionCookie();
         URI location = URI.create(start.headers().firstValue("location").orElseThrow());
         assertThat(formValue(location.getRawQuery(), "prompt")).isEqualTo("select_account");
@@ -5383,6 +5389,8 @@ class OidcSessionIntegrationTest {
         assertThat(callback.statusCode()).isEqualTo(302);
         assertThat(URI.create(callback.headers().firstValue("location").orElseThrow()).getPath())
                 .isEqualTo("/");
+        assertThat(callback.headers().allValues("set-cookie")).anySatisfy(cookie ->
+                assertThat(cookie).contains("SESSION=", "HttpOnly", "SameSite=Lax", "Max-Age=2592000"));
         assertThat(browser.sessionCookie()).isNotEqualTo(anonymousSession);
     }
 
