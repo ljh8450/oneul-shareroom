@@ -42,6 +42,7 @@
 .planner-options-heading .team-text-button { padding-inline: 0; }
 .planner-options-heading p { margin: 0; overflow-wrap: anywhere; }
 @media (pointer: coarse) and (max-width: 60rem) {
+  .planner-quick-entry .planner-form > .team-error { margin-block: 0; word-break: keep-all; overflow-wrap: anywhere; }
   .planner-quick-entry {
     inset-block-start: var(--planner-viewport-top, 0px);
     margin-block-start: max(.5rem, env(safe-area-inset-top));
@@ -63,8 +64,24 @@
 .planner-section select, .planner-section textarea, .planner-form select { width: 100%; min-height: 44px; padding: .55rem .75rem; border: 1px solid #82978b; border-radius: .55rem; background: #fff; color: inherit; font: inherit; }
 .planner-routine-row { border-top: 1px solid var(--team-line); padding-block: .8rem; overflow-wrap: anywhere; }
 .planner-routine-row + .planner-routine-row { margin-top: .45rem; }
+@media (max-width: 360px) {
+  .planner-date-nav { gap: .35rem; }
+  .planner-date-nav .team-secondary { padding-inline: .4rem; }
+}
+
+.planner-date-nav .planner-add-task { display: none; }
 @media (max-width: 48rem) {
+  .planner-date-nav .planner-add-task { display: inline-flex; align-items: center; }
+  .today-tasks .planner-add-task { display: none; }
   .today-columns, .planner-day-sections { grid-template-columns: minmax(0, 1fr); }
 }
 
 .today-schedule .team-role { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+
+.saved-event-date { display: inline-block; max-width: 100%; word-break: keep-all; }
+.planner-event-title:focus { outline: 2px solid var(--team-primary); outline-offset: 2px; }
+.today-schedule-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0 .5rem; max-width: 100%; }
+.today-schedule-actions .team-text-button { padding-inline: .35rem; font-size: .9rem; max-width: 100%; white-space: normal; }
+.today-task:focus { outline: 2px solid var(--team-primary); outline-offset: 2px; }
+
+.today-source .team-text-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
