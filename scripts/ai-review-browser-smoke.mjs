@@ -27,7 +27,13 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await panel.getByLabel('원문과 요청').fill('필기 중 선택한 부분의 일정을 정리');
   await panel.getByRole('checkbox',{name:/외부 AI 처리/}).check();await panel.getByRole('button',{name:'초안 요청',exact:true}).click();
   const review=panel.getByRole('region',{name:'초안 검토'});
+  await review.getByText(/AI 연결을 확인할 수 없어요/).waitFor({timeout:20000});
+  assert.ok(!(await review.innerText()).includes('revoked-test-sentinel'));
+  await review.screenshot({path:resolve(output,'provider-denied.png')});
+  await review.getByRole('button',{name:'같은 작업 다시 시도'}).click();
   await review.getByRole('checkbox',{name:'보고서 검토'}).check({timeout:20000});
+  await review.screenshot({path:resolve(output,'provider-recovered.png')});
+  console.log('PASS provider access denial, safe message and retry');
   assert.equal(await review.getByRole('button',{name:'선택한 변경 적용'}).isDisabled(),true);
   await review.getByRole('checkbox',{name:'날짜 값을 확인했어요'}).first().check();
   await review.getByRole('button',{name:'선택한 변경 적용'}).click();

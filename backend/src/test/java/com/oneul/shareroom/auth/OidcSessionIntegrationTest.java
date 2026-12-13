@@ -5671,12 +5671,17 @@ class OidcSessionIntegrationTest {
                 var bytes=request.getRequestBody().readAllBytes();
                 respond(request,new String(bytes,StandardCharsets.ISO_8859_1).contains("recording.webm")?200:400,"{\"text\":\"음성 원문 검증\"}");
             });
+            var deniedOnce = new java.util.concurrent.atomic.AtomicBoolean();
             server.createContext("/chat/completions", request -> {
                 var mapper=new ObjectMapper();
                 var payload=mapper.readTree(request.getRequestBody().readAllBytes());
                 var parts=payload.path("messages").path(1).path("content");
                 var input=mapper.readTree(parts.path(parts.size()-1).path("text").asString());
                 String memo=input.path("text").asString("");
+                if (memo.equals("필기 중 선택한 부분의 일정을 정리") && deniedOnce.compareAndSet(false, true)) {
+                    respond(request, 401, "revoked-test-sentinel");
+                    return;
+                }
                 if (memo.equals("한도 복구 검증 메모")) quotaMemoCalls.incrementAndGet();
                 if(memo.contains("최초 실패") && failFirstAi.getAndSet(false)) {respond(request,503,"{}");return;}
                 if(memo.contains("응답 대기")) {

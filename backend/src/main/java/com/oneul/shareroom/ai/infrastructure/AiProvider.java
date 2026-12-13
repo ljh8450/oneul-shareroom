@@ -33,12 +33,18 @@ public class AiProvider {
     private final boolean configured;
     private final JsonNode personalPlanFormat;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public AiProvider(
             ObjectMapper json,
             @Value("${shareroom.ai.base-url:https://api.openai.com/v1}") String url,
             @Value("${shareroom.ai.api-key:}") String key,
             @Value("${shareroom.ai.model:gpt-4o-mini}") String model,
-            @Value("${shareroom.ai.speech-model:whisper-1}") String speechModel) {
+            @Value("${shareroom.ai.speech-model:whisper-1}") String speechModel,
+            @Value("${shareroom.ai.api-key-file:}") String file) {
+        this(json, url, AiSecret.load(file, key), model, speechModel);
+    }
+
+    public AiProvider(ObjectMapper json, String url, String key, String model, String speechModel) {
         this.json = json;
         try (var schema = new ClassPathResource("ai/personal-plan-format.json").getInputStream()) {
             this.personalPlanFormat = json.readTree(schema);
@@ -59,6 +65,8 @@ public class AiProvider {
                 RestClient.builder()
                         .requestFactory(http)
                         .baseUrl(url)
+                        .defaultStatusHandler(status -> status.value() == 401 || status.value() == 403,
+                                (request, response) -> { throw new IllegalStateException("PROVIDER_UNCONFIGURED"); })
                         .defaultHeader("Authorization", "Bearer " + key)
                         .build();
     }
