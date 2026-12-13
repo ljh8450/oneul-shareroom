@@ -15,6 +15,9 @@ type Billing = {
   history: { eventId: string; kind: string; occurredAt: string; outcome: string }[];
 };
 type Plan = { key: string; name: string; amountMinor: number; currency: string; testMode: boolean };
+const deadline = new Intl.DateTimeFormat('ko-KR', {
+  dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Seoul',
+});
 const date = (value: string) => new Date(value).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' });
 
 export function TeamBillingPanel({ teamId, accountId, checkSession, refreshAccess }: {
@@ -49,7 +52,13 @@ export function TeamBillingPanel({ teamId, accountId, checkSession, refreshAcces
     {query.result.kind === 'error' && <RequestError error={query.result.error} />}
     {status && <>
       <p><strong>{states[status.status]}</strong></p>
-      {status.paidUntil && <p>결제된 이용 기간 종료일 {date(status.paidUntil)}</p>}
+      {status.status === 'PAST_DUE' && <p>최근 결제가 실패했어요. {status.portalAvailable
+        ? '결제 관리·취소에서 결제 수단을 확인한 뒤 구독 상태를 새로고침해 주세요.'
+        : '구독 상태를 새로고침한 뒤 문제가 계속되면 운영자에게 문의해 주세요.'}</p>}
+      {status.status === 'CANCELED' && <p>자동 갱신이 중단됐어요.{status.paidUntil && ' 이미 결제한 기간은 취소 후에도 유지돼요.'}</p>}
+      {status.paidUntil && <p>결제된 이용 기간 종료 <time dateTime={status.paidUntil}>
+        {deadline.format(new Date(status.paidUntil))}</time> (한국 시간)</p>}
+      {status.status === 'CANCELED' && status.paidUntil && plan && <p>새 구독은 결제 즉시 시작돼요. 기존 이용 기간과 겹치지 않게 종료 시각을 확인해 주세요.</p>}
       {status.cancelAt && <p>{status.status === 'CANCELED' ? '취소일' : '취소 예정일'} {date(status.cancelAt)}</p>}
       {monthlyAmount != null && <p>팀 월간 · 월 {new Intl.NumberFormat('ko-KR', { style: 'currency', currency: 'KRW' }).format(monthlyAmount)}
         {' · 전체 회차, 자료 검색, 버전 및 변경 이력'}</p>}
