@@ -129,7 +129,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await text(leader, '회차 일정을 저장했어요.').waitFor();
   if (process.env.SHAREROOM_MOBILE_HELP_SMOKE === '1') {
     const { exerciseMobileHelp } = await import('./mobile-help-browser-smoke.mjs');
-    await exerciseMobileHelp({ browser, detail, oidc, output, leader, member });
+    await exerciseMobileHelp({ browser, detail, oidc, output });
   }
   const desktop = await page({ width: 1366, height: 900 });
   await openLink(desktop, invite);

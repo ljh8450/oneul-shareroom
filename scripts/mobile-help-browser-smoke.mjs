@@ -39,10 +39,28 @@ export async function checkMobileHelp(tab, mode, output, file) {
   await button(tab, '안내 닫기').click();
   await tab.goBack();
   await tab.waitForURL(original);
+  if (mode === 'Android 웹') {
+    await toggle.click();
+    for (const outcome of ['dismissed', 'error', 'accepted']) {
+      await tab.evaluate(outcome => {
+        window.dispatchEvent(Object.assign(new Event('beforeinstallprompt'), {
+          async prompt() {
+            if (outcome === 'error') throw new Error('Unavailable');
+            return { outcome };
+          },
+        }));
+      }, outcome);
+      await button(guide, '앱 설치하기').press('Enter');
+      const current = outcome === 'accepted' ? button(tab, 'Android 설치 앱 이용 안내') : toggle;
+      await current.waitFor();
+      assert.ok(await current.evaluate(el => document.activeElement === el));
+      if (outcome === 'error') await guide.getByRole('alert').waitFor();
+    }
+  }
   console.log('PASS', file, mode, 'guide, recovery, skip, presentation, reload and settings return');
 }
 
-export async function exerciseMobileHelp({ browser, detail, oidc, output, leader, member }) {
+export async function exerciseMobileHelp({ browser, detail, oidc, output }) {
   const ipad = process.env.SHAREROOM_IPAD_WEBKIT === '1';
   const engine = ipad
     ? await (await import(process.env.SHAREROOM_PLAYWRIGHT_MODULE
@@ -78,18 +96,14 @@ export async function exerciseMobileHelp({ browser, detail, oidc, output, leader
           if (app) sessionStorage.setItem('shareroom:android', '1');
         }, { installed, app, ipad });
         if (ipad) {
-          // Reuse the isolated fixture session in WebKit without repeating the localhost OIDC redirect.
-          const source = installed ? leader : member;
-          await context.addCookies(await source.context().cookies(detail));
-          await tab.goto(detail);
-          await checkMobileHelp(tab, mode, output, file);
-          continue;
+          await tab.setExtraHTTPHeaders({ 'x-test-mobile-account': installed ? 'a' : 'b' });
+        } else {
+          await tab.route(url => url.origin === oidc.origin && url.pathname === '/authorize', route => {
+            const url = new URL(route.request().url());
+            url.searchParams.set('fixture_account', 'b');
+            return route.continue({ url: url.href });
+          });
         }
-        await tab.route(url => url.origin === oidc.origin && url.pathname === '/authorize', route => {
-          const url = new URL(route.request().url());
-          url.searchParams.set('fixture_account', 'b');
-          return route.continue({ url: url.href });
-        });
         await tab.goto(detail);
         await tab.getByRole('link', { name: 'Google로 로그인' }).click();
         await checkMobileHelp(tab, mode, output, file);

@@ -44,7 +44,7 @@ export function MobileHelp({ accountId, meeting = false }: { accountId: string; 
           <p>다음에도 오늘을 바로 열려면 앱을 설치하세요. 설치하지 않아도 회차를 계속 볼 수 있어요.</p>
           {install === 'available' ? <button className="team-secondary" type="button" onClick={() => {
             setFailed(false);
-            void installApp().catch(() => setFailed(true));
+            void installApp().catch(() => setFailed(true)).finally(() => trigger.current?.focus());
           }}>앱 설치하기</button> : <p>브라우저 메뉴에서 앱 설치 또는 홈 화면에 추가를 찾아보세요.</p>}
           {failed && <p role="alert">설치 창을 열 수 없어요. 브라우저 메뉴를 확인하세요.</p>}
         </>}
