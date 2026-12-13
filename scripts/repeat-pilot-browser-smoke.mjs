@@ -39,7 +39,7 @@ export async function exerciseRepeatPilot({ page, signIn, address, output, allow
   }
 
   async function capture(tab, detail, title) {
-    await tab.goto(detail);
+    if (detail) await tab.goto(detail);
     await button(preparation(tab, title), '내 오늘에 담기').click();
     await tab.waitForURL(url => url.pathname === '/today' && url.hash.startsWith('#task-'));
     const id = new URL(tab.url()).hash.slice('#task-'.length);
@@ -56,7 +56,7 @@ export async function exerciseRepeatPilot({ page, signIn, address, output, allow
     assert.equal(await role(actor.tab, 'region', '회차 자료').count(), 0);
   }
 
-  for (const size of [3, 4, 5]) {
+  for (const size of [2, 3, 4, 5]) {
     const participants = accounts.slice(0, size);
     const team = await write(leader, '/api/teams', { name: `반복 모임 ${size}인` }, 201, { keyed: true });
     const teamApi = '/api/teams/' + team.id;
@@ -125,8 +125,12 @@ export async function exerciseRepeatPilot({ page, signIn, address, output, allow
       return { id, note, completedAt: saved.completedAt, version: saved.version };
     }));
     assert.equal(new Set(initialTasks.map(item => item.id)).size, size);
-    const assignedId = await capture(assignee.tab, detail, assignedTitle);
-    assert.equal(await capture(assignee.tab, detail, assignedTitle), assignedId);
+    // In a pair, the assignee reads the original before first capturing the assigned task.
+    let assignedId;
+    if (size > 2) {
+      assignedId = await capture(assignee.tab, detail, assignedTitle);
+      assert.equal(await capture(assignee.tab, detail, assignedTitle), assignedId);
+    }
     for (const actor of participants.filter(actor => actor !== assignee)) {
       assert.equal((await write(actor, assignedCapture, undefined, 403)).code, 'FORBIDDEN');
       await actor.tab.goto(detail);
@@ -167,7 +171,27 @@ export async function exerciseRepeatPilot({ page, signIn, address, output, allow
       await source.close();
       await tab.context().unroute(original);
 
-      await link(tab, '오늘').click();
+      const resume = link(tab, '다음 회차 준비로 이동');
+      await resume.scrollIntoViewIfNeeded();
+      if (size === 2 && tab === assignee.tab) await tab.screenshot({ path: resolve(output, '155-return.png') });
+      await resume.click();
+      await tab.waitForURL(detail + '#preparations');
+      await tab.locator('#preparations:focus').waitFor();
+      await tab.locator(`time[datetime="${movedStart}"]`).first().waitFor();
+      if (size === 2 && tab === assignee.tab) {
+        await role(tab, 'region', '회차 준비').screenshot({ path: resolve(output, '155-preparations.png') });
+        assignedId = await capture(tab, null, assignedTitle);
+        const assignedCard = task(tab, assignedTitle);
+        await memo(assignedCard).fill('지난 자료 본문에서 질문 한 개 고르기');
+        await button(assignedCard, '메모 저장').click();
+        await assignedCard.getByText('메모를 저장했어요.', { exact: true }).waitFor();
+        await tab.reload();
+        await assignedCard.waitFor();
+        assert.equal(await memo(assignedCard).inputValue(), '지난 자료 본문에서 질문 한 개 고르기');
+        await assignedCard.screenshot({ path: resolve(output, '155-started.png') });
+      } else {
+        await link(tab, '오늘').click();
+      }
       const card = task(tab, commonTitle);
       await card.locator(`time[datetime="${movedStart}"]`).waitFor();
       const prior = initialTasks[index];

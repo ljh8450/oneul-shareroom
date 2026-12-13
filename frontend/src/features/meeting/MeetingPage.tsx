@@ -154,6 +154,15 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
   const action = useTeamAction(checkSession);
   const currentPath = meetingPath(teamId, id);
   const fragment = window.location.hash;
+  const openedPreparationList = useRef(false);
+  useEffect(() => {
+    if (fragment !== '#preparations') openedPreparationList.current = false;
+    else if (verified && !openedPreparationList.current) {
+      openedPreparationList.current = true;
+      preparationHeading.current?.focus();
+      preparationHeading.current?.scrollIntoView({ block: 'start' });
+    }
+  }, [fragment, verified]);
   useEffect(() => {
     if (verified && fragment.startsWith('#preparation-')) document.getElementById(fragment.slice(1))?.focus();
   }, [fragment, verified]);
@@ -250,7 +259,7 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
         </div>}
       </section>
       <section className="team-card" aria-label="회차 준비">
-        <h2 ref={preparationHeading} tabIndex={-1}>회차 준비</h2>
+        <h2 id="preparations" ref={preparationHeading} tabIndex={-1}>회차 준비</h2>
         {leader && <MeetingPreparationEditor meeting={meeting} members={team.members} accountId={accountId}
           verified={verified} checkSession={checkSession} refresh={refresh}
           onSaved={saved => {
@@ -336,6 +345,9 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
           throw error;
         }
       } : undefined} />
+    {verified && meeting.nextMeetingId && <div className="team-actions">
+      <a className="team-secondary" href={meetingPath(teamId, meeting.nextMeetingId) + '#preparations'}>다음 회차 준비로 이동</a>
+    </div>}
     {verified && cancelVersion !== null && leader && open && <ConfirmationDialog title="이 회차를 취소할까요?"
       description="현재 회차 목록에서 빠지고 지난 회차에서 취소 상태로 볼 수 있어요."
       button="회차 취소" busy={action.busy} error={action.error} close={() => setCancelVersion(null)} confirm={event => {
