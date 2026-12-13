@@ -7,7 +7,7 @@ const dist = resolve('frontend/dist');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   for (const [width, height, count] of [[320, 640, 8], [360, 740, 8], [390, 844, 0], [390, 844, 8], [1366, 900, 8]]) {
-    const page = await browser.newPage({ viewport: { width, height }, serviceWorkers: 'block' });
+    const page = await browser.newPage({ hasTouch: width <= 390, viewport: { width, height }, serviceWorkers: 'block' });
     page.setDefaultTimeout(3500);
     const date = '2026-12-13';
     const meetings = Array.from({length: count}, (_, i) => ({ id: 'm'+i, teamId: 't'+i, title: '주간 회의', startsAt: date+'T0'+i+':00:00Z' }));
@@ -54,8 +54,25 @@ try {
     await add.click();
     const input = page.getByLabel('할 일 제목', {exact: true});
     await input.fill('책 읽기');
+    const checkSave = async phase => {
+      if (width > 390) return;
+      const save = button('저장');
+      assert.ok(await save.evaluate(el => {
+        const box = el.getBoundingClientRect(), dialog = el.closest('dialog').getBoundingClientRect();
+        return box.top >= Math.max(0, dialog.top) && box.bottom <= Math.min(innerHeight, dialog.bottom)
+          && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      }), phase + ' save button clipped at ' + width);
+      if (width === 320) await page.screenshot({path:resolve(process.argv[3], width+'-'+phase+'.png')});
+    };
+    // Reduced touch viewport, not a physical keyboard.
+    if (width <= 390) {
+      await page.setViewportSize({width, height: width === 320 ? 280 : width === 360 ? 320 : 390});
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+    }
+    await checkSave('entry');
     await button('저장').click();
     await page.locator('dialog [role=alert]').first().waitFor();
+    await checkSave('retry');
     assert.equal(await input.inputValue(), '책 읽기');
     await button('저장').click();
     await page.locator('dialog').waitFor({state:'hidden'});

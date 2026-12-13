@@ -42,6 +42,7 @@
 .planner-options-heading .team-text-button { padding-inline: 0; }
 .planner-options-heading p { margin: 0; overflow-wrap: anywhere; }
 @media (pointer: coarse) and (max-width: 60rem) {
+  .planner-quick-entry .planner-form > .team-error { margin-block: 0; word-break: keep-all; overflow-wrap: anywhere; }
   .planner-quick-entry {
     inset-block-start: var(--planner-viewport-top, 0px);
     margin-block-start: max(.5rem, env(safe-area-inset-top));
