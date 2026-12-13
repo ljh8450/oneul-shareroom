@@ -83,10 +83,18 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await tab.waitForTimeout(500);
   await panel.getByRole('button',{name:'녹음 마치기'}).click();await panel.getByText('녹음 원본을 준비했어요.').waitFor();
   await panel.getByRole('checkbox',{name:/외부 AI 처리/}).check();await panel.getByRole('button',{name:'초안 요청',exact:true}).click();
+  await review.getByLabel('전사 수정').waitFor({timeout:20000});
+  const originalProposal = review.locator('fieldset input[type="checkbox"]').first();
+  await originalProposal.check();
   await review.getByLabel('전사 수정').fill('브라우저에서 고친 전사',{timeout:20000});
+  await review.getByText(/수정 전 전사를 기준/).waitFor();
+  assert.ok(await review.getByRole('button',{name:'선택한 변경 적용'}).isDisabled());
+  assert.ok(await originalProposal.isDisabled());
   await review.screenshot({path:resolve(output,'transcript-edit.png')});
   await review.getByRole('button',{name:'수정한 전사로 다시 제안'}).click();
   await review.getByRole('heading',{name:'음성 메모 · 검토 가능'}).waitFor();
+  await review.getByText(/수정 전 전사를 기준/).waitFor({state:'hidden'});
+  assert.equal(await review.getByLabel('전사 수정').inputValue(),'브라우저에서 고친 전사');
   await tab.addInitScript(()=>{navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Denied','NotAllowedError');};});
   await tab.reload();await panel.locator('summary').first().click();await kind.selectOption('PERSONAL_AUDIO');
   await panel.getByRole('button',{name:'녹음 시작'}).click();await panel.getByText(/녹음을 시작할 수 없어요/).waitFor();

@@ -85,6 +85,7 @@ function Workbench({dataRevision,previousMeetingId,date,accountId,teamId,meeting
   function send<T>(url: string, method: string, body?: unknown) {
     return writeRequest<T>(url, method, life.current.signal, body);
   }
+  const transcriptChanged = !!job?.result?.transcriptText && transcript !== job.result.transcriptText;
   const ids=(list:Source[])=>list.filter(s=>sources.includes(s.id)).map(s=>s.id);
   const openJob=async(id:string)=>show(await getJob(id,life.current.signal));
   const jobPath=jobsPath+'/'+job?.id;
@@ -132,13 +133,14 @@ function Workbench({dataRevision,previousMeetingId,date,accountId,teamId,meeting
       {job.status==='FAILED' && <><p>{job.errorCode==='DAILY_API_LIMIT'?'오늘의 AI 호출 한도에 도달했어요. 서울 시간 자정 이후 다시 시도해 주세요.':job.errorCode==='PROVIDER_UNCONFIGURED'?'AI 연결을 확인할 수 없어요. 운영자에게 문의한 뒤 다시 시도해 주세요.':'원본 접근과 공급자 연결 상태를 확인해 주세요.'}</p>
         <button disabled={busy} onClick={()=>void run(async()=>show(await send<Job>(jobPath+'/retry','POST',{})))}>같은 작업 다시 시도</button></>}
       {job.result && <>
-        {job.result.transcriptText && <><label>전사 수정 <textarea value={transcript} onChange={e=>setTranscript(e.target.value)}/></label>
-          <button disabled={busy || job.applications.length>0 || job.input?.deleted} onClick={()=>void run(async()=>show(await send<Job>(jobPath+'/retry','POST',{correctedTranscript:transcript})))}>수정한 전사로 다시 제안</button></>}
+        {job.result.transcriptText && <><label>전사 수정 <textarea maxLength={12000} readOnly={busy || job.applications.length>0 || job.input?.deleted} value={transcript} onChange={e=>setTranscript(e.target.value)}/></label>
+          {transcriptChanged && <p role="status">아래 제안은 수정 전 전사를 기준으로 만들었어요. 수정한 전사로 다시 제안해 주세요.</p>}
+          <button disabled={busy || !transcript.trim() || job.applications.length>0 || job.input?.deleted} onClick={()=>void run(async()=>show(await send<Job>(jobPath+'/retry','POST',{correctedTranscript:transcript})))}>수정한 전사로 다시 제안</button></>}
         {job.result.clusters.map((c,i)=><p key={i}>{c.label} · {c.feedbackIds.map(id=>feedback.find(f=>f.id===id)?.title??id).join(', ')}</p>)}
         {job.result.proposals.map(p=>{
           const value=selected[p.id]??p.after;
           function change(key:string,v:string) {setConfirmed(c=>({...c,[p.id]:false}));setSelected(all=>({...all,[p.id]:{...value,[key]:v||null}}));}
-          return <fieldset key={p.id} disabled={job.applications.some(a=>a.appliedChangeIds.includes(p.id))}><legend>{names[p.resource]}{p.action==='REMOVE'?' 삭제':p.action==='UPDATE'?' 수정':' 추가'}{job.applications.some(a=>a.appliedChangeIds.includes(p.id))?' · 적용 이력 있음':''}</legend>
+          return <fieldset key={p.id} disabled={transcriptChanged || job.applications.some(a=>a.appliedChangeIds.includes(p.id))}><legend>{names[p.resource]}{p.action==='REMOVE'?' 삭제':p.action==='UPDATE'?' 수정':' 추가'}{job.applications.some(a=>a.appliedChangeIds.includes(p.id))?' · 적용 이력 있음':''}</legend>
             <label><input type="checkbox" checked={!!selected[p.id]} onChange={e=>{const next={...selected};if(e.target.checked)next[p.id]={...p.after};else delete next[p.id];setSelected(next);}}/>{p.after.title}</label>
             {p.action==='REMOVE' && <p>적용하면 선택한 항목과 연결된 개인 알림을 해제합니다. 되돌리면 항목을 복원합니다.</p>}
             {p.before && <p>변경 전 · {p.before.title} · {p.before.plannedDate||p.before.startsAt||'예정일 없음'} · 원래 기한 {p.before.dueAt||'없음'}</p>}
@@ -153,7 +155,7 @@ function Workbench({dataRevision,previousMeetingId,date,accountId,teamId,meeting
             {p.resource==='ROUTINE' && !p.before && <label>반복 <select disabled={!selected[p.id]} value={String(value.repeat??'DAILY')} onChange={e=>change('repeat',e.target.value)}><option value="DAILY">매일</option><option value="WEEKDAYS">평일</option></select></label>}
           </fieldset>;
         })}
-        <button disabled={busy || !Object.keys(selected).length || job.result.proposals.some(p=>selected[p.id] && p.needsConfirmation.length>0 && !confirmed[p.id])} onClick={()=>void run(async()=>{
+        <button disabled={busy || transcriptChanged || !Object.keys(selected).length || job.result.proposals.some(p=>selected[p.id] && p.needsConfirmation.length>0 && !confirmed[p.id])} onClick={()=>void run(async()=>{
           await send(jobPath+'/applications','POST',{items:job.result!.proposals.filter(p=>selected[p.id]).map(p=>({changeId:p.id,expectedVersion:p.expectedVersion,editedValue:selected[p.id],confirmed:!!confirmed[p.id]}))});
           await openJob(job.id);onApplied();
         })}>선택한 변경 적용</button> <button disabled={busy} onClick={()=>void run(async()=>{await send(jobPath+'/result','DELETE');await openJob(job.id);})}>생성 결과 삭제</button></>}
