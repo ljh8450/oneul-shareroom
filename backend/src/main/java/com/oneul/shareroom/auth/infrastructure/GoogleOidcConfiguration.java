@@ -17,6 +17,8 @@ import org.springframework.util.Assert;
 
 @Configuration(proxyBeanMethods = false)
 class GoogleOidcConfiguration {
+    static final int LOGIN_SECONDS = Math.toIntExact(java.time.Duration.ofDays(30).toSeconds());
+    static final String LOGIN_SUCCESS = GoogleOidcConfiguration.class.getName() + ".login";
     static final String PUBLIC_ORIGIN = "${SHAREROOM_PUBLIC_ORIGIN:http://localhost:5173}";
 
     @Bean
@@ -52,7 +54,17 @@ class GoogleOidcConfiguration {
 
     @Bean
     CookieSerializer sessionCookie(@Value(PUBLIC_ORIGIN) URI origin) {
-        var serializer = new DefaultCookieSerializer();
+        var serializer = new DefaultCookieSerializer() {
+            @Override
+            public void writeCookieValue(CookieSerializer.CookieValue value) {
+                // Keep anonymous OAuth state transient and never extend a deletion cookie.
+                if (Boolean.TRUE.equals(value.getRequest().getAttribute(LOGIN_SUCCESS))
+                        && value.getCookieMaxAge() != 0 && !value.getCookieValue().isEmpty()) {
+                    value.setCookieMaxAge(LOGIN_SECONDS);
+                }
+                super.writeCookieValue(value);
+            }
+        };
         serializer.setCookieName("SESSION");
         serializer.setUseHttpOnlyCookie(true);
         serializer.setSameSite("Lax");

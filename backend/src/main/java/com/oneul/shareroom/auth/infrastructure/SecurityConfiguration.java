@@ -109,7 +109,13 @@ class SecurityConfiguration {
                                 idToken.getSubject(), verifiedUser.getFullName());
                         return new AccountOidcUser(accountId, verifiedUser);
                     }))
-                    .defaultSuccessUrl("/", true)
+                    .successHandler((request, response, authentication) -> {
+                        var session = request.getSession();
+                        session.setMaxInactiveInterval(GoogleOidcConfiguration.LOGIN_SECONDS);
+                        request.setAttribute(GoogleOidcConfiguration.LOGIN_SUCCESS, true);
+                        session.removeAttribute(org.springframework.security.web.WebAttributes.AUTHENTICATION_EXCEPTION);
+                        response.sendRedirect(request.getContextPath() + "/");
+                    })
                     .failureUrl("/?login=failed"));
         }
 

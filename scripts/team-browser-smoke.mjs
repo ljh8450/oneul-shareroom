@@ -136,6 +136,10 @@ async function expire(kind, id) {
 }
 
 try {
+  if (process.env.SHAREROOM_RESTART_SMOKE === '1') {
+    const { exerciseRestart } = await import('./restart-browser-smoke.mjs');
+    await exerciseRestart({ chromium, address, oidc, output });
+  }
   const leader = await page({ width: 1440, height: 900 });
   await leader.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', {

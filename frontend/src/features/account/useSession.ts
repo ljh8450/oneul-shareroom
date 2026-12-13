@@ -6,7 +6,7 @@ import type { Account } from '../../shared/api/session';
 type SignedOutReason = 'signed-out' | 'expired' | 'login-failed' | 'account-deleted';
 
 type SessionState =
-  | { kind: 'checking' | 'unavailable'; account?: Account }
+  | { kind: 'checking' | 'unavailable'; account?: Account; logoutFailed?: boolean }
   | { kind: 'signing-out' }
   | { kind: 'signed-in'; account: Account; logoutFailed: boolean }
   | { kind: 'signed-out'; reason?: SignedOutReason };
@@ -72,9 +72,10 @@ export function useSession() {
   const [checkingSession, setCheckingSession] = useState(false);
   const request = useRef<AbortController | null>(null);
   const signedIn = useRef(hadSession());
+  const unconfirmedLogout = useRef<string | null>(null);
   const endingSession = useRef(false);
 
-  const refresh = useCallback(async ({ background = false, logoutFailed = false } = {}) => {
+  const refresh = useCallback(async ({ background = false } = {}) => {
     if (endingSession.current || (background && request.current)) return;
     request.current?.abort();
     const controller = new AbortController();
@@ -92,15 +93,15 @@ export function useSession() {
       const loginFailed = consumeLoginError();
       const loginAttempt = consumeLoginAttempt();
       if (account) {
+        if (unconfirmedLogout.current !== account.id || loginAttempt) unconfirmedLogout.current = null;
+        const logoutFailed = unconfirmedLogout.current === account.id;
         signedIn.current = true;
         rememberSession(true);
-        setState(previous => ({
-          kind: 'signed-in', account,
-          logoutFailed: logoutFailed || (background && previous.kind === 'signed-in' && previous.logoutFailed),
-        }));
+        setState({ kind: 'signed-in', account, logoutFailed });
         if (background) setWorkspaceRevision(value => value + 1);
         if (loginAttempt) notifySessionChange();
       } else {
+        unconfirmedLogout.current = null;
         const reason = loginFailed ? 'login-failed' : signedIn.current ? 'expired' : undefined;
         signedIn.current = false;
         rememberSession(false);
@@ -110,7 +111,7 @@ export function useSession() {
     } catch {
       if (!controller.signal.aborted) {
         setState(previous => ({
-          kind: 'unavailable', account: 'account' in previous ? previous.account : undefined,
+          kind: 'unavailable', logoutFailed: !!unconfirmedLogout.current, account: 'account' in previous ? previous.account : undefined,
         }));
       }
     } finally {
@@ -158,7 +159,10 @@ export function useSession() {
       return true;
     } catch {
       endingSession.current = false;
-      if (!controller.signal.aborted) void refresh({ logoutFailed: true });
+      if (!controller.signal.aborted) {
+        unconfirmedLogout.current = accountId;
+        void refresh();
+      }
       return false;
     } finally {
       endingSession.current = false;
@@ -167,6 +171,7 @@ export function useSession() {
   }
 
   function finishSession(reason: SignedOutReason) {
+    unconfirmedLogout.current = null;
     request.current?.abort();
     request.current = null;
     signedIn.current = false;
