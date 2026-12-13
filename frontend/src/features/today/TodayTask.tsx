@@ -8,8 +8,8 @@ import { useTeamAction } from '../../shared/api/useTeamRequests';
 
 type Conflict = { changes: TaskChanges; loaded: boolean };
 
-export function TodayTask({ task, accountId, checkSession, onUpdate, trackEditing, reload, share }: {
-  task: PersonalTask; accountId: string; checkSession: () => void;
+export function TodayTask({ task, teamLabel, accountId, checkSession, onUpdate, trackEditing, reload, share }: {
+  task: PersonalTask; teamLabel?: string; accountId: string; checkSession: () => void;
   onUpdate: (task: PersonalTask) => void; trackEditing: (id: string, editing: boolean) => void; reload: () => void; share: () => void;
 }) {
   const [draft, setDraft] = useState<{ text: string; version: number } | null>(null);
@@ -93,7 +93,8 @@ export function TodayTask({ task, accountId, checkSession, onUpdate, trackEditin
     </div>
     {task.source && <div className="today-source">
       <span>{task.dueAt ? <>기한 <SeoulDate value={task.dueAt} /></> : '기한 미정'}</span>
-      <a className="team-text-link" href={meetingPath(task.source.teamId, task.source.meetingId)}>출처 회차 열기</a>
+      {teamLabel && <span id={id + '-team'}>{teamLabel}</span>}
+      <a className="team-text-link" aria-describedby={teamLabel ? id + '-team' : undefined} href={meetingPath(task.source.teamId, task.source.meetingId)}>출처 회차 열기</a>
     </div>}
     <form className="today-memo" onSubmit={event => {
       event.preventDefault();

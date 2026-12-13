@@ -57,7 +57,11 @@ export function createAiWriter(accountId: string) {
   };
 }
 
-type UsageReport = { day: string; currentDailyLimit: number; total: number; features: {
+type UsageReport = { asOf: string; fromUtc: string; untilUtc: string; breakdown: {
+  feature: keyof typeof kinds; operation: 'GENERATION' | 'TRANSCRIPTION'; model: string;
+  attempts: number; successes: number; failures: number; missingUsage: number;
+  inputTokens: number | null; outputTokens: number | null; audioSeconds: number | null;
+}[]; day: string; currentDailyLimit: number; total: number; features: {
   feature: keyof typeof kinds; operation: 'GENERATION' | 'TRANSCRIPTION'; calls: number;
 }[] };
 

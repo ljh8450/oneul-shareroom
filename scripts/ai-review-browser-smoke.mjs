@@ -3,6 +3,22 @@ import { resolve } from 'node:path';
 
 export async function exerciseAiReview({page,signIn,address,output}) {
   const tab=await page({width:820,height:1040});
+  const marker = 'oneul-synthetic-131-no-credential';
+  const probes = [];
+  const inspect = value => {
+    assert.ok(!value.includes(marker) && !value.includes('revoked-test-sentinel'), 'AI credential fixture in client data');
+  };
+  tab.on('request', request => {
+    inspect(request.url());
+    inspect(JSON.stringify(request.headers()));
+    inspect(request.postData() ?? '');
+  });
+  tab.on('response', response => {
+    if (new URL(response.url()).pathname.startsWith('/api/ai/jobs')) {
+      inspect(JSON.stringify(response.headers()));
+      probes.push(response.text().then(text => ({text}), () => ({failed:true})));
+    }
+  });
   await tab.goto(address+'/today');await signIn(tab,'repeat-e');await tab.getByRole('heading',{name:'오늘',exact:true}).waitFor();
   const panel=tab.locator('details.ai-review');
   await panel.locator('summary').first().click();
@@ -27,7 +43,19 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await panel.getByLabel('원문과 요청').fill('필기 중 선택한 부분의 일정을 정리');
   await panel.getByRole('checkbox',{name:/외부 AI 처리/}).check();await panel.getByRole('button',{name:'초안 요청',exact:true}).click();
   const review=panel.getByRole('region',{name:'초안 검토'});
+  await review.getByText(/AI 연결을 확인할 수 없어요/).waitFor({timeout:20000});
+  assert.ok(!(await review.innerText()).includes('revoked-test-sentinel'));
+  const cacheCount = await tab.evaluate(async () => {
+    await navigator.serviceWorker.register('/push-worker.js');
+    await navigator.serviceWorker.ready;
+    return (await caches.keys()).length;
+  });
+  assert.equal(cacheCount, 0, 'Unexpected cache entries in the isolated profile');
+  await review.screenshot({path:resolve(output,'provider-denied.png')});
+  await review.getByRole('button',{name:'같은 작업 다시 시도'}).click();
   await review.getByRole('checkbox',{name:'보고서 검토'}).check({timeout:20000});
+  await review.screenshot({path:resolve(output,'provider-recovered.png')});
+  console.log('PASS provider access denial, safe message and retry');
   assert.equal(await review.getByRole('button',{name:'선택한 변경 적용'}).isDisabled(),true);
   await review.getByRole('checkbox',{name:'날짜 값을 확인했어요'}).first().check();
   await review.getByRole('button',{name:'선택한 변경 적용'}).click();
@@ -56,6 +84,7 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await panel.getByRole('button',{name:'녹음 마치기'}).click();await panel.getByText('녹음 원본을 준비했어요.').waitFor();
   await panel.getByRole('checkbox',{name:/외부 AI 처리/}).check();await panel.getByRole('button',{name:'초안 요청',exact:true}).click();
   await review.getByLabel('전사 수정').fill('브라우저에서 고친 전사',{timeout:20000});
+  await review.screenshot({path:resolve(output,'transcript-edit.png')});
   await review.getByRole('button',{name:'수정한 전사로 다시 제안'}).click();
   await review.getByRole('heading',{name:'음성 메모 · 검토 가능'}).waitFor();
   await tab.addInitScript(()=>{navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Denied','NotAllowedError');};});
@@ -111,5 +140,12 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await review.getByRole('button',{name:'되돌리기',exact:true}).click();
   await newTemplate.waitFor({state:'detached'});
   console.log('PASS routine title, status, memo and template options refresh after AI apply and undo');
+  const replies = await Promise.all(probes);
+  assert.ok(replies.some(reply => reply.text?.includes('PROVIDER_UNCONFIGURED')));
+  for (const reply of replies) {
+    assert.ok(!reply.failed, 'AI response body unavailable');
+    inspect(reply.text);
+  }
+  console.log('PASS browser requests, AI responses and empty worker cache', replies.length);
   await tab.close();
 }
