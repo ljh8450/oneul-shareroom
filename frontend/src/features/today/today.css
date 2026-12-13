@@ -66,3 +66,5 @@
 @media (max-width: 48rem) {
   .today-columns, .planner-day-sections { grid-template-columns: minmax(0, 1fr); }
 }
+
+.today-schedule .team-role { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
