@@ -22,6 +22,21 @@ class AiProviderTest {
     }
 
     @Test
+    void missingSpokenTimeRequiresConfirmationInsteadOfInventingADeadline() {
+        var json = new ObjectMapper();
+        var pipeline = new AiPipeline((kind, context, sources, meter) -> {
+            var result = json.createObjectNode();
+            result.putArray("items").addObject().put("resource", "TASK").putNull("note").putNull("dueAt");
+            return result;
+        }, (data, meter) -> { throw new AssertionError("corrected transcript must skip audio"); });
+        var input = json.createObjectNode().put("correctedTranscript", "내일 오후 세 시에 독서 모임을 준비해 주세요.");
+        var item = pipeline.generateTracked("PERSONAL_AUDIO", input, List.of(), (op, model) -> (ok, usage) -> {})
+                .at("/items/0");
+        assertThat(item.path("dueAt").isNull()).isTrue();
+        assertThat(item.at("/needsConfirmation/0").asString()).isEqualTo("TIME");
+    }
+
+    @Test
     void koreanAudioUsesLanguageHintsAndMetersDurationWithoutInventingSegments() throws Exception {
         var requests = new java.util.concurrent.LinkedBlockingQueue<String>();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

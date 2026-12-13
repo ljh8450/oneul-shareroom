@@ -25,6 +25,7 @@
                 "maxLength": 120
               },
               "note": {
+                "description": "For tasks, preserve explicit non-deadline clock times here verbatim, including Korean AM/PM.",
                 "type": ["string", "null"],
                 "maxLength": 1000
               },

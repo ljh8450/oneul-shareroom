@@ -67,6 +67,9 @@ public class OpenAiDraftGenerator implements DraftGenerator {
                     The context date is a reference for relative dates, not an implied plannedDate.
                     Interpret dates in Asia/Seoul. Preserve explicit deadlines in the note. If only a
                     deadline date is given, leave dueAt null and request TIME confirmation.
+                    For TASK, when a clock time is a planned start, not a deadline (e.g. 오후 세 시에),
+                    copy that exact time phrase to note and leave dueAt null. Preserve the time even
+                    when plannedDate is set. Use TIME confirmation for ambiguous timing.
                     Use a verbatim deadlineTimeQuote from the same task only, never a time from
                     another appointment. Keep same-title tasks on different dates separate.
                     Use evidence only for a short exact quote. Never invent people or dates.
