@@ -488,6 +488,15 @@ class OidcSessionIntegrationTest {
         assertThat(provider.quotaMemoCalls.get()).isOne();
         var report = aiUsage.report(day.plusDays(1));
         assertThat(report.total()).isOne();
+        assertThat(report.breakdown()).singleElement().satisfies(row -> {
+            assertThat(row.successes()).isOne();
+            assertThat(row.model()).isEqualTo("text-fixture");
+            assertThat(row.inputTokens()).isEqualByComparingTo("12");
+            assertThat(row.outputTokens()).isZero();
+            assertThat(row.audioSeconds()).isNull();
+            assertThat(row.missingUsage()).isZero();
+        });
+        assertThat(json.writeValueAsString(report)).doesNotContain(memo, "test-only", "data:audio");
         assertThat(report.features()).containsExactly(
                 new com.oneul.shareroom.ai.infrastructure.AiCallUsage.Feature("PERSONAL_PLAN", "GENERATION", 1));
     }
@@ -5669,7 +5678,7 @@ class OidcSessionIntegrationTest {
             });
             server.createContext("/audio/transcriptions", request -> {
                 var bytes=request.getRequestBody().readAllBytes();
-                respond(request,new String(bytes,StandardCharsets.ISO_8859_1).contains("recording.webm")?200:400,"{\"text\":\"음성 원문 검증\"}");
+                respond(request,new String(bytes,StandardCharsets.ISO_8859_1).contains("recording.webm")?200:400,"{\"text\":\"음성 원문 검증\",\"usage\":{\"type\":\"duration\",\"seconds\":1.5}}");
             });
             var deniedOnce = new java.util.concurrent.atomic.AtomicBoolean();
             server.createContext("/chat/completions", request -> {
@@ -5710,7 +5719,7 @@ class OidcSessionIntegrationTest {
                     var ids=clusters.addObject().put("label","관련 의견").putArray("feedbackIds");
                     for(var s:input.path("sources")) if(s.has("body")) ids.add(s.path("id").asString());
                 }
-                respond(request,200,mapper.writeValueAsString(Map.of("choices",List.of(Map.of("message",Map.of("content",result.toString()))))));
+                respond(request,200,mapper.writeValueAsString(Map.of("usage",Map.of("prompt_tokens",12,"completion_tokens",0),"choices",List.of(Map.of("message",Map.of("content",result.toString()))))));
                 if(memo.contains("응답 대기")) aiReturned.countDown();
             });
             server.createContext("/authorize", this::authorizeBrowserAccount);

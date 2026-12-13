@@ -4428,6 +4428,24 @@ paths:
                   day: { type: string, format: date }
                   currentDailyLimit: { type: integer }
                   total: { type: integer }
+                  asOf: { type: string, format: date-time }
+                  fromUtc: { type: string, format: date-time }
+                  untilUtc: { type: string, format: date-time }
+                  breakdown:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        feature: { type: string }
+                        operation: { type: string, enum: [GENERATION, TRANSCRIPTION] }
+                        model: { type: string }
+                        attempts: { type: integer }
+                        successes: { type: integer }
+                        failures: { type: integer }
+                        missingUsage: { type: integer }
+                        inputTokens: { type: [integer, 'null'] }
+                        outputTokens: { type: [integer, 'null'] }
+                        audioSeconds: { type: [number, 'null'] }
                   features:
                     type: array
                     items:
