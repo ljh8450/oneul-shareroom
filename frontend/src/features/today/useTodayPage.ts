@@ -1,3 +1,4 @@
+import { teamLabels } from '../team/teamLabels';
 import { useCallback, useRef } from 'react';
 import { TeamApiError } from '../../shared/api/http';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
@@ -17,8 +18,11 @@ async function readTodayPage(date: string | null, taskId: string | null, editing
   const retained = new Set(editingIds);
   if (taskId) retained.add(taskId);
   for (const task of [...today.tasks, ...today.unplannedTasks]) retained.delete(task.id);
-  const extra = await Promise.all([...retained].map(id => readOutsideToday(id, signal)));
-  return { ...today, extra: extra.filter(task => task !== null), taskId, selectedDate: date };
+  const [extra, labels] = await Promise.all([
+    Promise.all([...retained].map(id => readOutsideToday(id, signal))),
+    today.meetings.length ? teamLabels(signal) : new Map<string, string>(),
+  ]);
+  return { ...today, labels, extra: extra.filter(task => task !== null), taskId, selectedDate: date };
 }
 
 export function useTodayPage(date: string | null, taskId: string | null, active: boolean, checkSession: () => void,

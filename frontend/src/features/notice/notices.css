@@ -78,3 +78,5 @@
 .notice-unread {
   background: var(--team-accent);
 }
+
+.notice-row .team-meta { overflow-wrap: anywhere; }

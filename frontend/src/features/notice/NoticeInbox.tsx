@@ -1,3 +1,4 @@
+import { teamLabels } from '../team/teamLabels';
 import { useCallback } from 'react';
 import { SeoulDate } from '../../shared/ui/SeoulDate';
 import { RequestError } from '../../shared/ui/RequestError';
@@ -7,10 +8,16 @@ import { meetingPath, navigateTo, notificationsPath, supportPath, teamPath } fro
 import { TeamApiError } from '../../shared/api/http';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 
+async function readPage(cursor: string | null, signal: AbortSignal) {
+  const page = await getInbox(cursor, signal);
+  const labels = page.items.length || cursor ? await teamLabels(signal) : new Map<string, string>();
+  return { ...page, labels };
+}
+
 export function NoticeInbox({ accountId, active, checkSession }: {
   accountId: string; active: boolean; checkSession: () => void;
 }) {
-  const read = useCallback((signal: AbortSignal) => getInbox(null, signal), []);
+  const read = useCallback((signal: AbortSignal) => readPage(null, signal), []);
   const query = useTeamQuery(read, active, checkSession, true);
   const action = useTeamAction(checkSession);
   const data = query.result.kind === 'ready' && !query.result.refreshFailure ? query.result.data : null;
@@ -41,11 +48,14 @@ export function NoticeInbox({ accountId, active, checkSession }: {
     <RequestError error={error ?? action.error} />
     {data && (data.items.length ? <ul className="meeting-preparations catalog-items">
       {data.items.map(item => <li key={item.id} className={'notice-row' + (item.readAt ? '' : ' notice-unread')}>
+        <p className="team-meta" id={'notice-team-' + item.id}>
+          {query.checking ? '팀 확인 중' : data.labels.get(item.teamId) ?? '팀 이름 확인 불가'}
+        </p>
         <div className="notice-heading"><strong>{item.title}</strong>
           <span className="team-meta">{item.readAt ? '읽음' : '읽지 않음'}</span></div>
         <p className="meeting-summary">{item.body}</p>
-        <p className="team-meta"><SeoulDate value={item.createdAt} /></p>
-        <button type="button" className="team-text-button" disabled={busy}
+        <p className="team-meta">발행 <SeoulDate value={item.createdAt} /></p>
+        <button type="button" className="team-text-button" disabled={busy} aria-describedby={'notice-team-' + item.id}
           onClick={() => void action.run(signal => open(item, signal))}>
           {item.publicationId ? '회의록 열기' : item.meetingId ? '회차 열기' : '팀 열기'}
         </button>
@@ -55,8 +65,11 @@ export function NoticeInbox({ accountId, active, checkSession }: {
       {data?.nextCursor && <button type="button" className="team-secondary" disabled={busy}
         onClick={() => void action.run(async signal => {
           const cursor = data.nextCursor;
-          const older = await getInbox(cursor, signal);
-          if (!signal.aborted) query.update(previous => previous.nextCursor === cursor
+          const older = await readPage(cursor, signal).catch(error => {
+            if (!signal.aborted && error instanceof TeamApiError && [403, 404].includes(error.status)) query.reload();
+            throw error;
+          });
+          if (!signal.aborted) query.update(previous => previous === data && previous.nextCursor === cursor
             ? { ...older, items: [...previous.items, ...older.items] } : previous);
         })}>지난 알림 더 보기</button>}
       <button type="button" className="team-text-button" disabled={busy} onClick={query.reload}>알림함 새로고침</button>

@@ -227,10 +227,14 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
             <h2 id="planner-schedule-heading" tabIndex={-1}>{date ? '일정' : '오늘 일정'}</h2>
             <button className="team-secondary" type="button" onClick={() => setEditor({ kind: 'event', item: null })}>개인 약속 추가</button>
           </div>
+          {!query.checking && data.meetings.some(item => !data.labels.has(item.teamId)) &&
+            <button type="button" className="team-text-button" onClick={query.reload}>팀 이름 다시 확인</button>}
           {schedule.length ? <ul>
             {schedule.map(entry => <li key={entry.type + entry.item.id}>
-              <span className="team-role">{entry.type === 'meeting' ? '팀 회차' : '개인 약속'}</span>
-              {entry.type === 'meeting' ? <a className="team-text-link" href={meetingPath(entry.item.teamId, entry.item.id)}>{entry.item.title}</a>
+              <span className="team-role" id={'source-' + entry.type + entry.item.id}>
+                {entry.type === 'meeting' ? (query.checking ? '팀 확인 중' : data.labels.get(entry.item.teamId) ?? '팀 이름 확인 불가') : '개인 약속'}
+              </span>
+              {entry.type === 'meeting' ? <a className="team-text-link" aria-describedby={'source-meeting' + entry.item.id} href={meetingPath(entry.item.teamId, entry.item.id)}>{entry.item.title}</a>
                 : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'} autoFocus={location.hash.endsWith('-event-' + entry.item.id)}
                   onClick={() => setEditor({ kind: 'event', item: entry.item })}>{entry.item.title}</button>}
               <SeoulDate value={entry.item.startsAt} />
