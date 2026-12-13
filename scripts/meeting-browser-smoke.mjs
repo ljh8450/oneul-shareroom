@@ -11,7 +11,7 @@ const originalUrl = 'https://study.example.test/template';
 const focused = locator => locator.evaluate(element => element === document.activeElement);
 const refreshSession = tab => tab.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
-export async function exerciseMeetings({ leader, member, team, address, output, page, signIn, openLink, invite, allowExternal }) {
+export async function exerciseMeetings({ leader, member, team, address, output, page, signIn, openLink, invite, browser, oidc, allowExternal }) {
   const api = address + '/api' + new URL(team).pathname;
   const shot = (tab, file) => tab.screenshot({ path: resolve(output, file), fullPage: true });
   const active = tab => tab.getByRole('region', { name: '현재 회차' });
@@ -127,6 +127,10 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await field(leader, '외부 회의 링크').fill('https://study.example.test/meeting');
   await button(leader, '일정 저장').click();
   await text(leader, '회차 일정을 저장했어요.').waitFor();
+  if (process.env.SHAREROOM_MOBILE_HELP_SMOKE === '1') {
+    const { exerciseMobileHelp } = await import('./mobile-help-browser-smoke.mjs');
+    await exerciseMobileHelp({ browser, detail, oidc, output });
+  }
   const desktop = await page({ width: 1366, height: 900 });
   await openLink(desktop, invite);
   await heading(desktop, '팀 초대').waitFor();

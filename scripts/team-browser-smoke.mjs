@@ -39,6 +39,16 @@ function relay(request, response) {
       });
       return;
     }
+    // WebKit skips Playwright routes on redirects. Select the mock account before following one.
+    const account = request.headers['x-test-mobile-account'];
+    if (request.url === '/oauth2/authorization/google' && upstream.statusCode === 302
+      && (account === 'a' || account === 'b')) {
+      const url = new URL(upstream.headers.location);
+      if (url.origin === oidc.origin && url.pathname === '/authorize') {
+        url.searchParams.set('fixture_account', account);
+        upstream.headers.location = url.href;
+      }
+    }
     response.writeHead(upstream.statusCode, upstream.headers);
     upstream.pipe(response);
   });
@@ -243,7 +253,7 @@ try {
 
   const meeting = process.env.SHAREROOM_MEETING_BROWSER_SMOKE === '1'
     ? await (await import('./meeting-browser-smoke.mjs')).exerciseMeetings({
-      leader, member, team, address, output, page, signIn, openLink, invite, allowExternal: tab => externalPopups.add(tab.context()),
+      leader, member, team, address, output, page, signIn, openLink, invite, browser, oidc, allowExternal: tab => externalPopups.add(tab.context()),
     }) : null;
 
   const today = process.env.SHAREROOM_TODAY_BROWSER_SMOKE === '1'
