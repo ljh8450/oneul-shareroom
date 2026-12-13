@@ -6,7 +6,7 @@ const { chromium } = await import(pathToFileURL(resolve(process.argv[2])));
 const dist = resolve('frontend/dist');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
-  for (const [width, height, count] of [[390, 844, 0], [390, 844, 8], [1366, 900, 8]]) {
+  for (const [width, height, count] of [[320, 640, 8], [360, 740, 8], [390, 844, 0], [390, 844, 8], [1366, 900, 8]]) {
     const page = await browser.newPage({ viewport: { width, height }, serviceWorkers: 'block' });
     page.setDefaultTimeout(3500);
     const date = '2026-12-13';
@@ -39,10 +39,12 @@ try {
     assert.equal(await add.count(), 1);
     const box = await add.boundingBox(), event = await button('개인 약속 추가').boundingBox();
     console.log({width, count, task: box.y, event: event.y});
-    assert.ok(box.y >= 0 && box.y + box.height < height - 65);
-    assert.ok(event.y + event.height < height - 65);
+    const nav = await page.locator('.workspace-nav').boundingBox();
+    const bottom = width <= 640 ? nav.y : height;
+    assert.ok(box.y >= 0 && box.y + box.height < bottom);
+    assert.ok(event.y + event.height < bottom);
     if (width > 768) assert.ok(box.x > event.x && Math.abs(box.y - event.y) < 2);
-    if (count) assert.ok((await page.locator('.today-schedule li').first().boundingBox()).y < height - 65);
+    if (count && width >= 390) assert.ok((await page.locator('.today-schedule li').first().boundingBox()).y < bottom);
     await page.screenshot({path:resolve(process.argv[3], width+'-'+count+'.png')});
     await add.click();
     await button('닫기').click();
