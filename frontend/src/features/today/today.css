@@ -85,3 +85,15 @@
 .today-task:focus { outline: 2px solid var(--team-primary); outline-offset: 2px; }
 
 .today-source .team-text-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+
+/* Keep both actions before the timer and any live presentations on short phones. */
+.planner-compact-actions { display: none; }
+@media (max-width: 30rem) and (max-height: 47rem) {
+  .planner-compact-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
+  .planner-compact-actions .team-secondary { flex: 1 1 auto; padding-inline: .5rem; }
+  .planner-date-nav .planner-add-task, .today-schedule .planner-add-event { display: none; }
+}
+
+@media (max-width: 30rem) {
+  .today-live-stages .team-row-link { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; overflow-wrap: anywhere; }
+}
