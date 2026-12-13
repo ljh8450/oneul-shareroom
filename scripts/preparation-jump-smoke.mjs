@@ -57,6 +57,9 @@ try {
   await two.waitFor();
   assert.equal(await page.getByRole('button',{name:/내 목록에 담은 준비/}).count(),2);
   assert.equal(await page.locator('.today-schedule li').last().getByRole('button').count(),0);
+  const labels = await two.evaluate(el => el.getAttribute('aria-describedby').split(' ').map(id => document.getElementById(id).textContent));
+  assert.deepEqual(labels.slice(0,2), ['독서팀', '주간 회의']);
+  assert.match(labels[2], /9:00.*서울/);
   await capture('schedule');
   await two.click();
   const focus = () => page.evaluate(() => document.activeElement.id);

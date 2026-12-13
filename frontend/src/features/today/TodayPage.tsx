@@ -265,13 +265,14 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
                 <span className="team-role" id={'source-' + entry.type + entry.item.id}>
                   {entry.type === 'meeting' ? (query.checking ? '팀 확인 중' : data.labels.get(entry.item.teamId) ?? '팀 이름 확인 불가') : '개인 약속'}
                 </span>
-                {entry.type === 'meeting' ? <a className="team-text-link" aria-describedby={'source-meeting' + entry.item.id} href={meetingPath(entry.item.teamId, entry.item.id)}>{entry.item.title}</a>
+                {entry.type === 'meeting' ? <a className="team-text-link" id={'meeting-title-' + entry.item.id} aria-describedby={'source-meeting' + entry.item.id} href={meetingPath(entry.item.teamId, entry.item.id)}>{entry.item.title}</a>
                   : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'} autoFocus={location.hash.endsWith('-event-' + entry.item.id)}
                     onClick={() => setEditor({ kind: 'event', item: entry.item })}>{entry.item.title}</button>}
                 <div className="today-meeting-time">
-                  <SeoulDate value={entry.item.startsAt} />
+                  <span id={'schedule-time-' + entry.type + entry.item.id}><SeoulDate value={entry.item.startsAt} /></span>
                   {matching && <button type="button" className="team-text-button" disabled={query.checking}
-                    aria-describedby={'source-meeting' + entry.item.id} onClick={() => jumpToTask(matching[0].id)}>
+                    aria-describedby={['source-meeting', 'meeting-title-', 'schedule-time-meeting'].map(prefix => prefix + entry.item.id).join(' ')}
+                    onClick={() => jumpToTask(matching[0].id)}>
                     내 목록에 담은 준비 {matching.length}건
                   </button>}
                 </div>
