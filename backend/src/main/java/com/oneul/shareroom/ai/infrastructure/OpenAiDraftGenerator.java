@@ -67,30 +67,34 @@ public class OpenAiDraftGenerator implements DraftGenerator {
                     The context date is a reference for relative dates, not an implied plannedDate.
                     Interpret dates in Asia/Seoul. Preserve explicit deadlines in the note. If only a
                     deadline date is given, leave dueAt null and request TIME confirmation.
+                    Use a verbatim deadlineTimeQuote from the same task only, never a time from
+                    another appointment. Keep same-title tasks on different dates separate.
                     Use evidence only for a short exact quote. Never invent people or dates.
                     """;
         }
-        String instruction = prompt;
+        var request = new LinkedHashMap<String, Object>();
+        request.put("model", model);
+        if ("gpt-6-luna".equals(model)) {
+            request.put("reasoning_effort", "none");
+            request.put("max_completion_tokens", 8192);
+        }
+        request.put("response_format", personalPlan ? personalPlanFormat : Map.of("type", "json_object"));
+        request.put("messages", List.of(
+                Map.of("role", "system", "content", prompt),
+                Map.of("role", "user", "content", content)));
         JsonNode response = api.call(meter, "GENERATION", model, () ->
                 api.client.post()
                         .uri("/chat/completions")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .body(
-                                Map.of(
-                                        "model",
-                                        model,
-                                        "response_format",
-                                        personalPlan ? personalPlanFormat : Map.of("type", "json_object"),
-                                        "messages",
-                                        List.of(
-                                                Map.of("role", "system", "content", instruction),
-                                                Map.of("role", "user", "content", content))))
+                        .body(request)
                         .retrieve()
                         .body(JsonNode.class));
+        var choice = response.path("choices").path(0);
+        if (choice.hasNonNull("finish_reason") && !"stop".equals(choice.path("finish_reason").asString()))
+            throw new IllegalStateException("INVALID_RESULT");
         var result =
                 json.readTree(
-                        response.path("choices")
-                                .path(0)
+                        choice
                                 .path("message")
                                 .path("content")
                                 .asString(""));
