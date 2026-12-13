@@ -66,7 +66,7 @@ export function TaskShareDialog({ taskId, accountId, checkSession, onClose }: {
         if (error instanceof TeamApiError && error.code === 'SHARE_ALREADY_PUBLISHED') throw error;
         if (!signal.aborted && error instanceof TeamApiError && [404, 409].includes(error.status)) {
           setPreview(null);
-          setMeetingId('');
+          setMeetingId(''); setIncludeDue(false);
           if (error.status === 404) setTeamId('');
           setNotice(error.status === 409 ? '공유할 내용이 바뀌었어요. 다시 확인해 주세요.' : '팀이나 회차가 바뀌었어요. 다시 선택해 주세요.');
           query.reload();
@@ -92,21 +92,23 @@ export function TaskShareDialog({ taskId, accountId, checkSession, onClose }: {
         <p>{targetTeam?.name} · {target?.title}</p>
         <p><strong>{preview.expectedTitle}</strong></p>
         <p>{preview.expectedDueAt ? <>공개 기한 <SeoulDate value={preview.expectedDueAt} /></> : '기한 공개 안 함'}</p>
+        <p>개인 메모와 완료 상태는 공개하지 않아요. 이후 원본을 수정해도 이 공개본은 바뀌지 않아요.</p>
+        <p>팀장이 바뀌어도 공유한 본인이 회차의 ‘공유된 할 일’에서 철회할 수 있어요.</p>
       </section> : <>
         <label htmlFor="share-team">공유할 팀</label>
         <select id="share-team" value={teamId} disabled={busy} onChange={event => {
-          setTeamId(event.target.value); setMeetingId(''); setNotice(''); action.setError(null);
+          setTeamId(event.target.value); setMeetingId(''); setIncludeDue(false); setNotice(''); action.setError(null);
         }}><option value="">팀 선택</option>{data.teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</select>
         <label htmlFor="share-meeting">공유할 회차</label>
         <select id="share-meeting" value={meetingId} disabled={busy || !data.meetings.length}
-          onChange={event => { setMeetingId(event.target.value); setNotice(''); action.setError(null); }}>
+          onChange={event => { setMeetingId(event.target.value); setIncludeDue(false); setNotice(''); action.setError(null); }}>
           <option value="">회차 선택</option>{data.meetings.map(meeting => <option key={meeting.id} value={meeting.id}>
             {meeting.title} · {meetingStatus[meeting.status]}</option>)}
         </select>
         {!data.teams.length && <p>참여 중인 팀이 없어요.</p>}
         {!!teamId && !busy && !data.meetings.length && <p>이 팀에 공유할 회차가 없어요.</p>}
         {!!data.task.dueAt && <label className="today-check"><input type="checkbox" checked={includeDue}
-          disabled={busy} onChange={event => setIncludeDue(event.target.checked)} />기한도 공유</label>}
+          disabled={busy || !target} onChange={event => setIncludeDue(event.target.checked)} />기한도 공유</label>}
       </>)}
       {existingShareConflict ? <div>
         <p className="team-error" role="alert">이 회차에 다른 제목이나 기한으로 이미 공유했어요. 기존 공개본을 철회한 뒤 다시 공유해 주세요.</p>
