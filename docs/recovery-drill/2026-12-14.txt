@@ -1,0 +1,17 @@
+2026-12-13T19:23:08.528235Z restore last included team write committed
+2026-12-13T19:23:08.788524900Z restore dump complete and later team write committed
+2026-12-13T19:23:10.814380100Z restore pre-dump write present post-dump write absent and ledgers reapplied
+2026-12-13T19:23:12.905539300Z restore old session and export HTTP 401, team bytes HTTP 200 and revoked download HTTP 404
+2026-12-13T19:23:12.939064400Z restore survivor authenticated write HTTP 201
+2026-12-13T19:23:13.447728300Z ai operational DB confirms running job without reading input
+2026-12-13T19:23:13.448728800Z ai provider waiting and job status visible to user
+2026-12-13T19:23:13.489247400Z ai consent withdrawal complete and late result discarded
+2026-12-13T19:23:13.697411700Z push user notice accepted HTTP 202 while delivery paused
+2026-12-13T19:23:13.745229700Z push queued delivery visible on operator runs
+2026-12-13T19:23:37.643294Z meeting health 200 and user received reference on 500
+2026-12-13T19:23:37.952897400Z meeting operator found incident by reference
+2026-12-13T19:23:38.956648300Z meeting user save resumed HTTP 201
+2026-12-13T19:23:43.121372600Z monitor third failed health probe recorded
+2026-12-13T19:23:43.166037100Z monitor incident and recovery persisted after two healthy probes
+2026-12-13T19:23:49.359662100Z push restored known-unsent job accepted once by test transport
+2026-12-13T19:23:49.392981200Z app closed and loopback health connection unavailable

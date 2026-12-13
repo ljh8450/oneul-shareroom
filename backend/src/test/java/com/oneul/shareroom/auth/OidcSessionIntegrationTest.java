@@ -4004,6 +4004,7 @@ class OidcSessionIntegrationTest {
         String laterTeam = createTeamPath(owner, csrf);
         // An existing leaderless team unrelated to this deletion is outside the recovery result.
         jdbc.update("INSERT INTO teams (id, name) VALUES (?, ?)", UUID.randomUUID(), "복구 대상이 아닌 기록");
+        String previousOwnerSession = owner.sessionCookie();
         com.oneul.shareroom.RecoveryDrill.mark("restore last included team write committed");
         postgres("pg_dump", "-U", user, "-Fc", "-f", "/tmp/shareroom-data-before.dump", database);
         String afterSnapshot = com.oneul.shareroom.RecoveryDrill.enabled() ? createTeamPath(successor, successorCsrf) : null;
@@ -4088,6 +4089,21 @@ class OidcSessionIntegrationTest {
                             "--shareroom.push.worker.enabled=false","--shareroom.notices.scheduler.enabled=false")) {
                 int restoredPort = ((org.springframework.boot.web.server.context.WebServerApplicationContext)server).getWebServer().getPort();
                 var target = URI.create("http://localhost:"+restoredPort+"/api/teams");
+                try (HttpClient restoredClient = HttpClient.newHttpClient()) {
+                    for (String path : List.of("/api/me", item + "/download")) {
+                        var denied = HttpRequest.newBuilder(target.resolve(path))
+                                .header("Cookie", "SESSION=" + previousOwnerSession).build();
+                        assertError(restoredClient.send(denied, HttpResponse.BodyHandlers.ofString()), 401, "AUTH_REQUIRED");
+                    }
+                }
+                var retainedFile = HttpRequest.newBuilder(target.resolve("/api/files/" + teamFile + "/content")).build();
+                var content = successor.client.send(retainedFile, HttpResponse.BodyHandlers.ofString());
+                assertThat(content.statusCode()).isEqualTo(200);
+                assertThat(content.body()).isEqualTo("shared bytes");
+                var revokedDownload = HttpRequest.newBuilder(target.resolve(revoke)).build();
+                assertThat(successor.client.send(revokedDownload, HttpResponse.BodyHandlers.discarding()).statusCode())
+                        .isEqualTo(404);
+                com.oneul.shareroom.RecoveryDrill.mark("restore old session and export HTTP 401, team bytes HTTP 200 and revoked download HTTP 404");
                 var request = HttpRequest.newBuilder(target).header("Content-Type","application/json")
                         .header("X-CSRF-TOKEN",successorCsrf).header("Idempotency-Key",UUID.randomUUID().toString())
                         .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"복구 뒤 첫 저장\"}")).build();
