@@ -20,9 +20,13 @@ export function InkCapture({ storageKey, onInput }: { storageKey: string; onInpu
   });
   const [mode,setMode]=useState<'draw'|'select'>('draw');
   const [message,setMessage]=useState('');
+  const [upload,setUpload]=useState<'ready'|'loading'|'failed'>('ready');
+  const generation=useRef(0);
   const canvas=useRef<HTMLCanvasElement>(null);
   const start=useRef<Point | null>(null);
   useEffect(()=>{
+    onInput(null);
+    if(upload!=='ready') return;
     let active=true;
     try { localStorage.setItem(storageKey,JSON.stringify({sketch,expires:Date.now()+30*86400000})); }
     catch { setMessage('기기 저장 공간이 부족해요. 작은 이미지를 선택해 주세요.'); }
@@ -55,7 +59,7 @@ export function InkCapture({ storageKey, onInput }: { storageKey: string; onInpu
     }
     void render().catch(()=>{if(active) setMessage('이미지를 열 수 없어요.');});
     return ()=>{active=false;};
-  },[sketch,storageKey,onInput]);
+  },[sketch,storageKey,onInput,upload]);
   function point(event:PointerEvent<HTMLCanvasElement>):Point {
     const rect=event.currentTarget.getBoundingClientRect();
     return [Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width)),Math.max(0,Math.min(1,(event.clientY-rect.top)/rect.height))];
@@ -63,9 +67,23 @@ export function InkCapture({ storageKey, onInput }: { storageKey: string; onInpu
   return <fieldset><legend>필기·스케치 원본</legend>
     <label>사진 추가 <input type="file" accept="image/png,image/jpeg" onChange={async event=>{
       const file=event.target.files?.[0];if(!file) return;
-      if(file.size>2_500_000){setMessage('2.5 MB 이하 사진을 선택해 주세요.');return;}
-      const photo=await fileData(file);setSketch(s=>({...s,photo}));
+      event.target.value='';
+      const id=++generation.current;
+      setMessage('');setUpload('loading');
+      try {
+        if(file.size>2_500_000 || !['image/png','image/jpeg'].includes(file.type)) throw Error();
+        const photo=await fileData(file);
+        const img=new Image();img.src=photo;await img.decode();
+        if(id!==generation.current) return;
+        setSketch(s=>({...s,photo}));setUpload('ready');
+      } catch {
+        if(id===generation.current) setUpload('failed');
+      }
     }}/></label>
+    {upload==='failed' && <p role="alert">사진을 열 수 없어요. 2.5 MB 이하 PNG·JPEG를 선택해 주세요.
+      <button type="button" onClick={()=>setUpload('ready')}>이전 필기 계속 사용</button></p>}
+    {upload==='loading' && <p role="status">사진을 여는 중이에요.</p>}
+    <p>{sketch.area?'필기에서 선택 영역만':'필기 전체를'} 외부 AI에 보내요. 요청하면 전체 사진과 모든 필기 획은 서비스에 최대 30일 보관돼요.</p>
     <div className="team-actions"><button type="button" aria-pressed={mode==='draw'} onClick={()=>setMode('draw')}>필기</button>
       <button type="button" aria-pressed={mode==='select'} onClick={()=>setMode('select')}>처리 영역 선택</button>
       <button type="button" onClick={()=>setSketch(s=>({...s,area:null}))}>전체 영역</button></div>
@@ -79,7 +97,7 @@ export function InkCapture({ storageKey, onInput }: { storageKey: string; onInpu
         if(o && mode==='select' && Math.abs(p[0]-o[0])>.01 && Math.abs(p[1]-o[1])>.01)
           setSketch(s=>({...s,area:{x:Math.min(p[0],o[0]),y:Math.min(p[1],o[1]),width:Math.abs(p[0]-o[0]),height:Math.abs(p[1]-o[1])}}));}}
       onPointerCancel={()=>{start.current=null;}} />
-    <button type="button" onClick={()=>setSketch(empty())}>기기 필기 원본 지우기</button>
+    <button type="button" onClick={()=>{generation.current++;setMessage('');setUpload('ready');setSketch(empty());}}>기기 필기 원본 지우기</button>
     {message && <p role="status">{message}</p>}</fieldset>;
 }
 
