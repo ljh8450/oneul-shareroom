@@ -38,6 +38,15 @@ public record AiPipeline(DraftGenerator generator, AudioTranscriber transcriber)
             if ("PERSONAL_PLAN".equals(kind) || "PERSONAL_AUDIO".equals(kind))
                 verifyDeadline(proposal, original.path("text").asString(""), text, sources);
         }
+        if ("PERSONAL_AUDIO".equals(kind) && text != null && !original.hasNonNull("target")
+                && result.path("items").size() == 1 && CLOCK_TIME.matcher(text).find()) {
+            var task = (ObjectNode) result.path("items").path(0);
+            if ("TASK".equals(task.path("resource").asString()) && !task.hasNonNull("dueAt")
+                    && !CLOCK_TIME.matcher(task.path("note").asString("")).find()) {
+                var flags = task.withArray("needsConfirmation");
+                if (flags.valueStream().noneMatch(flag -> "TIME".equals(flag.asString()))) flags.add("TIME");
+            }
+        }
         result.remove("transcriptText");
         result.remove("segments");
         if (text != null) result.put("transcriptText", text);

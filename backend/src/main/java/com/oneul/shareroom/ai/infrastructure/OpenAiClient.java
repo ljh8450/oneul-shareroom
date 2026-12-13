@@ -24,7 +24,7 @@ public class OpenAiClient {
             @Value("${shareroom.ai.base-url:https://api.openai.com/v1}") String url,
             @Value("${shareroom.ai.api-key:}") String key,
             @Value("${shareroom.ai.model:gpt-6-luna}") String model,
-            @Value("${shareroom.ai.speech-model:whisper-1}") String speechModel,
+            @Value("${shareroom.ai.speech-model:gpt-transcribe}") String speechModel,
             @Value("${shareroom.ai.api-key-file:}") String file) {
         this(json, url, AiSecret.load(file, key), model, speechModel);
     }

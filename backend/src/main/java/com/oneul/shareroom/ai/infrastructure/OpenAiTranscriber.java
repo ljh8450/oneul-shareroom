@@ -28,6 +28,10 @@ public record OpenAiTranscriber(OpenAiClient api) implements AudioTranscriber {
         var body = new LinkedMultiValueMap<String, Object>();
         body.add("model", api.speechModel);
         if (api.speechModel.equals("whisper-1")) body.add("response_format", "verbose_json");
+        if ("gpt-transcribe".equals(api.speechModel)) {
+            body.add("languages[]", "ko");
+            body.add("prompt", "한국어 개인 메모 또는 스터디 회의입니다. 날짜, 시각과 수량, 정정 발화를 그대로 기록합니다.");
+        }
         var headers = new HttpHeaders();
         headers.setContentType(MediaType.parseMediaType(mime));
         headers.setContentDispositionFormData("file", "recording." + mime.substring(6));

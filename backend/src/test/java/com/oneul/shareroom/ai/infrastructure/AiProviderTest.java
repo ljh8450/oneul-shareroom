@@ -22,6 +22,65 @@ class AiProviderTest {
     }
 
     @Test
+    void missingSpokenTimeRequiresConfirmationInsteadOfInventingADeadline() {
+        var json = new ObjectMapper();
+        var pipeline = new AiPipeline((kind, context, sources, meter) -> {
+            var result = json.createObjectNode();
+            result.putArray("items").addObject().put("resource", "TASK").putNull("note").putNull("dueAt");
+            return result;
+        }, (data, meter) -> { throw new AssertionError("corrected transcript must skip audio"); });
+        var input = json.createObjectNode().put("correctedTranscript", "내일 오후 세 시에 독서 모임을 준비해 주세요.");
+        var item = pipeline.generateTracked("PERSONAL_AUDIO", input, List.of(), (op, model) -> (ok, usage) -> {})
+                .at("/items/0");
+        assertThat(item.path("dueAt").isNull()).isTrue();
+        assertThat(item.at("/needsConfirmation/0").asString()).isEqualTo("TIME");
+    }
+
+    @Test
+    void koreanAudioUsesLanguageHintsAndMetersDurationWithoutInventingSegments() throws Exception {
+        var requests = new java.util.concurrent.LinkedBlockingQueue<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/audio/transcriptions", exchange -> {
+            requests.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] response = """
+                    {"text":"금요일이 아니라 목요일 오후 두 시","usage":{"type":"duration","seconds":5}}
+                    """.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, response.length);
+            try (var stream = exchange.getResponseBody()) { stream.write(response); }
+        });
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort();
+            for (var model : List.of("gpt-transcribe", "whisper-1")) {
+                var client = new OpenAiClient(new ObjectMapper(), url, "fixture", "unused", model);
+                var calls = new AtomicInteger();
+                var transcript = new OpenAiTranscriber(client).transcribe("data:audio/wav;base64,AQID", (op, name) -> {
+                    assertThat(op).isEqualTo("TRANSCRIPTION");
+                    assertThat(name).isEqualTo(model);
+                    return (ok, usage) -> {
+                        assertThat(ok).isTrue();
+                        assertThat(usage.audioSeconds()).isEqualTo(5.0);
+                        calls.incrementAndGet();
+                    };
+                });
+                assertThat(calls).hasValue(1);
+                assertThat(transcript.text()).isEqualTo("금요일이 아니라 목요일 오후 두 시");
+                assertThat(transcript.segments()).isNull();
+                var body = requests.remove();
+                assertThat(body).contains(model, "recording.wav");
+                if ("gpt-transcribe".equals(model)) {
+                    assertThat(body).contains("languages[]", "\r\nko\r\n", "정정 발화").doesNotContain("verbose_json");
+                } else {
+                    assertThat(body).contains("verbose_json").doesNotContain("languages[]", "prompt");
+                }
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void generationPreservesStructuredOutputAndRejectsTruncatedDrafts() throws Exception {
         var json = new ObjectMapper();
         var requests = new java.util.concurrent.LinkedBlockingQueue<tools.jackson.databind.JsonNode>();
