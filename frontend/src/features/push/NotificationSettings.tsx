@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { androidApp, type useDevicePush } from './devicePush';
+import { androidApp, appleMobile, type useDevicePush } from './devicePush';
 import { installApp, useInstallState } from '../../pwa';
 import './notifications.css';
 
@@ -7,7 +7,9 @@ const deviceText = {
   checking: '기기 알림을 확인하고 있어요.',
   registered: '이 기기에서 알림을 받을 수 있어요.',
   off: '이 기기에 알림이 등록되지 않았어요.',
-  denied: '알림이 차단됐어요. Android 앱 알림 또는 브라우저 사이트 설정에서 허용한 뒤 다시 확인해 주세요.',
+  denied: appleMobile
+    ? '알림이 차단됐어요. 설정 → 알림에서 홈 화면 앱의 알림을 허용한 뒤 ‘다시 확인’을 누르세요.'
+    : '알림이 차단됐어요. Android 앱 알림 또는 브라우저 사이트 설정에서 허용한 뒤 다시 확인해 주세요.',
   unsupported: '이 환경에서는 알림을 받을 수 없어요. 지원 브라우저나 홈 화면에 설치한 앱에서 열어 주세요.',
   unavailable: '기기 알림 상태를 확인하지 못했어요.',
 };

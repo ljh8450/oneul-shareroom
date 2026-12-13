@@ -43,6 +43,8 @@ function nativeAndroid() {
 }
 const android = nativeAndroid();
 export { android as androidApp };
+export const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const subscriptions = '/api/push/subscriptions';
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 type DeviceReceipt = { accountId: string; id: string; digest: string; epoch?: string; native?: boolean };
