@@ -102,12 +102,15 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     }
   }, [accountId, date, taskId, visible]);
   const [editor, setEditor] = useState<{ kind: PlannerKind; item: PlannerItem | null } | null>(null);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ message: string; event?: { date: string; id: string } } | null>(null);
+  const eventId = date && location.hash.startsWith('#date-' + date + '-event-')
+    ? location.hash.slice(('#date-' + date + '-event-').length) : null;
   const [sharingTaskId, setSharingTaskId] = useState<string | null>(null);
   const [reflectionRevision, setReflectionRevision] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const focused = useRef<string | null>(null);
   const restoreFocus = useRef(false);
+  useEffect(() => { setNotice(null); }, [date, taskId]);
   useEffect(() => {
     if (!visible) return;
     if (taskId && focused.current !== taskId) {
@@ -146,7 +149,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   }
 
   function chooseDay(next: string | null) {
-    setNotice('');
+    setNotice(null);
     navigateTo(next ? '/today#date-' + next : '/today');
   }
 
@@ -217,7 +220,19 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       }}>오늘 다시 불러오기</button>
       {date && <button className="team-secondary" type="button" onClick={() => chooseDay(null)}>오늘 보기</button>}
     </section>}
-    {notice && <p className="team-message" role="status">{notice}</p>}
+    {visible && notice && <p className="team-message" role="status">
+      {notice.message}
+      {notice.event && <> <time className="saved-event-date" dateTime={notice.event.date}>{notice.event.date} · 서울 기준</time>{' '}
+        <button type="button" className="team-text-button" onClick={() => {
+          const target = notice.event;
+          if (!target) return;
+          setNotice(null);
+          navigateTo('/today#date-' + target.date + '-event-' + target.id);
+        }}>저장한 약속 보기</button>
+      </>}
+    </p>}
+    {visible && eventId && data && !data.events.some(item => item.id === eventId) &&
+      <p role="status" className="team-message">이 날짜에 해당 약속이 없어요. 현재 목록을 확인해 주세요.</p>}
     {data && <div hidden={!visible}>
       {taskId && ![...data.tasks, ...data.extra, ...data.unplannedTasks].some(task => task.id === taskId) &&
         <p role="alert" className="team-message">이 준비를 열 수 없어요.</p>}
@@ -235,7 +250,8 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
                 {entry.type === 'meeting' ? (query.checking ? '팀 확인 중' : data.labels.get(entry.item.teamId) ?? '팀 이름 확인 불가') : '개인 약속'}
               </span>
               {entry.type === 'meeting' ? <a className="team-text-link" aria-describedby={'source-meeting' + entry.item.id} href={meetingPath(entry.item.teamId, entry.item.id)}>{entry.item.title}</a>
-                : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'} autoFocus={location.hash.endsWith('-event-' + entry.item.id)}
+                : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'} autoFocus={eventId === entry.item.id}
+                  onFocus={eventId === entry.item.id ? event => event.currentTarget.scrollIntoView({ block: 'center' }) : undefined}
                   onClick={() => setEditor({ kind: 'event', item: entry.item })}>{entry.item.title}</button>}
               <SeoulDate value={entry.item.startsAt} />
               {entry.type === 'event' && <ItemReminder kind="PERSONAL_EVENT" id={entry.item.id}/>}
@@ -286,10 +302,11 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         checkSession={checkSession} />
     </div>}
     {editor && active && data && <PlannerEditor kind={editor.kind} item={editor.item} date={data.date} accountId={accountId}
-      checkSession={checkSession} close={() => setEditor(null)} onSaved={message => {
+      checkSession={checkSession} close={() => setEditor(null)} onSaved={(message, saved) => {
         if (editor.kind === 'task') refreshReflection();
         setEditor(null);
-        setNotice(message);
+        const day = saved && 'startsAt' in saved ? seoulDay.format(new Date(saved.startsAt)) : null;
+        setNotice({ message, event: saved && day && day !== data.date ? { date: day, id: saved.id } : undefined });
         restoreFocus.current = true;
         query.reload();
       }} />}

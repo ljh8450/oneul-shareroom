@@ -68,3 +68,6 @@
 }
 
 .today-schedule .team-role { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+
+.saved-event-date { display: inline-block; max-width: 100%; word-break: keep-all; }
+.planner-event-title:focus { outline: 2px solid var(--team-primary); outline-offset: 2px; }
