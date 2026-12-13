@@ -60,6 +60,17 @@ export async function exerciseEntitlements({ page, signIn, address, oidc, output
   assert.equal(await lead.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await expired.evaluate(node => node.scrollIntoView({ block: 'center' }));
   await lead.screenshot({ path: resolve(output, '52-leader-expiry-mobile.png') });
+  const renewalDate = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  await ops.getByLabel('만료 시각 (서울 기준)', { exact: true }).fill(renewalDate + 'T18:00');
+  await save.click();
+  await ops.getByRole('status').filter({ hasText: '팀 이용 범위를 저장했어요.' }).waitFor();
+  await lead.reload();
+  await lead.getByRole('heading', { name: '팀 변경 이력', exact: true }).waitFor();
+  const access = await (await lead.request.get(address + '/api/teams/' + team.id + '/entitlement')).json();
+  assert.equal(access.plan, 'PAID');
+  assert.equal(Date.parse(access.validUntil), Date.parse(renewalDate + 'T18:00:00+09:00'));
+  await lead.screenshot({ path: resolve(output, '157-manual-renewal.png') });
+  console.log('PASS expired plan renewed by scoped operator with exact Korea time');
   await Promise.all([lead.close(), ops.close()]);
   console.log('PASS scoped operator plan, consenting usage, paid expiry and mobile leader access');
 }

@@ -185,6 +185,11 @@ class OidcSessionIntegrationTest {
         var handler = HttpResponse.BodyHandlers.ofString();
         try (var http = HttpClient.newHttpClient()) {
             assertThat(http.send(signedBilling(paid,"incorrect"),handler).statusCode()).isEqualTo(401);
+            // The sandbox account default can differ from the configured webhook snapshot version.
+            var unpinned = paid.deepCopy().put("api_version", "2026-11-18.endive");
+            assertThat(http.send(signedBilling(unpinned,"whsec_fixture"),handler).statusCode()).isEqualTo(400);
+            var live = paid.deepCopy().put("livemode", true);
+            assertThat(http.send(signedBilling(live,"whsec_fixture"),handler).statusCode()).isEqualTo(400);
             var wrong = paid.deepCopy();
             ((ObjectNode) wrong.at("/data/object")).put("amount_due",14901);
             assertThat(http.send(signedBilling(wrong,"whsec_fixture"),handler).statusCode()).isEqualTo(400);
