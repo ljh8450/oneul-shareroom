@@ -71,8 +71,11 @@ try {
   await page.reload();
   await page.getByRole('heading',{name:'두 번째 독서 모임'}).first().waitFor();
   assert.equal(await btn('일정 확정').count(),0);
-  next.status = 'CANCELED';
   await page.goto('https://qa.invalid'+path);
+  await preview.getByText('일정 미정').waitFor();
+  next.status = 'CANCELED';
+  await btn('회차 새로고침').click();
+  await preview.getByText('취소').waitFor();
   assert.match(await preview.innerText(),/취소/);
   for (failure of [503,403]) {
     await page.reload();

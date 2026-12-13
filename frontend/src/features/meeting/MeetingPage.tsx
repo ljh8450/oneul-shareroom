@@ -241,7 +241,7 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
         </div>}
         {(meeting.previousMeetingId || meeting.nextMeetingId) && <div className="team-actions">
           {meeting.previousMeetingId && <a className="team-text-link" href={meetingPath(teamId, meeting.previousMeetingId)}>이전 회차 보기</a>}
-          {verified && meeting.nextMeetingId && <NextMeeting key={teamId + meeting.nextMeetingId}
+          {verified && meeting.nextMeetingId && <NextMeeting key={teamId + meeting.nextMeetingId + ':' + coordinationRevision}
             teamId={teamId} id={meeting.nextMeetingId} checkSession={checkSession} />}
         </div>}
       </section>
