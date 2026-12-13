@@ -76,7 +76,7 @@ class ShareroomApplicationTest {
                 ORDER BY installed_rank
                 """, String.class);
 
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33");
         assertThat(jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()
                 """, String.class)).contains("accounts", "spring_session", "spring_session_attributes",
@@ -114,13 +114,23 @@ class ShareroomApplicationTest {
         var upgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").target("27").load().migrate();
 
         assertThat(upgrade.migrationsExecuted).isEqualTo(10);
-        var pilotUpgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").load().migrate();
+        var pilotUpgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").target("32").load().migrate();
         assertThat(pilotUpgrade.migrationsExecuted).isEqualTo(5);
+        assertThat(jdbc.queryForObject("""
+                SELECT checksum FROM upgrade_v16.flyway_schema_history
+                WHERE success AND version = '32' AND script = 'V32__sync_pilot_web_incidents.sql'
+                """, Integer.class)).isEqualTo(1784552228);
+        var liveUpgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").load();
+        assertThat(liveUpgrade.migrate().migrationsExecuted).isOne();
+        liveUpgrade.validate();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM upgrade_v16.ai_call_attempts
+                """, Integer.class)).isZero();
         assertThat(jdbc.queryForList("""
                 SELECT version FROM upgrade_v16.flyway_schema_history
                 WHERE success AND version IS NOT NULL AND installed_rank > (SELECT installed_rank FROM upgrade_v16.flyway_schema_history WHERE version = '16')
                 ORDER BY installed_rank
-                """, String.class)).containsExactly("17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32");
+                """, String.class)).containsExactly("17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33");
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM information_schema.tables WHERE table_schema = 'upgrade_v16'
                   AND table_name = 'native_screen_grants'
