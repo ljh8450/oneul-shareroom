@@ -24,9 +24,9 @@ class AiSecretTest {
             assertThat(AiSecret.load(file.toString(), "legacy")).isEmpty();
         }
         var json = new ObjectMapper();
-        var provider = new AiProvider(json, "http://localhost", "legacy", "text", "speech", file.toString());
-        assertThatThrownBy(() -> provider.generate("PERSONAL_PLAN", json.createObjectNode(),
-                List.of(), op -> fail("unconfigured request")))
+        var provider = new OpenAiClient(json, "http://localhost", "legacy", "text", "speech", file.toString());
+        assertThatThrownBy(() -> AiProviderTest.pipeline(provider).generateTracked("PERSONAL_PLAN", json.createObjectNode(),
+                List.of(), (op, model) -> fail("unconfigured request")))
                 .hasMessage("PROVIDER_UNCONFIGURED");
     }
 
@@ -49,12 +49,12 @@ class AiSecretTest {
         server.start();
         try {
             var json = new ObjectMapper();
-            var provider = new AiProvider(json, "http://127.0.0.1:" + server.getAddress().getPort(),
+            var provider = new OpenAiClient(json, "http://127.0.0.1:" + server.getAddress().getPort(),
                     "legacy", "text", "speech", file.toString());
             for (String kind : List.of("PERSONAL_PLAN", "PERSONAL_AUDIO")) {
                 var input = json.createObjectNode().put("text", "sample");
                 if (kind.equals("PERSONAL_AUDIO")) input.put("audio", "data:audio/webm;base64,AQID");
-                assertThatThrownBy(() -> provider.generate(kind, input, List.of(), op -> {}))
+                assertThatThrownBy(() -> AiProviderTest.pipeline(provider).generateTracked(kind, input, List.of(), (op, model) -> (ok, usage) -> {}))
                         .hasMessage("PROVIDER_UNCONFIGURED").hasNoCause();
             }
             assertThat(count).hasValue(2);

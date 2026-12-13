@@ -84,6 +84,7 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await panel.getByRole('button',{name:'녹음 마치기'}).click();await panel.getByText('녹음 원본을 준비했어요.').waitFor();
   await panel.getByRole('checkbox',{name:/외부 AI 처리/}).check();await panel.getByRole('button',{name:'초안 요청',exact:true}).click();
   await review.getByLabel('전사 수정').fill('브라우저에서 고친 전사',{timeout:20000});
+  await review.screenshot({path:resolve(output,'transcript-edit.png')});
   await review.getByRole('button',{name:'수정한 전사로 다시 제안'}).click();
   await review.getByRole('heading',{name:'음성 메모 · 검토 가능'}).waitFor();
   await tab.addInitScript(()=>{navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Denied','NotAllowedError');};});

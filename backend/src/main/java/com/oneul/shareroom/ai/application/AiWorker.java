@@ -1,7 +1,6 @@
 package com.oneul.shareroom.ai.application;
 
 import com.oneul.shareroom.ai.infrastructure.AiCallUsage;
-import com.oneul.shareroom.ai.infrastructure.AiProvider;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -14,12 +13,12 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(name = "shareroom.ai.worker.enabled", matchIfMissing = true)
 class AiWorker {
     private final AiJobs jobs;
-    private final AiProvider provider;
+    private final AiPipeline provider;
     private final JdbcTemplate db;
 
     private final AiCallUsage usage;
 
-    AiWorker(AiJobs jobs, AiProvider provider, JdbcTemplate db, AiCallUsage usage) {
+    AiWorker(AiJobs jobs, AiPipeline provider, JdbcTemplate db, AiCallUsage usage) {
         this.usage = usage;
         this.jobs = jobs;
         this.provider = provider;
@@ -55,7 +54,8 @@ class AiWorker {
             result = provider.generateTracked(work.job().kind(), work.job().input(), work.sources(), (operation, model) -> {
                 jobs.checkBeforeTransfer(work);
                 var attempt = usage.begin(work.job().kind(), operation, model);
-                return (success, metrics) -> usage.finish(attempt, success, metrics);
+                return (success, metrics) -> usage.finish(attempt, success,
+                        new AiCallUsage.Usage(metrics.inputTokens(), metrics.outputTokens(), metrics.audioSeconds()));
             });
         } catch (AiCallUsage.LimitReached limit) {
             jobs.finish(work, null, "DAILY_API_LIMIT");

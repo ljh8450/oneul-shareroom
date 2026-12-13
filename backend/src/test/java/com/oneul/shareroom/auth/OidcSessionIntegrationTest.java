@@ -5614,8 +5614,8 @@ class OidcSessionIntegrationTest {
         }
 
         @Bean @org.springframework.context.annotation.Primary
-        com.oneul.shareroom.ai.infrastructure.AiProvider localAiProvider(ObjectMapper json,MockOidcProvider server) {
-            return new com.oneul.shareroom.ai.infrastructure.AiProvider(json,server.origin(),"oneul-synthetic-131-no-credential","text-fixture","audio-fixture");
+        com.oneul.shareroom.ai.infrastructure.OpenAiClient localAiProvider(ObjectMapper json,MockOidcProvider server) {
+            return new com.oneul.shareroom.ai.infrastructure.OpenAiClient(json,server.origin(),"oneul-synthetic-131-no-credential","text-fixture","audio-fixture");
         }
 
         @Bean

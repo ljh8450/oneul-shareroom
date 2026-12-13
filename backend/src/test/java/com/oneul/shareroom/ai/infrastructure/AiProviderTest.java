@@ -1,5 +1,7 @@
 package com.oneul.shareroom.ai.infrastructure;
 
+import com.oneul.shareroom.ai.application.AiPipeline;
+
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -13,21 +15,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AiProviderTest {
+    static AiPipeline pipeline(OpenAiClient api) {
+        return new AiPipeline(
+                new OpenAiDraftGenerator(api), new OpenAiTranscriber(api));
+    }
+
     @Test
     void personalDeadlineRequiresAnOriginalQuoteWithAClockTime() {
         var json = new ObjectMapper();
         String due = "2026-12-12T16:00:00+09:00";
         var item = json.createObjectNode().put("dueAt", due).put("deadlineTimeQuote", "책갈피 세 장");
-        AiProvider.verifyDeadline(item, "책갈피 세 장을 준비한다", null, List.of());
+        AiPipeline.verifyDeadline(item, "책갈피 세 장을 준비한다", null, List.of());
         assertThat(item.hasNonNull("dueAt")).isFalse();
 
         String explicit = "12월 12일 오후 네 시까지";
         item.put("dueAt", due).put("deadlineTimeQuote", explicit);
-        AiProvider.verifyDeadline(item, "책갈피 세 장을 준비한다", null, List.of());
+        AiPipeline.verifyDeadline(item, "책갈피 세 장을 준비한다", null, List.of());
         assertThat(item.hasNonNull("dueAt")).isFalse();
 
         item.put("dueAt", due).put("deadlineTimeQuote", explicit);
-        AiProvider.verifyDeadline(item, "", explicit + " 책갈피 준비", List.of());
+        AiPipeline.verifyDeadline(item, "", explicit + " 책갈피 준비", List.of());
         assertThat(item.path("dueAt").asString()).isEqualTo(due);
         assertThat(item.has("deadlineTimeQuote")).isFalse();
     }
@@ -51,10 +58,11 @@ class AiProviderTest {
         server.start();
         try {
             var json = new ObjectMapper();
-            var adapter = new AiProvider(json, "http://127.0.0.1:" + server.getAddress().getPort(), "fixture", "fixture", "whisper-1");
+            var adapter = new OpenAiClient(json, "http://127.0.0.1:" + server.getAddress().getPort(), "fixture", "fixture", "whisper-1");
             var original = json.createObjectNode().put("audio", "data:audio/webm;base64,AQID");
-            assertThatThrownBy(() -> adapter.generate("MEETING_TRANSCRIPT", original, List.of(), operation -> {
+            assertThatThrownBy(() -> AiProviderTest.pipeline(adapter).generateTracked("MEETING_TRANSCRIPT", original, List.of(), (operation, model) -> {
                 if (!allowed.get()) throw new IllegalStateException("withdrawn");
+                return (ok, usage) -> {};
             })).isInstanceOf(IllegalStateException.class).hasMessage("withdrawn");
             assertThat(summaries).hasValue(0);
         } finally {
