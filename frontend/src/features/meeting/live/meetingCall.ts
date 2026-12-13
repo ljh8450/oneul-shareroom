@@ -292,6 +292,9 @@ export class MeetingCall {
 
   close(message = '', accessChanged = false) {
     if (this.abort.signal.aborted) return;
+    if (message === interrupted && this.local.screen && this.android) {
+      message += ' 앱 공유도 종료됐어요. 다시 입장하면 공유할 앱을 다시 선택해 주세요.';
+    }
     this.android?.close();
     this.android = undefined;
     this.abort.abort();
