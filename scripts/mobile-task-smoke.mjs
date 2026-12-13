@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const { chromium } = await import(pathToFileURL(resolve(process.argv[2])));
+const dist = resolve('frontend/dist');
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+try {
+  for (const [width, height, count, live] of [[320, 640, 8, true], [360, 740, 8, true], [390, 844, 8, true], [320, 640, 8], [360, 740, 8], [390, 844, 0], [390, 844, 8], [1366, 900, 8]]) {
+    const page = await browser.newPage({ hasTouch: width <= 390, viewport: { width, height }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(3500);
+    const date = '2026-12-13';
+    const meetings = Array.from({length: count}, (_, i) => ({ id: 'm'+i, teamId: 't'+i, title: '주간 회의', startsAt: date+'T0'+i+':00:00Z' }));
+    const tasks = Array.from({length: 4}, (_, i) => ({ id: 'p'+i, title: '개인 할 일 '+i, plannedDate: date, version: 1 }));
+    const attempts = [];
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url()), path = url.pathname;
+      if (url.hostname !== 'qa.invalid') return route.abort();
+      if (path === '/today') return route.fulfill({ path: resolve(dist, 'index.html') });
+      if (/^\/assets\/[\w.-]+\.(js|css)$/.test(path)) return route.fulfill({ path: resolve(dist, path.slice(1)) });
+      if (path === '/api/planner/tasks') {
+        attempts.push([route.request().headers()['idempotency-key'], route.request().postDataJSON()]);
+        if (attempts.length === 1) return route.fulfill({status: 503, json: {}});
+        return route.fulfill({json: {id:'new', version: 1, ...attempts.at(-1)[1]}});
+      }
+      const data = {
+        '/api/csrf': { token: 'qa', headerName: 'X-CSRF-TOKEN' },
+        '/api/me': { id: 'qa', displayName: '테스트', timeZone: 'Asia/Seoul', today: date },
+        '/api/teams': { items: meetings.map(m => ({id: m.teamId, name: '독서팀'})) },
+        '/api/today/live-stages': { items: live ? [{teamId:'t0',meetingId:'m0',title:'책 3장 독서 토론',stage:{title:'함께 읽는 책 3장',slideIndex:2,slideCount:3}}] : [] },
+        '/api/today': { date, meetings, tasks, events: [], unplannedTasks: [], progress: {total: 4, done: 0} },
+      };
+      if (path.startsWith('/api/planner/days/')) return route.fulfill({json: {...data['/api/today'], date: path.split('/').pop()}});
+      return route.fulfill({ status: data[path] ? 200 : 404, json: data[path] ?? {} });
+    });
+    await page.goto('https://qa.invalid/today');
+    const button = name => page.getByRole('button', {name, exact: true});
+    const add = button('할 일 추가');
+    await add.waitFor();
+    assert.equal(await add.count(), 1);
+    if (live) {
+      const stage = page.getByRole('link',{name:/책 3장 독서 토론/});
+      await stage.waitFor();
+      const title = await stage.locator('strong').boundingBox(), slide = await stage.locator('span').boundingBox();
+      assert.ok(title.y + title.height <= slide.y && slide.x + slide.width <= width);
+    }
+    assert.equal(await button('개인 약속 추가').count(), 1);
+    const box = await add.boundingBox(), event = await button('개인 약속 추가').boundingBox();
+    console.log({width, count, live, task: box.y, event: event.y});
+    const nav = await page.locator('.workspace-nav').boundingBox();
+    const bottom = width <= 640 ? nav.y : height;
+    assert.ok(box.y >= 0 && box.y + box.height < bottom);
+    assert.ok(event.y + event.height < bottom);
+    if (width > 768) assert.ok(box.x > event.x && Math.abs(box.y - event.y) < 2);
+    if (!live && count && width >= 390) assert.ok((await page.locator('.today-schedule li').first().boundingBox()).y < bottom);
+    await page.screenshot({path:resolve(process.argv[3], width+'-'+count+(live?'-live':'')+'.png')});
+    await button('개인 약속 추가').click();
+    await button('닫기').click();
+    assert.ok(await button('개인 약속 추가').evaluate(e => e === document.activeElement));
+    await add.click();
+    await button('닫기').click();
+    assert.ok(await add.evaluate(e => e === document.activeElement));
+    await button('다음 날짜').click();
+    await page.locator('time.today-date[datetime="2026-12-14"]').waitFor();
+    await add.click();
+    const input = page.getByLabel('할 일 제목', {exact: true});
+    await input.fill('책 읽기');
+    const checkSave = async phase => {
+      if (width > 390) return;
+      const save = button('저장');
+      assert.ok(await save.evaluate(el => {
+        const box = el.getBoundingClientRect(), dialog = el.closest('dialog').getBoundingClientRect();
+        return box.top >= Math.max(0, dialog.top) && box.bottom <= Math.min(innerHeight, dialog.bottom)
+          && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      }), phase + ' save button clipped at ' + width);
+      if (width === 320) await page.screenshot({path:resolve(process.argv[3], width+'-'+phase+'.png')});
+    };
+    // Reduced touch viewport, not a physical keyboard.
+    if (width <= 390) {
+      await page.setViewportSize({width, height: width === 320 ? 280 : width === 360 ? 320 : 390});
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+    }
+    await checkSave('entry');
+    await button('저장').click();
+    await page.locator('dialog [role=alert]').first().waitFor();
+    await checkSave('retry');
+    assert.equal(await input.inputValue(), '책 읽기');
+    await button('저장').click();
+    await page.locator('dialog').waitFor({state:'hidden'});
+    assert.equal(attempts.length, 2);
+    assert.ok(attempts[0][0]);
+    assert.deepEqual(attempts[0], attempts[1]);
+    assert.equal(attempts[1][1].plannedDate, '2026-12-14');
+    await page.close();
+  }
+} finally {
+  await browser.close();
+}

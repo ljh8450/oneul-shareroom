@@ -104,6 +104,9 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   assert.equal(await focused(heading(leader, '트랜잭션 격리 수준')), true);
   await text(leader, '멤버 초대와 발표 방법').click();
   await link(leader, '팀 홈에서 초대하기').waitFor();
+  const welcome = leader.getByRole('region', {name:'시작 안내'});
+  await welcome.getByText(/이전 링크가 취소/).waitFor();
+  await welcome.getByText(/발표자료 인터뷰.*이 버전 공유/).waitFor();
   await leader.screenshot({ path: resolve(output, 'leader-help.png') });
   await button(leader, '안내 건너뛰기').click();
   await link(leader, '‹ 데이터베이스 스터디').click();
@@ -147,6 +150,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
     await text(tab, guide).click();
     await link(tab, '일반 문의').click();
     await heading(tab, '문의 등록').waitFor();
+    await heading(tab, '내 문의').waitFor();
     await tab.goBack();
     await heading(tab, '팀 이용 도움말').waitFor();
     await tab.goBack();
