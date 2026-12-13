@@ -68,3 +68,8 @@
 }
 
 .today-schedule .team-role { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+
+.today-meeting-time { display: flex; align-items: center; flex-wrap: wrap; gap: 0 .5rem; }
+.today-task:focus { outline: 2px solid var(--team-primary); outline-offset: 2px; }
+
+.today-source .team-text-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
