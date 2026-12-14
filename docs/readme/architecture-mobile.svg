@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="898" viewBox="0 0 420 898" role="img" aria-labelledby="title desc" font-family="'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" letter-spacing="-0.35">
+<title id="title">운영 서비스 구조</title>
+<desc id="desc">웹과 Android가 같은 Spring API를 사용한다. WebRTC는 미디어를 연결하고 서버는 계정과 데이터 및 알림을 처리한다.</desc>
+<rect x="1" y="1" width="418" height="896" rx="17" fill="#f2f7f4" stroke="#c6d9d0" stroke-width="1.4"/>
+<g id="clients">
+<rect x="15" y="15" width="390" height="180" rx="13" fill="#ffffff" stroke="#c6d9d0" stroke-width="1.4"/>
+<path transform="translate(31 33) scale(1)" d="M3 4h26v18H3zM11 28h10M16 22v6M3 17h26" stroke="#08664f" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<text x="76" y="54" text-anchor="start" font-size="19" font-weight="750" fill="#10392f">웹과 PWA</text>
+<path transform="translate(230 33) scale(1)" d="M10 2h12q3 0 3 3v22q0 3-3 3H10q-3 0-3-3V5q0-3 3-3zM14 6h4M15 26h2" stroke="#08664f" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<text x="268" y="54" text-anchor="start" font-size="19" font-weight="750" fill="#10392f">Android 앱</text>
+<text x="105" y="84" text-anchor="middle" font-size="15" font-weight="550" fill="#425d56">React / TypeScript</text>
+<text x="311" y="84" text-anchor="middle" font-size="15" font-weight="550" fill="#425d56">TWA</text>
+<path d="M51 112 L369 112" stroke="#314e88" fill="none" stroke-width="2.3" stroke-dasharray="5 4"/>
+<path transform="translate(369 112) rotate(0)" d="M-9 -5L0 0 -9 5" fill="none" stroke="#314e88" stroke-linejoin="round" stroke-width="2.6"/>
+<path transform="translate(51 112) rotate(180)" d="M-9 -5L0 0 -9 5" fill="none" stroke="#314e88" stroke-linejoin="round" stroke-width="2.6"/>
+<text x="210" y="145" text-anchor="middle" font-size="17" font-weight="700" fill="#314e88">WebRTC 음성 및 화면 공유</text>
+<text x="210" y="173" text-anchor="middle" font-size="15" font-weight="500" fill="#425d56">필요한 경우 TURN 중계</text>
+<path d="M38 199 L38 249" stroke="#72948b" fill="none" stroke-width="2.3"/>
+<path transform="translate(38 249) rotate(90)" d="M-9 -5L0 0 -9 5" fill="none" stroke="#72948b" stroke-linejoin="round" stroke-width="2.6"/>
+<path transform="translate(38 199) rotate(270)" d="M-9 -5L0 0 -9 5" fill="none" stroke="#72948b" stroke-linejoin="round" stroke-width="2.6"/>
+<text x="50" y="230" text-anchor="start" font-size="15" font-weight="600" fill="#425d56">HTTPS 요청과 응답</text>
+<path d="M231 249 L231 199" stroke="#72948b" fill="none" stroke-width="2.3"/>
+<path transform="translate(231 199) rotate(-90)" d="M-9 -5L0 0 -9 5" fill="none" stroke="#72948b" stroke-linejoin="round" stroke-width="2.6"/>
+<text x="244" y="230" text-anchor="start" font-size="15" font-weight="600" fill="#425d56">SSE 회차 이벤트</text>
+</g>
+<g id="app">
+<rect x="15" y="253" width="390" height="317" rx="16" fill="#10392f" stroke="#10392f" stroke-width="1.4"/>
+<path transform="translate(33 278) scale(0.9375)" d="M16 3 2 10l14 7 14-7zM2 16l14 7 14-7M2 22l14 7 14-7" stroke="#c9f5cf" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<text x="75" y="285" text-anchor="start" font-size="20" font-weight="750" fill="#ffffff">Spring Boot 4 / Java 25</text>
+<text x="75" y="311" text-anchor="start" font-size="16" font-weight="600" fill="#c9f5cf">Render 싱가포르 / Docker</text>
+<path transform="translate(38 331) scale(0.59375)" d="M6 14h20v15H6zM10 14V9a6 6 0 0 1 12 0v5M16 20v3" stroke="#c9f5cf" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<text x="69" y="347" text-anchor="start" font-size="16" font-weight="600" fill="#ffffff">Spring Security와 JDBC 세션</text>
+<rect x="30" y="366" width="360" height="56" rx="9" fill="#ffffff" stroke="#ffffff" stroke-width="1.4"/>
+<path transform="translate(44 382) scale(0.75)" d="M5 6h22v22H5zM5 13h22M10 3v6M22 3v6M10 20l4 4 7-7" stroke="#08664f" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<text x="80" y="401" text-anchor="start" font-size="17" font-weight="750" fill="#10392f">개인 플래너</text>
+<text x="205" y="401" text-anchor="start" font-size="15" font-weight="550" fill="#425d56">일정과 루틴 및 회고</text>
+<rect x="30" y="431" width="360" height="56" rx="9" fill="#ffffff" stroke="#ffffff" stroke-width="1.4"/>
+<path transform="translate(44 447) scale(0.75)" d="M14 9a5 5 0 1 0 0 .1M2 26v-2q0-6 7-6t7 6v2M21 5a5 5 0 0 1 0 10M21 19q8 0 8 7" stroke="#08664f" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<text x="80" y="466" text-anchor="start" font-size="17" font-weight="750" fill="#10392f">팀과 회차</text>
+<text x="205" y="466" text-anchor="start" font-size="15" font-weight="550" fill="#425d56">모임 권한과 자료 공유</text>
+<rect x="30" y="496" width="360" height="56" rx="9" fill="#ffffff" stroke="#ffffff" stroke-width="1.4"/>
+<path transform="translate(44 512) scale(0.75)" d="M29 16a13 13 0 1 1-26 0a13 13 0 1 1 26 0M16 8v8l6 4" stroke="#08664f" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<text x="80" y="531" text-anchor="start" font-size="17" font-weight="750" fill="#10392f">예약 작업</text>
+<text x="205" y="531" text-anchor="start" font-size="15" font-weight="550" fill="#425d56">발송 시각과 권한 조회</text>
+</g>
+<g id="boundaries">
+<path d="M38 570V844" stroke="#72948b" stroke-width="2.3" fill="none"/>
+<path d="M39 640 L74 640" stroke="#534781" fill="none" stroke-width="2.3"/>
+<path transform="translate(74 640) rotate(0)" d="M-9 -5L0 0 -9 5" fill="none" stroke="#534781" stroke-linejoin="round" stroke-width="2.6"/>
+<path transform="translate(39 640) rotate(180)" d="M-9 -5L0 0 -9 5" fill="none" stroke="#534781" stroke-linejoin="round" stroke-width="2.6"/>
+<rect x="78" y="596" width="327" height="87" rx="12" fill="#ffffff" stroke="#c6d9d0" stroke-width="1.4"/>
+<path transform="translate(91 624) scale(0.84375)" d="M16 17a7 7 0 1 0-1 5L28 9V4h-5L11 16M8 23h.1" stroke="#534781" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<text x="129" y="631" text-anchor="start" font-size="18" font-weight="750" fill="#534781">Google</text>
+<text x="385" y="630" text-anchor="end" font-size="14" font-weight="650" fill="#534781">OIDC</text>
+<text x="129" y="659" text-anchor="start" font-size="16" font-weight="550" fill="#425d56">계정 인증</text>
+<path d="M39 741 L74 741" stroke="#08664f" fill="none" stroke-width="2.3"/>
+<path transform="translate(74 741) rotate(0)" d="M-9 -5L0 0 -9 5" fill="none" stroke="#08664f" stroke-linejoin="round" stroke-width="2.6"/>
+<path transform="translate(39 741) rotate(180)" d="M-9 -5L0 0 -9 5" fill="none" stroke="#08664f" stroke-linejoin="round" stroke-width="2.6"/>
+<rect x="78" y="697" width="327" height="87" rx="12" fill="#ffffff" stroke="#c6d9d0" stroke-width="1.4"/>
+<path transform="translate(91 725) scale(0.84375)" d="M4 8a12 5 0 1 0 24 0a12 5 0 1 0 -24 0M4 8v16a12 5 0 0 0 24 0V8M4 16a12 5 0 0 0 24 0" stroke="#08664f" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<text x="129" y="732" text-anchor="start" font-size="18" font-weight="750" fill="#08664f">Supabase</text>
+<text x="385" y="731" text-anchor="end" font-size="14" font-weight="650" fill="#08664f">JPA / JDBC</text>
+<text x="129" y="760" text-anchor="start" font-size="16" font-weight="550" fill="#425d56">PostgreSQL</text>
+<path d="M39 842 L74 842" stroke="#314e88" fill="none" stroke-width="2.3"/>
+<path transform="translate(74 842) rotate(0)" d="M-9 -5L0 0 -9 5" fill="none" stroke="#314e88" stroke-linejoin="round" stroke-width="2.6"/>
+<rect x="78" y="798" width="327" height="87" rx="12" fill="#ffffff" stroke="#c6d9d0" stroke-width="1.4"/>
+<path transform="translate(91 826) scale(0.84375)" d="M5 23q3-3 3-9a8 8 0 0 1 16 0q0 6 3 9H5M16 3v3M13 27q3 3 6 0" stroke="#314e88" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<text x="129" y="833" text-anchor="start" font-size="18" font-weight="750" fill="#314e88">푸시 서비스</text>
+<text x="385" y="832" text-anchor="end" font-size="14" font-weight="650" fill="#314e88">Web Push</text>
+<text x="129" y="861" text-anchor="start" font-size="16" font-weight="550" fill="#425d56">등록한 기기에 알림</text>
+</g>
+</svg>

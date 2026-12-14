@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="411" viewBox="0 0 1060 411" role="img" aria-labelledby="title desc" font-family="'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" letter-spacing="-0.35">
+<title id="title">개인 할 일을 회차에 공유한 예</title>
+<desc id="desc">기한도 공유를 선택한 예시다. 개인 메모와 완료 상태는 원본에 남는다. 팀이 보는 공개본에는 제목과 선택한 기한 그리고 공유한 멤버와 회차가 남는다.</desc>
+<g id="background">
+<rect x="1" y="1" width="1058" height="409" rx="22" fill="#f2f7f4" stroke="#c6d9d0" stroke-width="1.4"/>
+</g>
+<g id="personal">
+<rect x="24" y="25" width="378" height="274" rx="16" fill="#ffffff" stroke="#c6d9d0" stroke-width="1.4"/>
+<path transform="translate(44 45) scale(0.9375)" d="M22 10a6 6 0 1 0-12 0a6 6 0 1 0 12 0M5 28v-2q0-7 11-7t11 7v2" stroke="#314e88" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<text x="87" y="68" text-anchor="start" font-size="22" font-weight="750" fill="#314e88">나만 보는 원본</text>
+<text x="46" y="102" text-anchor="start" font-size="18" font-weight="550" fill="#425d56" font-family="Consolas, Menlo, monospace">personal_tasks</text>
+<rect x="37" y="119" width="352" height="78" rx="9" fill="#e2f3e9" stroke="#e2f3e9" stroke-width="1.4"/>
+<text x="48" y="146" text-anchor="start" font-size="17" font-weight="550" fill="#425d56">제목</text>
+<text x="116" y="146" text-anchor="start" font-size="18" font-weight="700" fill="#08664f">3장 발표 준비</text>
+<text x="48" y="186" text-anchor="start" font-size="17" font-weight="550" fill="#425d56">기한</text>
+<text x="116" y="186" text-anchor="start" font-size="18" font-weight="700" fill="#08664f">12월 14일 19:00</text>
+<text x="48" y="231" text-anchor="start" font-size="17" font-weight="550" fill="#425d56">메모</text>
+<text x="116" y="231" text-anchor="start" font-size="18" font-weight="550" fill="#10392f">첫 질문은 42쪽에서 고르기</text>
+<text x="48" y="271" text-anchor="start" font-size="17" font-weight="550" fill="#425d56">상태</text>
+<text x="116" y="271" text-anchor="start" font-size="18" font-weight="550" fill="#10392f">완료</text>
+</g>
+<g id="published">
+<rect x="658" y="25" width="378" height="274" rx="16" fill="#ffffff" stroke="#c6d9d0" stroke-width="1.4"/>
+<path transform="translate(678 45) scale(0.9375)" d="M14 9a5 5 0 1 0 0 .1M2 26v-2q0-6 7-6t7 6v2M21 5a5 5 0 0 1 0 10M21 19q8 0 8 7" stroke="#08664f" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<text x="721" y="68" text-anchor="start" font-size="22" font-weight="750" fill="#08664f">팀이 보는 공개본</text>
+<text x="680" y="102" text-anchor="start" font-size="18" font-weight="550" fill="#425d56" font-family="Consolas, Menlo, monospace">personal_task_shares</text>
+<rect x="671" y="119" width="352" height="78" rx="9" fill="#e2f3e9" stroke="#e2f3e9" stroke-width="1.4"/>
+<text x="682" y="146" text-anchor="start" font-size="17" font-weight="550" fill="#425d56">제목</text>
+<text x="750" y="146" text-anchor="start" font-size="18" font-weight="700" fill="#08664f">3장 발표 준비</text>
+<text x="682" y="186" text-anchor="start" font-size="17" font-weight="550" fill="#425d56">기한</text>
+<text x="750" y="186" text-anchor="start" font-size="18" font-weight="700" fill="#08664f">12월 14일 19:00</text>
+<text x="682" y="231" text-anchor="start" font-size="17" font-weight="550" fill="#425d56">공유자</text>
+<text x="750" y="231" text-anchor="start" font-size="18" font-weight="550" fill="#10392f">지민</text>
+<text x="682" y="271" text-anchor="start" font-size="17" font-weight="550" fill="#425d56">회차</text>
+<text x="750" y="271" text-anchor="start" font-size="18" font-weight="550" fill="#10392f">3장 토론</text>
+</g>
+<g id="validation">
+<text x="530" y="62" text-anchor="middle" font-size="18" font-weight="720" fill="#08664f">기한도 공유 선택</text>
+<path transform="translate(512 79) scale(1.125)" d="M29 16a13 13 0 1 1-26 0a13 13 0 1 1 26 0M9 16l5 5 9-10" stroke="#08664f" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<path d="M410 157 L650 157" stroke="#08664f" fill="none" stroke-width="2.3"/>
+<path transform="translate(650 157) rotate(0)" d="M-9 -5L0 0 -9 5" fill="none" stroke="#08664f" stroke-linejoin="round" stroke-width="2.6"/>
+<rect x="452" y="134" width="156" height="46" rx="23" fill="#10392f" stroke="#10392f" stroke-width="1.4"/>
+<text x="530" y="164" text-anchor="middle" font-size="20" font-weight="700" fill="#ffffff">공유 확정</text>
+<text x="530" y="215" text-anchor="middle" font-size="18" font-weight="600" fill="#425d56">팀원과 소유자 확인</text>
+<text x="530" y="245" text-anchor="middle" font-size="18" font-weight="600" fill="#425d56">미리 본 값과 대조</text>
+</g>
+<g id="privacy">
+<rect x="24" y="320" width="1012" height="66" rx="12" fill="#e4ebf7" stroke="#e4ebf7" stroke-width="1.4"/>
+<path transform="translate(44 338) scale(0.84375)" d="M6 14h20v15H6zM10 14V9a6 6 0 0 1 12 0v5M16 20v3" stroke="#314e88" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<text x="86" y="360" text-anchor="start" font-size="20" font-weight="710" fill="#314e88">메모와 완료 상태는 원본에만 남습니다.</text>
+<text x="1012" y="360" text-anchor="end" font-size="19" font-weight="550" fill="#10392f">원본을 수정해도 공개본은 그대로입니다.</text>
+</g>
+</svg>

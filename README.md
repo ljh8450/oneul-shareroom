@@ -2,74 +2,123 @@
 
 **나의 계획부터 우리의 약속까지 오늘 하루를 함께하는 플래너**
 
-디스코드에서 정한 모임 시간이 바뀌면 카카오톡 대화를 뒤져야 했습니다. 그래서 모임 한 번을 **회차**로 묶었습니다. 회차를 열면 최신 일정과 발표 자료를 확인하고 내 준비를 고를 수 있습니다.
+아침 수영은 9시. 독서 모임은 저녁 8시. 그사이 발표를 준비할 25분은 언제가 좋을까요?
 
-[오픈 베타 시작하기](https://oneul-shareroom.onrender.com/) | [모바일 시연](#모바일-시연) | [기술과 구조](#기술과-구조)
+**오늘**을 열면 내 약속과 팀 모임이 시간순으로 보입니다. 빈 시간에 발표를 준비하고 밤에는 남은 일만 골라 내일로 옮기세요.
 
-Google로 로그인한 뒤 **오늘**에서 개인 일정을 관리하거나 **팀 → 팀 만들기**로 모임을 시작하세요. 초대 링크로도 참여할 수 있습니다. 처음 보이는 이용 안내는 **프로필 설정 → 도움말**에서 다시 열 수 있습니다.
+[오픈 베타 시작](https://oneul-shareroom.onrender.com/) | [36초 시연](#모바일-시연) | [기술과 구조](#기술과-구조)
 
-## 독서 모임 발표 준비하기
+<picture>
+  <source media="(max-width: 767px)" srcset="docs/readme/day-mobile.png">
+  <img src="docs/readme/day.png" alt="오전 8시에 수영과 독서 모임 일정을 확인하고 오후 3시에 25분간 발표를 준비합니다. 밤 10시에는 회고를 쓰고 다음 책 예약을 내일로 옮깁니다.">
+</picture>
 
-팀 홈에서 **회차 상세**를 열고 내가 맡은 **3장 발표 준비** 아래에서 **내 오늘에 담기**를 누르세요.
+[크게 보기](docs/readme/day.png)　예시 데이터로 재현한 모바일 화면입니다.
+
+## 오늘을 계획하고 내일로 이어가기
+
+Google로 로그인해 **오늘**을 열어 보세요. 혼자서도 바로 시작할 수 있어요.
+
+- **아침에는 계획을 세워요.** 수영처럼 시간이 정해진 일정은 **개인 약속 추가**로 등록하세요. 시간에 구애받지 않는 일은 **할 일 추가**로 적고 매일 반복하는 일은 **루틴**으로 묶어 두세요.
+- **오후에는 25분만 집중해요.** 오늘 할 일 중 하나를 정하고 **집중 시작**을 누르세요. 25분이 짧거나 길다면 **시간 설정**에서 1분부터 180분까지 바꿀 수 있어요.
+- **밤에는 내일 할 일을 골라요.** **회고와 이월**에 오늘 기억하고 싶은 한 줄을 남기세요. 아직 책을 예약하지 못했다면 **다음 책 예약하기**를 골라 내일로 옮기세요. 이번 주에 마친 할 일과 루틴은 **주간 완료 기록**에서 볼 수 있어요.
+
+휴대폰에서 루틴과 회고는 **오늘 → 더보기**에서 찾을 수 있습니다. 첫 이용 안내는 **프로필 설정 → 도움말**에서 다시 열 수 있어요.
+
+## 모임에서 맡은 일도 내 하루에
+
+독서 모임에서 3장 발표를 맡았다면 제목과 기한을 다시 적을 필요가 없어요. 모임 한 번을 **회차**라고 부릅니다. **회차 상세**에서 **3장 발표 준비 → 내 오늘에 담기**를 누르면 내 준비 목록에 들어갑니다.
+
+**개인 메모와 완료 여부는 나만 봅니다.** 42쪽에서 고른 첫 질문도 발표 전까지 나만의 메모로 남겨 둘 수 있어요. **회차에 공유**를 누르면 팀에 보일 제목과 선택한 기한을 먼저 확인할 수 있어요.
+
+<details>
+<summary>발표 준비를 담고 공유 범위를 확인하는 화면 보기</summary>
+
+팀을 처음 만든다면 **팀 → 팀 만들기 → 첫 회차 만들기 → 준비 추가** 순서로 시작하세요. 이미 모임이 있다면 초대 링크로 참여할 수 있어요.
 
 <picture>
   <source media="(max-width: 767px) and (prefers-reduced-motion: no-preference)" srcset="docs/readme/study-mobile.gif">
   <img src="docs/readme/study.png" alt="3장 발표 준비를 내 오늘에 담고 개인 메모를 쓴 뒤 팀에 보일 제목과 기한을 확인하는 과정">
 </picture>
 
-예시 데이터로 재현한 준비 과정입니다. [크게 보기](docs/readme/study.png)
+[예시 화면 크게 보기](docs/readme/study.png)
 
-- **오늘 → 내 준비**에서 메모를 쓰고 완료를 표시하세요. **출처 회차 열기**를 누르면 발표 자료를 다시 찾을 수 있습니다.
-- **회차에 공유**에서 팀과 회차를 고르세요. 제목과 선택한 기한을 미리 본 뒤 **공유 확정**을 누릅니다. **개인 메모와 완료 여부는 나만 봅니다.**
+- **오늘 → 내 준비 → 출처 회차 열기**로 발표 자료와 모임 시간을 다시 확인하세요.
+- 공유할 팀과 회차를 고르고 **기한도 공유**를 선택하면 기한까지 전달됩니다. **공개 내용 미리 보기**에서 확인한 뒤 **공유 확정**을 누르세요.
+- 공유한 본인은 회차의 **공유된 할 일**에서 공개본을 철회할 수 있어요.
 
-새 팀에서는 팀장이 **첫 회차 만들기 → 준비 추가**로 할 일을 먼저 등록합니다.
+</details>
 
 ## 모바일 시연
 
-| 하고 싶은 일 | 시작하는 곳 |
-| --- | --- |
-| 집중할 시간 정하기 | 오늘 → 시간 설정 |
-| 업무 배정과 이번 주 달성 확인 | 팀 홈 → `업무·응원` |
-| 친구와 둘이 대화하기 | 친구 → 친구 추가 → 상대가 수락한 뒤 친구 이름 선택 |
-| 팀원과 평소에 대화하기 | 팀 홈 → 팀 채팅 |
-| 이번 모임에서 발표 자료 나누기 | 회차 상세 → 통화 채팅 → `+` → 파일 |
-| 채팅에 사진이나 영상 보내기 | 입력창 오른쪽 `+` → 사진 또는 동영상 → 전송 |
-| 보낼 글의 서식 확인하기 | 입력창 오른쪽 `+` → 마크다운 미리보기 |
+[독서 모임의 하루 보기 36초](https://raw.githubusercontent.com/wiki/ljh8450/oneul-shareroom/26-12-14-assets/tour.mp4)
 
-**누구에게 보이나요?** 친구 채팅은 두 사람만 보고 팀 채팅은 모임이 바뀌어도 이어집니다. 통화 채팅은 해당 회차에 남습니다. 통화에 참여하지 않은 팀원도 볼 수 있습니다.
-
-세 채팅 모두 사진과 동영상 외에 오디오와 문서도 보낼 수 있습니다. 메시지당 **파일 1개씩 최대 10 MiB**까지 첨부할 수 있습니다. 파일은 보낸 대화에서만 열립니다. 기존 회차 자료는 **통화 채팅 → `+` → 회차 파일 주고받기**에서 찾으세요.
-
-팀장은 통화 채팅에서 결정 사항을 공지로 보낼 수 있습니다. 휴대폰에서는 말풍선을 길게 누르고 PC에서는 우클릭하세요. **공지로 등록**을 선택한 뒤 내용과 수신자를 확인하고 발송하세요.
+집중 타이머를 켜고 팀 업무를 마친 뒤 자료를 공유하고 동료에게 응원을 보냅니다. 2026년 12월 14일 Galaxy S25에서 예시 데이터로 촬영했습니다.
 
 <details>
-<summary>독서 모임의 하루 보기 (36초)</summary>
-
-2026년 12월 14일 Galaxy S25에서 예시 데이터로 촬영했습니다. [MP4 다운로드](https://raw.githubusercontent.com/wiki/ljh8450/oneul-shareroom/26-12-14-assets/tour.mp4)
+<summary>이 페이지에서 시연 펼치기</summary>
 
 ![집중 타이머를 시작하고 팀 업무를 마친 뒤 자료를 공유하고 동료에게 응원을 보내는 화면](https://raw.githubusercontent.com/wiki/ljh8450/oneul-shareroom/26-12-14-assets/tour.gif)
 
 </details>
 
+<details>
+<summary>팀 업무와 채팅에서 자료를 나누고 공지하는 방법</summary>
+
+**팀 홈**의 업무와 응원 메뉴에서 업무를 배정하고 이번 주 달성 현황을 확인할 수 있습니다.
+
+| 대화 | 여는 곳 | 내용을 볼 수 있는 사람 |
+| --- | --- | --- |
+| 친구 채팅 | 친구 요청을 수락한 뒤 친구 이름 선택 | 대화하는 두 사람 |
+| 팀 채팅 | 팀 홈 → 팀 채팅 | 팀원 전체. 모임이 바뀌어도 이어집니다. |
+| 통화 채팅 | 회차 상세 → 통화 채팅 | 통화에 참여하지 않은 팀원도 해당 회차에서 볼 수 있습니다. |
+
+입력창 오른쪽 **+**에서 사진과 동영상 또는 오디오와 문서를 고르고 전송하세요. 파일은 보낸 대화에서만 열 수 있고 메시지당 **1개씩 최대 10 MiB**입니다. 글의 서식은 **마크다운 미리보기**에서 확인하세요. 기존 회차 자료는 **통화 채팅 → + → 회차 파일 주고받기**에 있습니다.
+
+팀장은 통화 채팅에서 결정 사항을 공지로 보낼 수 있습니다. 휴대폰에서는 말풍선을 길게 누르고 PC에서는 우클릭하세요. **공지로 등록**을 선택한 뒤 내용과 수신자를 확인하고 발송하세요.
+
+</details>
+
 ## 기술과 구조
 
-React 화면과 Spring Boot API를 하나의 Docker 이미지로 빌드해 Render에서 실행합니다. 서버는 개인 할 일의 소유자와 팀 멤버 자격을 확인한 뒤 공유할 내용을 별도로 저장합니다. 원본을 수정해도 이미 공유한 내용은 그대로 유지됩니다.
+### 화면에서 서버까지
 
-```mermaid
-flowchart LR
-    A[웹과 모바일] --> B[Spring Boot]
-    B <--> D[Google 로그인]
-    B <--> C[(PostgreSQL)]
-    B --> E[푸시 알림]
-```
+React 19와 TypeScript로 만든 화면을 Vite로 빌드해 Spring Boot 애플리케이션에 포함합니다. Render에서 하나의 Docker 컨테이너가 정적 파일과 API를 같은 도메인으로 제공합니다. Android 앱은 TWA로 같은 웹 화면을 엽니다.
 
-- **화면**　React 19 / TypeScript / Vite / PWA / Android TWA
-- **서버**　Java 25 / Spring Boot 4 / Google OIDC / Spring Session JDBC
-- **데이터**　PostgreSQL (Supabase) / JPA / Flyway
-- **통화와 알림**　WebRTC / Web Push
-- **검증**　GitHub Actions / Testcontainers
+<picture>
+  <source media="(max-width: 767px)" srcset="docs/readme/architecture-mobile.svg">
+  <img src="docs/readme/architecture.svg" alt="웹과 Android가 Render의 Spring Boot 서버에 HTTPS로 요청합니다. 회차 이벤트는 SSE로 전달하고 음성과 화면은 WebRTC로 교환합니다. 서버는 Google 로그인과 Supabase PostgreSQL 및 푸시 서비스를 연결합니다.">
+</picture>
 
-### 실제 기기에서 개선한 세 가지
+[구성도 크게 보기](docs/readme/architecture.svg) | [Docker 빌드](Dockerfile) | [서버 의존성](backend/build.gradle) | [로컬 실행](#로컬-실행)
+
+Google OIDC로 사용자를 확인한 뒤 Spring Session JDBC로 로그인 세션을 관리합니다. 세션과 서비스 데이터는 Supabase의 PostgreSQL에 저장합니다. [Flyway 마이그레이션](backend/src/main/resources/db/migration)으로 스키마 변경 순서를 관리합니다.
+
+### 하루를 따라가는 데이터
+
+- **오늘 조회**　`GET /api/today`를 받으면 서버가 서울 시간 기준으로 하루의 시작과 끝을 정합니다. 개인 일정은 소유자 기준으로 조회하고 모임은 현재 참여 중인 팀에서 가져옵니다. 화면에서 두 목록을 시작 시각순으로 정렬합니다. [하루 조회](backend/src/main/java/com/oneul/shareroom/today/application/TodayService.java) | [조회 조건](backend/src/main/java/com/oneul/shareroom/today/infrastructure/PlannerRepository.java) | [화면 구성](frontend/src/features/today/TodayPage.tsx)
+- **집중과 알림**　집중 타이머는 브라우저에 계정별 종료 시각을 저장해 새로고침 후 남은 시간을 계산합니다. 개인 약속 알림은 서버의 예약 작업이 발송 시각과 수신 권한을 확인한 뒤 Web Push로 보냅니다. [집중 타이머](frontend/src/features/today/FocusTimer.tsx) | [알림 발송](backend/src/main/java/com/oneul/shareroom/push/application/PersonalPushWorker.java)
+- **회고와 이월**　회고 메모 저장과 선택한 할 일의 날짜 변경을 하나의 트랜잭션에서 처리합니다. 다른 기기에서 먼저 완료한 일이 있으면 변경을 취소하고 최신 목록에서 다시 선택하도록 안내합니다. [서버의 이월 처리](backend/src/main/java/com/oneul/shareroom/today/application/Reflections.java) | [다시 선택하는 화면](frontend/src/features/today/ReflectionPanel.tsx)
+- **통화와 발표**　Spring이 회차 접근과 연결 정보 교환을 맡습니다. 회차 변경은 SSE로 알리고 음성과 화면은 참가자 사이의 WebRTC로 전송합니다. 직접 연결이 어려운 환경에서는 설정한 TURN 서버를 경유할 수 있습니다. [회차 이벤트](backend/src/main/java/com/oneul/shareroom/meeting/live/web/LiveMeetingController.java) | [통화 연결](frontend/src/features/meeting/live/meetingCall.ts)
+
+### 개인 메모가 팀에 보이지 않는 이유
+
+팀의 발표 준비를 내 목록에 담는 동작과 내 할 일을 회차에 공유하는 동작은 별개입니다. 아래는 지민이 **기한도 공유**를 선택한 경우입니다.
+
+<picture>
+  <source media="(max-width: 767px)" srcset="docs/readme/sharing-mobile.svg">
+  <img src="docs/readme/sharing.svg" alt="개인 원본에 있는 발표 제목과 선택한 기한을 별도 공개본에 저장합니다. 팀에는 개인 메모와 완료 여부가 전달되지 않습니다.">
+</picture>
+
+[공유 구조 크게 보기](docs/readme/sharing.svg) | [공유 요청](frontend/src/features/today/TaskShareDialog.tsx) | [공유 처리](backend/src/main/java/com/oneul/shareroom/today/application/TaskShares.java) | [공개본 테이블](backend/src/main/resources/db/migration/V12__add_personal_task_shares.sql)
+
+1. **담기**　같은 사람이 같은 준비를 두 번 담아도 개인 할 일은 하나만 생깁니다. PostgreSQL에서 소유자와 준비 항목의 조합을 [고유 키](backend/src/main/resources/db/migration/V6__create_personal_tasks.sql)로 관리합니다.
+2. **확인**　공유를 확정하면 서버가 팀 멤버 자격과 대상 회차를 확인하고 요청자가 원본 소유자인지 검사합니다. 미리 본 제목이나 공개할 기한이 바뀌었다면 `409`를 반환하고 다시 확인하도록 안내합니다.
+3. **공유**　공개본에는 그 시점의 제목과 선택한 기한을 복사합니다. 이후 원본을 수정해도 공개본은 유지됩니다. 같은 회차에 같은 원본을 다시 공유해도 유효한 공개본은 하나만 남습니다.
+
+### 자동 검증과 실기기 개선
+
+[GitHub Actions](.github/workflows/pr-checks.yml)는 PR마다 Spring 테스트와 실행 JAR 빌드 및 프론트엔드 타입 검사와 빌드를 진행합니다. PostgreSQL 통합 테스트에는 Testcontainers를 사용합니다. OpenAPI 문법과 내부 참조도 별도로 검사합니다.
 
 **[모바일 스크롤 거리 54.6% 감소](https://github.com/ljh8450/oneul-shareroom/pull/122)**
 
