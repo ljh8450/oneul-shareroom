@@ -260,6 +260,21 @@
     text-align: center;
   }
   .mobile-views select { flex: 1.45 1 0; text-align-last: center; }
+  .mobile-views:is([aria-label="팀 보기"],[aria-label="회차 보기"]) {
+    display:grid;
+    grid-auto-flow:column;
+    grid-auto-columns:minmax(0,1fr);
+  }
+  .mobile-views:is([aria-label="팀 보기"],[aria-label="회차 보기"]) > * {
+    width:100%;
+    padding-inline:0;
+    font-size:clamp(12px,3.6vw,14px);
+  }
+  .mobile-views:is([aria-label="팀 보기"],[aria-label="회차 보기"]) select[data-active="true"] {
+    appearance:none;
+    text-decoration:underline;
+    text-underline-offset:4px;
+  }
   .mobile-views :is([aria-pressed=true], [data-active=true]) {
     background: white;
     color: #005643;
@@ -479,7 +494,7 @@
 }
 
 @media (max-width:640px) {
-  .team-site:has(.mobile-views:is([data-current="업무·응원"],[data-current="채팅"],[data-current="첨부"]:is([aria-label="회차 보기"]))) {
+  .team-site:has(.mobile-views:is([data-current="업무·응원"],[data-current="첨부"]:is([aria-label="회차 보기"]))) {
     .team-header,.team-back,.meeting-guide {display:none}
     .team-main {padding-top:6px;padding-bottom:calc(68px + env(safe-area-inset-bottom))}
     .team-page-heading {margin:0 0 4px;min-height:32px}
@@ -497,14 +512,7 @@
     .board-week {padding:10px}
     #live-stage {display:none}
     .live-meeting > .team-meta {margin:0;font-size:.78rem}
-    [aria-label="회차 채팅"] {border:0;padding:0;margin:0}
-    [aria-label="회차 채팅"] h3 {font-size:1rem;margin:0}
     #room-files .catalog-items {max-height:clamp(150px,calc(100dvh - 355px),650px);overflow:auto}
     #room-files .meeting-editor {margin-top:6px}
-    .chat-feed {margin:2px 0 6px;max-height:clamp(96px,calc(100dvh - 394px),460px);gap:6px}
-    .chat-feed > li {padding:6px 0}
-    [aria-label="회차 채팅"] textarea {height:48px;min-height:44px}
-    [aria-label="회차 채팅"] .team-actions {justify-content:space-between}
-    [aria-label="회차 채팅"] .meeting-field label {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   }
 }

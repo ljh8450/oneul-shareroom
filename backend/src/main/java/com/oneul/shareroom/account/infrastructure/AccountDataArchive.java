@@ -31,6 +31,15 @@ public class AccountDataArchive {
             """;
     private static final List<Dataset> DATA = List.of(
             new Dataset("profile", "SELECT id, display_name, created_at FROM accounts WHERE id = ?"),
+            new Dataset("my-friend-messages", """
+                    SELECT id, friendship_id, body, created_at FROM friend_chat_messages
+                    WHERE author_id = ? ORDER BY sequence
+                    """),
+            new Dataset("my-team-messages", """
+                    SELECT c.id, c.team_id, c.body, c.created_at FROM team_chat_messages c
+                    JOIN memberships m ON m.id = c.author_membership_id
+                    WHERE m.account_id = ? ORDER BY c.sequence
+                    """),
             new Dataset("tasks", """
                     SELECT id, title, memo, planned_date, due_at, completed_at, created_at
                     FROM personal_tasks WHERE owner_id = ? AND deleted_at IS NULL ORDER BY id

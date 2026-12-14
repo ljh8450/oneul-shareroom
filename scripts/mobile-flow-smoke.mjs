@@ -128,7 +128,7 @@ for(const width of [390,320,360,430]){
  await go(meeting+'#live-stage');
  await p.locator('#live-stage').waitFor();
  await p.locator('#meeting-presentation').waitFor();
- await p.locator('.mobile-views select').selectOption({label:'채팅'});
+ await p.getByRole('button',{name:'통화 채팅',exact:true}).click();
  await p.getByRole('region',{name:'회차 채팅'}).waitFor();
  await go(meeting+'#meeting-feedback');
  await p.locator('#meeting-feedback').waitFor();

@@ -1,0 +1,154 @@
+// Run from repository root with <playwright-core/index.mjs> <output> [before].
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const { chromium } = await import(pathToFileURL(resolve(process.argv[2])));
+const output = resolve(process.argv[3]);
+const before = process.argv[4] === 'before';
+const browser = await chromium.launch({ channel: 'chrome' });
+const me = '11111111-1111-4111-8111-111111111111', peer = '22222222-2222-4222-8222-222222222222';
+const team = '/teams/' + me, meeting = team + '/meetings/' + peer;
+const group = { id: me, name: '월요 독서 모임', role: 'LEADER' };
+const members = [me, peer].map((id,i) => ({ membershipId: id, accountId: id, displayName: i ? '민서' : '지우', role: i ? 'MEMBER' : 'LEADER' }));
+const record = { id: peer, teamId: me, title: '12월의 책 이야기', status: 'SCHEDULED', startsAt: '2026-12-14T10:00:00Z', version: 1 };
+const messages = ['이번 주에 읽은 부분 중에 어떤 장이 제일 좋았어요?', '저는 마지막 장이요. 🌿', '기억에 남는 문장을 하나씩 골라 볼까요?', '좋아요! 제가 먼저 준비해 볼게요.', '그럼 다음 모임은 월요일 저녁 어때요?', '7시부터 가능해요.', '저도 좋아요. 월요일에 만나요!'];
+const history = (scope, count) => ({viewer: me, items: Array.from({length:count}, (_,i) => ({
+ id: scope+i, sequence:i+1, authorMembershipId:i%2?me:peer, mine:!!(i%2), name:i%2?'지우':'민서', body:messages[i%messages.length],
+ createdAt:'2026-12-14T10:'+String(i).padStart(2,'0')+':00Z',
+})).reverse(), nextCursor:null});
+const data = {
+ '/api/me':{ id:me, displayName:'지우', timeZone:'Asia/Seoul', today:'2026-12-14' },
+ '/api/teams':{items:[group]}, ['/api'+team]:{team:group,members},
+ ['/api'+team+'/meetings']:{current:record,recent:[]}, ['/api'+team+'/materials']:{items:[]},
+ ['/api'+team+'/board']:{goals:[],links:[],cheers:[],today:'2026-12-14'},
+ ['/api'+meeting]:{meeting:record,materials:[],preparations:[],reminderEnabled:false},
+ ['/api'+meeting+'/stage']:{status:'NOT_STARTED',slide:null}, ['/api'+meeting+'/followup-agenda']:{items:[]},
+ ['/api'+meeting+'/shared-tasks']:{items:[]}, ['/api'+meeting+'/chat/notice-source']:{message:null},
+ ['/api'+meeting+'/chat']:history('call',14), ['/api'+team+'/chat']:history('team',7),
+ '/api/friends':{viewer:me,items:['민서','준호','하늘','유진'].map((displayName,i)=>({id:peer+i,displayName,codeSuffix:'10000'+i,status:'FRIEND'}))},
+ ['/api/friends/'+peer+'0/chat']:history('friend',7), ['/api/friends/'+peer+'1/chat']:history('other',0),
+};
+try {
+ for(const width of before?[1440,390]:[1920,1440,1366,1280,1024,820,768,720,641,640,430,390,360,320]) {
+  data['/api/me'].operator=width===320;
+  const height=width===320?568:width===1280?720:width<=640?844:width===1366||width===1024?768:900;
+  const tab=await browser.newPage({viewport:{width,height},serviceWorkers:'block',hasTouch:width<=640});
+  tab.setDefaultTimeout(5000);
+  const errors=[];
+  tab.on('pageerror',e=>{errors.push(e.message); console.error(e.message)});
+  await tab.route('**/*',route=>{
+   const url=new URL(route.request().url()),path=url.pathname;
+   if(url.host!=='qa.invalid')return route.abort();
+   if(route.request().isNavigationRequest()||path.startsWith('/assets/'))return route.fulfill({path:resolve('frontend/dist',path.startsWith('/assets/')?path.slice(1):'index.html')});
+   if(path.endsWith('/events'))return route.fulfill({contentType:'text/event-stream',body:'event: ready\ndata: {}\n\n'});
+   return route.fulfill({status:data[path]?200:404,json:data[path]??{}});
+  });
+  const go=path=>tab.goto('https://qa.invalid'+path);
+  const button=name=>tab.getByRole('button',{name,exact:true});
+  const aligned=async selector=>{
+   await tab.locator(selector).first().waitFor();
+   const bounds=await tab.locator(selector).evaluateAll(nodes=>nodes.filter(n=>n.offsetWidth).map(n=>n.getBoundingClientRect()));
+   assert.ok(bounds.length>1,selector+' is missing');
+   for(const box of bounds.slice(1)) {
+    assert.ok(Math.abs(box.width-bounds[0].width)<2,selector+' widths at '+width);
+    if(Math.abs(box.top-bounds[0].top)<2)assert.ok(Math.abs(box.height-bounds[0].height)<2,selector+' heights at '+width);
+   }
+  };
+  const snap=async name=>{
+   const box=tab.locator(before?'[aria-label="회차 채팅"]':'.chat-thread');
+   await box.locator('.chat-feed > li').last().waitFor().catch(async e=>{console.error((await tab.locator('body').innerText()).slice(0,800));throw e});
+   const bounds=await box.boundingBox();
+   const {x,y,width:w,height:h}=bounds;
+   console.log(name,width,'chat',...[x,y,w,h].map(Math.round));
+   if(before)await box.scrollIntoViewIfNeeded();
+   else {
+    assert.ok(x>=-1 && y>=-1 && x+w<=width+1 && y+h<=height+1,name+' fits '+JSON.stringify(bounds));
+    assert.ok(width<=640 || (name==='friend' && width>=768 ? w<=Math.max(420,width*.53) : w<=400));
+    const metrics=await tab.evaluate(()=>{
+     const feed=document.querySelector('.chat-feed'),input=document.querySelector('.chat-thread textarea'),send=document.querySelector('.chat-send');
+     const nav=[...document.querySelectorAll('.workspace-nav a')].map(a=>a.getBoundingClientRect());
+     return {overflow:document.documentElement.scrollWidth-innerWidth, feedOverflow:feed.scrollWidth-feed.clientWidth,
+      end:feed.scrollHeight-feed.clientHeight-feed.scrollTop,controls:Math.abs(input.offsetHeight-send.offsetHeight),
+      nav:Math.max(...nav.map(r=>r.height))-Math.min(...nav.map(r=>r.height)),
+      widths:Math.max(...nav.map(r=>r.width))-Math.min(...nav.map(r=>r.width))};
+    });
+    for(const [key,v] of Object.entries(metrics))assert.ok(v<=2, name+' '+width+' '+key+' '+v);
+    if(width>=1024 && name!=='friend') {
+     const card=await tab.locator(name==='team'?'.board':'.meeting-hero').first().boundingBox();
+     assert.ok(card.x+card.width<=x-10, name+' obscured by dock at '+width);
+    }
+   }
+   await tab.screenshot({path:resolve(output,name+'-'+width+'.png')});
+  };
+  await go(meeting);
+  if(before){
+   if(width<=640)await tab.locator('.mobile-views select').selectOption({label:'채팅'});
+   await snap('before');
+  }else{
+   if(width<=640)await aligned('.mobile-views > *');
+   else await aligned('.meeting-home-grid:has(> .meeting-hero) > section');
+   await aligned('.schedule-actions > *');
+   if(width===320||width===390)await tab.screenshot({path:resolve(output,'meeting-home-'+width+'.png')});
+   await button('통화 채팅').click();
+   await snap('call');
+   await button('채팅 닫기').click();
+   await go(team);
+   await tab.locator('.meeting-overview .meeting-hero').waitFor({state:'attached'});
+   if(width<=640)await aligned('.mobile-views > *');
+   else {
+    await tab.locator('.board-tabs button').first().waitFor();
+    await aligned('.board-tabs > *');
+    await aligned('.board-pair > *');
+    await aligned('.meeting-home-grid:has(> .meeting-hero) > section');
+   }
+   if(width===1440||width===390)await tab.screenshot({path:resolve(output,'team-home-'+width+'.png')});
+   await button('팀 채팅').click();
+   await snap('team');
+   if(width===1440||width===390){
+    const list=tab.locator('.chat-feed');
+    const key='/api'+team+'/chat';
+    const original=data[key];
+    data[key]=history('team',24);
+    await list.locator('.chat-line').nth(23).waitFor();
+    await list.evaluate(el=>{el.scrollTop=0});
+    data[key]=history('team',25);
+    await button('새 메시지 ↓').click();
+    assert.ok(await list.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop<2));
+    data[key]=original;
+   }
+   await button('채팅 닫기').click();
+   await go('/friends');
+   await button('친구 추가').click();
+   const actions=await tab.locator('.friend-add .friend-actions button').evaluateAll(els=>els.map(b=>[b.offsetWidth,b.offsetHeight]));
+   assert.equal(actions.length,2);
+   assert.ok(actions[0].every((v,i)=>Math.abs(v-actions[1][i])<=1));
+   if(width===320||width===1440)await tab.screenshot({path:resolve(output,'add-'+width+'.png')});
+   await button('취소').click();
+   await tab.locator('.friend-contact').first().click();
+   await snap('friend');
+   const editor=tab.getByLabel('채팅 메시지');
+   await editor.fill('한글 조합 중');
+   await editor.dispatchEvent('keydown',{key:'Enter',isComposing:true});
+   assert.equal(await editor.inputValue(),'한글 조합 중');
+   if(width===320||width===1440) {
+    await tab.getByLabel('채팅 메시지').fill('긴메시지'.repeat(500));
+    await button('마크다운 미리보기').click();
+    assert.ok(await tab.locator('.chat-compose').evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().bottom<=innerHeight));
+    await button('미리보기 닫기').click();
+   }
+   if(width>=768) {
+    const panels=await tab.locator('.friend-list,.friend-conversation').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().height));
+    assert.equal(panels.length,2);
+    assert.ok(Math.abs(panels[0]-panels[1])<2);
+   }
+   await tab.getByLabel('채팅 메시지').fill('다른 친구에게 보이면 안 되는 초안');
+   if(width<768)await button('채팅 닫기').click();
+   await tab.locator('.friend-contact').nth(1).click();
+   await tab.getByText('첫 메시지를 남겨 보세요.').waitFor();
+   assert.equal(await tab.getByLabel('채팅 메시지').inputValue(),'');
+   assert.equal(await tab.locator('.chat-line').count(),0);
+  }
+  assert.deepEqual(errors,[]);
+  await tab.close();
+ }
+}finally{await browser.close()}

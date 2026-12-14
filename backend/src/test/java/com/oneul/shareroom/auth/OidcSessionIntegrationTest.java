@@ -523,6 +523,85 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void isolatesFriendTeamAndMeetingChatIncludingRevocationAndRetries() throws Exception {
+        var a = signIn("spaces-a", "하늘");
+        var b = signIn("spaces-b", "한결");
+        var c = signIn("spaces-c", "한결");
+        String ca = csrfToken(a), cb = csrfToken(b), cc = csrfToken(c);
+        String friends = "/api/friends";
+        var request = json.writeValueAsString(Map.of("accountId", accountId(b)));
+        assertError(new Browser().get(friends), 401, "AUTH_REQUIRED");
+        assertError(a.write(friends, "POST", null, request), 403, "CSRF_INVALID");
+        assertError(b.write(friends, "POST", cb, request), 400, "VALIDATION_FAILED");
+        assertThat(a.write(friends, "POST", ca, request).statusCode()).isEqualTo(204);
+        assertError(a.write(friends, "POST", ca, request), 409, "VERSION_CONFLICT");
+        var incoming = json.readTree(b.get(friends).body()).path("items").get(0);
+        assertThat(incoming.path("status").asString()).isEqualTo("RECEIVED");
+        String connection = friends + "/" + incoming.path("id").asString();
+        String direct = connection + "/chat";
+        String key = UUID.randomUUID().toString();
+        String secret = "{\"body\":\"친구만 보는 내용\"}";
+        assertError(a.get(direct), 404, "NOT_FOUND");
+        assertError(b.postWithKey(direct, key, cb, secret), 404, "NOT_FOUND");
+        assertError(a.write(connection + "/accept", "POST", ca, null), 404, "NOT_FOUND");
+        assertError(c.write(connection + "/accept", "POST", cc, null), 404, "NOT_FOUND");
+        assertThat(b.write(connection + "/accept", "POST", cb, null).statusCode()).isEqualTo(204);
+        assertError(a.write(connection + "?accepted=false", "DELETE", ca, null), 404, "NOT_FOUND");
+        assertError(c.get(direct), 404, "NOT_FOUND");
+        assertError(c.postWithKey(direct, key, cc, secret), 404, "NOT_FOUND");
+        assertError(c.write(connection + "?accepted=true", "DELETE", cc, null), 404, "NOT_FOUND");
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThat(a.postWithKey(direct, key, ca, secret).statusCode()).isEqualTo(204);
+        }
+        assertError(a.postWithKey(direct, key, ca, "{\"body\":\"다른 내용\"}"), 409, "IDEMPOTENCY_KEY_REUSED");
+        var reply = b.get(direct);
+        assertPrivateNoStore(reply);
+        assertThat(json.readTree(reply.body()).path("items").size()).isOne();
+        assertThat(reply.body()).contains("친구만 보는 내용", "\"mine\":false");
+        String team = createTeamPath(a, ca);
+        String another = createTeamPath(a, ca);
+        assertThat(b.acceptInvitation(issue(a, team + "/invitations", ca).token(), cb).statusCode()).isEqualTo(200);
+        String meeting = createMeetingPath(a, ca, team, UNSCHEDULED_MEETING);
+        String teamRoom = team + "/chat", call = meeting + "/chat";
+        assertThat(a.postWithKey(teamRoom, key, ca, "{\"body\":\"평소 팀 대화\"}").statusCode()).isEqualTo(204);
+        assertThat(a.postWithKey(call, key, ca, "{\"body\":\"통화 중 대화\"}").statusCode()).isEqualTo(201);
+        assertThat(b.get(teamRoom).body()).contains("평소 팀 대화").doesNotContain("친구만 보는 내용", "통화 중 대화");
+        assertThat(b.get(call).body()).contains("통화 중 대화").doesNotContain("평소 팀 대화", "친구만 보는 내용");
+        assertThat(a.get(direct).body()).contains("친구만 보는 내용").doesNotContain("평소 팀 대화", "통화 중 대화");
+        assertThat(json.readTree(a.get(another + "/chat").body()).path("items").size()).isZero();
+        assertError(b.get(another + "/chat"), 404, "NOT_FOUND");
+        assertError(b.postWithKey(another + "/chat", key, cb, secret), 404, "NOT_FOUND");
+        assertError(b.postWithKey(teamRoom, key, cb, "{\"body\":\"   \"}"), 400, "VALIDATION_FAILED");
+        assertError(b.get(teamRoom + "?cursor=-1"), 400, "VALIDATION_FAILED");
+        assertThat(b.write(connection + "?accepted=true", "DELETE", cb, null).statusCode()).isEqualTo(204);
+        assertError(a.get(direct), 404, "NOT_FOUND");
+        assertError(a.postWithKey(direct, key, ca, secret), 404, "NOT_FOUND");
+        assertThat(a.write(friends, "POST", ca, request).statusCode()).isEqualTo(204);
+        var next = friends + "/" + json.readTree(b.get(friends).body()).path("items").get(0).path("id").asString();
+        assertThat(next).isNotEqualTo(connection);
+        assertThat(b.write(next + "/accept", "POST", cb, null).statusCode()).isEqualTo(204);
+        assertThat(json.readTree(a.get(next + "/chat").body()).path("items").size()).isZero();
+        for (int i = 1; i <= 31; i++) {
+            assertThat(a.postWithKey(next + "/chat", UUID.randomUUID().toString(), ca,
+                    "{\"body\":\"새 대화 " + i + "\"}").statusCode()).isEqualTo(204);
+        }
+        var recent = json.readTree(b.get(next + "/chat").body());
+        assertThat(recent.path("items").size()).isEqualTo(30);
+        var older = json.readTree(b.get(next + "/chat?cursor=" + recent.path("nextCursor").asString()).body());
+        assertThat(older.path("items").size()).isOne();
+        assertThat(older.path("items").get(0).path("body").asString()).isEqualTo("새 대화 1");
+        jdbc.update("UPDATE memberships SET revoked_at = now() WHERE team_id = ? AND account_id = ?", pathId(team), accountId(b));
+        assertError(b.get(teamRoom), 404, "NOT_FOUND");
+        assertError(b.postWithKey(teamRoom, key, cb, secret), 404, "NOT_FOUND");
+        assertThat(b.get(next + "/chat").statusCode()).isEqualTo(200);
+        jdbc.update("UPDATE accounts SET deleted_at = now() WHERE id = ?", accountId(b));
+        assertError(a.get(next + "/chat"), 404, "NOT_FOUND");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM friend_chat_messages WHERE friendship_id = ?",
+                Integer.class, pathId(next))).isZero();
+        assertThat(a.get(teamRoom).body()).contains("평소 팀 대화");
+    }
+
+    @Test
     void onlyOneSessionOfANewAccountCanClaimItsGuide() throws Exception {
         String path = "/api/me/first-guide";
         var first = signIn("guide-a", "첫 사용자");

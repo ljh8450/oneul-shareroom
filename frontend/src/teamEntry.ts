@@ -4,6 +4,7 @@ export const inboxPath = '/inbox';
 export const supportPath = '/support';
 export const operationsPath = '/operations';
 export const profilePath = '/profile';
+export const friendsPath = '/friends';
 const inviteKey = 'shareroom:pending-invite';
 const returnKey = 'shareroom:team-return';
 const routeId = '([\\da-f]{8}-(?:[\\da-f]{4}-){3}[\\da-f]{12})';
@@ -18,7 +19,7 @@ const todayReturn = (path: string) => path === '/today' || (path.startsWith('/to
 const teamReturn = (path: string) => {
   const [pathname, hash] = path.split('#');
   return path === invitePath || path === notificationsPath || path === profilePath || path === inboxPath
-    || path === supportPath || path === operationsPath
+    || path === supportPath || path === operationsPath || path === friendsPath
     || personalRoute.test(path) || todayReturn(path) || (teamRoute.test(pathname) && (!hash || hash === 'team-notices'))
     || (meetingRoute.test(pathname) && (!hash || minutesFragment.test('#' + hash)
       || (hash === 'live-stage' && !pathname.endsWith('/finalize'))));
@@ -31,7 +32,7 @@ export const teamNavigation = 'shareroom:navigate';
 export function workspaceLink(url: URL) {
   return url.origin === window.location.origin && !url.search
     && (url.pathname === '/' || url.pathname === notificationsPath || url.pathname === profilePath || url.pathname === inboxPath
-      || url.pathname === supportPath || url.pathname === operationsPath
+      || url.pathname === supportPath || url.pathname === operationsPath || url.pathname === friendsPath
       || personalRoute.test(url.pathname) || todayReturn(url.pathname + url.hash)
       || teamRoute.test(url.pathname) || meetingRoute.test(url.pathname));
 }
@@ -117,6 +118,7 @@ export function readTeamEntry() {
   if (path === supportPath) return { kind: 'support' } as const;
   if (path === operationsPath) return { kind: 'operations' } as const;
   if (path === profilePath) return { kind: 'profile' } as const;
+  if (path === friendsPath) return { kind: 'friends' } as const;
   if (path === '/today') {
     const hash = window.location.hash;
     return { kind: 'today', taskId: todayTask.exec(hash)?.[1].toLowerCase() ?? null,

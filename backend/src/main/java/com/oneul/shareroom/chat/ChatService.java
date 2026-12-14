@@ -1,0 +1,160 @@
+package com.oneul.shareroom.chat;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.WriteRequests;
+import com.oneul.shareroom.meeting.domain.CatalogPage;
+import com.oneul.shareroom.team.application.TeamService;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+import static com.oneul.shareroom.api.ApiFailure.Reason.*;
+import static com.oneul.shareroom.api.ApiRequest.boundedText;
+
+@Service
+public class ChatService {
+    public record Friend(UUID id, String displayName, String codeSuffix, String status) {}
+    public record Message(UUID id, long sequence, boolean mine, String name, String body, Instant createdAt) {}
+    public record Inbox(UUID viewer, List<Friend> items) {}
+    public record History(UUID viewer, List<Message> items, String nextCursor) {}
+
+    private static final int PAGE = 30;
+    private final JdbcTemplate db;
+    private final TeamService teams;
+    private final WriteRequests writes;
+    private final Clock clock;
+
+    ChatService(JdbcTemplate db, TeamService teams, WriteRequests writes, Clock clock) {
+        this.db = db;
+        this.teams = teams;
+        this.writes = writes;
+        this.clock = clock;
+    }
+
+    public Inbox friends(UUID actor) {
+        return new Inbox(actor, db.query("""
+                SELECT f.id, a.display_name, right(a.id::text, 6),
+                       CASE WHEN f.accepted_at IS NOT NULL THEN 'FRIEND'
+                            WHEN f.sender = ? THEN 'SENT' ELSE 'RECEIVED' END
+                FROM friendships f
+                JOIN accounts a ON a.id = CASE WHEN f.sender = ? THEN f.recipient ELSE f.sender END
+                WHERE (f.sender = ? OR f.recipient = ?) AND f.ended_at IS NULL AND a.deleted_at IS NULL
+                ORDER BY f.created_at DESC, f.id
+                """, (rs, i) -> new Friend(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                rs.getString(4)), actor, actor, actor, actor));
+    }
+
+    @Transactional
+    public void request(UUID actor, UUID peer) {
+        if (actor.equals(peer)) throw new ApiFailure(VALIDATION_FAILED);
+        var live = db.queryForList("""
+                SELECT id FROM accounts WHERE id IN (?, ?) AND deleted_at IS NULL ORDER BY id FOR SHARE
+                """, UUID.class, actor, peer);
+        if (live.size() != 2) throw new ApiFailure(NOT_FOUND);
+        int changed = db.update("""
+                INSERT INTO friendships (id, sender, recipient, created_at)
+                VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING
+                """, UUID.randomUUID(), actor, peer, now());
+        if (changed != 1) throw new ApiFailure(VERSION_CONFLICT);
+    }
+
+    @Transactional
+    public void accept(UUID actor, UUID id) {
+        if (db.update("""
+                UPDATE friendships SET accepted_at = ?
+                WHERE id = ? AND recipient = ? AND ended_at IS NULL AND accepted_at IS NULL
+                """, now(), id, actor) != 1) throw new ApiFailure(NOT_FOUND);
+    }
+
+    @Transactional
+    public void end(UUID actor, UUID id, boolean accepted) {
+        // A stale cancel/decline must never remove an already accepted friend.
+        if (db.update("""
+                UPDATE friendships SET ended_at = ?
+                WHERE id = ? AND (sender = ? OR recipient = ?) AND ended_at IS NULL
+                  AND (accepted_at IS NOT NULL) = ?
+                """, now(), id, actor, actor, accepted) != 1) throw new ApiFailure(NOT_FOUND);
+    }
+
+    private void requireFriend(UUID actor, UUID id, boolean lock) {
+        if (db.queryForList("""
+                SELECT id FROM friendships
+                WHERE id = ? AND (sender = ? OR recipient = ?) AND accepted_at IS NOT NULL AND ended_at IS NULL
+                """ + (lock ? " FOR UPDATE" : ""), UUID.class, id, actor, actor).isEmpty()) {
+            throw new ApiFailure(NOT_FOUND);
+        }
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public History directHistory(UUID actor, UUID friendship, long before) {
+        requireFriend(actor, friendship, false);
+        return history(actor, db.query("""
+                SELECT c.id, c.sequence, c.author_id = ?, a.display_name, c.body, c.created_at
+                FROM friend_chat_messages c JOIN accounts a ON a.id = c.author_id
+                WHERE c.friendship_id = ? AND c.sequence < ? ORDER BY c.sequence DESC LIMIT ?
+                """, this::message, actor, friendship, before, PAGE + 1));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public History teamHistory(UUID actor, UUID team, long before) {
+        teams.requireMember(team, actor);
+        return history(actor, db.query("""
+                SELECT c.id, c.sequence, m.account_id = ?, a.display_name, c.body, c.created_at
+                FROM team_chat_messages c
+                JOIN memberships m ON m.team_id = c.team_id AND m.id = c.author_membership_id
+                JOIN accounts a ON a.id = m.account_id
+                WHERE c.team_id = ? AND c.sequence < ? ORDER BY c.sequence DESC LIMIT ?
+                """, this::message, actor, team, before, PAGE + 1));
+    }
+
+    @Transactional
+    public void sendDirect(UUID actor, UUID friendship, UUID key, String text) {
+        requireFriend(actor, friendship, true);
+        UUID id = UUID.randomUUID();
+        if (!claim(actor, "postFriendChat", friendship, key, text, id)) return;
+        db.update("""
+                INSERT INTO friend_chat_messages (id, friendship_id, author_id, body, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """, id, friendship, actor, text, now());
+    }
+
+    @Transactional
+    public void sendTeam(UUID actor, UUID team, UUID key, String text) {
+        UUID member = teams.lockForMember(team, actor);
+        UUID id = UUID.randomUUID();
+        if (!claim(actor, "postTeamChat", team, key, text, id)) return;
+        db.update("""
+                INSERT INTO team_chat_messages (id, team_id, author_membership_id, body, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """, id, team, member, text, now());
+    }
+
+    private boolean claim(UUID actor, String operation, UUID scope, UUID key, String text, UUID id) {
+        if (text.isBlank()) throw new ApiFailure(VALIDATION_FAILED);
+        boundedText(text, 2000);
+        return writes.claimSingle(actor, operation, key, scope + "\n" + text, id).isEmpty();
+    }
+
+    private History history(UUID actor, List<Message> messages) {
+        var page = CatalogPage.of(messages, PAGE, message -> Long.toString(message.sequence()));
+        return new History(actor, page.items(), page.nextCursor());
+    }
+
+    private Message message(ResultSet rs, int index) throws SQLException {
+        return new Message(rs.getObject(1, UUID.class), rs.getLong(2), rs.getBoolean(3), rs.getString(4),
+                rs.getString(5), rs.getTimestamp(6).toInstant());
+    }
+
+    private Timestamp now() {
+        return Timestamp.from(clock.instant());
+    }
+}

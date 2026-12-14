@@ -1,4 +1,5 @@
 import { hasAndroidScreen, observeAndroidScreen } from './androidScreen';
+import { ChatButton } from '../../chat/Chat';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { TeamMember } from '../../team/teamApi';
 import { canShareScreen, emptyCall, MeetingCall } from './meetingCall';
@@ -26,7 +27,8 @@ function Playback({ stream, label, sound = false, primary = false }: {
   </div>;
 }
 
-export function MeetingCallPanel({ teamId, meetingId, accountId, members, verified, checkSession }: {
+export function MeetingCallPanel({ teamId, meetingId, accountId, members, verified, checkSession, openChat }: {
+  openChat: () => void;
   teamId: string; meetingId: string; accountId: string; members: TeamMember[]; verified: boolean;
   checkSession: () => void;
 }) {
@@ -68,8 +70,17 @@ export function MeetingCallPanel({ teamId, meetingId, accountId, members, verifi
     disabled={view.busy.includes(source) || (source === 'screen' && !view.local.screen && !!presenter)}
     aria-pressed={!!view.local[source]} onClick={() => void session.current?.toggle(source)}>{view.local[source] ? on : off}</button>;
 
-  return <section className="meeting-summary-block" data-call-active={view.joined || joining || undefined} aria-label="회차 통화">
-    <h3>회차 통화</h3>
+  const panel = useRef<HTMLElement>(null);
+  return <section ref={panel} className="meeting-summary-block meeting-call" data-call-active={view.joined || joining || undefined} aria-label="회차 통화">
+    <div className="call-chat-heading">
+      <h3>회차 통화</h3>
+      <ChatButton label="통화 채팅 열기" open={() => {
+        openChat();
+        if (matchMedia('(min-width:1024px)').matches) {
+          requestAnimationFrame(() => panel.current?.scrollIntoView({ block:'center' }));
+        }
+      }}/>
+    </div>
     {!view.joined && !captureAvailable && <p className="team-meta">
       이 브라우저에서는 내 화면을 공유할 수 없어요. 통화에 입장하면 상대가 공유하는 화면을 볼 수 있어요.
       {verified && <> <a className="team-text-link" href="#meeting-presentation">회차 자료 발표로 이동</a></>}
@@ -78,7 +89,7 @@ export function MeetingCallPanel({ teamId, meetingId, accountId, members, verifi
       <p className="team-meta">{captureAvailable ? '입장 후 마이크, 카메라, 화면 공유를 각각 켤 수 있어요.' : '입장 후 마이크와 카메라를 각각 켤 수 있어요.'}</p>
       <button type="button" className="team-primary" disabled={joining || !verified} onClick={enter}>{joining ? '입장 중…' : '통화 입장'}</button>
     </> : <>
-      <div className="team-actions">
+      <div className="team-actions call-controls">
         {button('microphone', '마이크 켜기', '마이크 끄기')}
         {button('camera', '카메라 켜기', '카메라 끄기')}
         {view.chooseApp ? <>

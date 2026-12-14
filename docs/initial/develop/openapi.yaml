@@ -359,6 +359,170 @@ paths:
       x-priority: "상"
       x-feature-ids: [TEAM-01]
       x-design-status: "파일럿 계약"
+  /api/friends:
+    get:
+      tags: ["발표와 채팅"]
+      operationId: listFriends
+      summary: "내 친구와 주고받은 요청 조회"
+      responses:
+        "200":
+          description: "본인의 계정 ID와 종료되지 않은 관계 목록"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [viewer, items]
+                properties:
+                  viewer: { type: string, format: uuid }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, displayName, codeSuffix, status]
+                      properties:
+                        id: { type: string, format: uuid, description: "친구 관계 ID" }
+                        displayName: { type: string }
+                        codeSuffix: { type: string, minLength: 6, maxLength: 6 }
+                        status: { type: string, enum: [SENT, RECEIVED, FRIEND] }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+    post:
+      tags: ["발표와 채팅"]
+      operationId: requestFriend
+      summary: "계정 ID로 친구 요청 보내기"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accountId]
+              properties:
+                accountId: { type: string, format: uuid }
+      responses:
+        "204": { description: "친구 요청을 보냄" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/friends/{id}/accept:
+    post:
+      tags: ["발표와 채팅"]
+      operationId: acceptFriend
+      summary: "받은 친구 요청 수락"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/FriendshipId"
+      responses:
+        "204": { description: "친구 관계가 성립함" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/friends/{id}:
+    delete:
+      tags: ["발표와 채팅"]
+      operationId: endFriendship
+      summary: "친구 요청 취소, 거절 또는 친구 해제"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/FriendshipId"
+        - name: accepted
+          in: query
+          required: true
+          description: "친구 해제는 true, 요청 취소와 거절은 false. 상태가 바뀌었으면 처리하지 않는다."
+          schema: { type: boolean }
+      responses:
+        "204": { description: "친구 관계 또는 요청을 종료함" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/friends/{id}/chat:
+    parameters:
+      - $ref: "#/components/parameters/FriendshipId"
+    get:
+      tags: ["발표와 채팅"]
+      summary: "친구 채팅 이력 조회"
+      operationId: listFriendChat
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: "수락한 친구 두 사람에게 최신순으로 최대 30건 반환. 커서는 이전 메시지를 읽을 순번이다."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SpaceChatHistory" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: ["발표와 채팅"]
+      summary: "친구 채팅 전송"
+      operationId: postFriendChat
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatWrite" }
+      responses:
+        "204": { description: "저장 완료 또는 같은 요청이 이미 처리됨" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/teams/{teamId}/chat:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+    get:
+      tags: ["발표와 채팅"]
+      summary: "팀 채팅 이력 조회"
+      operationId: listTeamChat
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: "활성 팀원에게 최신순으로 최대 30건 반환. 커서는 이전 메시지를 읽을 순번이다."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SpaceChatHistory" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: ["발표와 채팅"]
+      summary: "팀 채팅 전송"
+      operationId: postTeamChat
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatWrite" }
+      responses:
+        "204": { description: "저장 완료 또는 같은 요청이 이미 처리됨" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/teams/{teamId}/board:
     parameters:
       - $ref: "#/components/parameters/TeamId"
@@ -6596,6 +6760,12 @@ components:
       name: Stripe-Signature
       description: "Stripe의 t와 v1 값으로 원문 HMAC-SHA256 및 5분 유효 시간을 검증한다."
   parameters:
+    FriendshipId:
+      name: id
+      in: path
+      required: true
+      description: "친구 목록에서 받은 관계 ID. 재등록하면 새 ID가 부여된다."
+      schema: { type: string, format: uuid }
     TeamId:
       in: path
       name: teamId
@@ -9272,6 +9442,28 @@ components:
         createdAt:
           type: string
           format: date-time
+    SpaceChatHistory:
+      type: object
+      required: [viewer, items, nextCursor]
+      properties:
+        viewer: { type: string, format: uuid }
+        items:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            required: [id, sequence, mine, name, body, createdAt]
+            properties:
+              id: { type: string, format: uuid }
+              sequence: { type: integer, format: int64 }
+              mine: { type: boolean }
+              name: { type: string }
+              body: { type: string, maxLength: 2000 }
+              createdAt: { type: string, format: date-time }
+        nextCursor:
+          oneOf:
+            - type: string
+            - type: "null"
     ChatList:
       type: object
       additionalProperties: false

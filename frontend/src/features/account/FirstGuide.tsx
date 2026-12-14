@@ -80,7 +80,7 @@ export function GuideButton({ account, initial = '오늘 계획', onDone }: {
 }
 
 const entryTopics: Record<string, string> = {
-  invite: '모임 참여', detail: '모임 참여', meeting: '통화와 발표',
+  invite: '모임 참여', detail: '모임 참여', meeting: '통화와 발표', friends: '친구 채팅',
   profile: '계정과 내 데이터', support: '고객센터', notifications: '알림과 설치', inbox: '알림과 설치',
 };
 

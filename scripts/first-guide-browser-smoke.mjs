@@ -52,7 +52,7 @@ try {
     await open.click();
     await guide.waitFor();
     await snap('guide');
-    for (const name of ['오늘 계획', '모임 참여', '업무와 응원', '통화와 발표', '채팅과 자료',
+    for (const name of ['오늘 계획', '모임 참여', '업무와 응원', '통화와 발표', '친구 채팅', '채팅과 자료',
       '팀 운영', 'AI 초안', '알림과 설치', '계정과 내 데이터', '고객센터']) {
       await choose(name);
       await guide.getByRole('heading', { name, exact: true }).waitFor();
@@ -103,7 +103,7 @@ try {
     }
     assert.equal(claims, 6);
     await tab.close();
-    console.log('PASS', width, 'welcome, 10 topics, search, profile, invite, roles, skip, race, offline');
+    console.log('PASS', width, 'welcome, 11 topics, search, profile, invite, roles, skip, race, offline');
   }
   assert.deepEqual(errors, []);
 } finally {

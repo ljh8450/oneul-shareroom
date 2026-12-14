@@ -32,7 +32,7 @@ function relay(request, response) {
   }, upstream => {
     if (create) teamCreateStatuses.push(upstream.statusCode);
     if (request.url === '/api/invitations/accept' && request.method === 'POST') invitePosts.push(upstream.statusCode);
-    if (firstCreate && process.env.SHAREROOM_COLLAB_SMOKE !== '1') {
+    if (firstCreate && process.env.SHAREROOM_COLLAB_SMOKE !== '1' && process.env.SHAREROOM_CHAT_REGRESSION !== '1') {
       upstream.resume().once('end', () => {
         response.writeHead(502, { 'Content-Type': 'application/json' });
         response.end('{"code":"SERVER_ERROR"}');
@@ -67,7 +67,7 @@ const server = createServer(async (request, response) => {
   }
   const path = resolve(dist, pathname === '/' || pathname === '/today' || pathname === '/invite'
     || pathname === '/notifications' || pathname === '/inbox' || pathname === '/support' || pathname === '/operations'
-    || pathname === '/profile' || pathname.startsWith('/personal-reminders/')
+    || pathname === '/profile' || pathname === '/friends' || pathname.startsWith('/personal-reminders/')
     || pathname.startsWith('/teams/')
     ? 'index.html' : '.' + pathname);
   try {
@@ -136,7 +136,17 @@ async function expire(kind, id) {
 }
 
 try {
-  if (process.env.SHAREROOM_COLLAB_SMOKE === '1') {
+  if (process.env.SHAREROOM_CHAT_REGRESSION === '1') {
+    // Exercise individual dependencies of the call chat without the full team lifecycle.
+    const fixture = { page, signIn, address, output };
+    assert.ok(mediaSmoke || process.env.SHAREROOM_LIVE_MEETING_SMOKE === '1' || process.env.SHAREROOM_NOTICE_BROWSER_SMOKE === '1');
+    if (mediaSmoke) await (await import('./meeting-media-browser-smoke.mjs')).exerciseMeetingMedia(fixture);
+    if (process.env.SHAREROOM_LIVE_MEETING_SMOKE === '1')
+      await (await import('./live-meeting-browser-smoke.mjs')).exerciseLiveMeeting(fixture);
+    if (process.env.SHAREROOM_NOTICE_BROWSER_SMOKE === '1')
+      await (await import('./notice-browser-smoke.mjs')).exerciseNotices(fixture);
+    assert.deepEqual(errors, []);
+  } else if (process.env.SHAREROOM_COLLAB_SMOKE === '1') {
     const { exerciseCollaboration } = await import('./collaboration-browser-smoke.mjs');
     await exerciseCollaboration({ page, signIn, address, output });
     assert.deepEqual(errors, []);

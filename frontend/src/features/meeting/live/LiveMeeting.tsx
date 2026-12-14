@@ -1,12 +1,12 @@
-import { RichText } from '../../RichText';
+import { createPortal } from 'react-dom';
+import { ChatDock, ChatThread } from '../../chat/Chat';
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { CatalogMore, CatalogStatus } from '../AttachmentPanel';
 import { useCatalog } from '../../../shared/api/useCatalog';
 import { useTeamAction, useTeamQuery } from '../../../shared/api/useTeamRequests';
-import { SeoulDate } from '../../../shared/ui/SeoulDate';
 import { RequestError } from '../../../shared/ui/RequestError';
-import { eventPath, getAgenda, getChat, getChatSource, getDecks, getStage, getTodayStages, historyCursor, postChat, setChatSource, setStage } from './liveMeetingApi';
+import { eventPath, getAgenda, getChat, getChatSource, getDecks, getStage, getTodayStages, postChat, setChatSource, setStage } from './liveMeetingApi';
 import type { Deck, Stage, StageMode } from './liveMeetingApi';
 import { TeamApiError } from '../../../shared/api/http';
 import type { TeamMember } from '../../team/teamApi';
@@ -45,7 +45,8 @@ export function TodayLiveStages({ active, checkSession }: { active: boolean; che
   </section>;
 }
 
-export function LiveMeeting({ openFiles, mobileView, meeting, materials, recheck, ...access }: LiveAccess & {
+export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meeting, materials, recheck, ...access }: LiveAccess & {
+  chatOpen: boolean; setChatOpen: (value: boolean) => void;
   openFiles: () => void; mobileView: string; meeting: Meeting; materials: Material[]; recheck: (error: unknown, signal: AbortSignal) => Promise<void>;
 }) {
   const { teamId, meetingId, checkSession, verified } = access;
@@ -139,7 +140,7 @@ export function LiveMeeting({ openFiles, mobileView, meeting, materials, recheck
       document.getElementById(fragment.slice(1))?.focus();
     }
   }, [fragment, loaded, verified]);
-  const chat = <ChatPanel openFiles={openFiles} {...access} verified={available} canWrite={meeting.status !== 'CANCELED'} revision={revision} />;
+  const close = () => setChatOpen(false);
 
   return <section className="team-card catalog-panel live-meeting" aria-label="발표와 회차 대화">
     <h2 id="live-stage" tabIndex={-1}>발표와 회차 대화</h2>
@@ -149,7 +150,8 @@ export function LiveMeeting({ openFiles, mobileView, meeting, materials, recheck
     {connection !== 'denied' && <>
       <div className="view-panel" data-mobile-hidden={mobileView !== '실시간' || undefined}>
         {(meeting.status === 'UNSCHEDULED' || meeting.status === 'SCHEDULED') && <Suspense fallback={<p>회차 통화를 불러오는 중…</p>}>
-          <MeetingCallPanel key={[teamId, meetingId, access.accountId].join('/')} {...access} verified={available && !!state} />
+          <MeetingCallPanel key={[teamId, meetingId, access.accountId].join('/')} {...access} verified={available && !!state}
+            openChat={() => setChatOpen(true)} />
         </Suspense>}
         {state && (meeting.status === 'UNSCHEDULED' || meeting.status === 'SCHEDULED') && <details className="meeting-summary-block">
           <summary>현장 참여 QR</summary>
@@ -162,13 +164,17 @@ export function LiveMeeting({ openFiles, mobileView, meeting, materials, recheck
         <RequestError error={error} />
         <button className="team-secondary" type="button" onClick={query.reload}>발표 다시 불러오기</button>
       </>}
-      {state && <div className={state.stage.status === 'LIVE' && state.stage.mode === 'DISCUSSION' ? 'live-discussion' : undefined}>
+      {state && <div>
         <div className="view-panel" data-mobile-hidden={mobileView !== '실시간' || undefined}>
           <StagePanel {...access} verified={available} stage={state.stage} canControl={meeting.status === 'UNSCHEDULED' || meeting.status === 'SCHEDULED'}
             revision={revision} onSaved={stage => query.update(previous => ({ ...previous, stage }))} reload={query.reload} />
         </div>
-        <div className="view-panel" data-mobile-hidden={mobileView !== '채팅' || undefined}>{chat}</div>
       </div>}
+      {chatOpen && createPortal(<ChatDock label="통화 채팅" close={close}>
+        <ChatPanel key={meetingId + access.accountId} {...access} title={meeting.title}
+          openFiles={openFiles} close={close} revision={revision} connected={connection === 'connected'}
+          canWrite={meeting.status !== 'CANCELED'}/>
+      </ChatDock>, document.querySelector('.team-main')!)}
       <div className="view-panel" data-mobile-hidden={mobileView !== '피드백' || undefined}>
         {state && <MeetingFeedbackPanel {...access} verified={available} canWrite={meeting.status !== 'CANCELED'}
           stage={state.stage} materials={materials} revision={revision} />}
@@ -269,67 +275,43 @@ function DeckPicker({ teamId, meetingId, enabled, checkSession, start, revision 
   </div>;
 }
 
-function ChatPanel({ openFiles, membershipId, teamId, meetingId, accountId, members, verified, checkSession, leader, canWrite, revision }: LiveAccess & {
-  openFiles: () => void; canWrite: boolean; revision: number;
+function ChatPanel({ openFiles, close, title, membershipId, teamId, meetingId, accountId, members, verified,
+  checkSession, leader, canWrite, revision, connected }: LiveAccess & {
+  title: string; openFiles: () => void; close: () => void; canWrite: boolean; revision: number; connected: boolean;
 }) {
-  const read = useCallback((cursor: string | null, signal: AbortSignal) => getChat(teamId, meetingId, cursor, signal), [teamId, meetingId]);
+  const [selectedHere, setSelectedHere] = useState('');
+  const roster = useRef(members);
+  useEffect(() => { roster.current = members; }, [members]);
+  const read = useCallback(async (cursor: string | null, signal: AbortSignal) => {
+    const page = await getChat(teamId, meetingId, cursor, signal);
+    return { ...page, items: page.items.map(message => ({ ...message,
+      mine: membershipId === message.authorMembershipId,
+      name: roster.current.find(member => member.membershipId === message.authorMembershipId)?.displayName ?? '이전 멤버',
+    })) };
+  }, [teamId, meetingId, membershipId]);
   const sourceRead = useCallback((signal: AbortSignal) => getChatSource(teamId, meetingId, signal), [teamId, meetingId]);
-  const catalog = useCatalog(read, true, checkSession, revision, historyCursor);
   const source = useTeamQuery(sourceRead, leader, checkSession, true);
   const action = useTeamAction(checkSession);
-  const [text, setText] = useState('');
-  const pending = useRef<{ body: string; key: string } | null>(null);
-  const id = useId();
-  const feed = useRef<HTMLUListElement>(null);
-  const latest = catalog.data?.items[0]?.id;
-  const [preview, showPreview] = useState(false);
-  useEffect(() => {
-    if (feed.current) feed.current.scrollTop = feed.current.scrollHeight;
-  }, [latest]);
   const chosen = source.result.kind === 'ready' ? source.result.data.message : null;
-  const enabled = verified && !action.busy;
-  return <section className="meeting-summary-block" aria-label="회차 채팅">
-    <div className="team-actions"><h3>회차 채팅</h3>
-      <button type="button" className="team-text-button" onClick={openFiles}>회차 파일 주고받기</button></div>
-    <CatalogStatus catalog={catalog} empty="등록된 메시지가 없어요." />
-    <ul ref={feed} className="meeting-preparations catalog-items chat-feed" aria-live="polite">
-      {catalog.data?.items.slice().reverse().map(item => <li key={item.id}>
-        <p className="team-meta">{membershipId === item.authorMembershipId ? '나' : members.find(member => member.membershipId === item.authorMembershipId)?.displayName ?? '이전 멤버'}
-          {' · '}<SeoulDate value={item.createdAt} /></p>
-        <RichText text={item.body} />
-        {leader && <button type="button" className="team-text-button" disabled={!enabled || chosen?.id === item.id}
-          onClick={() => void action.run(async signal => {
-            const selected = await setChatSource(teamId, meetingId, accountId, item.id, signal);
-            if (!signal.aborted) source.update(() => selected);
-          })}>{chosen?.id === item.id ? '공지 출처로 선택됨' : '공지 출처로 선택'}</button>}
-      </li>)}
-    </ul>
-    <CatalogMore catalog={catalog} />
-    {leader && chosen && <p className="team-meta" role="status">선택한 공지 출처 · {chosen.body}</p>}
-    {leader && chosen && <NoticeComposer key={chosen.id} teamId={teamId} meetingId={meetingId} accountId={accountId}
-      members={members} verified={verified} checkSession={checkSession} source={chosen} />}
-    {canWrite && <form className="meeting-fields" onSubmit={event => {
-      event.preventDefault();
-      const body = text;
-      if (!body.trim()) return;
-      if (pending.current?.body !== body) pending.current = { body, key: crypto.randomUUID() };
-      const { key } = pending.current;
-      void action.run(async signal => {
-        await postChat(teamId, meetingId, accountId, body, key, signal);
-        if (signal.aborted) return;
-        pending.current = null;
-        setText('');
-        catalog.reload();
-      });
-    }}>
-      <div className="meeting-field">
-        <label htmlFor={id}>채팅 메시지</label>
-        <textarea id={id} placeholder="채팅 메시지" rows={2} value={text} maxLength={2000} disabled={!enabled} onChange={event => setText(event.target.value)} />
-      </div>
-      <div className="team-actions"><button className="team-primary" disabled={!enabled || !text.trim()}>채팅 보내기</button>
-        <button className="team-text-button" type="button" onClick={() => showPreview(!preview)}>{preview ? '미리보기 닫기' : '마크다운 미리보기'}</button></div>
-      {preview && text && <RichText text={text} />}
-    </form>}
-    <RequestError error={action.error ?? (source.result.kind === 'error' ? source.result.error : null)} />
-  </section>;
+  const error = action.error ?? (leader && source.result.kind === 'error' ? source.result.error : null);
+  return <ChatThread space="통화 채팅" title={title} close={close} read={read}
+    audience={connected ? '이 회차의 팀원에게 공개' : '다시 연결 중 · 회차 팀원 공개'}
+    tools={<button type="button" className="chat-link" onClick={openFiles}>회차 파일 주고받기</button>}
+    revision={connected ? revision : undefined} paused={!verified} readOnly={!canWrite} checkSession={checkSession}
+    send={(body,key,signal) => postChat(teamId, meetingId, accountId, body, key, signal)}
+    actionFor={leader ? id => <button type="button" className="chat-pin" disabled={!verified || action.busy || chosen?.id === id}
+      title={chosen?.id === id ? '공지 출처로 선택됨' : '공지 출처로 선택'}
+      aria-label={chosen?.id === id ? '공지 출처로 선택됨' : '공지 출처로 선택'}
+      onClick={() => void action.run(async signal => {
+        const selected = await setChatSource(teamId, meetingId, accountId, id, signal);
+        if (!signal.aborted) { setSelectedHere(id); source.update(() => selected); }
+      })}>{chosen?.id === id ? '선택됨' : '공지로'}</button> : undefined}
+    notice={leader && (error != null || chosen) ? <>
+      <RequestError error={error} />
+      {chosen && <details key={chosen.id} open={chosen.id === selectedHere}>
+        <summary>선택한 공지 출처 · {chosen.body}</summary>
+        <NoticeComposer teamId={teamId} meetingId={meetingId} accountId={accountId} members={members}
+          verified={verified} checkSession={checkSession} source={chosen} />
+      </details>}
+    </> : undefined} />;
 }

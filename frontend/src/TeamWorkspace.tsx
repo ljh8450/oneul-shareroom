@@ -1,4 +1,6 @@
 import { MobileIcon } from './MobileIcon';
+import { FriendsPage } from './features/chat/FriendsPage';
+import { friendsPath } from './teamEntry';
 import { lazy, Suspense, type MouseEvent } from 'react';
 import type { Account } from './shared/api/session';
 import { useDevicePush } from './features/push/devicePush';
@@ -127,7 +129,10 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
         <nav className="workspace-nav" aria-label="주요 탐색">
           <a href="/today" aria-current={entry.kind === 'today' ? 'page' : entry.kind === 'personal-reminder' ? 'location' : undefined}><MobileIcon name="today" />오늘</a>
           <a href="/" aria-current={entry.kind === 'list' ? 'page'
-            : ['today', 'personal-reminder', 'inbox', 'notifications', 'profile', 'support', 'operations'].includes(entry.kind) ? undefined : 'location'}><MobileIcon name="team" />팀</a>
+            : ['today', 'personal-reminder', 'inbox', 'notifications', 'profile', 'friends', 'support', 'operations'].includes(entry.kind) ? undefined : 'location'}><MobileIcon name="team" />팀</a>
+          <a href={friendsPath} aria-label="친구 채팅" aria-current={entry.kind === 'friends' ? 'page' : undefined}>
+            <MobileIcon name="chat" /><span>친구<span className="chat-nav-long"> 채팅</span></span>
+          </a>
           <a href={inboxPath} aria-current={entry.kind === 'inbox' ? 'page' : undefined}><MobileIcon name="bell" />알림함</a>
           <a href={notificationsPath} aria-current={entry.kind === 'notifications' ? 'page' : undefined}><MobileIcon name="settings" />알림 설정</a>
           {(account.operator || account.aiUsage || account.incidentOperator) && <a href={operationsPath} aria-current={entry.kind === 'operations' ? 'page' : undefined}><MobileIcon name="operations" />운영</a>}
@@ -156,6 +161,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
               device={device.state} active={active} checkSession={checkSession} />}
             {entry.kind === 'notifications' && <NotificationSettings device={device} active={active} />}
             {entry.kind === 'inbox' && <NoticeInbox accountId={account.id} active={active} checkSession={checkSession} />}
+            {entry.kind === 'friends' && active && <FriendsPage accountId={account.id} checkSession={checkSession} />}
             {entry.kind === 'support' && <SupportPage accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'operations' && <OperationsPage
               key={JSON.stringify([account.id, account.operator, account.aiUsage, account.incidentOperator, account.master])}

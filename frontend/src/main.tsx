@@ -6,6 +6,7 @@ import { captureInvite, restoreTeamReturn } from './teamEntry';
 import { canRegisterWorker, registerPushWorker } from './pwa';
 import './styles.css';
 import './mobile.css';
+import './features/chat/chat.css';
 
 restoreTeamReturn();
 captureInvite();

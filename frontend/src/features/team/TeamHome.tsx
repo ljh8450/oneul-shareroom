@@ -1,4 +1,5 @@
 import { TeamBoard } from './TeamBoard';
+import { ChatButton, ChatDock, Room } from '../chat/Chat';
 import { useMobileViews } from '../../shared/ui/useMobileViews';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { changeTeamName, getTeam, issueInvite, revokeInvite, revokeMember, transferTeamLeader } from './teamApi';
@@ -72,6 +73,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   const { result, checking, loading, update, reload } = useTeamQuery(read, active, checkSession, true);
   const action = useTeamAction(checkSession);
   const [issued, setIssued] = useState<IssuedInvite | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [status, setStatus] = useState('');
   const [nameDraft, setNameDraft] = useState<string | null>(null);
@@ -224,12 +226,17 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   const content = (
     <>
       <a className="team-text-link team-back" href="/">‹ 내 팀</a>
-      <div className="team-page-heading">
-        <div>
+      <div className="team-page-heading chat-heading">
+        <div className="chat-heading-title">
           <h1>{team.name}</h1>
+          <span className="team-role">{team.role === 'LEADER' ? '팀장' : '멤버'}</span>
         </div>
-        <span className="team-role">{team.role === 'LEADER' ? '팀장' : '멤버'}</span>
+        {self && <ChatButton label="팀 채팅" open={() => setChatOpen(true)}/>}
       </div>
+      {self && chatOpen && teamVisible && <ChatDock label="팀 채팅" close={() => setChatOpen(false)}>
+        <Room space="팀 채팅" title={team.name} audience={'팀원 ' + members.length + '명 · 모든 회차에 공통인 대화'}
+          path={'/api/teams/' + teamId + '/chat'} {...{accountId,checkSession}} close={() => setChatOpen(false)} />
+      </ChatDock>}
       {views.navigation('팀 보기', ['회차', '업무·응원', '멤버', '자료', '지난 회차', '양식', '첨부', '알림 설정',
         ...(entitlement?.searchEnabled ? ['자료 검색'] : []),
         ...(leaderView ? ['초대', '공지', '검토', '팀 설정', '이용 범위', '결제', ...(entitlement?.auditHistoryEnabled ? ['이력'] : [])] : [])])}

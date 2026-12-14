@@ -1,4 +1,5 @@
 import { useMobileViews } from '../../shared/ui/useMobileViews';
+import { ChatButton } from '../chat/Chat';
 import { MobileHelp } from '../push/MobileHelp';
 import { Welcome } from '../account/RoleHelp';
 import { AiPanel } from '../ai/AiPanel';
@@ -124,14 +125,15 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, device, ac
           <PageHeading>팀장만 회차를 마무리할 수 있어요</PageHeading>
           <a className="team-secondary" href={meetingPath(teamId, meetingId)}>회차 상세로</a>
         </section>
-        : <MeetingRecord data={result.data} accountId={accountId} device={device} verified={verified} checkSession={checkSession} refresh={refresh}
+        : <MeetingRecord data={result.data} accountId={accountId} device={device} visible={visible} verified={verified} checkSession={checkSession} refresh={refresh}
           recheck={recheck} updateDetail={change => update(previous => ({ ...previous, detail: change(previous.detail) }))}
           removeShare={id => update(previous => ({ ...previous, sharedTasks: previous.sharedTasks.filter(item => item.id !== id) }))} />}
     </div>
   </>;
 }
 
-function MeetingRecord({ data, accountId, device, verified, checkSession, refresh, recheck, updateDetail, removeShare }: {
+function MeetingRecord({ data, accountId, device, visible, verified, checkSession, refresh, recheck, updateDetail, removeShare }: {
+  visible: boolean;
   data: PageData; accountId: string; device: DeviceKind; verified: boolean; checkSession: () => void;
   refresh: (signal: AbortSignal) => Promise<Meeting>;
   recheck: (error: unknown, signal: AbortSignal) => Promise<void>;
@@ -145,6 +147,7 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
   const open = isOpenMeeting(meeting);
   const canAddMaterial = open || (leader && meeting.status === 'COMPLETED');
   const myMembership = team.members.find(member => member.accountId === accountId);
+  const [chatOpen, setChatOpen] = useState(false);
   const [scheduleEdit, setScheduleEdit] = useState<{ candidate: string | null } | null>(null);
   const [coordinationRevision, setCoordinationRevision] = useState(0);
   const [cancelVersion, setCancelVersion] = useState<number | null>(null);
@@ -213,11 +216,14 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
 
   return <>
     <a className="team-text-link team-back" href={teamPath(teamId)}>‹ {team.team.name}</a>
-    <div className="team-page-heading">
-      <PageHeading>{meeting.title}</PageHeading>
-      <MeetingBadge meeting={meeting} />
+    <div className="team-page-heading chat-heading">
+      <div className="chat-heading-title">
+        <PageHeading>{meeting.title}</PageHeading>
+        <MeetingBadge meeting={meeting} />
+      </div>
+      {myMembership && <ChatButton label="통화 채팅" open={() => setChatOpen(true)}/>}
     </div>
-    {views.navigation('회차 보기', ['일정', '준비', '자료', ...(myMembership ? ['실시간', '채팅', '피드백', '초안'] : []),
+    {views.navigation('회차 보기', ['일정', '준비', '자료', ...(myMembership ? ['실시간', '피드백', '초안'] : []),
       ...(available ? ['출석', '회의록', ...(myMembership ? ['AI'] : [])] : []),
       ...(open && myMembership ? ['시간 조율'] : []), ...(leader ? ['공지'] : []), '공유 할 일', '양식', '첨부'])}
     {views.current !== '실시간' && <button type="button" className="team-primary return-call" onClick={() => {
@@ -236,7 +242,7 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
           {open && meeting.callUrl ? <a className="team-primary" href={meeting.callUrl} target="_blank" rel="noopener noreferrer">
             외부 회의 열기 ↗
           </a> : open && <p>외부 회의 링크가 아직 없어요.</p>}
-          {leader && open && <div className="team-actions">
+          {leader && open && <div className="team-actions schedule-actions">
             {!scheduleEdit && <button className="team-secondary" type="button" ref={trigger} onClick={event => openEditor(null, event.currentTarget)}>
               {meeting.status === 'UNSCHEDULED' ? '일정 확정' : '일정 편집'}
             </button>}
@@ -330,8 +336,9 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
         membershipId={myMembership.membershipId} verified={verified} checkSession={checkSession}
         canWrite={meeting.status !== 'CANCELED'} linkedMaterials={materials} />}
     </div>
-    <div className="view-panel" {...views.panel('실시간', '채팅', '피드백')}>
-      {myMembership && <LiveMeeting openFiles={() => {
+    <div className="view-panel" {...views.panel('실시간', '피드백')}>
+      {myMembership && <LiveMeeting chatOpen={chatOpen && visible} setChatOpen={setChatOpen} openFiles={() => {
+        setChatOpen(false);
         views.select('첨부');
         requestAnimationFrame(() => matchMedia('(max-width:640px)').matches ? window.scrollTo(0,0) : document.getElementById('room-files')?.scrollIntoView({ block:'center' }));
       }} mobileView={views.current} teamId={teamId} meetingId={id} accountId={accountId} membershipId={myMembership.membershipId}
@@ -372,10 +379,8 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
         canSelect={leader && meeting.status !== 'CANCELED'} />
     </div>
       <div id="room-files" className="view-panel" {...views.panel('첨부')}>
-        <button type="button" className="team-text-button" onClick={() => {
-          views.select('채팅');
-          requestAnimationFrame(() => matchMedia('(max-width:640px)').matches ? window.scrollTo(0,0) : document.querySelector('[aria-label="회차 채팅"]')?.scrollIntoView({ block:'center' }));
-        }}>채팅으로</button>
+        {myMembership && <button type="button" className="team-text-button"
+          onClick={() => setChatOpen(true)}>통화 채팅으로</button>}
         <AttachmentPanel revision={views.current === '첨부' ? 1 : 0} context={{ kind: 'meeting', teamId, meetingId: id, canUpload: canAddMaterial,
         canSelect: leader && meeting.status !== 'CANCELED' }} accountId={accountId} verified={verified} checkSession={checkSession} />
       </div>

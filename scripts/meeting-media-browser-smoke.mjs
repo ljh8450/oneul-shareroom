@@ -163,12 +163,33 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
     await click(b, '카메라 켜기');
     await panel(b).getByRole('status').filter({ hasText: advice }).waitFor();
     await flowing(a, 'microphone');
+    await b.getByRole('button', { name: '자료', exact: true }).click();
     await b.getByRole('link', { name: '통화 중 회차 자료 원문 열기 (새 탭)' }).waitFor();
+    await b.getByRole('button', { name: '통화 중 · 통화로 돌아가기' }).click();
+    await Promise.all([a,b].map(tab => click(tab, '통화 채팅 열기')));
     const chat = b.getByRole('region', { name: '회차 채팅' });
-    const message = '카메라 없이 대화 · ' + error;
+    const message = error === 'NotAllowedError' ? '카메라 없이 참여할게요. 목소리는 잘 들려요!' : '발표 자료도 잘 보여요.';
     await chat.getByLabel('채팅 메시지').fill(message);
     await chat.getByRole('button', { name: '채팅 보내기' }).click();
     await a.getByRole('region', { name: '회차 채팅' }).getByText(message, { exact: true }).waitFor();
+    await flowing(a, 'microphone');
+    if (error === 'NotAllowedError') {
+      for (const tab of [a,b]) {
+        const controls = await tab.locator('.meeting-call .call-controls > *').evaluateAll(buttons =>
+          buttons.map(button=>[button.offsetWidth,button.offsetHeight]));
+        assert.equal(controls.length,4);
+        assert.ok(controls.every(size=>size.every((v,i)=>v>=44 && Math.abs(v-controls[0][i])<2)));
+      }
+      const area = await panel(a).locator('.call-controls').boundingBox();
+      assert.ok(area.y>=0 && area.y+area.height<=a.viewportSize().height);
+      assert.ok(area.x+area.width<(await a.locator('.chat-thread').boundingBox()).x);
+      const cards = await a.locator('.meeting-coordination-grid .view-panel > .team-card').evaluateAll(els=>els.map(e=>[e.offsetWidth,e.offsetHeight]));
+      assert.equal(cards.length,2);
+      assert.ok(cards[0].every((v,i)=>Math.abs(v-cards[1][i])<2));
+      await a.screenshot({ path: resolve(output, 'call-chat-desktop.png') });
+      await b.screenshot({ path: resolve(output, 'call-chat-mobile.png') });
+    }
+    await Promise.all([a,b].map(tab => tab.getByRole('button', { name: '채팅 닫기' }).click()));
   }
   await b.evaluate(() => { window.testMedia.cameraError = null; });
   await Promise.all([click(a, '카메라 켜기'), click(b, '카메라 켜기')]);

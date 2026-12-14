@@ -1,0 +1,243 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { MobileIcon } from '../../MobileIcon';
+import { readTeamJson, TeamApiError, write } from '../../shared/api/http';
+import { useTeamAction } from '../../shared/api/useTeamRequests';
+import { useCatalog, type CatalogPage } from '../../shared/api/useCatalog';
+import { RequestError } from '../../shared/ui/RequestError';
+import { RichText } from '../RichText';
+
+type Space = '친구 채팅' | '팀 채팅' | '통화 채팅';
+type Message = { id: string; sequence: number; mine: boolean; name: string; body: string; createdAt: string };
+type ThreadProps = {
+  space: Space; title: string; audience: string; checkSession: () => void;
+  read: (cursor: string | null, signal: AbortSignal) => Promise<CatalogPage<Message>>;
+  send: (text: string, key: string, signal: AbortSignal) => Promise<unknown>;
+  close: () => void; revision?: number; readOnly?: boolean; paused?: boolean;
+  tools?: ReactNode; actionFor?: (id: string) => ReactNode; notice?: ReactNode;
+};
+const cursorOf = (item: Message) => String(item.sequence);
+const time = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: 'numeric', minute: '2-digit' });
+const day = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric' });
+
+export function ChatButton({ label, open }: { label: string; open: () => void }) {
+  function launch() {
+    const dock = document.querySelector<HTMLDialogElement>('dialog.chat-dock[open]');
+    if (!dock) return open();
+    const restore = dock.querySelector<HTMLButtonElement>('.chat-minimize[aria-expanded="false"]');
+    if (restore) restore.click();
+    else (dock.querySelector<HTMLElement>('.chat-editor textarea') ??
+      dock.querySelector<HTMLElement>('.chat-close:last-child'))?.focus({ preventScroll:true });
+  }
+  return <button className="chat-launch" type="button" onClick={launch}>
+    <MobileIcon name="chat" />{label}
+  </button>;
+}
+
+// A compact non-modal window keeps desktop call controls accessible.
+// On phones use a modal above the keyboard without unmounting the active call.
+export function ChatDock({ close, label, children }: { close: () => void; label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const box = ref.current!;
+    const mobile = matchMedia('(max-width: 640px)');
+    const view = window.visualViewport;
+    function size() {
+      box.style.setProperty('--chat-height', (view?.height ?? innerHeight) + 'px');
+      box.style.setProperty('--chat-top', (view?.offsetTop ?? 0) + 'px');
+    }
+    function display() {
+      if (box.open) box.close();
+      size();
+      if (mobile.matches) box.showModal();
+      else box.show();
+    }
+    display();
+    view?.addEventListener('resize', size);
+    view?.addEventListener('scroll', size);
+    mobile.addEventListener('change', display);
+    return () => {
+      box.close();
+      mobile.removeEventListener('change', display);
+      view?.removeEventListener('resize', size);
+      view?.removeEventListener('scroll', size);
+    };
+  }, []);
+  return <dialog ref={ref} className="chat-dock" aria-label={label} onCancel={close}
+    onKeyDown={event => {
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); close(); }
+    }}>{children}</dialog>;
+}
+
+export async function readForViewer<T>(path: string, viewer: string, signal: AbortSignal) {
+  const data = await readTeamJson<T & { viewer: string }>(path, signal);
+  if (data.viewer !== viewer) throw new TeamApiError(401, 'AUTH_REQUIRED');
+  return data;
+}
+
+export function Room({ space, title, audience, accountId, path, close, checkSession }: {
+  space: '팀 채팅' | '친구 채팅'; title: string; audience: string; accountId: string;
+  path: string; close: () => void; checkSession: () => void;
+}) {
+  const read = useCallback((cursor: string | null, signal: AbortSignal) =>
+    readForViewer<CatalogPage<Message>>(path + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), accountId, signal),
+    [path, accountId]);
+  return <ChatThread key={accountId + path} {...{ space, title, audience, close, checkSession, read }}
+    send={(body, key, signal) => write(path, accountId, signal, {
+      method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ body }),
+    })} />;
+}
+
+export function ChatThread({ space, title, audience, read, send, checkSession, close,
+  revision, readOnly, paused, tools, actionFor, notice }: ThreadProps) {
+  const [tick, refresh] = useState(0);
+  const catalog = useCatalog(read, true, checkSession, revision ?? tick, cursorOf);
+  const [text, setText] = useState('');
+  const [preview, setPreview] = useState(false);
+  const [unread, setUnread] = useState(false);
+  const [minimized, minimize] = useState(false);
+  const action = useTeamAction(checkSession);
+  const pending = useRef<{ text: string; key: string } | null>(null);
+  const feed = useRef<HTMLUListElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const follow = useRef(true);
+  const previous = useRef<{ latest?: string; first?: string; height: number }>({ height: 0 });
+  const items = catalog.data?.items ?? [];
+  const latest = items[0]?.id;
+  const first = items.at(-1)?.id;
+  const closed = catalog.error instanceof TeamApiError && [401,403,404].includes(catalog.error.status);
+
+  useEffect(() => {
+    if (revision !== undefined || closed || catalog.checking) return;
+    const update = () => { if (!document.hidden) refresh(value => value + 1); };
+    const timer = window.setTimeout(update, catalog.error ? 6000 : 2400);
+    document.addEventListener('visibilitychange', update);
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', update); };
+  }, [revision, closed, catalog.checking, catalog.error, tick]);
+
+  function bottom() {
+    follow.current = true;
+    if (feed.current) feed.current.scrollTop = feed.current.scrollHeight;
+    setUnread(false);
+  }
+  useLayoutEffect(() => {
+    const list = feed.current;
+    if (!list) return;
+    const observer = new ResizeObserver(() => {
+      if (list.clientHeight && follow.current) bottom();
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!minimized && matchMedia('(min-width: 641px) and (pointer: fine)').matches)
+      input.current?.focus({ preventScroll: true });
+  }, [minimized]);
+  useLayoutEffect(() => {
+    const list = feed.current;
+    if (!list || !latest) return;
+    const old = previous.current;
+    if (follow.current || !old.latest) bottom();
+    else {
+      if (first !== old.first && latest === old.latest) list.scrollTop += list.scrollHeight - old.height;
+      if (latest !== old.latest) setUnread(true);
+    }
+    previous.current = { latest, first, height: list.scrollHeight };
+  }, [latest, first]);
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    field.style.height = 'auto';
+    field.style.height = Math.min(104, field.scrollHeight + 2) + 'px';
+    if (follow.current) bottom();
+  }, [text, preview]);
+
+  const disabled = !catalog.data || paused || action.busy;
+  function submit() {
+    if (!text.trim() || disabled || readOnly) return;
+    if (pending.current?.text !== text) pending.current = { text, key: crypto.randomUUID() };
+    const { key } = pending.current;
+    input.current?.focus({ preventScroll: true });
+    void action.run(async signal => {
+      await send(text, key, signal);
+      if (signal.aborted) return;
+      pending.current = null;
+      setText(value => value === text ? '' : value);
+      setPreview(false);
+      follow.current = true;
+      catalog.reload();
+    });
+  }
+
+  return <section className="chat-thread" data-minimized={minimized || undefined} aria-label={space === '통화 채팅' ? '회차 채팅' : space}>
+    <div className="chat-head">
+      <span className="chat-symbol"><MobileIcon name="chat" /></span>
+      <div><small>{space}</small><h2 title={title}>{title}</h2></div>
+      {space !== '친구 채팅' && <button type="button" className="chat-close chat-minimize"
+        aria-label={minimized ? '채팅 펼치기' : '채팅 접기'} aria-expanded={!minimized} onClick={() => minimize(!minimized)}>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" stroke="currentColor" fill="none" strokeWidth="2">
+          {minimized ? <rect x="5" y="5" width="14" height="14" rx="2"/> : <path d="M5 16h14"/>}
+        </svg>
+      </button>}
+      <button type="button" className="chat-close" onClick={close} aria-label="채팅 닫기">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
+      </button>
+    </div>
+    <div className="chat-audience">{audience}{tools}</div>
+    <div className="chat-stream">
+      <ul className="chat-feed" ref={feed} aria-label="대화 내역" aria-live="polite" aria-relevant="additions"
+        onScroll={event => {
+          const list = event.currentTarget;
+          follow.current = list.scrollHeight - list.scrollTop - list.clientHeight < 36;
+          if (follow.current) setUnread(false);
+        }}>
+        {catalog.data?.nextCursor && <li className="chat-system"><button type="button" className="chat-link"
+          disabled={catalog.checking} onClick={() => { follow.current = false; catalog.loadMore(); }}>더 보기</button></li>}
+        {closed ? <li className="chat-system" role="alert">이 대화에 더 이상 접근할 수 없어요.</li>
+          : catalog.error != null ? <li className="chat-system"><RequestError error={catalog.error} />
+            <button type="button" className="chat-link" onClick={catalog.reload}>다시 불러오기</button></li>
+          : !catalog.data ? <li className="chat-system">대화를 불러오는 중이에요.</li>
+          : !items.length && <li className="chat-system chat-empty"><MobileIcon name="chat" />
+            {readOnly ? '남겨진 대화가 없어요.' : '첫 메시지를 남겨 보세요.'}</li>}
+        {items.slice().reverse().map((item, index, ordered) => {
+          const date = new Date(item.createdAt);
+          const previous = ordered[index - 1];
+          const newDay = !previous || day.format(date) !== day.format(new Date(previous.createdAt));
+          return <li key={item.id} className={'chat-line' + (item.mine ? ' mine' : '')}>
+            {newDay && <span className="chat-date">{day.format(date)}</span>}
+            {!item.mine && <strong className="chat-author">{item.name}</strong>}
+            <div className="chat-message">
+              <div className="chat-bubble"><RichText text={item.body} /></div>
+              <div className="chat-meta">
+                {actionFor?.(item.id)}
+                <time dateTime={item.createdAt} title={day.format(date)}>{time.format(date)}</time>
+              </div>
+            </div>
+          </li>;
+        })}
+      </ul>
+      {unread && <button className="chat-unread" type="button" onClick={bottom}>새 메시지 ↓</button>}
+    </div>
+    {notice && <div className="chat-notice">{notice}</div>}
+    {action.error != null && <div className="chat-error"><RequestError error={action.error} /></div>}
+    {!readOnly && !closed && <form className="chat-compose" onSubmit={e => {e.preventDefault(); submit();}}>
+      {preview && <div className="chat-preview">{text ? <RichText text={text}/> : '메시지를 입력하면 서식을 확인할 수 있어요.'}</div>}
+      <div className="chat-editor">
+        <textarea ref={input} rows={1} aria-label="채팅 메시지" placeholder="메시지 입력" maxLength={2000}
+          value={text} onChange={e => setText(e.target.value)}
+          onKeyDown={e => {
+            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (!e.ctrlKey && !e.metaKey && matchMedia('(pointer: coarse)').matches) return;
+            e.preventDefault();
+            submit();
+          }}/>
+        <button type="submit" disabled={disabled || !text.trim()} aria-label="채팅 보내기" className="chat-send">전송</button>
+      </div>
+      <div className="chat-foot">
+        <button type="button" className="chat-link" onClick={() => setPreview(!preview)}
+          aria-pressed={preview}>{preview ? '미리보기 닫기' : '마크다운 미리보기'}</button>
+        {text.length > 1750 ? <span>{text.length} / 2000</span> : <span className="chat-keys">Shift + Enter 줄바꿈</span>}
+      </div>
+    </form>}
+    {readOnly && <div className="chat-audience">취소된 회차는 대화만 볼 수 있어요.</div>}
+  </section>;
+}

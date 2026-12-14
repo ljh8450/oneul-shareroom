@@ -38,6 +38,7 @@ export async function exerciseNotices({ page, signIn, address, output }) {
   const path = teamPath + '/meetings/' + meeting.id;
   const detail = address + path.slice('/api'.length);
   await leader.goto(detail);
+  await button(leader, '통화 채팅').click();
   const chat = section(leader, '회차 채팅');
   await field(chat, '채팅 메시지').fill('자료 링크를 확인해 주세요.');
   await button(chat, '채팅 보내기').click();
@@ -52,6 +53,7 @@ export async function exerciseNotices({ page, signIn, address, output }) {
   await leader.screenshot({ path: resolve(output, '49-compose-review-desktop.png') });
   await button(preview, '공지 보내기').click();
   await status(chat, '1명의 알림함에 공지를 보냈어요.').waitFor();
+  await button(leader, '채팅 닫기').click();
 
   await button(leader, '회차 공지 작성').click();
   const editor = leader.getByRole('form', { name: '회차 공지 작성' });

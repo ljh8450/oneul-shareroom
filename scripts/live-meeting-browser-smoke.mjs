@@ -112,7 +112,11 @@ export async function exerciseLiveMeeting({ page, signIn, address, output }) {
   await member.context().setOffline(false);
   await viewer.getByText(/v1 · 3\/3장/).waitFor();
   await viewer.getByText('토론 모드', { exact: true }).waitFor();
-  await viewer.getByText(offlineMessage, { exact: true }).waitFor();
+  await button(member, '통화 채팅').click();
+  await region(member,'회차 채팅').getByText(offlineMessage, { exact: true }).waitFor();
+  await button(member,'채팅 닫기').click();
+  const view = label => member.getByLabel('회차 보기 더보기').selectOption({ label });
+  await view('피드백');
 
   const memberFeedback = region(member, '질문과 피드백');
   const hostFeedback = region(leader, '질문과 피드백');
@@ -145,16 +149,21 @@ export async function exerciseLiveMeeting({ page, signIn, address, output }) {
   }
   await button(hostFeedback, '해결로 표시').first().click();
   await memberFeedback.getByText('해결됨', { exact: true }).waitFor();
+  await Promise.all([leader,member].map(tab=>button(tab,'통화 채팅').click()));
   await field(region(member, '회차 채팅'), '채팅 메시지').fill('두 번째 검토는 다음 회차에서 이어가요.');
   await button(member, '채팅 보내기').click();
   const hostChat = region(leader, '회차 채팅');
   const chatRow = hostChat.getByRole('listitem').filter({ hasText: '두 번째 검토는 다음 회차에서 이어가요.' });
   await button(chatRow, '공지 출처로 선택').click();
   await button(chatRow, '공지 출처로 선택됨').waitFor();
+  await Promise.all([leader,member].map(tab=>button(tab,'채팅 닫기').click()));
   await host.screenshot({ path: resolve(output, '48-live-stage-desktop.png') });
   await memberFeedback.screenshot({ path: resolve(output, '48-feedback-mobile.png') });
   await member.reload();
+  await button(member, '통화 채팅').click();
   await region(member, '회차 채팅').getByText('두 번째 검토는 다음 회차에서 이어가요.', { exact: true }).waitFor();
+  await button(member, '채팅 닫기').click();
+  await view('실시간');
 
   await button(host, '발표 종료').click();
   await region(member, '현재 발표').getByText('발표 종료', { exact: true }).waitFor();
@@ -175,6 +184,7 @@ export async function exerciseLiveMeeting({ page, signIn, address, output }) {
   await region(leader, '이어받은 안건').getByText(feedbackBody, { exact: true }).waitFor();
   await leader.locator('[id^="preparation-"]').filter({ hasText: feedbackBody }).waitFor();
 
+  await view('피드백');
   await memberFeedback.getByRole('checkbox', { name: /같은 의견 4건/ }).check();
   await button(memberFeedback, '선택한 4건 옮기기').click();
   await status(memberFeedback, '내 할 일 1건에 연결했어요.').waitFor();
@@ -221,8 +231,10 @@ async function verifyLoadedHistory({ leader, member, write, address, room }) {
     await write(leader, room + '/feedback', 'POST', { body: '기록 의견 ' + number, kind: 'FEEDBACK', anchor }, 201, true);
   }
 
+  await member.setViewportSize({width:1280,height:800});
   await member.goto(address + room.slice('/api'.length));
   await status(region(member, '발표와 회차 대화'), '실시간 연결됨').waitFor();
+  await button(member,'통화 채팅').click();
   const chat = region(member, '회차 채팅');
   const feedback = region(member, '질문과 피드백');
   const pastChat = chat.getByText(oldestChat, { exact: true });
@@ -230,8 +242,10 @@ async function verifyLoadedHistory({ leader, member, write, address, room }) {
   assert.equal(await pastChat.count(), 0);
   await button(chat, '더 보기').click();
   await pastChat.waitFor();
+  await button(member,'채팅 접기').click();
   await button(feedback, '더 보기').click();
   await pastFeedback.waitFor();
+  await button(member,'채팅 펼치기').click();
 
   const start = { status: 'LIVE', mode: 'SLIDES', materialId: draft.id, materialVersion: 1, slideIndex: 1, expectedVersion: 1 };
   const started = await write(leader, room + '/stage', 'PUT', start, 200);
@@ -245,5 +259,8 @@ async function verifyLoadedHistory({ leader, member, write, address, room }) {
   await pastFeedback.getByText('해결됨', { exact: true }).waitFor();
   await pastChat.waitFor();
   assert.equal(await chat.getByRole('listitem').count(), 41);
+  await button(member,'채팅 닫기').click();
+  await member.setViewportSize({width:390,height:844});
+  await member.getByLabel('회차 보기 더보기').selectOption({ label:'실시간' });
   console.log('PASS #48 live refresh preserves loaded history and updates feedback shifted to a third page');
 }

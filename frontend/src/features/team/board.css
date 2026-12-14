@@ -1,4 +1,4 @@
-.board {overflow-wrap:anywhere}
+.board {overflow-wrap:anywhere;margin-bottom:1rem}
 .board-tabs,.board-pair {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
 .board-tabs {background:#edf2f2;border-radius:14px;padding:4px}
 .board-tabs button {border:0;border-radius:10px;background:transparent;color:#385558;min-height:44px;font:inherit;font-size:.86rem;padding:2px}

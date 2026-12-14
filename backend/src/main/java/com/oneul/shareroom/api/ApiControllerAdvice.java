@@ -29,6 +29,7 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 
 @RestControllerAdvice(basePackages = {"com.oneul.shareroom.team", "com.oneul.shareroom.meeting",
+        "com.oneul.shareroom.chat",
         "com.oneul.shareroom.today", "com.oneul.shareroom.push", "com.oneul.shareroom.account", "com.oneul.shareroom.notice",
         "com.oneul.shareroom.support", "com.oneul.shareroom.ai", "com.oneul.shareroom.billing", "com.oneul.shareroom.entitlement"})
 class ApiControllerAdvice {
