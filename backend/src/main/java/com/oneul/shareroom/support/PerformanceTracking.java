@@ -1,0 +1,103 @@
+package com.oneul.shareroom.support;
+
+import java.io.IOException;
+import java.net.URI;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import com.oneul.shareroom.auth.AccountOidcUser;
+import com.oneul.shareroom.support.ServicePerformance.Channel;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.servlet.HandlerMapping;
+
+@Component
+class PerformanceTracking extends OncePerRequestFilter {
+    private static final Set<String> ENTRIES = Set.of("/", "/today", "/invite");
+    private static final Set<String> PRIVATE_ROUTES = Set.of("/today", "/invite", "/operations",
+            "/profile", "/friends", "/inbox", "/notifications", "/support", "/index.html");
+    private static final Pattern BOT = Pattern.compile("bot|crawler|spider|preview|lighthouse|headless", Pattern.CASE_INSENSITIVE);
+    private static final Set<String> WRITES = Set.of(
+            "POST /api/planner/tasks", "PUT /api/planner/tasks/{taskId}",
+            "POST /api/planner/events", "PUT /api/planner/events/{eventId}",
+            "PATCH /api/today/tasks/{taskId}", "PUT /api/planner/reflections/{day}",
+            "POST /api/teams/{teamId}/meetings/{meetingId}/preparations/{preparationId}/capture",
+            "POST /api/teams/{teamId}/meetings/{meetingId}/finalize");
+    private final ServicePerformance performance;
+
+    PerformanceTracking(ServicePerformance performance) {
+        this.performance = performance;
+    }
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
+            throws ServletException, IOException {
+        String path = req.getRequestURI().substring(req.getContextPath().length());
+        if (PRIVATE_ROUTES.contains(path) || path.startsWith("/teams/") || path.startsWith("/personal-reminders/")
+                || path.startsWith("/api/") || path.startsWith("/oauth2/") || path.startsWith("/login/")) {
+            res.setHeader("X-Robots-Tag", "noindex, nofollow");
+        }
+        chain.doFilter(req, res);
+        if (res.getStatus() < 200 || res.getStatus() >= 300 || req.isAsyncStarted()) return;
+
+        if ("GET".equals(req.getMethod()) && ENTRIES.contains(path) && "document".equals(req.getHeader("Sec-Fetch-Dest"))) {
+            var session = req.getSession(false);
+            if (session != null && session.getAttribute("skipLoginReturn") != null && path.equals("/")) {
+                session.removeAttribute("skipLoginReturn");
+                return;
+            }
+            String agent = req.getHeader("User-Agent");
+            if (agent == null || BOT.matcher(agent).find() || "1".equals(req.getHeader("DNT"))
+                    || "1".equals(req.getHeader("Sec-GPC")) || req.getParameter("login") != null) return;
+            performance.recordEntry(channel(path, req.getParameter("utm_source"), req.getHeader("Referer"), req.getServerName()));
+            return;
+        }
+        String operation = req.getMethod() + " " + req.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        if (!WRITES.contains(operation) || ("POST".equals(req.getMethod()) && res.getStatus() != 201)) return;
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof AccountOidcUser user) {
+            performance.recordActivity(user.getAccountId());
+        }
+    }
+
+    static Channel channel(String path, String campaign, String referrer, String ownHost) {
+        if (path.equals("/invite")) return Channel.INVITE;
+        if (campaign != null && campaign.length() <= 32) {
+            String key = campaign.toUpperCase(Locale.ROOT);
+            if ("CHATGPT.COM".equals(key)) return Channel.CHATGPT;
+            for (var channel : Channel.values()) if (channel.name().equals(key)) return channel;
+        }
+        if (referrer == null) return Channel.DIRECT;
+        try {
+            var uri = URI.create(referrer);
+            if ("android-app".equals(uri.getScheme())) return Channel.ANDROID;
+            if (uri.getHost() == null) return Channel.DIRECT;
+            String host = uri.getHost().toLowerCase(Locale.ROOT);
+            if (host.equalsIgnoreCase(ownHost)) return Channel.DIRECT;
+            if (domain(host,"gemini.google.com")) return Channel.GEMINI;
+            if (domain(host,"google.com","google.co.kr")) return Channel.GOOGLE;
+            if (domain(host,"naver.com")) return Channel.NAVER;
+            if (domain(host,"bing.com")) return Channel.BING;
+            if (domain(host,"chatgpt.com","chat.openai.com")) return Channel.CHATGPT;
+            if (domain(host,"perplexity.ai")) return Channel.PERPLEXITY;
+            if (domain(host,"claude.ai")) return Channel.CLAUDE;
+            if (domain(host,"copilot.microsoft.com")) return Channel.COPILOT;
+            if (domain(host,"github.com")) return Channel.GITHUB;
+            if (domain(host,"kakao.com","instagram.com","facebook.com","x.com","t.co","threads.com")) return Channel.SOCIAL;
+            return Channel.OTHER;
+        } catch (IllegalArgumentException ignored) {
+            return Channel.DIRECT;
+        }
+    }
+
+    private static boolean domain(String host, String... roots) {
+        for (String root : roots) if (host.equals(root) || host.endsWith("." + root)) return true;
+        return false;
+    }
+}

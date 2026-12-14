@@ -27,6 +27,40 @@ class ServiceRolesIntegrationTest {
     @Autowired ServiceOperationsController operations;
     @Autowired AiUsageController usage;
     @Autowired JdbcTemplate db;
+    @Autowired PerformanceController performance;
+
+    @Test
+    void performanceIsMasterOnlyAndCountsUniqueAccountsAcrossSeoulDays() {
+        String issuer = "https://accounts.google.com";
+        var master = principal(UUID.randomUUID(), "master@example.org", true, issuer);
+        var member = principal(UUID.randomUUID(), "member@example.org", true, issuer);
+        assertThatThrownBy(() -> performance.report(member,7)).isInstanceOf(ApiFailure.class);
+        assertThatThrownBy(() -> performance.report(master,8)).isInstanceOf(ApiFailure.class);
+        var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        db.update("UPDATE service_measurement SET started_at = now() - interval '35 days'");
+        for (int offset : List.of(0, 6, 7, 29, 30)) {
+            var id = UUID.randomUUID();
+            db.update("INSERT INTO accounts(id,oidc_issuer,oidc_subject,display_name) VALUES (?,?,?,?)",
+                    id,issuer,id.toString(),"sample");
+            db.update("INSERT INTO service_active_days VALUES (?,?)",today.minusDays(offset),id);
+            if (offset == 0) db.update("INSERT INTO service_active_days VALUES (?,?)",today.minusDays(1),id);
+        }
+        db.update("INSERT INTO service_entries VALUES (?, 'NAVER', 2), (?, 'GOOGLE', 3)",today,today.minusDays(7));
+        var response = performance.report(master,7);
+        assertThat(response.getHeaders().getCacheControl()).contains("no-store");
+        var data = response.getBody();
+        assertThat(data.dau()).isEqualTo(1);
+        assertThat(data.wau()).isEqualTo(2);
+        assertThat(data.mau()).isEqualTo(4);
+        assertThat(data.repeatWeekly()).isEqualTo(1);
+        assertThat(data.sources()).hasSize(1);
+        assertThat(data.sources().getFirst().entries()).isEqualTo(2);
+        assertThat(data.days()).hasSize(7);
+        assertThat(data.days().getFirst().active()).isOne();
+        assertThat(performance.report(master,30).getBody().sources()).hasSize(2);
+        db.update("UPDATE accounts SET deleted_at=now() WHERE id IN (SELECT account_id FROM service_active_days WHERE activity_day=?)",today);
+        assertThat(performance.report(master,1).getBody().dau()).isZero();
+    }
 
     private AccountOidcUser principal(UUID id, String email, boolean verified, String issuer) {
         var user = mock(AccountOidcUser.class);

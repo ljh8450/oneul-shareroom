@@ -4733,6 +4733,56 @@ paths:
       x-priority: "중"
       x-feature-ids: [OPS-01]
       x-design-status: "구현 계약"
+  /api/operator/performance:
+    get:
+      tags: ["서비스 운영"]
+      operationId: getServicePerformance
+      summary: "마스터 전용 서울 날짜별 활성 계정과 유입 경로"
+      description: "활성 지표는 고정 1·7·30일 중복 제거 계정 수다. days는 날짜별 활동과 유입 합계에만 적용한다."
+      parameters:
+        - in: query
+          name: days
+          schema: { type: integer, enum: [1, 7, 30], default: 7 }
+      responses:
+        "200":
+          description: "조회 시점과 통계 수집 시작, 단일 프로세스의 최종 누락 시각 및 기간별 집계"
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "private, no-store" }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [viewerId, asOf, startedAt, dau, wau, mau, repeatWeekly, days, sources]
+                properties:
+                  viewerId: { type: string, format: uuid }
+                  asOf: { type: string, format: date-time }
+                  startedAt: { type: string, format: date-time }
+                  lastFailure: { type: [string, "null"], format: date-time }
+                  dau: { type: integer, minimum: 0 }
+                  wau: { type: integer, minimum: 0 }
+                  mau: { type: integer, minimum: 0 }
+                  repeatWeekly: { type: integer, minimum: 0 }
+                  days:
+                    type: array
+                    items:
+                      type: object
+                      required: [date, active, entries]
+                      properties:
+                        date: { type: string, format: date }
+                        active: { type: integer, minimum: 0 }
+                        entries: { type: integer, minimum: 0 }
+                  sources:
+                    type: array
+                    items:
+                      type: object
+                      required: [channel, entries]
+                      properties:
+                        channel: { type: string, enum: [GOOGLE, NAVER, BING, CHATGPT, GEMINI, PERPLEXITY, COPILOT, CLAUDE, GITHUB, SOCIAL, INVITE, ANDROID, GUIDE, OTHER, DIRECT] }
+                        entries: { type: integer, minimum: 0 }
+        "400": { description: "지원하지 않는 집계 기간" }
+        "401": { description: "로그인 필요" }
+        "403": { description: "마스터 권한 필요" }
   /api/operator/overview:
     get:
       tags: ["서비스 운영"]
