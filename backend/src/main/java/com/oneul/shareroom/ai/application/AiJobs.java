@@ -212,7 +212,7 @@ public class AiJobs {
         if (team != null) sources.member(team, meeting, actor);
         return db.queryForList(
                 """
-                SELECT id,kind,status FROM ai_jobs WHERE owner_id=? AND meeting_id IS NOT DISTINCT FROM ? AND created_at>now()-interval '30 days'
+                SELECT id,kind,status,created_at AS "createdAt" FROM ai_jobs WHERE owner_id=? AND meeting_id IS NOT DISTINCT FROM ? AND created_at>now()-interval '30 days'
                 ORDER BY created_at DESC LIMIT 50
                 """,
                 actor,

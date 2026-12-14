@@ -31,6 +31,11 @@ public class AccountDataArchive {
             """;
     private static final List<Dataset> DATA = List.of(
             new Dataset("profile", "SELECT id, display_name, created_at FROM accounts WHERE id = ?"),
+            new Dataset("friend-notes", """
+                    SELECT f.id, CASE WHEN f.sender = me.id THEN f.sender_note ELSE f.recipient_note END AS note
+                    FROM friendships f CROSS JOIN (SELECT ?::uuid AS id) me
+                    WHERE me.id IN (f.sender, f.recipient) AND f.accepted_at IS NOT NULL AND f.ended_at IS NULL
+                    """),
             new Dataset("my-friend-messages", """
                     SELECT id, friendship_id, body, created_at FROM friend_chat_messages
                     WHERE author_id = ? ORDER BY sequence
@@ -59,7 +64,7 @@ public class AccountDataArchive {
                     FROM routine_entries WHERE owner_id = ? ORDER BY routine_date, position, id
                     """),
             new Dataset("reflections", """
-                    SELECT reflection_date, target_date, note, updated_at FROM reflections WHERE owner_id = ? ORDER BY reflection_date
+                    SELECT reflection_date, target_date, note, schedule_ids, updated_at FROM reflections WHERE owner_id = ? ORDER BY reflection_date
                     """),
             new Dataset("requests", """
                     SELECT id, kind, status, requested_at, updated_at, expires_at

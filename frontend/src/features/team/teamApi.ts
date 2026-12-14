@@ -2,7 +2,7 @@ import { readTeamJson, write } from '../../shared/api/http';
 
 export type TeamRole = 'LEADER' | 'MEMBER';
 export type Team = { id: string; name: string; role: TeamRole };
-export type TeamMember = { membershipId: string; accountId: string; displayName: string; role: TeamRole };
+export type TeamMember = { membershipId: string; accountId: string; displayName: string; role: TeamRole; positionLabel?: string | null };
 export type TeamDetail = { team: Team; members: TeamMember[]; activeInvitationId: string | null };
 export type IssuedInvite = { id: string; inviteUrl: string; expiresAt: string };
 
@@ -15,13 +15,38 @@ export async function listTeams(signal: AbortSignal): Promise<{ items: Team[] }>
 }
 
 export async function getTeam(teamId: string, signal: AbortSignal): Promise<TeamDetail> {
-  return readTeamJson(teamApiPath(teamId), signal);
+  return withMemberLabels(await readTeamJson<TeamDetail>(teamApiPath(teamId), signal));
+}
+
+// Use the same labels in membership, assignment, attendance and notice recipient pickers.
+function withMemberLabels(detail: TeamDetail): TeamDetail {
+  const { members } = detail;
+  const labels = members.map(member => {
+    const duplicate = members.some(other => other !== member && other.displayName === member.displayName);
+    const role = member.role === 'LEADER' ? '팀장' : '멤버';
+    const label = member.positionLabel || (duplicate ? role : '');
+    return member.displayName + (label ? ' · ' + label : '');
+  });
+  const occurrences = new Map<string, number>();
+  return { ...detail, members: members.map((member, i) => {
+    const label = labels[i];
+    if (labels.indexOf(label) === labels.lastIndexOf(label)) return { ...member, displayName: label };
+    const n = (occurrences.get(label) ?? 0) + 1;
+    occurrences.set(label, n);
+    return { ...member, displayName: label + ' ' + n };
+  }) };
 }
 
 export async function createTeam(accountId: string, name: string, key: string, signal: AbortSignal): Promise<Team> {
   return (await write('/api/teams', accountId, signal, {
     method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ name }),
   })).json();
+}
+
+export async function changePosition(accountId: string, teamId: string, memberId: string, positionLabel: string | null, signal: AbortSignal) {
+  await write(teamApiPath(teamId) + '/members/' + encodeURIComponent(memberId), accountId, signal, {
+    method: 'PATCH', body: JSON.stringify({ positionLabel }),
+  });
 }
 
 export async function changeTeamName(accountId: string, teamId: string, name: string, signal: AbortSignal): Promise<Team> {
@@ -32,9 +57,9 @@ export async function changeTeamName(accountId: string, teamId: string, name: st
 
 export async function transferTeamLeader(accountId: string, teamId: string, membershipId: string,
     key: string, signal: AbortSignal): Promise<TeamDetail> {
-  return (await write(teamApiPath(teamId) + '/leadership/transfer', accountId, signal, {
+  return withMemberLabels(await (await write(teamApiPath(teamId) + '/leadership/transfer', accountId, signal, {
     method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ membershipId }),
-  })).json();
+  })).json());
 }
 
 export async function issueInvite(accountId: string, teamId: string, signal: AbortSignal): Promise<IssuedInvite> {

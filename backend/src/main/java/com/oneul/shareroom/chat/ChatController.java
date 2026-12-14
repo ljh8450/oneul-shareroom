@@ -36,9 +36,29 @@ class ChatController {
         return data(chats.friends(accountId(user)));
     }
 
+    @PostMapping("/friends/invitations")
+    ResponseEntity<ChatService.Invitation> issue(@AuthenticationPrincipal AccountOidcUser user) {
+        return data(chats.issue(accountId(user)));
+    }
+
+    @PostMapping("/friends/invitations/preview")
+    ResponseEntity<ChatService.Preview> preview(@AuthenticationPrincipal AccountOidcUser user, @RequestBody JsonNode body) {
+        return data(chats.preview(accountId(user), boundedText(stringValue(body.path("token")), 64)));
+    }
+
+    @PatchMapping("/friends/{id}")
+    ResponseEntity<Void> label(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String id, @RequestBody JsonNode body) {
+        requireObjectSize(body, 1);
+        String note = body.path("note").isNull() ? "" : stringValue(body.path("note")).strip();
+        chats.label(accountId(user), parseUuid(id), note.isEmpty() ? null : boundedText(note, 40));
+        return done();
+    }
+
     @PostMapping("/friends")
     ResponseEntity<Void> request(@AuthenticationPrincipal AccountOidcUser user, @RequestBody JsonNode body) {
-        chats.request(accountId(user), parseUuid(stringValue(body.path("accountId"))));
+        requireObjectSize(body, 1);
+        if (body.has("token")) chats.requestByInvitation(accountId(user), boundedText(stringValue(body.path("token")), 64));
+        else chats.request(accountId(user), parseUuid(stringValue(body.path("accountId"))));
         return done();
     }
 

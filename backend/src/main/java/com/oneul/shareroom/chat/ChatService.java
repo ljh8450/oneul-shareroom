@@ -1,5 +1,7 @@
 package com.oneul.shareroom.chat;
 
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -19,10 +21,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.*;
 import static com.oneul.shareroom.api.ApiRequest.boundedText;
+import static com.oneul.shareroom.api.ApiRequest.sha256;
 
 @Service
 public class ChatService {
-    public record Friend(UUID id, String displayName, String codeSuffix, String status) {}
+    public record Friend(UUID id, String displayName, String note, String status) {}
     public record Message(UUID id, long sequence, boolean mine, String name, String body, Instant createdAt, ChatFile file) {}
     public record Inbox(UUID viewer, List<Friend> items) {}
     public record History(UUID viewer, List<Message> items, String nextCursor) {}
@@ -42,7 +45,7 @@ public class ChatService {
 
     public Inbox friends(UUID actor) {
         return new Inbox(actor, db.query("""
-                SELECT f.id, a.display_name, right(a.id::text, 6),
+                SELECT f.id, a.display_name, CASE WHEN f.sender = ? THEN f.sender_note ELSE f.recipient_note END,
                        CASE WHEN f.accepted_at IS NOT NULL THEN 'FRIEND'
                             WHEN f.sender = ? THEN 'SENT' ELSE 'RECEIVED' END
                 FROM friendships f
@@ -50,7 +53,52 @@ public class ChatService {
                 WHERE (f.sender = ? OR f.recipient = ?) AND f.ended_at IS NULL AND a.deleted_at IS NULL
                 ORDER BY f.created_at DESC, f.id
                 """, (rs, i) -> new Friend(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
-                rs.getString(4)), actor, actor, actor, actor));
+                rs.getString(4)), actor, actor, actor, actor, actor));
+    }
+
+    public record Invitation(String token, Instant expiresAt) {
+        @Override public String toString() { return "Invitation[expiresAt=" + expiresAt + "]"; }
+    }
+    public record Preview(String displayName, boolean self) {}
+
+    @Transactional
+    public Invitation issue(UUID actor) {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        Instant expiry = clock.instant().plusSeconds(86400);
+        if (db.update("""
+                INSERT INTO friend_invitations (owner_id, token_hash, expires_at)
+                SELECT id, ?, ? FROM accounts WHERE id = ? AND deleted_at IS NULL FOR SHARE
+                ON CONFLICT (owner_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at
+                """, sha256(token), Timestamp.from(expiry), actor) != 1) throw new ApiFailure(NOT_FOUND);
+        return new Invitation(token, expiry);
+    }
+
+    public Preview preview(UUID actor, String token) {
+        return db.query("""
+                SELECT a.display_name, a.id = ? FROM friend_invitations i JOIN accounts a ON a.id = i.owner_id
+                WHERE i.token_hash = ? AND i.expires_at > ? AND a.deleted_at IS NULL
+                """, (rs, i) -> new Preview(rs.getString(1), rs.getBoolean(2)), actor, sha256(token), now())
+                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+    }
+
+    @Transactional
+    public void requestByInvitation(UUID actor, String token) {
+        // Consume once, only if the request itself also commits.
+        UUID owner = db.queryForList("""
+                DELETE FROM friend_invitations WHERE token_hash = ? AND expires_at > ? RETURNING owner_id
+                """, UUID.class, sha256(token), now()).stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+        request(actor, owner);
+    }
+
+    @Transactional
+    public void label(UUID actor, UUID id, String note) {
+        requireFriend(actor, id, true);
+        db.update("""
+                UPDATE friendships SET sender_note = CASE WHEN sender = ? THEN ? ELSE sender_note END,
+                    recipient_note = CASE WHEN recipient = ? THEN ? ELSE recipient_note END WHERE id = ?
+                """, actor, note, actor, note, id);
     }
 
     @Transactional
@@ -79,7 +127,7 @@ public class ChatService {
     public void end(UUID actor, UUID id, boolean accepted) {
         // A stale cancel/decline must never remove an already accepted friend.
         if (db.update("""
-                UPDATE friendships SET ended_at = ?
+                UPDATE friendships SET ended_at = ?, sender_note = NULL, recipient_note = NULL
                 WHERE id = ? AND (sender = ? OR recipient = ?) AND ended_at IS NULL
                   AND (accepted_at IS NOT NULL) = ?
                 """, now(), id, actor, actor, accepted) != 1) throw new ApiFailure(NOT_FOUND);

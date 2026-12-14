@@ -46,14 +46,14 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   await desktop.goto(address + '/today');
   const routines = region(desktop, '반복 루틴');
   const reflections = region(desktop, '회고와 이월');
-  await reflections.getByText('주간 완료 기록', { exact: true }).click();
+  const stats = region(desktop, '나의 주간 통계').getByRole('listitem').filter({ has: desktop.locator('time[datetime="' + date + '"]') });
   await button(routines, '예시 루틴 추가').click();
   await routines.getByText(/기본 생활 루틴.*저장했어요/).waitFor();
   await label(routines, '기본 루틴').selectOption({ label: '기본 생활 루틴' });
   await button(routines, '영어 읽기 완료 전환').click();
   const daily = routines.getByRole('listitem').filter({ hasText: '영어 읽기' });
   await daily.getByText('완료', { exact: true }).waitFor();
-  await reflections.getByRole('listitem').filter({ hasText: date }).getByText(/루틴 완료 1건/).waitFor();
+  await stats.getByLabel(/루틴 완료 1건/).waitFor();
   await label(daily, '오늘 분량').fill('12쪽');
   await label(daily, '오늘 진행 메모').fill('다음은 13쪽부터');
   const memoSaved = routineWrite(desktop);
@@ -62,7 +62,7 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   await desktop.screenshot({ path: resolve(output, '43-routine-desktop.png') });
 
   await phone.goto(address + '/today');
-  await phone.getByLabel('오늘 보기 더보기').selectOption({ label: '루틴' });
+  await button(phone, '루틴').click();
   const mobileRoutine = region(phone, '반복 루틴');
   const mobileDaily = mobileRoutine.getByRole('listitem').filter({ hasText: '영어 읽기' });
   await mobileDaily.getByText('완료', { exact: true }).waitFor();
@@ -127,7 +127,7 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   const complete = taskRow.getByRole('checkbox', { name: '완료' });
   await complete.click();
   await label(reflections, renamed).waitFor({ state: 'hidden' });
-  await reflections.getByRole('listitem').filter({ hasText: date }).getByText(/할 일 완료 1건/).waitFor();
+  await stats.getByLabel(/할 일 완료 1건/).waitFor();
   await complete.click();
   await label(reflections, renamed).waitFor();
   await button(desktop, renamed + ' 편집').click();
@@ -136,12 +136,12 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   await taskRow.waitFor({ state: 'hidden' });
   await label(reflections, renamed).waitFor({ state: 'hidden' });
   await label(reflections, taskName).check();
-  await button(reflections, '회고와 이월 저장').scrollIntoViewIfNeeded();
+  await button(reflections, '회고 저장하고 1개 옮기기').scrollIntoViewIfNeeded();
   await desktop.screenshot({ path: resolve(output, '43-reflection-desktop.png') });
   const reflectionUrl = address + '/api/planner/reflections/' + date;
   const reflectionResponse = await holdResponse(desktop, reflectionUrl);
   const reflectionSaved = desktop.waitForResponse(response => response.url() === reflectionUrl && response.request().method() === 'PUT');
-  await button(reflections, '회고와 이월 저장').click();
+  await button(reflections, '회고 저장하고 1개 옮기기').click();
   await reflectionResponse.committed;
   const laterNote = '첫 저장 응답을 기다리며 덧붙인 메모';
   const laterDate = new Date(Date.parse(next + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10);
@@ -158,7 +158,7 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   assert.equal(await label(reflections, '이월 날짜').inputValue(), laterDate);
   assert.equal(await label(reflections, taskName).count(), 0);
   const newerSaved = desktop.waitForResponse(response => response.url() === reflectionUrl && response.request().method() === 'PUT');
-  await button(reflections, '회고와 이월 저장').click();
+  await button(reflections, '회고 저장').click();
   const newer = await newerSaved;
   assert.equal(newer.status(), 200);
   const newerValues = await newer.json();

@@ -106,6 +106,16 @@ class TeamController {
         return response(HttpStatus.OK).body(teams.acceptInvitation(token, accountId(user)));
     }
 
+    @PatchMapping("/teams/{teamId}/members/{membershipId}")
+    ResponseEntity<Void> changePosition(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String teamId, @PathVariable String membershipId, @RequestBody JsonNode body) {
+        com.oneul.shareroom.api.ApiRequest.requireObjectSize(body, 1);
+        String position = body.path("positionLabel").isNull() ? "" : textField(body, "positionLabel").strip();
+        teams.changePosition(parseUuid(teamId), accountId(user), parseUuid(membershipId),
+                position.isEmpty() ? null : requiredText(position, 24));
+        return response(HttpStatus.NO_CONTENT).build();
+    }
+
     @DeleteMapping("/teams/{teamId}/members/{membershipId}")
     ResponseEntity<Void> revokeMembership(@AuthenticationPrincipal AccountOidcUser user,
             @PathVariable String teamId, @PathVariable String membershipId) {

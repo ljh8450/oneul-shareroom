@@ -26,7 +26,8 @@ const data = {
  ['/api'+meeting+'/stage']:{status:'NOT_STARTED',slide:null}, ['/api'+meeting+'/followup-agenda']:{items:[]},
  ['/api'+meeting+'/shared-tasks']:{items:[]}, ['/api'+meeting+'/chat/notice-source']:{message:null},
  ['/api'+meeting+'/chat']:history('call',14), ['/api'+team+'/chat']:history('team',7),
- '/api/friends':{viewer:me,items:['민서','준호','하늘','유진'].map((displayName,i)=>({id:peer+i,displayName,codeSuffix:'10000'+i,status:'FRIEND'}))},
+ '/api/friends/invitations':{token:'a'.repeat(43)},
+ '/api/friends':{viewer:me,items:['민서','준호','하늘','유진'].map((displayName,i)=>({id:peer+i,displayName,note:i===0?'저녁 스터디':null,status:'FRIEND'}))},
  ['/api/friends/'+peer+'0/chat']:history('friend',7), ['/api/friends/'+peer+'1/chat']:history('other',0),
 };
 async function checkMessageMenu(tab,width,button) {
@@ -151,7 +152,7 @@ try {
    if(width<=640)await tab.locator('.mobile-views select').selectOption({label:'채팅'});
    await snap('before');
   }else{
-   if(width<=640)await aligned('.mobile-views > *');
+   if(width<=640)await aligned('.view-choices > *');
    else await aligned('.meeting-home-grid:has(> .meeting-hero) > section');
    await aligned('.schedule-actions > *');
    if(width===320||width===390)await tab.screenshot({path:resolve(output,'meeting-home-'+width+'.png')});
@@ -173,7 +174,7 @@ try {
    assert.equal(await viewport(),baseViewport);
    await go(team);
    await tab.locator('.meeting-overview .meeting-hero').waitFor({state:'attached'});
-   if(width<=640)await aligned('.mobile-views > *');
+   if(width<=640)await aligned('.view-choices > *');
    else {
     await tab.locator('.board-tabs button').first().waitFor();
     await aligned('.board-tabs > *');
@@ -201,11 +202,13 @@ try {
    assert.equal(await viewport(),baseViewport);
    await go('/friends');
    await button('친구 추가').click();
-   const actions=await tab.locator('.friend-add .friend-actions button').evaluateAll(els=>els.map(b=>[b.offsetWidth,b.offsetHeight]));
-   assert.equal(actions.length,2);
-   assert.ok(actions[0].every((v,i)=>Math.abs(v-actions[1][i])<=1));
+   await button('초대 링크와 QR 만들기').click();
+   await tab.locator('.friend-add svg').waitFor();
+   assert.ok(await button('링크 복사').isVisible());
+   assert.ok(!(await tab.locator('.friend-add').innerText()).includes(me));
    if(width===320||width===1440)await tab.screenshot({path:resolve(output,'add-'+width+'.png')});
-   await button('취소').click();
+   await button('닫기').click();
+   await tab.getByText('저녁 스터디',{exact:true}).waitFor();
    await tab.locator('.friend-contact').first().click();
    await snap('friend');
    if(width===390){

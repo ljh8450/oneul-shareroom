@@ -477,3 +477,9 @@
   .chat-file-types button span { width:32px; height:32px; border-radius:10px; }
   .chat-head .chat-symbol { display:none; }
 }
+
+.friend-add svg { display:block; max-width:100%; margin:auto; }
+.friend-add { text-align:center; word-break:keep-all; overflow-wrap:anywhere; }
+.friend-add > .team-text-button { display:block; margin:.65rem auto 0; }
+.friend-confirm input { margin-top:.4rem; }
+.friend-row .friend-contact small { overflow:hidden; text-overflow:ellipsis; }

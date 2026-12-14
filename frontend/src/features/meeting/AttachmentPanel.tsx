@@ -58,7 +58,10 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, ch
   const canUpload = context.kind === 'personal' || (context.kind === 'meeting' && context.canUpload);
 
   return <section className="team-card catalog-panel" aria-labelledby={heading}>
-    <div className="file-title"><h2 id={heading}>{library ? '팀 파일' : meetingId ? '회차 첨부' : '내 첨부'}</h2>{meetingId && <button className="team-text-button" type="button" onClick={catalog.reload}>첨부 새로고침</button>}</div>
+    <div className="file-title"><h2 id={heading}>{library ? '팀 파일' : meetingId ? '회차 첨부' : '내 파일'}</h2>{meetingId && <button className="team-text-button" type="button" onClick={catalog.reload}>첨부 새로고침</button>}</div>
+    <p className="team-meta">{library ? '회차에 올린 파일을 모아 보고 다른 회차에서 다시 쓸 수 있어요.'
+      : meetingId ? '이 회차에 올린 파일은 팀원이 볼 수 있어요.'
+      : '나만 보는 파일 보관함이에요. 텍스트와 JPG·PNG 파일은 AI 초안에서 골라 쓸 수 있어요.'}</p>
     <div className="team-actions">
       {canUpload && !editing && !choosing && <button className="team-secondary" disabled={!enabled} type="button"
         onClick={() => { setEditing({ source: null }); setNotice(''); }}>파일 첨부</button>}

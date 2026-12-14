@@ -66,13 +66,23 @@ public class Reflections {
         if (writes.claimSingle(owner, "saveReflection", key, date + "\n" + json.writeValueAsString(plan), id).isPresent()) {
             return get(owner, date);
         }
-        var eligible = new HashSet<>(today.day(owner, date).tasks().stream().filter(task -> task.completedAt() == null)
+        var day = today.day(owner, date);
+        if (plan.scheduleIds() != null) {
+            var visible = new HashSet<UUID>();
+            day.events().forEach(event -> visible.add(event.id()));
+            day.meetings().forEach(meeting -> visible.add(meeting.id()));
+            if (!visible.containsAll(plan.scheduleIds())) throw new ApiFailure(VERSION_CONFLICT);
+        }
+        var eligible = new HashSet<>(day.tasks().stream().filter(task -> task.completedAt() == null)
                 .map(PersonalTask::id).toList());
         UUID reflectionId = jdbc.queryForObject("""
-                INSERT INTO reflections (id, owner_id, reflection_date, target_date, note, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO reflections (id, owner_id, reflection_date, target_date, note, updated_at, schedule_ids)
+                VALUES (?, ?, ?, ?, ?, ?, COALESCE(?::jsonb, '[]'::jsonb))
                 ON CONFLICT (owner_id, reflection_date) DO UPDATE
-                SET target_date = EXCLUDED.target_date, note = EXCLUDED.note, updated_at = EXCLUDED.updated_at RETURNING id
-                """, UUID.class, id, owner, date, plan.targetDate(), plan.note(), Timestamp.from(clock.instant()));
+                SET target_date = EXCLUDED.target_date, note = EXCLUDED.note, updated_at = EXCLUDED.updated_at,
+                    schedule_ids = CASE WHEN ? THEN EXCLUDED.schedule_ids ELSE reflections.schedule_ids END RETURNING id
+                """, UUID.class, id, owner, date, plan.targetDate(), plan.note(), Timestamp.from(clock.instant()),
+                plan.scheduleIds() == null ? null : json.writeValueAsString(plan.scheduleIds()), plan.scheduleIds() != null);
         var alreadyMoved = new HashSet<>(movedIds(reflectionId));
         for (var move : plan.moveTasks().stream().sorted(java.util.Comparator.comparing(Move::taskId)).toList()) {
             if (alreadyMoved.contains(move.taskId())) continue;
@@ -113,10 +123,20 @@ public class Reflections {
 
     private Reflection find(UUID owner, LocalDate date) {
         return jdbc.query("""
-                SELECT id, note, target_date, updated_at FROM reflections WHERE owner_id = ? AND reflection_date = ?
+                SELECT id, note, target_date, updated_at, schedule_ids FROM reflections WHERE owner_id = ? AND reflection_date = ?
                 """, (row, index) -> new Saved(row.getObject("id", UUID.class), row.getString("note"),
-                row.getObject("target_date", LocalDate.class), row.getTimestamp("updated_at").toInstant()), owner, date)
-                .stream().findFirst().map(saved -> new Reflection(date, saved.note(), saved.target(), movedIds(saved.id()), saved.updated())).orElse(null);
+                row.getObject("target_date", LocalDate.class), row.getTimestamp("updated_at").toInstant(),
+                List.of(json.readValue(row.getString("schedule_ids"), UUID[].class))), owner, date)
+                .stream().findFirst().map(saved -> new Reflection(date, saved.note(), saved.target(), movedIds(saved.id()),
+                        saved.updated(), saved.scheduleIds(), movedTasks(saved.id(), owner))).orElse(null);
+    }
+
+    private List<MovedTask> movedTasks(UUID reflectionId, UUID owner) {
+        return jdbc.query("""
+                SELECT t.title, m.target_date FROM reflection_moves m
+                JOIN personal_tasks t ON t.id = m.task_id AND t.owner_id = ? AND t.deleted_at IS NULL
+                WHERE m.reflection_id = ? ORDER BY m.target_date, t.title
+                """, (row, i) -> new MovedTask(row.getString(1), row.getObject(2, LocalDate.class)), owner, reflectionId);
     }
 
     private List<UUID> movedIds(UUID reflectionId) {
@@ -124,10 +144,17 @@ public class Reflections {
     }
 
     public record Move(UUID taskId, int expectedVersion) {}
-    public record Plan(String note, LocalDate targetDate, List<Move> moveTasks) {}
-    public record Reflection(LocalDate date, String note, LocalDate targetDate, List<UUID> movedTaskIds, Instant updatedAt) {}
+    public record Plan(String note, LocalDate targetDate, List<Move> moveTasks, List<UUID> scheduleIds) {
+        // Old clients and AI note edits do not change the user's schedule selection.
+        public Plan(String note, LocalDate targetDate, List<Move> moveTasks) {
+            this(note, targetDate, moveTasks, null);
+        }
+    }
+    public record MovedTask(String title, LocalDate targetDate) {}
+    public record Reflection(LocalDate date, String note, LocalDate targetDate, List<UUID> movedTaskIds, Instant updatedAt,
+            List<UUID> scheduleIds, List<MovedTask> movedTasks) {}
     public record View(Reflection reflection, List<PersonalTask> candidates) {}
     public record Count(LocalDate date, long planned, long completed, long routineCompleted) {}
     public record Week(LocalDate weekStart, LocalDate weekEndExclusive, List<Count> days) {}
-    private record Saved(UUID id, String note, LocalDate target, Instant updated) {}
+    private record Saved(UUID id, String note, LocalDate target, Instant updated, List<UUID> scheduleIds) {}
 }

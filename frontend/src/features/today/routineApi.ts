@@ -10,7 +10,7 @@ export type RoutineEntry = {
   startsLocalTime: string | null; quantity: string | null; progressMemo: string | null; recentDate: string | null; recentMemo: string | null;
 };
 export type RoutineDay = { date: string; templateId: string | null; entries: RoutineEntry[] };
-export type Reflection = { note: string | null; targetDate: string; movedTaskIds: string[] };
+export type Reflection = { note: string | null; targetDate: string; movedTaskIds: string[]; scheduleIds: string[]; movedTasks: {title: string; targetDate: string}[] };
 export type ReflectionView = { reflection: Reflection | null; candidates: PersonalTask[] };
 export type Week = { days: { date: string; planned: number; completed: number; routineCompleted: number }[] };
 
@@ -37,5 +37,5 @@ export const updateRoutine = (owner: string, date: string, entry: RoutineEntry,
     changes: Partial<Pick<RoutineEntry, 'position' | 'quantity' | 'progressMemo' | 'status'>>, signal: AbortSignal) =>
   save<RoutineEntry>(`/days/${date}/routine-entries/${entry.id}`, 'PATCH', { ...changes, expectedVersion: entry.version }, owner, signal);
 export const saveReflection = (owner: string, date: string, body: {
-  note: string | null; targetDate: string; moveTasks: { taskId: string; expectedVersion: number }[];
+  note: string | null; targetDate: string; scheduleIds: string[]; moveTasks: { taskId: string; expectedVersion: number }[];
 }, key: string, signal: AbortSignal) => save<Reflection>(`/reflections/${date}`, 'PUT', body, owner, signal, key);

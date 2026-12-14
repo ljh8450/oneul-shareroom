@@ -116,7 +116,17 @@ class RoutineController {
     @PutMapping("/reflections/{day}")
     ResponseEntity<Reflections.Reflection> save(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String day,
             @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
-        requireObjectSize(body, 3);
+        requireObjectSize(body, body.has("scheduleIds") ? 4 : 3);
+        var schedules = body.path("scheduleIds");
+        var selection = new ArrayList<UUID>();
+        if (!schedules.isMissingNode()) {
+            if (!schedules.isArray() || schedules.size() > 50) throw new ApiFailure(VALIDATION_FAILED);
+            for (var schedule : schedules) {
+                UUID id = parseUuid(stringValue(schedule));
+                if (selection.contains(id)) throw new ApiFailure(VALIDATION_FAILED);
+                selection.add(id);
+            }
+        }
         var moves = body.path("moveTasks");
         if (!moves.isArray() || moves.size() > 50) throw new ApiFailure(VALIDATION_FAILED);
         var list = new ArrayList<Reflections.Move>();
@@ -127,7 +137,8 @@ class RoutineController {
             if (!ids.add(id)) throw new ApiFailure(VALIDATION_FAILED);
             list.add(new Reflections.Move(id, expectedVersion(move)));
         }
-        var plan = new Reflections.Plan(nullableText(body.path("note"), 1000), date(stringValue(body.path("targetDate"))), list);
+        var plan = new Reflections.Plan(nullableText(body.path("note"), 1000), date(stringValue(body.path("targetDate"))), list,
+                schedules.isMissingNode() ? null : selection);
         return response(OK).body(reflections.save(accountId(user), date(day), parseUuid(key), plan));
     }
 
