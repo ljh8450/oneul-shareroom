@@ -52,7 +52,7 @@ function GuideDialog({ account, initial, finish }: {
       </div>
       <p className="guide-hint" role="status">{search
         ? results.length ? '검색 결과 ' + results.reduce((n, group) => n + group.items.length, 0) + '개' : '결과가 없어요. 다른 단어나 위 주제를 골라 보세요.'
-        : <><span className="guide-phone-tip">메뉴가 안 보이면 더보기를 열어 보세요.</span>
+        : <><span className="guide-phone-tip">화면 위쪽에서 이용할 메뉴를 선택하세요.</span>
           <span className="guide-wide-tip">{topic} · 역할과 기기에 따라 보이는 메뉴가 달라요.</span></>}</p>
       {results.map(group => <section key={group.name}>
         <div className="guide-row">

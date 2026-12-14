@@ -44,12 +44,12 @@ public class TeamRepository {
 
     public List<Member> members(UUID teamId) {
         return jdbc.query("""
-                SELECT m.id, m.account_id, a.display_name, m.role
+                SELECT m.id, m.account_id, a.display_name, m.role, m.position_label
                 FROM memberships m JOIN accounts a ON a.id = m.account_id
                 WHERE m.team_id = ? AND m.revoked_at IS NULL
                 ORDER BY (m.role = 'LEADER') DESC, m.joined_at, m.id
                 """, (row, index) -> new Member(row.getObject("id", UUID.class), row.getObject("account_id", UUID.class),
-                row.getString("display_name"), Role.valueOf(row.getString("role"))), teamId);
+                row.getString("display_name"), Role.valueOf(row.getString("role")), row.getString("position_label")), teamId);
     }
 
     public UUID activeInvitation(UUID teamId, Instant now) {
@@ -57,6 +57,12 @@ public class TeamRepository {
                 SELECT id FROM invitations
                 WHERE team_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?
                 """, UUID.class, teamId, Timestamp.from(now)).stream().findFirst().orElse(null);
+    }
+
+    public void changePosition(UUID teamId, UUID memberId, String position) {
+        if (jdbc.update("""
+                UPDATE memberships SET position_label = ? WHERE team_id = ? AND id = ? AND revoked_at IS NULL
+                """, position, teamId, memberId) != 1) throw new ApiFailure(NOT_FOUND);
     }
 
     public void rename(UUID teamId, String name) {
@@ -139,7 +145,7 @@ public class TeamRepository {
 
     public Optional<UUID> revokeMembership(UUID teamId, UUID membershipId, Instant now) {
         return jdbc.queryForList("""
-                UPDATE memberships SET revoked_at = ?
+                UPDATE memberships SET revoked_at = ?, position_label = NULL
                 WHERE team_id = ? AND id = ? AND revoked_at IS NULL
                 RETURNING account_id
                 """, UUID.class, Timestamp.from(now), teamId, membershipId).stream().findFirst();

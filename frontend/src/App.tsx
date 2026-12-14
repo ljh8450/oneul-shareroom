@@ -3,7 +3,7 @@ import googleLogo from './assets/google-g.png';
 import { clearDeviceAfterLogout, receiptFor } from './features/push/devicePush';
 import { googleLoginPath } from './features/account/session';
 import { PlannerIntro } from './features/account/PlannerIntro';
-import { captureInvite, clearInvite, clearTeamReturn, readTeamEntry, rememberTeamReturn, teamNavigation } from './teamEntry';
+import { clearFriendInvite, captureInvite, clearInvite, clearTeamReturn, readTeamEntry, rememberTeamReturn, teamNavigation } from './teamEntry';
 import { TeamWorkspace } from './TeamWorkspace';
 import { rememberLoginAttempt, useSession } from './features/account/useSession';
 import { WorkspaceRefresh } from './shared/api/useTeamRequests';
@@ -28,6 +28,7 @@ export function App() {
     let path = window.location.pathname;
     function updateEntry() {
       if (path === '/invite' && window.location.pathname !== path) clearInvite();
+      if (path === '/friends' && window.location.pathname !== path) clearFriendInvite();
       captureInvite();
       setEntry(readTeamEntry());
       if (path !== window.location.pathname) {
@@ -55,6 +56,7 @@ export function App() {
   function resetWorkspace() {
     if (account) void clearDeviceAfterLogout(account.id).catch(() => {});
     clearInvite();
+    clearFriendInvite();
     clearTeamReturn();
     window.history.replaceState(window.history.state, '', '/');
     setEntry(readTeamEntry());
@@ -91,9 +93,10 @@ export function App() {
           <section className="session-panel" aria-label="계정과 로그인">
             {state.kind === 'signed-out' && (
               <div className="session-content">
-                <h2>{entry.kind === 'invite' ? '팀 초대' : '로그인'}</h2>
+                <h2>{entry.kind === 'invite' ? '팀 초대' : entry.kind === 'friends' ? '친구 채팅' : '로그인'}</h2>
                 {entry.kind === 'invite' && <p>로그인한 뒤 팀 초대를 수락하세요.</p>}
-                {entry.kind !== 'invite' && entry.kind !== 'meeting' && <p>처음 로그인하면 개인 일정을 만들 수 있어요. 팀을 만들거나 초대를 받아 함께 시작하세요.</p>}
+                {entry.kind === 'friends' && <p>로그인한 뒤 친구 요청을 확인하고 대화를 시작하세요.</p>}
+                {entry.kind !== 'friends' && entry.kind !== 'invite' && entry.kind !== 'meeting' && <p>처음 로그인하면 개인 일정을 만들 수 있어요. 팀을 만들거나 초대를 받아 함께 시작하세요.</p>}
                 {entry.kind === 'meeting' && <p>로그인한 뒤 회차를 볼 수 있어요.</p>}
                 {state.reason && (
                   <p className="notice" role={state.reason === 'signed-out' || state.reason === 'account-deleted' ? 'status' : 'alert'}>

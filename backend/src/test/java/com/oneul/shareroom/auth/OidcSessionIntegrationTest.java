@@ -523,6 +523,36 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void friendInvitesExpireAreSingleUseAndKeepNotesPrivate() throws Exception {
+        var a = signIn("invite-sender", "한결");
+        var b = signIn("invite-guest", "가을");
+        var c = signIn("invite-other", "은서");
+        String ca = csrfToken(a), cb = csrfToken(b), cc = csrfToken(c);
+        String friends = "/api/friends", invites = friends + "/invitations";
+        var response = a.write(invites, "POST", ca, null);
+        assertPrivateNoStore(response);
+        String old = json.writeValueAsString(Map.of("token", json.readTree(response.body()).get("token").asString()));
+        jdbc.update("UPDATE friend_invitations SET expires_at = '2000-01-01' WHERE owner_id=?", UUID.fromString(accountId(a).toString()));
+        assertError(b.write(friends, "POST", cb, old), 404, "NOT_FOUND");
+        var fresh = json.readTree(a.write(invites, "POST", ca, null).body());
+        String token = json.writeValueAsString(Map.of("token", fresh.get("token").asString()));
+        assertThat(b.write(invites + "/preview", "POST", cb, token).body()).contains("한결").doesNotContain("token");
+        assertError(a.write(friends, "POST", ca, token), 400, "VALIDATION_FAILED");
+        assertThat(b.write(friends, "POST", cb, token).statusCode()).isEqualTo(204);
+        assertError(c.write(friends, "POST", cc, token), 404, "NOT_FOUND");
+        String path = friends + "/" + json.readTree(a.get(friends).body()).path("items").get(0).get("id").asString();
+        String note = "{\"note\":\"독서 모임\"}";
+        assertError(b.write(path, "PATCH", cb, note), 404, "NOT_FOUND");
+        assertThat(a.write(path + "/accept", "POST", ca, null).statusCode()).isEqualTo(204);
+        assertError(c.write(path, "PATCH", cc, note), 404, "NOT_FOUND");
+        assertThat(b.write(path, "PATCH", cb, note).statusCode()).isEqualTo(204);
+        assertThat(b.get(friends).body()).contains("독서 모임").doesNotContain("codeSuffix");
+        assertThat(a.get(friends).body()).doesNotContain("독서 모임");
+        assertThat(b.write(path, "PATCH", cb, "{\"note\":null}").statusCode()).isEqualTo(204);
+        assertThat(b.get(friends).body()).doesNotContain("독서 모임");
+    }
+
+    @Test
     void isolatesFriendTeamAndMeetingChatIncludingRevocationAndRetries() throws Exception {
         var a = signIn("spaces-a", "하늘");
         var b = signIn("spaces-b", "한결");
@@ -1714,6 +1744,13 @@ class OidcSessionIntegrationTest {
                 404, "NOT_FOUND");
         assertError(leader.write(leaderPath, "DELETE", leaderCsrf, null), 409, "LEADER_REQUIRED");
 
+        String label = "{\"positionLabel\":\"자료 조사\"}";
+        assertError(member.write(memberPath, "PATCH", memberCsrf, label), 403, "FORBIDDEN");
+        assertError(leader.write(teamPath + "/members/" + otherMembership, "PATCH", leaderCsrf, label), 404, "NOT_FOUND");
+        assertThat(leader.write(memberPath, "PATCH", leaderCsrf, label).statusCode()).isEqualTo(204);
+        assertThat(member.get(teamPath).body()).contains("자료 조사");
+        assertThat(leader.write(memberPath, "PATCH", leaderCsrf, "{\"positionLabel\":null}").statusCode()).isEqualTo(204);
+        assertThat(member.get(teamPath).body()).doesNotContain("자료 조사");
         var removal = leader.write(memberPath, "DELETE", leaderCsrf, null);
         assertThat(removal.statusCode()).isEqualTo(204);
         assertThat(removal.body()).isEmpty();
@@ -3394,6 +3431,13 @@ class OidcSessionIntegrationTest {
         String id = first.get("id").asString();
         var saved = json.createObjectNode().put("note", "내일 계속").put("targetDate", "2030-06-13");
         saved.putArray("moveTasks").addObject().put("taskId", id).put("expectedVersion", 1);
+        var appointment = postPlanner(owner, csrf, "/api/planner/events",
+                json.createObjectNode().put("title", "독서 모임").put("startsAt", "2030-06-12T01:00:00Z")
+                        .putNull("endsAt").putNull("memo"));
+        var stale = saved.deepCopy();
+        stale.putArray("scheduleIds").add(UUID.randomUUID().toString());
+        assertError(owner.putWithKey(path, UUID.randomUUID().toString(), csrf, stale.toString()), 409, "VERSION_CONFLICT");
+        saved.putArray("scheduleIds").add(appointment.get("id").asString());
         var invalid = saved.deepCopy();
         ((tools.jackson.databind.node.ArrayNode) invalid.get("moveTasks")).addObject().put("taskId", second.get("id").asString()).put("expectedVersion", 2);
         String key = UUID.randomUUID().toString();
@@ -3405,6 +3449,12 @@ class OidcSessionIntegrationTest {
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(json.readTree(owner.putWithKey(path, key, csrf, saved.toString()).body())).isEqualTo(json.readTree(response.body()));
         assertThat(owner.putWithKey(path, UUID.randomUUID().toString(), csrf, saved.toString()).statusCode()).isEqualTo(200);
+        var snapshot = json.readTree(owner.get(path).body());
+        assertThat(snapshot.path("scheduleIds")).isEqualTo(saved.get("scheduleIds"));
+        assertThat(snapshot.path("movedTasks").get(0).path("title").asString()).isEqualTo("첫 할 일");
+        saved.remove("scheduleIds");
+        assertThat(owner.putWithKey(path, UUID.randomUUID().toString(), csrf, saved.toString()).statusCode()).isEqualTo(200);
+        assertThat(json.readTree(owner.get(path).body()).path("scheduleIds")).isEqualTo(snapshot.path("scheduleIds"));
         var moved = json.readTree(owner.get(tasks + "/" + id).body());
         assertThat(moved.get("plannedDate").asString()).isEqualTo("2030-06-13");
         assertThat(moved.get("dueAt")).isEqualTo(first.get("dueAt"));

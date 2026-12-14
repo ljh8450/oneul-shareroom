@@ -38,9 +38,6 @@
 .planner-editor { width: min(100% - 2rem, 32rem); max-height: calc(100dvh - 2rem); }
 .planner-form, .planner-fields, .planner-fields label, .planner-memo-field { display: grid; gap: .5rem; }
 .planner-fields[hidden] { display: none; }
-.planner-options-heading { border-top: 1px solid var(--team-line); min-width: 0; }
-.planner-options-heading .team-text-button { padding-inline: 0; }
-.planner-options-heading p { margin: 0; overflow-wrap: anywhere; }
 @media (pointer: coarse) and (max-width: 60rem) {
   .planner-quick-entry .planner-form > .team-error { margin-block: 0; word-break: keep-all; overflow-wrap: anywhere; }
   .planner-quick-entry {
@@ -96,4 +93,50 @@
 
 @media (max-width: 30rem) {
   .today-live-stages .team-row-link { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; overflow-wrap: anywhere; }
+}
+
+.date-block { display: grid; gap: .4rem; margin-top: .4rem; min-width: 0; }
+.date-block small, .reflection-items small { color: var(--team-muted); font-size: .84rem; line-height: 1.55; word-break: keep-all; }
+.date-block small.team-error { color: #a32e27; }
+.date-shortcuts { display:flex; gap:.35rem; flex-wrap:wrap; }
+.date-shortcuts button, .ai-formats button, .ai-pages button {
+  flex: 1 1 auto; background: white; color: var(--team-ink); font: inherit; font-size: .86rem;
+  border: 1px solid var(--team-line); border-radius: .65rem; min-height:44px; padding: .32rem; cursor:pointer;
+}
+:is(.date-shortcuts,.ai-formats,.ai-pages) button[aria-pressed=true] {
+  color:#075541; background:#e5f5ec; border-color:#45937b; font-weight:700;
+}
+.planner-editor .planner-form > .team-actions {
+  position: sticky; bottom: -.8rem; padding-block: .65rem; background: white;
+  box-shadow: 0 -5px 7px #fff; margin-top: 0;
+}
+.planner-editor .planner-form :is(input,textarea) { scroll-margin-block: 1rem 5rem; min-width:0; }
+.planner-editor .planner-form label { font-weight: 650; font-size: .92rem; }
+.planner-editor .planner-form :is(input,textarea) { font-size:1rem; font-weight:400; }
+.planner-editor :is(label,.planner-form,.planner-fields,.planner-memo-field) { min-width:0; }
+.planner-editor .planner-memo-field { margin-top:.45rem; }
+.reflection-items { margin-block: .45rem; gap: .25rem; }
+.reflection-items legend { font-weight:700; padding:0 0 .35rem; }
+.reflection-items .today-check {
+  padding:.65rem .7rem; border:1px solid var(--team-line); border-radius:.75rem; gap:.7rem; overflow-wrap:anywhere;
+}
+.reflection-items .today-check small { display:block; margin-top:.18rem; }
+.reflection-items .today-check input { flex:none; }
+.reflection-items .today-check:has(:checked) { background:#edfaf3; border-color:#46957b; }
+.move-summary { margin:.3rem 0; padding:.7rem; line-height:1.65; background:#eef6f1; border-radius:.6rem; overflow-wrap:anywhere; }
+.weekly-stats dl { display:grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap:.4rem; }
+.weekly-stats dl > div { border-radius:.8rem; padding:.9rem .2rem; background:#eff6f3; text-align:center; }
+.weekly-stats dt { font-size:.83rem; color:#46615a; }
+.weekly-stats dd { margin:.4rem 0 0; color:#115443; font-size:1.28rem; font-weight:750; }
+.weekly-stats ul { margin:.45rem 0 1rem; padding:0; }
+.weekly-stats li { display:grid; grid-template-columns: auto 1fr auto; align-items:center; gap:.8rem; font-variant-numeric:tabular-nums; font-size:.85rem; min-height:2.3rem; }
+.week-track { display:flex; height:.75rem; background:#f1f4f2; border-radius:.25rem; overflow:hidden; }
+.week-key { display:flex; justify-content:end; gap:.75rem; font-size:.82rem; }
+.week-key span:before { content:""; display:inline-block; width:.6rem; height:.6rem; border-radius:50%; margin-right:.35rem; }
+.week-key span:first-child:before,.week-track i:first-child { background:#14765f; }
+.week-key span:last-child:before,.week-track i:last-child { background:#d89438; }
+@media (max-width:640px) {
+  .planner-top:not([data-view="일정"],[data-view="할 일"],[data-view="내 준비"],[data-view="루틴"]) .planner-focus:not(:has(.focus-controls > :only-child)) { display:none; }
+  .team-main .planner-day-sections { margin-top: 0; }
+  .planner-day-sections .team-card { margin:0; }
 }

@@ -79,7 +79,7 @@ for(const width of [390,320,360,430]){
  assert.ok(box && box.y+box.height < (await p.locator('.workspace-nav').boundingBox()).y,'first task visible');
  await btn('내 준비').click();
  assert.equal(await p.locator('.today-schedule').isVisible(),false);
- await p.locator('.mobile-views select').selectOption({label:'회고'});
+ await btn('회고').click();
  await p.locator('#reflection-heading').waitFor();
  await go('/today#task-'+mid);
  await p.locator('#task-'+mid).waitFor();
@@ -117,7 +117,7 @@ for(const width of [390,320,360,430]){
  await btn('멤버').click();
  await p.locator('#team-members').waitFor();
  await snap('members');
- await p.locator('.mobile-views select').selectOption({label:'초대'});
+ await btn('초대').click();
  await p.locator('#team-invites').waitFor();
  await snap('invite');
  await go(meeting+'#preparations');
@@ -147,7 +147,7 @@ for(const width of [390,320,360,430]){
  await btn('마무리 저장').click();
  await btn('준비 삭제').waitFor();
  await btn('준비 삭제').click();
- await p.locator('.mobile-views select').selectOption({label:'자료'});
+ await btn('자료').click();
  await btn('요약').click();
  assert.equal(await p.locator('#meeting-summary').inputValue(),'안건 정리');
  await btn('다음 회차').click();

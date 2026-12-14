@@ -9,6 +9,7 @@ import { TodayLiveStages } from '../meeting/live/LiveMeeting';
 import { PlannerEditor } from './PlannerEditor';
 import { PlannerCalendar } from './PlannerCalendar';
 import { FocusTimer } from './FocusTimer';
+import { WeeklyStats } from './WeeklyStats';
 import { ReflectionPanel } from './ReflectionPanel';
 import { RoutinePanel } from './RoutinePanel';
 import { TaskShareDialog } from './TaskShareDialog';
@@ -245,7 +246,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   }
 
   return <>
-    <div className="planner-top" data-selected-day={!!date}>
+    <div className="planner-top" data-view={views.current} data-selected-day={!!date}>
       <div className="team-page-heading">
         <div>
           <h1 ref={heading} tabIndex={-1}>오늘</h1>
@@ -255,7 +256,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
           {visible && data && <span className="planner-weekday">{weekday.format(new Date(data.date))} · 서울</span>}
         </div>
       </div>
-      {visible && data && <div className="planner-compact-actions">{addTask}{addEvent}</div>}
+      {visible && data && <div className="planner-compact-actions" {...views.panel('일정', '할 일', '내 준비')}>{addTask}{addEvent}</div>}
       {active && <FocusTimer key={accountId} accountId={accountId} />}
       <div className="view-panel" {...views.panel('일정')}>
         <TodayLiveStages active={active} checkSession={checkSession} />
@@ -302,7 +303,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     {data && <div hidden={!visible} data-mobile-hidden={calendarOpen && visible || undefined}>
       {taskId && ![...data.tasks, ...data.extra, ...data.unplannedTasks].some(task => task.id === taskId) &&
         <p role="alert" className="team-message">이 준비를 열 수 없어요.</p>}
-      {views.navigation('오늘 보기', ['일정', '할 일', '내 준비', '루틴', '회고', 'AI', '첨부'], () => setCalendarOpen(false))}
+      {views.navigation('오늘 보기', ['일정', '할 일', '내 준비', '루틴', '회고', '통계', 'AI 초안', '내 파일'], () => setCalendarOpen(false))}
       <div className="today-columns" {...views.panel('일정', '할 일', '내 준비')}>
         <section {...views.panel('일정')} className="team-card today-schedule" aria-label={date ? '선택한 날짜 일정' : '오늘 일정'}>
           <div className="today-task-heading">
@@ -375,21 +376,26 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
             onChange={refreshReflection} dataRevision={aiRevision} />
         </div>
         <div className="view-panel" {...views.panel('회고')}>
-          <ReflectionPanel date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}
-            accountId={accountId} checkSession={checkSession} reloadToday={query.reload} dataRevision={reflectionRevision} />
+          <ReflectionPanel schedule={schedule.map(({ item, type }) => ({
+            id: item.id, title: item.title, startsAt: item.startsAt, origin: type === 'meeting' ? data.labels.get(item.teamId) ?? '팀 회차' : '개인 약속',
+          }))} date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}
+            accountId={accountId} checkSession={checkSession} reloadToday={() => { query.reload(); refreshReflection(); }} dataRevision={reflectionRevision} />
         </div>
       </div>
-      <div className="view-panel" {...views.panel('AI')}>
-        {visible && <AiPanel key={accountId} accountId={accountId} date={data.date} dataRevision={reflectionRevision} targets={[
+      <div className="view-panel" {...views.panel('통계')}>
+        <WeeklyStats key={data.date} date={data.date} checkSession={checkSession} revision={reflectionRevision} />
+      </div>
+      <div className="view-panel" {...views.panel('AI 초안')}>
+        {visible && <AiPanel selectedView={views.current === 'AI 초안' && !calendarOpen} key={accountId} accountId={accountId} date={data.date} dataRevision={reflectionRevision} targets={[
           ...[...data.tasks,...data.unplannedTasks].filter((t,i,a)=>!t.source && a.findIndex(x=>x.id===t.id)===i).map(t=>({...t,resource:'TASK' as const})),
           ...data.events.map(e=>({...e,resource:'EVENT' as const}))]} onApplied={()=>{setAiRevision(v=>v+1);refreshReflection();}}/>}
       </div>
-      <div className="view-panel" {...views.panel('첨부')}>
+      <div className="view-panel" {...views.panel('내 파일')}>
         <AttachmentPanel context={{ kind: 'personal' }} accountId={accountId} verified={visible && !query.checking}
           checkSession={checkSession} />
       </div>
     </div>}
-    {editor && active && data && <PlannerEditor kind={editor.kind} item={editor.item} date={data.date} accountId={accountId}
+    {editor && active && data && <PlannerEditor kind={editor.kind} item={editor.item} date={data.date} today={accountToday} accountId={accountId}
       checkSession={checkSession} close={() => setEditor(null)} onSaved={(message, saved) => {
         if (editor.kind === 'task') refreshReflection();
         if (saved) views.select(editor.kind === 'task' ? '할 일' : '일정');

@@ -21,16 +21,14 @@ function asTime(value: string, original: string | null): string | null {
   return value === toInputTime(original) ? original : fromInputTime(value);
 }
 
-export function PlannerEditor({ kind, item, date, accountId, checkSession, close, onSaved }: {
-  kind: PlannerKind; item: PlannerItem | null; date: string; accountId: string; checkSession: () => void;
+export function PlannerEditor({ kind, item, date, today, accountId, checkSession, close, onSaved }: {
+  kind: PlannerKind; item: PlannerItem | null; date: string; today: string; accountId: string; checkSession: () => void;
   close: () => void; onSaved: (message: string, saved?: PlannerItem) => void;
 }) {
   const [baseline, setBaseline] = useState(item);
   const [draft, setDraft] = useState(() => initialDraft(item, date));
   const [latest, setLatest] = useState<PlannerItem | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [optionsOpen, setOptionsOpen] = useState(false);
-  const options = useRef<HTMLFieldSetElement>(null);
   const pending = useRef<{ request: string; key: string } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const titleField = useRef<HTMLInputElement>(null);
@@ -44,13 +42,6 @@ export function PlannerEditor({ kind, item, date, accountId, checkSession, close
   const title = draft.title.trim();
   const longTitle = [...title].length > 120;
   const longMemo = [...draft.memo].length > 1000;
-  const memoPreview = [...draft.memo.trim().replace(/\s+/g, ' ')];
-  const summary = [
-    kind === 'task' && draft.date && `할 날짜 ${draft.date}`,
-    kind === 'task' && draft.due && `기한 ${draft.due.replace('T', ' ')} (서울)`,
-    kind === 'event' && draft.end && `종료 ${draft.end.replace('T', ' ')} (서울)`,
-    memoPreview.length > 0 && `메모 ${memoPreview.slice(0, 50).join('')}${memoPreview.length > 50 ? '…' : ''}`,
-  ].filter(Boolean).join(' · ');
   const valid = title && !longTitle && !longMemo
     && (kind === 'task' || (startsAt && !invalidTimes));
 
@@ -75,18 +66,21 @@ export function PlannerEditor({ kind, item, date, accountId, checkSession, close
     };
   }, []);
 
-  useEffect(() => {
-    if (invalidTimes || longMemo) setOptionsOpen(true);
-  }, [invalidTimes, longMemo]);
-
-  function toggleOptions() {
-    const invalid = options.current?.querySelector<HTMLInputElement>('input:invalid');
-    if (optionsOpen && invalid) {
-      invalid.reportValidity();
-      return;
-    }
-    setOptionsOpen(!optionsOpen);
+  function offset(input: string, minutes: number) {
+    if (!input) return '';
+    const result = new Date(Date.parse(input + 'Z') + minutes * 60000);
+    return Number.isFinite(result.getTime()) && result.getUTCFullYear() <= 9999 ? result.toISOString().slice(0, 16) : '';
   }
+
+  function shortcuts(field: 'date' | 'due' | 'start' | 'end', choices: [string, string][]) {
+    return <div className="date-shortcuts">
+      {choices.map(([name, value]) => <button key={name} type="button" aria-pressed={draft[field] === value}
+        disabled={!value && (field === 'start' || name.startsWith('+'))} onClick={() => change(field, value)}>{name}</button>)}
+    </div>;
+  }
+  const tomorrow = offset(today + 'T00:00', 1440).slice(0, 10);
+  const startTime = draft.start.slice(10) || 'T09:00';
+  const planned = draft.date || date;
 
   function change(field: keyof Draft, value: string) {
     setDraft(previous => ({ ...previous, [field]: value }));
@@ -131,10 +125,7 @@ export function PlannerEditor({ kind, item, date, accountId, checkSession, close
           if (signal.aborted) return;
           setDeleting(false);
           setLatest(saved);
-        } else {
-          if (error instanceof TeamApiError && error.code === 'VALIDATION_FAILED') setOptionsOpen(true);
-          throw error;
-        }
+        } else throw error;
       }
     });
   }
@@ -148,8 +139,41 @@ export function PlannerEditor({ kind, item, date, accountId, checkSession, close
           <label>{label} 제목<input ref={titleField} autoFocus required value={draft.title}
             onChange={event => change('title', event.target.value)} /></label>
           {longTitle && <p className="team-error" role="alert">제목은 120자까지 저장할 수 있어요.</p>}
-          {kind === 'event' && <label>시작 시각<input type="datetime-local" required min="0001-01-01T00:00" max="9999-12-31T23:59"
-            value={draft.start} onChange={event => change('start', event.target.value)} /></label>}
+          <div className="date-block">
+            {kind === 'task' ? <>
+              <label>할 날짜<input type="date" min="0001-01-01" max="9999-12-31" value={draft.date}
+                onChange={event => change('date', event.target.value)} /></label>
+              {shortcuts('date', [['오늘', today], ['내일', tomorrow], ['날짜 미정', '']])}
+            </> : <>
+              <label>시작 시각<input type="datetime-local" required min="0001-01-01T00:00" max="9999-12-31T23:59"
+                value={draft.start} onChange={event => change('start', event.target.value)} /></label>
+              {shortcuts('start', [['오늘', today + startTime], ['내일', tomorrow ? tomorrow + startTime : '']])}
+            </>}
+          </div>
+          <div className="date-block">
+            {kind === 'task' ? <>
+              <label>기한 (선택)<input type="datetime-local" min="0001-01-01T00:00" max="9999-12-31T23:59"
+                value={draft.due} onChange={event => change('due', event.target.value)} /></label>
+              {shortcuts('due', [['기한 없음', ''], [draft.date ? '당일 18시' : '선택일 18시', planned + 'T18:00'],
+                ['23:59', planned + 'T23:59']])}
+              <small className="team-meta">할 날짜는 일을 할 날, 기한은 끝내야 하는 시각이에요. 서울 기준이에요.</small>
+              {draft.due && draft.date && draft.due.slice(0, 10) < draft.date &&
+                <small className="team-error" role="status">기한이 할 날짜보다 빨라요.</small>}
+            </> : <>
+              <label>종료 시각 (선택)<input type="datetime-local" min="0001-01-01T00:00" max="9999-12-31T23:59"
+                value={draft.end} aria-invalid={invalidTimes || undefined} aria-describedby={invalidTimes ? 'planner-end-error' : undefined}
+                onChange={event => change('end', event.target.value)} /></label>
+              {shortcuts('end', [['종료 미정', ''], ['+30분', offset(draft.start, 30)], ['+1시간', offset(draft.start, 60)]])}
+              {invalidTimes ? <small id="planner-end-error" className="team-error" role="alert">종료 시각은 시작 시각 이후로 입력해 주세요.</small>
+                : <small className="team-meta">서울 기준 · {startsAt && endsAt ? '약속 시간 ' + Math.round((Date.parse(endsAt) - Date.parse(startsAt)) / 60000) + '분' : '시작 시각만 정해도 돼요.'}</small>}
+            </>}
+          </div>
+          <div className="planner-memo-field">
+            <label htmlFor="planner-memo">메모 (선택)</label>
+            <textarea id="planner-memo" rows={2} value={draft.memo} aria-invalid={longMemo || undefined}
+              aria-describedby={longMemo ? 'planner-memo-error' : undefined} onChange={event => change('memo', event.target.value)} />
+          </div>
+          {longMemo && <p id="planner-memo-error" className="team-error" role="alert">메모는 1,000자까지 저장할 수 있어요.</p>}
         </fieldset>}
       {latest && <div className="today-conflict">
         <p role="alert">다른 기기에서 이 항목을 바꿨어요. 최신 값을 확인해 주세요.</p>
@@ -174,35 +198,6 @@ export function PlannerEditor({ kind, item, date, accountId, checkSession, close
         {baseline && !deleting && !latest && <button type="button" className="team-text-button team-danger-text"
           disabled={action.busy} onClick={() => { setDeleting(true); action.setError(null); }}>삭제</button>}
       </div>
-      {!deleting && <>
-        <div className="planner-options-heading">
-          <button type="button" className="team-text-button" aria-expanded={optionsOpen} aria-controls="planner-options"
-            aria-describedby={!optionsOpen && summary ? 'planner-options-summary' : undefined}
-            disabled={action.busy || !!latest || invalidTimes || longMemo} onClick={toggleOptions}>
-            {optionsOpen ? '선택 항목 접기' : '선택 항목 펼치기'}
-          </button>
-          {!optionsOpen && summary && <p id="planner-options-summary" className="team-meta">{summary}</p>}
-        </div>
-        <fieldset id="planner-options" ref={options} aria-label="선택 항목" hidden={!optionsOpen}
-          disabled={action.busy || !!latest} className="planner-fields" onInvalid={() => setOptionsOpen(true)}>
-          {kind === 'task' ? <>
-            <label>할 날짜<input type="date" min="0001-01-01" max="9999-12-31" value={draft.date}
-              onChange={event => change('date', event.target.value)} /></label>
-            <label>기한 (선택)<input type="datetime-local" min="0001-01-01T00:00" max="9999-12-31T23:59"
-              value={draft.due} onChange={event => change('due', event.target.value)} /></label>
-          </> : <label>종료 시각 (선택)<input type="datetime-local" min="0001-01-01T00:00" max="9999-12-31T23:59"
-            value={draft.end} aria-invalid={invalidTimes || undefined} aria-describedby={invalidTimes ? 'planner-end-error' : undefined}
-            onChange={event => change('end', event.target.value)} /></label>}
-          {invalidTimes && <p id="planner-end-error" className="team-error" role="alert">종료 시각은 시작 시각 이후로 입력해 주세요.</p>}
-          <p className="team-meta">{kind === 'task' ? '할 날짜와 기한은 각각 비워 둘 수 있어요. 시각은 서울 기준이에요.' : '시작·종료는 서울 기준이에요.'}</p>
-          <div className="planner-memo-field">
-            <label htmlFor="planner-memo">메모 (선택)</label>
-            <textarea id="planner-memo" rows={2} value={draft.memo} aria-invalid={longMemo || undefined}
-              aria-describedby={longMemo ? 'planner-memo-error' : undefined} onChange={event => change('memo', event.target.value)} />
-          </div>
-          {longMemo && <p id="planner-memo-error" className="team-error" role="alert">메모는 1,000자까지 저장할 수 있어요.</p>}
-        </fieldset>
-      </>}
     </form>
   </dialog>;
 }

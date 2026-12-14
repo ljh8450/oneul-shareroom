@@ -3,6 +3,7 @@ import { readTeamJson, write } from '../../shared/api/http';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 import { RequestError } from '../../shared/ui/RequestError';
 import { teamApiPath, type TeamMember } from './teamApi';
+import { teamPath } from '../../teamEntry';
 import { RichText } from '../RichText';
 import './board.css';
 
@@ -94,7 +95,7 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
         {visible.map(g => <article key={g.id}><strong>{g.title}</strong>
           <p className="team-meta">{labels[g.state]} · {name(g.owner)} {g.due && ' · ' + g.due}
             {g.due && g.due < today && g.state !== 'DONE' && ' · 기한 지남'}</p>
-          {g.notes && <details><summary>메모</summary><RichText text={g.notes} /></details>}
+          {g.notes && <RichText text={g.notes} />}
           <button className="team-text-button" onClick={() => { notify(''); edit(g); }}>수정</button></article>)}
       </>)}
       {tab === '응원' && <>
@@ -108,9 +109,9 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
         <p className="team-meta">받는 팀 모두에게 보여요. 대상마다 하루 한 번 보낼 수 있어요.</p>
         <button className="team-primary" disabled={!target} onClick={() => submit(target.startsWith('team/')
           ? {action:'send',partner:target.slice(5),phrase} : {action:'cheer',target,phrase}, '응원을 보냈어요.')}>응원 보내기</button>
-        <details><summary>이번 주 받은 응원 · {cheers.length}</summary>
+        <h3>이번 주 받은 응원 · {cheers.length}</h3>
         {cheers.map((c,i) => <article key={i}><strong>{c.phrase}</strong>
-          <p>{c.partner ?? name(c.author)} → {c.target ? name(c.target) : '우리 팀'} · {c.day}</p></article>)}</details>
+          <p>{c.partner ?? name(c.author)} → {c.target ? name(c.target) : '우리 팀'} · {c.day}</p></article>)}
       </>}
       {tab === '이번 주' && <div className="board-week"><h3>이번 주 달성 {achieved.length}건 · 받은 응원 {cheers.length}건</h3>
         <p>월요일부터 오늘까지 · 서울 기준</p>
@@ -118,9 +119,20 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
         <p>{done && done === goals.length ? '모든 목표를 달성했어요! ' : ''}전체 {goals.length}건 중 {done}건 완료</p>
         {achieved.map(g => <p key={g.id}>✓ {g.title} · {name(g.owner)}</p>)}</div>}
       {leader && tab === '팀 연결' && <>
-        <p>상대 팀장에게 우리 팀 코드를 알려주세요. 연결을 수락하면 팀 이름과 응원 문구만 공유해요.</p>
-        <label>우리 팀 코드<input readOnly onFocus={e => e.target.select()} value={teamId} /></label>
-        <label>상대 팀 코드<input value={partner} onChange={e => connect(e.target.value.trim())} /></label>
+        <p>상대 팀장에게 우리 팀 주소를 보내세요. 연결을 수락하면 팀 이름과 응원 문구만 공유해요.</p>
+        <button className="team-secondary" type="button" onClick={async () => {
+          try { await navigator.clipboard.writeText(location.origin + teamPath(teamId)); notify('팀 주소를 복사했어요.'); }
+          catch { notify('브라우저 주소창에서 이 팀의 주소를 복사해 주세요.'); }
+        }}>우리 팀 주소 복사</button>
+        <label>상대 팀 주소<input value={partner ? '상대 팀 주소 확인됨' : ''} autoComplete="off"
+          placeholder="받은 팀 주소 붙여넣기" onChange={event => {
+            const value = event.target.value.trim();
+            const path = value.startsWith(location.origin + '/') ? value.slice(location.origin.length) : '';
+            const id = /^\/teams\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})(?:#.*)?$/i.exec(path)?.[1];
+            connect(id ?? '');
+            notify(!value ? '' : !id ? '우리 서비스의 팀 주소를 붙여넣어 주세요.' : id === teamId ? '우리 팀 주소예요.' : '');
+          }}/></label>
+        {partner && <button className="team-text-button" type="button" onClick={() => {connect('');notify('');}}>다시 입력</button>}
         <button className="team-primary" disabled={!partner || partner === teamId}
           onClick={() => submit({action:'request',partner},'상대 팀에 요청했어요.')}>연결 요청</button>
         {links.map(l => <article key={l.id}><strong>{l.name}</strong>

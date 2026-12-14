@@ -223,9 +223,14 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
       </div>
       {myMembership && <ChatButton label="통화 채팅" open={() => setChatOpen(true)}/>}
     </div>
-    {views.navigation('회차 보기', ['일정', '준비', '자료', ...(myMembership ? ['실시간', '피드백', '초안'] : []),
-      ...(available ? ['출석', '회의록', ...(myMembership ? ['AI'] : [])] : []),
-      ...(open && myMembership ? ['시간 조율'] : []), ...(leader ? ['공지'] : []), '공유 할 일', '양식', '첨부'])}
+    {views.navigation('회차 보기', [
+      ['일정', ['일정', ...(open && myMembership ? ['시간 조율'] : []), ...(leader ? ['공지'] : [])]],
+      ['준비', ['준비', '공유 할 일']],
+      ['자료', ['자료', '첨부', '양식']],
+      ['실시간', myMembership ? ['실시간', '피드백'] : []],
+      ['기록', [...(available ? ['회의록', '출석'] : []), ...(myMembership ? ['초안'] : []),
+        ...(available && myMembership ? ['AI'] : [])]],
+    ])}
     {views.current !== '실시간' && <button type="button" className="team-primary return-call" onClick={() => {
       views.select('실시간');
       requestAnimationFrame(() => document.querySelector('[data-call-active]')?.scrollIntoView({ block: 'center' }));
@@ -328,7 +333,7 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
       </div>
     </div>}
     <div className="view-panel" {...views.panel('AI')}>
-        {verified && myMembership && meeting.status !== 'CANCELED' && <AiPanel key={accountId+id} accountId={accountId} teamId={teamId} meetingId={id} memberId={myMembership.membershipId} previousMeetingId={meeting.previousMeetingId} leader={leader} materials={materials}
+        {verified && myMembership && meeting.status !== 'CANCELED' && <AiPanel selectedView={views.current === 'AI'} key={accountId+id} accountId={accountId} teamId={teamId} meetingId={id} memberId={myMembership.membershipId} previousMeetingId={meeting.previousMeetingId} leader={leader} materials={materials}
         onApplied={()=>setCoordinationRevision(v=>v+1)}/>}
     </div>
     <div className="view-panel" {...views.panel('초안')}>

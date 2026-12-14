@@ -115,7 +115,10 @@ export async function exerciseLiveMeeting({ page, signIn, address, output }) {
   await button(member, '통화 채팅').click();
   await region(member,'회차 채팅').getByText(offlineMessage, { exact: true }).waitFor();
   await button(member,'채팅 닫기').click();
-  const view = label => member.getByLabel('회차 보기 더보기').selectOption({ label });
+  const view = async label => {
+    await member.getByRole('button',{name:'실시간',exact:true}).click();
+    if (label !== '실시간') await member.getByRole('button',{name:label,exact:true}).click();
+  };
   await view('피드백');
 
   const memberFeedback = region(member, '질문과 피드백');
@@ -267,6 +270,6 @@ async function verifyLoadedHistory({ leader, member, write, address, room }) {
   assert.equal(await chat.getByRole('listitem').count(), 41);
   await button(member,'채팅 닫기').click();
   await member.setViewportSize({width:390,height:844});
-  await member.getByLabel('회차 보기 더보기').selectOption({ label:'실시간' });
+  await member.getByRole('button',{name:'실시간',exact:true}).click();
   console.log('PASS #48 live refresh preserves loaded history and updates feedback shifted to a third page');
 }

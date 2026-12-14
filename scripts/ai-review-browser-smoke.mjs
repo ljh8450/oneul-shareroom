@@ -20,10 +20,11 @@ export async function exerciseAiReview({page,signIn,address,output}) {
     }
   });
   await tab.goto(address+'/today');await signIn(tab,'repeat-e');await tab.getByRole('heading',{name:'오늘',exact:true}).waitFor();
-  const panel=tab.locator('details.ai-review');
-  await panel.locator('summary').first().click();
-  const kind=panel.getByLabel('초안 종류');
-  await kind.selectOption('INK_OR_SKETCH');
+  const panel=tab.locator('.ai-review');
+  await panel.scrollIntoViewIfNeeded();
+  const kind=value=>panel.locator('[data-kind="'+value+'"]').click();
+  const compose=()=>panel.getByRole('button',{name:'새 초안',exact:true}).click();
+  await kind('INK_OR_SKETCH');
   await panel.getByLabel('사진 추가').setInputFiles({name:'original.png',mimeType:'image/png',
     buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+lCf0AAAAASUVORK5CYII=','base64')});
   const canvas=panel.getByLabel('필기 또는 영역 선택');
@@ -37,8 +38,8 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await canvas.scrollIntoViewIfNeeded();Object.assign(bounds,await canvas.boundingBox());await drag(.05,.1,.8,.7);
   const stored=()=>tab.evaluate(()=>Object.entries(localStorage).map(([k,v])=>k.startsWith('shareroom.ink.')?JSON.parse(v).sketch:null).find(s=>s?.strokes.length));
   const original=await stored();assert.ok(original?.area?.width>.5);
-  await tab.setViewportSize({width:1040,height:820});await tab.reload();
-  await panel.locator('summary').first().click();await kind.selectOption('INK_OR_SKETCH');await canvas.waitFor();
+  await tab.setViewportSize({width:1040,height:820});await tab.reload();await panel.scrollIntoViewIfNeeded();
+  await kind('INK_OR_SKETCH');await canvas.waitFor();
   assert.deepEqual(await stored(),original);assert.ok(original.photo.startsWith('data:image/png'));
   const requestInk=panel.getByRole('button',{name:'초안 요청',exact:true});
   await panel.getByRole('checkbox',{name:/외부 AI 처리/}).check();
@@ -47,7 +48,7 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   assert.ok(await requestInk.isDisabled());
   await panel.getByRole('button',{name:'이전 필기 계속 사용'}).click();
   assert.deepEqual(await stored(),original);
-  await panel.getByLabel('원문과 요청').fill('필기 중 선택한 부분의 일정을 정리');
+  await panel.getByLabel('AI에게 부탁할 일').fill('필기 중 선택한 부분의 일정을 정리');
   await panel.getByRole('checkbox',{name:/외부 AI 처리/}).check();await panel.getByRole('button',{name:'초안 요청',exact:true}).click();
   const review=panel.getByRole('region',{name:'초안 검토'});
   await review.getByText(/AI 연결을 확인할 수 없어요/).waitFor({timeout:20000});
@@ -61,13 +62,13 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await review.screenshot({path:resolve(output,'provider-denied.png')});
   await review.getByRole('button',{name:'같은 작업 다시 시도'}).click();
   await review.getByRole('checkbox',{name:'보고서 검토'}).check({timeout:20000});
-  await review.getByText('사용한 원본').click();
+  await review.getByText('사용한 원본 보기').click();
   const preview=review.getByAltText('AI 분석용 필기');
   await preview.evaluate(img=>img.decode());
   assert.equal(await preview.evaluate(img=>img.naturalWidth),Math.round(900*original.area.width));
   assert.equal(await review.getByAltText('사진 원본').getAttribute('src'),original.photo);
-  await review.locator('details').first().screenshot({path:resolve(output,'ink-source.png')});
-  await review.getByText('사용한 원본').click();
+  await review.locator('.ai-source').first().screenshot({path:resolve(output,'ink-source.png')});
+  await review.getByText('결과로 돌아가기').click();
   await review.screenshot({path:resolve(output,'provider-recovered.png')});
   console.log('PASS provider access denial, safe message and retry');
   assert.equal(await review.getByRole('button',{name:'선택한 변경 적용'}).isDisabled(),true);
@@ -89,8 +90,8 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await undo.click();await review.getByText('적용 1 · 되돌림').waitFor();
   await review.screenshot({path:resolve(output,'ink-undo.png')});
   await review.getByRole('button',{name:'생성 결과 삭제'}).click();
-  await review.getByText('사용한 원본').click();await review.getByRole('link',{name:'원본 획 내려받기'}).waitFor();
-  await kind.selectOption('PERSONAL_AUDIO');
+  await review.getByText('사용한 원본 보기').click();await review.getByRole('link',{name:'원본 획 내려받기'}).waitFor();
+  await compose();await kind('PERSONAL_AUDIO');
   // Model a browser whose implicit default is outside the server's accepted formats.
   await tab.evaluate(() => {
     const NativeRecorder = window.MediaRecorder;
@@ -122,9 +123,9 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await review.getByText(/수정 전 전사를 기준/).waitFor({state:'hidden'});
   assert.equal(await review.getByLabel('전사 수정').inputValue(),'브라우저에서 고친 전사');
   await tab.addInitScript(()=>{navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Denied','NotAllowedError');};});
-  await tab.reload();await panel.locator('summary').first().click();await kind.selectOption('PERSONAL_AUDIO');
+  await tab.reload();await panel.scrollIntoViewIfNeeded();await kind('PERSONAL_AUDIO');
   await panel.getByRole('button',{name:'녹음 시작'}).click();await panel.getByText(/녹음을 시작할 수 없어요/).waitFor();
-  await panel.getByLabel('원문과 요청').fill('마이크 권한 거절 후 텍스트 입력');
+  await panel.getByLabel('AI에게 부탁할 일').fill('마이크 권한 거절 후 텍스트 입력');
   await tab.evaluate(() => {
     MediaRecorder.isTypeSupported = type => type === 'audio/ogg';
     window.micRequests = 0;
@@ -136,16 +137,15 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await panel.getByRole('button',{name:'녹음 시작'}).click();
   await panel.getByText(/사용할 수 있는 녹음 형식이 없어요/).waitFor();
   assert.equal(await tab.evaluate(() => window.micRequests), 0);
-  await panel.getByLabel('원문과 요청').fill('지원 형식이 없을 때 텍스트 입력');
+  await panel.getByLabel('AI에게 부탁할 일').fill('지원 형식이 없을 때 텍스트 입력');
   console.log('PASS explicit supported recording MIME and text fallback before microphone access');
   console.log('PASS ink strokes and selected area across rotation/reload, selected apply/undo, retained input, virtual microphone cancellation, recorded-audio transcription/edit and text recovery');
   const routines = tab.getByRole('region', {name:'반복 루틴'});
   await routines.getByRole('button', {name:'예시 루틴 추가'}).click();
   await routines.getByLabel('오늘 루틴').selectOption({label:'기본 생활 루틴'});
-  await kind.selectOption('PERSONAL_PLAN');
-  const target = panel.getByLabel('변경 대상');
-  await target.selectOption({label:'루틴 · 영어 읽기'});
-  await panel.getByLabel('원문과 요청').fill('오늘 읽기 루틴 수정');
+  await kind('PERSONAL_PLAN');
+  await panel.getByRole('radio',{name:'루틴 · 영어 읽기'}).check();
+  await panel.getByLabel('AI에게 부탁할 일').fill('오늘 읽기 루틴 수정');
   await panel.getByRole('checkbox',{name:/외부 AI 처리/}).check();
   await panel.getByRole('button',{name:'초안 요청',exact:true}).click();
   const edit = review.getByRole('group',{name:'루틴 수정',exact:true});
@@ -161,8 +161,9 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   const restored = routines.getByRole('listitem').filter({hasText:'영어 읽기'});
   await restored.getByText('미완료',{exact:true}).waitFor();
   assert.equal(await restored.getByLabel('오늘 진행 메모').inputValue(),'');
-  await target.selectOption('');
-  await panel.getByLabel('원문과 요청').fill('전체유형에서 새 루틴 만들기');
+  await compose();await panel.getByRole('radio',{name:'새로 만들기'}).check();
+  await panel.getByLabel('AI에게 부탁할 일').fill('전체유형에서 새 루틴 만들기');
+  await panel.getByRole('checkbox',{name:/외부 AI 처리/}).check();
   await panel.getByRole('button',{name:'초안 요청',exact:true}).click();
   const create = review.getByRole('group',{name:'루틴 추가',exact:true});
   await create.getByRole('checkbox',{name:'후속 작업'}).check();

@@ -15,6 +15,7 @@ export function ProfileSettings({ account, active, checkSession, accountDeleted 
 }) {
   const action = useTeamAction(checkSession);
   const [draft, setDraft] = useState<string | null>(null);
+  const [copied, setCopied] = useState('');
   const [saved, setSaved] = useState(false);
   const displayName = (draft ?? account.displayName).trim();
 
@@ -57,7 +58,11 @@ export function ProfileSettings({ account, active, checkSession, accountDeleted 
         <span aria-hidden="true">›</span>
       </a>
     </section>
-      <details className="account-identifier"><summary>내 계정 ID</summary><code>{account.id}</code></details>
+      <button type="button" className="team-text-button" onClick={async () => {
+        try { await navigator.clipboard.writeText(account.id); setCopied('고객센터 문의용 계정 번호를 복사했어요.'); }
+        catch { setCopied('브라우저의 복사 권한을 확인하세요.'); }
+      }}>고객센터용 계정 번호 복사</button>
+      {copied && <p role="status">{copied}</p>}
     </div>
     <div className="view-panel" {...views.panel('도움말')}>
       <section className="team-card team-settings">

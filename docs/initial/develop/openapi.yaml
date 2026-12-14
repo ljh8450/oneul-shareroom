@@ -359,6 +359,52 @@ paths:
       x-priority: "상"
       x-feature-ids: [TEAM-01]
       x-design-status: "파일럿 계약"
+  /api/friends/invitations:
+    post:
+      tags: ["발표와 채팅"]
+      operationId: issueFriendInvite
+      summary: "24시간 일회용 친구 초대 발급 및 이전 링크 만료"
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      responses:
+        "200":
+          description: "친구 링크의 URL 프래그먼트에 사용할 토큰"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expiresAt]
+                properties:
+                  token: { type: string }
+                  expiresAt: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/friends/invitations/preview:
+    post:
+      tags: ["발표와 채팅"]
+      operationId: previewFriendInvite
+      summary: "친구 요청 전에 초대한 사람 확인"
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, maxLength: 64 }
+      responses:
+        "200":
+          description: "초대한 사람의 표시 이름과 본인 여부"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [displayName, self]
+                properties:
+                  displayName: { type: string }
+                  self: { type: boolean }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/friends:
     get:
       tags: ["발표와 채팅"]
@@ -378,17 +424,17 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [id, displayName, codeSuffix, status]
+                      required: [id, displayName, note, status]
                       properties:
                         id: { type: string, format: uuid, description: "친구 관계 ID" }
                         displayName: { type: string }
-                        codeSuffix: { type: string, minLength: 6, maxLength: 6 }
+                        note: { type: [string, "null"], maxLength: 40, description: "본인에게만 보이는 메모" }
                         status: { type: string, enum: [SENT, RECEIVED, FRIEND] }
         "401": { $ref: "#/components/responses/Unauthenticated" }
     post:
       tags: ["발표와 채팅"]
       operationId: requestFriend
-      summary: "계정 ID로 친구 요청 보내기"
+      summary: "일회용 링크로 친구 요청 보내기 (이전 클라이언트의 계정 ID도 지원)"
       security:
         - sessionCookie: []
           csrfHeader: []
@@ -398,8 +444,11 @@ paths:
           application/json:
             schema:
               type: object
-              required: [accountId]
+              oneOf:
+                - required: [token]
+                - required: [accountId]
               properties:
+                token: { type: string, maxLength: 64 }
                 accountId: { type: string, format: uuid }
       responses:
         "204": { description: "친구 요청을 보냄" }
@@ -425,6 +474,28 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/friends/{id}:
+    patch:
+      tags: ["발표와 채팅"]
+      operationId: updateFriendNote
+      summary: "본인만 보는 친구 메모 수정"
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      parameters:
+        - $ref: "#/components/parameters/FriendshipId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: [string, "null"], maxLength: 40 }
+      responses:
+        "204": { description: "저장 또는 비움" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
     delete:
       tags: ["발표와 채팅"]
       operationId: endFriendship
@@ -862,6 +933,29 @@ paths:
       x-feature-ids: [TEAM-02]
       x-design-status: "파일럿 계약"
   /api/teams/{teamId}/members/{membershipId}:
+    patch:
+      tags: ["팀"]
+      operationId: updateMemberPosition
+      summary: "팀장이 공개 직책 수정 (권한 유지)"
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MembershipId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [positionLabel]
+              properties:
+                positionLabel: { type: [string, "null"], maxLength: 24 }
+      responses:
+        "204": { description: "저장 또는 비움" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
     delete:
       tags: ["팀"]
       summary: "멤버 제외 또는 본인 탈퇴"
@@ -6202,7 +6296,7 @@ paths:
     get:
       tags: ["AI와 입력 원본"]
       operationId: listAiJobs
-      summary: "개인 또는 회차의 내 작업"
+      summary: "개인 또는 회차의 AI 초안 요청 기록"
       parameters:
         - {name: teamId, in: query, schema: {type: string, format: uuid}}
         - {name: meetingId, in: query, schema: {type: string, format: uuid}}
@@ -6211,7 +6305,7 @@ paths:
           description: "개인 또는 회차의 내 작업"
           content:
             application/json:
-              schema: {type: array, items: {type: object, required: [id, kind, status], properties: {id: {type: string, format: uuid}, kind: {type: string}, status: {type: string}}}}
+              schema: {type: array, items: {type: object, required: [id, kind, status, createdAt], properties: {id: {type: string, format: uuid}, kind: {type: string}, status: {type: string}, createdAt: {type: string, format: date-time}}}}
     post:
       tags: ["AI와 입력 원본"]
       summary: "원문 기반 초안·전사·정리 작업 요청"
@@ -7610,6 +7704,7 @@ components:
         role:
           type: string
           enum: [LEADER, MEMBER]
+        positionLabel: { type: string, maxLength: 24 }
     TeamDetail:
       type: object
       additionalProperties: false
@@ -8597,6 +8692,12 @@ components:
         targetDate:
           type: string
           format: date
+        scheduleIds:
+          type: array
+          uniqueItems: true
+          maxItems: 50
+          items: { type: string, format: uuid }
+          description: "그날의 개인 약속과 팀 회차 중 선택. 빈 배열은 하루 전체, 생략하면 기존 선택 유지"
         moveTasks:
           type: array
           items:
@@ -8619,6 +8720,20 @@ components:
         targetDate:
           type: string
           format: date
+        scheduleIds:
+          type: array
+          uniqueItems: true
+          maxItems: 50
+          items: { type: string, format: uuid }
+          description: "그날의 개인 약속과 팀 회차 중 선택. 빈 배열은 하루 전체, 생략하면 기존 선택 유지"
+        movedTasks:
+          type: array
+          items:
+            type: object
+            required: [title, targetDate]
+            properties:
+              title: { type: string }
+              targetDate: { type: string, format: date }
         movedTaskIds:
           type: array
           items:

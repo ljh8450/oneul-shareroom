@@ -414,8 +414,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await text(leader, '자료의 공개를 철회했어요.').waitFor();
   for (const url of [detail, next, team]) {
     await member.goto(url);
-    if (url === team) await field(member, '팀 보기 더보기').selectOption('자료');
-    else await button(member, '자료').click();
+    await button(member, '자료').click();
     await heading(member, url === team ? '팀 자료' : '회차 자료').waitFor();
     assert.equal(await member.getByRole('checkbox', { name: '발표 양식', exact: true }).count(), 0);
   }
@@ -477,7 +476,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await text(member, '취소').waitFor();
   await member.goto(team);
   await active(member).getByText('열린 회차가 없어요.').waitFor();
-  await field(member, '팀 보기 더보기').selectOption('지난 회차');
+  await button(member, '지난 회차').click();
   await heading(member, '지난 회차').waitFor();
   console.log('PASS meeting confirmation dialogs close during refresh and on error, reopen after retry, and clear on access denial');
   console.log('PASS AT-09 mobile cancellation, canceled direct URL and history');

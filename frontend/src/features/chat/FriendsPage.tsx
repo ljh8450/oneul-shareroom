@@ -1,3 +1,5 @@
+import { QRCodeSVG } from 'qrcode.react';
+import { clearFriendInvite, friendInvite } from '../../teamEntry';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { TeamApiError, teamErrorMessage, write } from '../../shared/api/http';
@@ -6,56 +8,87 @@ import { PageHeading } from '../../shared/ui/PageHeading';
 import { RequestError } from '../../shared/ui/RequestError';
 import { ChatDock, readForViewer, Room } from './Chat';
 
-type Friend = { id: string; displayName: string; codeSuffix: string; status: 'FRIEND' | 'RECEIVED' | 'SENT' };
+type Friend = { id: string; displayName: string; note: string | null; status: 'FRIEND' | 'RECEIVED' | 'SENT' };
 type Props = { accountId: string; checkSession: () => void };
 const phone = matchMedia('(max-width:767px)');
 
-function AddFriend({ accountId, checkSession, close, sent }: Props & { close: () => void; sent: () => void }) {
+function AddFriend({ accountId, checkSession, close, sent, token }: Props & {
+  close: () => void; sent: () => void; token: string | null;
+}) {
   const box = useRef<HTMLDialogElement>(null);
-  const code = useRef<HTMLTextAreaElement>(null);
-  const [value, setValue] = useState('');
+  const [link, setLink] = useState('');
   const [hint, setHint] = useState('');
   const action = useTeamAction(checkSession);
+  const preview = useCallback(async (signal: AbortSignal) => {
+    const response = await write('/api/friends/invitations/preview', accountId, signal,
+      {method: 'POST', body: JSON.stringify({token})});
+    return await response.json() as {displayName: string; self: boolean};
+  }, [accountId, token]);
+  const query = useTeamQuery(preview, !!token, checkSession, false);
+  const peer = query.result.kind === 'ready' ? query.result.data : null;
   useEffect(() => {
     const dialog = box.current!;
     dialog.showModal();
     return () => dialog.close();
   }, []);
-  const peer = value.trim().toLowerCase();
-  const error = action.error instanceof TeamApiError && action.error.status === 409
-    ? '이미 친구이거나 요청이 진행 중이에요. 목록을 확인하세요.'
-    : action.error instanceof TeamApiError && [400,404].includes(action.error.status)
-      ? '친구의 계정 ID를 다시 확인해 주세요.' : action.error ? teamErrorMessage(action.error) : '';
-  return <dialog className="team-dialog friend-add" ref={box} aria-label="친구 추가" onCancel={close}>
-    <h2>친구 추가</h2>
-    <p>서로 계정 ID를 교환하고 요청을 수락하면 둘만의 채팅을 시작할 수 있어요.</p>
-    <label>내 계정 ID<textarea rows={2} readOnly ref={code} value={accountId} onClick={e => e.currentTarget.select()} /></label>
-    <button className="chat-link" type="button" onClick={async () => {
-      try { await navigator.clipboard.writeText(accountId); setHint('복사했어요.'); }
-      catch { code.current?.select(); setHint('선택한 ID를 직접 복사하세요.'); }
-    }}>내 ID 복사</button> <small role="status">{hint}</small>
-    <form onSubmit={event => {
-      event.preventDefault();
-      if (!peer || peer === accountId) return;
-      void action.run(async signal => {
-        await write('/api/friends', accountId, signal, {method:'POST',body:JSON.stringify({accountId:peer})});
-        if (!signal.aborted) sent();
-      });
-    }}>
-      <label>친구 계정 ID<input value={value} onChange={e => {setValue(e.target.value);action.setError(null);}}
-        required maxLength={64} autoComplete="off" placeholder="친구에게 받은 ID 붙여넣기"/></label>
-      {(peer === accountId || error) && <p role="alert">{peer === accountId ? '내 ID는 추가할 수 없어요.' : error}</p>}
-      <div className="friend-actions">
-        <button type="button" className="team-secondary" onClick={close}>취소</button>
-        <button type="submit" className="team-primary" disabled={action.busy || !peer || peer === accountId}>요청 보내기</button>
-      </div>
-    </form>
+  const error = action.error ?? (token && query.result.kind === 'error' ? query.result.error : null);
+  return <dialog className="team-dialog friend-add" ref={box} aria-label="친구 추가"
+    onCancel={e => { e.preventDefault(); if (!action.busy) close(); }}>
+    <h2>{token ? '친구 초대' : '친구 추가'}</h2>
+    {token ? <>
+      {peer ? peer.self ? <p>내가 만든 초대예요. 친구에게 링크를 보내 주세요.</p> : <>
+        <p><strong>{peer.displayName}</strong> 님에게 친구 요청을 보낼까요? 상대가 수락하면 둘만의 대화를 시작할 수 있어요.</p>
+        <button type="button" className="team-primary" disabled={action.busy || query.checking} onClick={() => {
+          void action.run(async signal => {
+            await write('/api/friends', accountId, signal, {method:'POST', body:JSON.stringify({token})});
+            if (!signal.aborted) sent();
+          });
+        }}>요청 보내기</button>
+      </> : !error && <p role="status">초대 확인 중…</p>}
+    </> : <>
+      <p>링크를 보내거나 QR 코드를 보여 주세요. 친구가 요청을 보내면 내가 수락해요.</p>
+      {!link ? <>
+        <p className="team-meta">한 명만 24시간 안에 쓸 수 있어요. 새로 만들면 이전 링크는 만료돼요.</p>
+        <button className="team-primary" type="button" disabled={action.busy} onClick={() => void action.run(async signal => {
+          const response = await write('/api/friends/invitations', accountId, signal, {method:'POST'});
+          const invite = await response.json();
+          if (!signal.aborted) setLink(location.origin + '/friends#invite=' + invite.token);
+        })}>초대 링크와 QR 만들기</button>
+      </> : <>
+        <QRCodeSVG value={link} size={192} marginSize={4} title="친구 초대 QR 코드"/>
+        <p className="team-meta">발급 후 24시간 · 한 명만 사용 가능</p>
+        <div className="friend-actions">
+          <button className="team-primary" type="button" onClick={async () => {
+            try { await navigator.clipboard.writeText(link); setHint('초대 링크를 복사했어요.'); }
+            catch { setHint('복사 권한을 확인하거나 QR 코드를 보여 주세요.'); }
+          }}>링크 복사</button>
+          {navigator.share && <button className="team-secondary" type="button" onClick={async () => {
+            try { await navigator.share({title:'오늘, 공유함 친구 초대', url: link}); }
+            catch (e) { if (!(e instanceof DOMException && e.name === 'AbortError')) setHint('링크 복사를 이용해 주세요.'); }
+          }}>공유하기</button>}
+        </div>
+        <p role="status">{hint}</p>
+      </>}
+    </>}
+    {error != null && <p role="alert" className="team-error">{error instanceof TeamApiError && error.status === 409
+      ? '이미 친구이거나 요청이 진행 중이에요. 목록을 확인하세요.'
+      : error instanceof TeamApiError && error.status === 404 ? '만료되었거나 이미 쓴 초대예요. 새 링크를 요청하세요.'
+      : teamErrorMessage(error)}</p>}
+    {token && query.result.kind === 'error' && <button className="team-secondary" onClick={query.reload}>다시 확인</button>}
+    <button type="button" className="team-text-button" disabled={action.busy} onClick={close}>닫기</button>
   </dialog>;
 }
 
 export function FriendsPage({ accountId, checkSession }: Props) {
   const [mobile, setMobile] = useState(phone.matches);
-  const [adding, add] = useState(false);
+  const token = friendInvite();
+  const [adding, add] = useState(!!token);
+  useEffect(() => {
+    if (token) add(true);
+  }, [token]);
+  const [note, setNote] = useState('');
+  const [confirm, setConfirm] = useState(false);
+  function closeInvite() { clearFriendInvite(); add(false); }
   const [selected, select] = useState('');
   const [removing, remove] = useState('');
   const [notice, notify] = useState('');
@@ -96,7 +129,7 @@ export function FriendsPage({ accountId, checkSession }: Props) {
 
   const close = () => select('');
   const room = active && <Room space="친구 채팅" title={active.displayName}
-    audience={'두 사람만 볼 수 있어요 · ID 끝자리 ' + active.codeSuffix}
+    audience={active.note ? '내 메모 · ' + active.note : '두 사람만 볼 수 있어요'}
     path={'/api/friends/' + active.id + '/chat'} {...{ accountId, checkSession, close }} />;
   return <>
     <div className="team-page-heading chat-heading">
@@ -113,7 +146,7 @@ export function FriendsPage({ accountId, checkSession }: Props) {
         {requests.length > 0 && <div className="friend-requests">
           <h3>친구 요청</h3>
           {requests.map(p => <div key={p.id}>
-            <strong>{p.displayName}</strong> <small>· {p.codeSuffix}</small>
+            <strong>{p.displayName}</strong>
             <div className="friend-actions">
               {p.status === 'RECEIVED' ? <>
                 <button className="team-primary" disabled={action.busy} onClick={() => change(p,true)}>수락</button>
@@ -124,21 +157,36 @@ export function FriendsPage({ accountId, checkSession }: Props) {
           </div>)}
         </div>}
         {!contacts.length && query.result.kind === 'ready' &&
-          <p>친구 추가에서 내 ID를 공유하거나 친구에게 요청을 보내세요.</p>}
+          <p>친구 추가에서 링크나 QR 코드로 친구를 초대하세요.</p>}
         {contacts.map(p => <div className="friend-row" key={p.id}>
           <button type="button" className="friend-contact" aria-pressed={active?.id === p.id}
             onClick={() => {select(p.id);notify('');remove('');}}>
             <span className="chat-avatar" aria-hidden="true">{[...p.displayName][0]}</span>
-            <span>{p.displayName}<small>ID 끝자리 {p.codeSuffix}</small></span>
+            <span>{p.displayName}{p.note && <small>{p.note}</small>}</span>
           </button>
           <button className="friend-manage" type="button" aria-expanded={removing === p.id}
-            aria-label={p.displayName+' 친구 관리'} onClick={() => remove(removing === p.id ? '' : p.id)}>•••</button>
+            aria-label={p.displayName+' 친구 관리'} onClick={() => { setConfirm(false); setNote(p.note ?? ''); remove(removing === p.id ? '' : p.id); }}>관리</button>
           {removing === p.id && <div className="friend-confirm">
+            {confirm ? <>
             <p>친구를 해제하면 두 사람 모두 이 대화를 다시 열 수 없어요.</p>
             <div className="friend-actions">
-              <button className="team-secondary" onClick={() => remove('')}>취소</button>
+              <button className="team-secondary" onClick={() => setConfirm(false)}>취소</button>
               <button className="team-danger" disabled={action.busy} onClick={() => change(p,false)}>친구 해제</button>
             </div>
+            </> : <form onSubmit={event => {
+              event.preventDefault();
+              void action.run(async signal => {
+                await write('/api/friends/' + p.id, accountId, signal, {method:'PATCH', body:JSON.stringify({note:note.trim() || null})});
+                if (!signal.aborted) { remove(''); notify('친구 메모를 저장했어요.'); query.reload(); }
+              });
+            }}>
+              <label>나만 보는 메모 (선택)<input value={note} onChange={e => setNote(e.target.value)} disabled={action.busy}
+                maxLength={40} placeholder="예) 월요 독서 모임"/></label>
+              <div className="friend-actions">
+                <button className="team-primary" disabled={action.busy}>메모 저장</button>
+                <button type="button" className="team-text-button team-danger-text" onClick={() => setConfirm(true)}>친구 해제</button>
+              </div>
+            </form>}
           </div>}
         </div>)}
       </section>
@@ -148,7 +196,7 @@ export function FriendsPage({ accountId, checkSession }: Props) {
           <p>{contacts.length ? '왼쪽에서 대화할 친구를 선택하세요.' : '친구 요청이 수락되면 여기서 대화할 수 있어요.'}</p>
         </div>}</div>}
     </div>
-    {adding && <AddFriend {...{accountId,checkSession}} close={() => add(false)}
-      sent={() => { add(false); notify('친구 요청을 보냈어요.'); query.reload(); }}/>}
+    {adding && <AddFriend key={token ?? 'create'} {...{accountId,checkSession,token}} close={closeInvite}
+      sent={() => { closeInvite(); notify('친구 요청을 보냈어요.'); query.reload(); }}/>}
   </>;
 }

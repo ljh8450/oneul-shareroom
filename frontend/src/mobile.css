@@ -206,11 +206,7 @@
   .calendar-day small { display: none; }
   .planner-calendar .calendar-day .day-count {
     display: block;
-    min-width: 1.3rem;
-    border-radius: 1rem;
-    padding: .1rem .2rem;
-    background: var(--team-primary);
-    color: #fff;
+    color: var(--team-primary);
     font-size: .75rem;
     font-weight: 700;
   }
@@ -232,56 +228,51 @@
 @media (max-width: 640px) {
   [data-mobile-hidden] { display: none !important; }
   .mobile-views {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    display: flex;
-    gap: .2rem;
-    padding: .25rem;
+    display: grid;
     margin-bottom: .75rem;
+    gap: .25rem;
+  }
+  .view-choices {
+    display: grid;
+    gap: .15rem;
+    background: #e4efe9;
     border-radius: .95rem;
-    background: #e2eee8;
-    box-shadow: 0 0 0 3px #f3f7f5;
+    padding: .22rem;
   }
-  .mobile-views > * {
-    min-width: 0;
-    flex: 1 1 0;
+  .mobile-views button {
     min-height: 44px;
-    padding: .2rem;
-    border: none;
-    border-radius: .75rem;
+    min-width: 0;
+    border: 0;
     background: transparent;
-    font: inherit;
-    font-size: .87rem;
-    font-weight: 650;
+    border-radius: .72rem;
     color: #38574e;
+    font: inherit;
+    font-size: clamp(.8rem, 3.65vw, .91rem);
+    font-weight: 650;
     word-break: keep-all;
-    overflow-wrap: anywhere;
-    text-align: center;
+    padding: .2rem .08rem;
   }
-  .mobile-views select { flex: 1.45 1 0; text-align-last: center; }
-  .mobile-views:is([aria-label="팀 보기"],[aria-label="회차 보기"]) {
-    display:grid;
-    grid-auto-flow:column;
-    grid-auto-columns:minmax(0,1fr);
+  @media (max-width: 355px) {
+    .mobile-views[aria-label="팀 보기"] .view-choices button {
+      font-size: .77rem;
+      letter-spacing: -.045em;
+      padding-inline: 0;
+    }
   }
-  .mobile-views:is([aria-label="팀 보기"],[aria-label="회차 보기"]) > * {
-    width:100%;
-    padding-inline:0;
-    font-size:clamp(12px,3.6vw,14px);
-  }
-  .mobile-views:is([aria-label="팀 보기"],[aria-label="회차 보기"]) select[data-active="true"] {
-    appearance:none;
-    text-decoration:underline;
-    text-underline-offset:4px;
-  }
-  .mobile-views :is([aria-pressed=true], [data-active=true]) {
+  .view-choices [aria-pressed=true] {
     background: white;
     color: #005643;
     box-shadow: 0 2px 5px #0c49351a;
   }
+  .view-sections {
+    display: flex;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--team-line);
+  }
+  .view-sections button { flex: 1 0 auto; padding-inline: .5rem; border-radius: 0; }
+  .view-sections [aria-pressed=true] { color: var(--team-primary); box-shadow: inset 0 -3px currentColor; }
   .mobile-views :focus-visible { outline-offset: -3px; }
-  html:has(.mobile-views) { scroll-padding-top: 4rem; }
+
   .mobile-review { display: block; font-size: .86rem; }
   .planner-focus .focus-controls { gap: .25rem; }
   .focus-controls .team-text-button { color: white; padding-inline: .35rem; font-size: .85rem; }
@@ -395,7 +386,7 @@
   .planner-quick-entry .planner-fields label { gap: .25rem; }
   .planner-quick-entry .team-actions { margin-top: .1rem; }
   .planner-quick-entry .team-actions > button { flex: 1 1 auto; }
-  .planner-quick-entry .planner-options-heading { margin-top: .2rem; }
+
   .meeting-guide:not(:has([aria-expanded=true])) {
     border: none;
     background: transparent;

@@ -15,9 +15,10 @@ export function useMobileViews(initial: string, route = location.hash) {
     return { 'data-mobile-hidden': !ids.includes(current) || undefined };
   }
 
-  function navigation(label: string, options: string[], onChange?: () => void) {
-    const main = options.slice(0, 3);
-    const rest = options.slice(3);
+  function navigation(label: string, options: (string | [string, string[]])[], onChange?: () => void) {
+    const groups = options.map(item => typeof item === 'string'
+      ? { name: item, items: [item] } : { name: item[0], items: item[1] }).filter(group => group.items.length);
+    const group = groups.find(entry => entry.items.includes(current));
     function change(id: string) {
       onChange?.();
       select(id);
@@ -29,13 +30,16 @@ export function useMobileViews(initial: string, route = location.hash) {
       });
     }
     return <div className="mobile-views" data-current={current} ref={bar} role="group" aria-label={label}>
-      {main.map(id => <button key={id} data-view={id} type="button" aria-pressed={current === id}
-        onClick={() => change(id)}>{id}</button>)}
-      {rest.length > 0 && <select aria-label={label + ' 더보기'} value={rest.includes(current) ? current : ''}
-        data-active={rest.includes(current)} onChange={event => change(event.target.value)}>
-        <option value="" disabled>더보기</option>
-        {rest.map(id => <option key={id}>{id}</option>)}
-      </select>}
+      <div className="view-choices" style={{ gridTemplateColumns: 'repeat(' + (groups.length > 5 ? Math.ceil(groups.length / 2) : groups.length) + ',minmax(0,1fr))' }}>
+        {groups.map(entry => <button key={entry.name} data-view={entry.items[0]} type="button"
+          aria-pressed={entry === group} onClick={() => change(entry.items[0])}>{entry.name}</button>)}
+      </div>
+      {group && group.items.length > 1 && <div className="view-sections" role="group" aria-label={group.name + ' 메뉴'}>
+        {group.items.map(id => <button type="button" key={id} data-view={id} aria-pressed={current === id}
+          onClick={() => change(id)}>{id === group.name ? ({
+            '멤버':'멤버 목록', '회차':'현재 회차', '자료':'링크', '실시간':'통화·발표', '일정':'회차 정보', '준비':'준비 목록',
+          } as Record<string, string>)[id] ?? id : id}</button>)}
+      </div>}
     </div>;
   }
 

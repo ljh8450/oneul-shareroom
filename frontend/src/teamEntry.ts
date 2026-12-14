@@ -5,6 +5,18 @@ export const supportPath = '/support';
 export const operationsPath = '/operations';
 export const profilePath = '/profile';
 export const friendsPath = '/friends';
+const friendKey = 'shareroom:friend-invite';
+let friendToken: string | null = null;
+export function clearFriendInvite() {
+  friendToken = null;
+  writeTab(friendKey, null);
+}
+
+export function friendInvite() {
+  const token = friendToken ?? readTab(friendKey);
+  return token && tokenPattern.test(token) ? token : null;
+}
+
 const inviteKey = 'shareroom:pending-invite';
 const returnKey = 'shareroom:team-return';
 const routeId = '([\\da-f]{8}-(?:[\\da-f]{4}-){3}[\\da-f]{12})';
@@ -65,6 +77,14 @@ function writeTab(key: string, value: string | null) {
 
 export function captureInvite() {
   const url = new URL(window.location.href);
+  if (url.pathname === friendsPath && url.hash) {
+    const values = new URLSearchParams(url.hash.slice(1)).getAll('invite');
+    friendToken = values.length === 1 && tokenPattern.test(values[0]) ? values[0] : null;
+    writeTab(friendKey, friendToken);
+    url.hash = '';
+    window.history.replaceState(window.history.state, '', url);
+    return;
+  }
   if (url.pathname !== invitePath || !url.hash) return;
   const tokens = new URLSearchParams(url.hash.slice(1)).getAll('token');
   pageInvite = tokens.length === 1 && tokenPattern.test(tokens[0]) ? tokens[0] : null;
@@ -99,6 +119,7 @@ export function restoreTeamReturn() {
     window.history.replaceState(window.history.state, '', url);
   }
   if (url.pathname !== invitePath) clearInvite();
+  if (url.pathname !== friendsPath) clearFriendInvite();
 }
 
 export function teamPath(id: string) {

@@ -2,7 +2,7 @@ import { TeamBoard } from './TeamBoard';
 import { ChatButton, ChatDock, Room } from '../chat/Chat';
 import { useMobileViews } from '../../shared/ui/useMobileViews';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { changeTeamName, getTeam, issueInvite, revokeInvite, revokeMember, transferTeamLeader } from './teamApi';
+import { changePosition, changeTeamName, getTeam, issueInvite, revokeInvite, revokeMember, transferTeamLeader } from './teamApi';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import type { IssuedInvite, TeamMember } from './teamApi';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
@@ -203,6 +203,8 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   }
 
   const leaderView = result.kind === 'ready' && result.data.team.role === 'LEADER';
+  const [editingPosition, setEditingPosition] = useState('');
+  const [position, setPosition] = useState('');
   const views = useMobileViews(leaderView && location.hash === '#team-notices' ? '공지' : '회차', location.hash + leaderView);
   if (result.kind === 'loading') return <p role="status">팀을 불러오고 있어요.</p>;
   if (result.kind === 'error') {
@@ -218,10 +220,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   const name = (nameDraft ?? team.name).trim();
   const dialog = confirmation && mayConfirm ? confirmationCopy[confirmation.kind] : null;
 
-  function memberLabel(member: TeamMember) {
-    return members.some(other => other !== member && other.displayName === member.displayName)
-      ? `${member.displayName} · 멤버 ${member.membershipId.slice(-8)}` : member.displayName;
-  }
+  const memberLabel = (member: TeamMember) => member.displayName;
 
   const content = (
     <>
@@ -237,9 +236,13 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         <Room space="팀 채팅" title={team.name} audience={'팀원 ' + members.length + '명 · 모든 회차에 공통인 대화'}
           path={'/api/teams/' + teamId + '/chat'} {...{accountId,checkSession}} close={() => setChatOpen(false)} />
       </ChatDock>}
-      {views.navigation('팀 보기', ['회차', '업무·응원', '멤버', '자료', '지난 회차', '양식', '첨부', '알림 설정',
-        ...(entitlement?.searchEnabled ? ['자료 검색'] : []),
-        ...(leaderView ? ['초대', '공지', '검토', '팀 설정', '이용 범위', '결제', ...(entitlement?.auditHistoryEnabled ? ['이력'] : [])] : [])])}
+      {views.navigation('팀 보기', [
+        ['회차', ['회차', '지난 회차', ...(leaderView ? ['공지'] : [])]],
+        '업무·응원',
+        ['자료', ['자료', '팀 파일', '양식', ...(entitlement?.searchEnabled ? ['자료 검색'] : [])]],
+        ['멤버', ['멤버', ...(leaderView ? ['초대', '검토'] : [])]],
+        ['설정', ['알림 설정', ...(leaderView ? ['팀 설정', '이용 범위', '결제', ...(entitlement?.auditHistoryEnabled ? ['이력'] : [])] : [])]],
+      ])}
       {status && <p className="team-message" role="status">{status}</p>}
       {action.error != null && !confirmation && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
       <div className="view-panel" {...views.panel('업무·응원')}>
@@ -285,7 +288,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         <TeamTemplateLibrary key={'templates-' + team.role} teamId={teamId} leader={team.role === 'LEADER'}
           accountId={accountId} verified={teamVisible && !checking} checkSession={checkSession} />
       </div>
-      <div className="view-panel" {...views.panel('첨부')}>
+      <div className="view-panel" {...views.panel('팀 파일')}>
         <AttachmentPanel key={'files-' + team.role} context={{ kind: 'team', teamId }} accountId={accountId}
           verified={teamVisible && !checking} checkSession={checkSession} />
       </div>
@@ -294,15 +297,38 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
           <h2 id="team-members" ref={membersHeading} tabIndex={-1}>팀 멤버</h2>
           <ul className="team-rows">
             {members.map(member => (
-              <li className="team-row" key={member.membershipId}>
+              <li className="team-row member-row" key={member.membershipId}>
                 <strong>{memberLabel(member)}{member.accountId === accountId && <small>나</small>}</strong>
                 <span className="team-role">{member.role === 'LEADER' ? '팀장' : '멤버'}</span>
+                {team.role === 'LEADER' && <button type="button" className="team-text-button"
+                  aria-label={memberLabel(member) + ' 직책 편집'} disabled={action.busy}
+                  onClick={() => { setEditingPosition(member.membershipId); setPosition(member.positionLabel ?? ''); }}>직책</button>}
                 {team.role === 'LEADER' && member.role !== 'LEADER' && (
                   <button className="team-text-button team-danger-text" type="button" disabled={action.busy}
                     aria-label={memberLabel(member) + ' 멤버 제외'} onClick={() => ask({ kind: 'remove', member })}>
                     제외
                   </button>
                 )}
+                {team.role === 'LEADER' && editingPosition === member.membershipId &&
+                  <form className="position-form" onSubmit={event => {
+                    event.preventDefault();
+                    if (checking) return;
+                    void action.run(async signal => {
+                      await changePosition(accountId, teamId, member.membershipId, position.trim() || null, signal);
+                      if (signal.aborted) return;
+                      setEditingPosition('');
+                      setStatus('직책을 저장했어요.');
+                      reload();
+                    });
+                  }}>
+                    <label>직책 또는 담당 (선택)<input maxLength={24} placeholder="예) 발표 담당" value={position}
+                      disabled={action.busy} onChange={e => setPosition(e.target.value)} /></label>
+                    <small>팀원에게 표시돼요. 팀장 권한은 바뀌지 않아요.</small>
+                    <div className="team-actions">
+                      <button className="team-primary" disabled={action.busy || checking}>직책 저장</button>
+                      <button className="team-secondary" type="button" onClick={() => setEditingPosition('')}>취소</button>
+                    </div>
+                  </form>}
               </li>
             ))}
           </ul>
@@ -394,7 +420,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
           }}>
           <h2 id="team-confirmation">{dialog.title}</h2>
           <p id="team-confirmation-description">
-            {confirmation?.kind === 'remove' && <strong>{confirmation.member.displayName} 님. </strong>}
+            {confirmation?.kind === 'remove' && <strong>{memberLabel(confirmation.member)} 님. </strong>}
             {transferTarget && <strong>{memberLabel(transferTarget)} 님에게 위임합니다. </strong>}
             {dialog.description}
           </p>

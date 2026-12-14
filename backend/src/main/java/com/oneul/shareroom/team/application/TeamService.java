@@ -78,6 +78,12 @@ public class TeamService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void changePosition(UUID teamId, UUID actor, UUID memberId, String position) {
+        lockForLeader(teamId, actor);
+        repository.changePosition(teamId, memberId, position);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Team changeName(UUID teamId, UUID actor, String name) {
         repository.lockTeam(teamId);
         Team current = requireLeader(teamId, actor).team();
