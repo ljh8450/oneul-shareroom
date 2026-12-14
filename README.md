@@ -1,107 +1,135 @@
 # 오늘, 공유함
 
-스터디에서 정한 다음 일정과 내가 맡은 준비를 **오늘** 화면에서 다시 찾는 플래너입니다.
+**스터디에서 맡은 준비를 오늘 할 일로 담는 플래너입니다.**
 
-독서 모임에서 다음 발표를 맡았다면 회차에 남은 자료를 열어 보세요. 내 할 일에 발표 준비를 담고 팀에는 함께 볼 내용만 공유할 수 있어요.
+디스코드에서 정한 모임 시간이 바뀌면 카카오톡 대화를 뒤져야 했습니다. 그래서 모임 한 번을 **회차**로 묶었습니다. 회차를 열면 최신 일정과 발표 자료를 확인하고 내 준비를 고를 수 있습니다.
 
-[서비스 열기](https://oneul-shareroom.onrender.com/) | [36초 시연 영상 MP4 다운로드](https://raw.githubusercontent.com/wiki/ljh8450/oneul-shareroom/26-12-14-assets/tour.mp4) | [최신 기획안](https://github.com/ljh8450/oneul-shareroom/wiki) | [12월 14일 변경점](https://github.com/ljh8450/oneul-shareroom/wiki/26%E2%80%9012%E2%80%9014)
+[서비스 열기](https://oneul-shareroom.onrender.com/) | [개발판 시연](#개발판-시연) | [기술과 구조](#기술과-구조)
 
-## 어떻게 쓰나요?
+Google로 로그인하면 개인 플래너가 열립니다. **팀 → 팀 만들기**로 모임을 시작하거나 초대 링크로 참여하세요.
 
-1. **오늘**에서 다음 모임과 할 일을 확인하고 발표 준비 시간을 정해요.
-2. **팀**에서 담당자와 기한을 확인하고 맡은 일을 마치면 완료로 바꿔요.
-3. **회차 채팅**에서 준비 상황을 공유하고 회차 첨부에 발표 자료를 올려요.
-4. **이번 주**에서 함께 끝낸 업무를 돌아보고 동료에게 응원을 보내요.
+## 독서 모임 발표 준비하기
 
-## 기능 시연
+팀 홈에서 **회차 상세**를 열고 내가 맡은 **3장 발표 준비** 아래에서 **내 오늘에 담기**를 누르세요.
 
-Galaxy S25에서 예시 데이터로 촬영한 **12월 14일 개발판**입니다. 개인 집중 시간 설정과 팀 업무 및 응원 등은 운영 반영 전입니다.
+<picture>
+  <source media="(max-width: 767px) and (prefers-reduced-motion: no-preference)" srcset="docs/readme/study-mobile.gif">
+  <img src="docs/readme/study.png" alt="3장 발표 준비를 내 오늘에 담고 개인 메모를 쓴 뒤 팀에 보일 제목과 기한을 확인하는 과정">
+</picture>
 
-<details open>
-<summary>36초로 보는 독서 모임의 하루</summary>
+운영판 화면을 예시 데이터로 재현했습니다. [크게 보기](docs/readme/study.png)
 
-![오늘 일정부터 발표 준비와 회차 채팅을 거쳐 팀 응원과 고객센터까지 이어지는 시연](https://raw.githubusercontent.com/wiki/ljh8450/oneul-shareroom/26-12-14-assets/tour.gif)
+- **오늘 → 내 준비**에서 메모를 쓰고 완료를 표시하세요. **출처 회차 열기**를 누르면 발표 자료를 다시 찾을 수 있습니다.
+- **회차에 공유**에서 팀과 회차를 고르세요. 제목과 선택한 기한을 미리 본 뒤 **공유 확정**을 누릅니다. **개인 메모와 완료 여부는 나만 봅니다.**
+
+새 팀에서는 팀장이 **첫 회차 만들기 → 준비 추가**로 할 일을 먼저 등록합니다.
+
+## 개발판 시연
+
+| 지금 이용 가능 | 개발판 전용 |
+| --- | --- |
+| 개인 일정과 할 일 | 집중 시간 설정 |
+| 팀 초대와 회차 준비 | 팀 업무 배정 |
+| 채팅과 파일 공유 | 주간 요약과 응원 |
+
+<details>
+<summary>독서 모임의 하루 보기 (36초)</summary>
+
+Galaxy S25에서 예시 데이터로 촬영한 2026년 12월 14일 개발판입니다. [MP4 다운로드](https://raw.githubusercontent.com/wiki/ljh8450/oneul-shareroom/26-12-14-assets/tour.mp4)
+
+![집중 타이머를 시작하고 팀 업무를 마친 뒤 자료를 공유하고 동료에게 응원을 보내는 개발판 화면](https://raw.githubusercontent.com/wiki/ljh8450/oneul-shareroom/26-12-14-assets/tour.gif)
 
 </details>
 
-<details>
-<summary>집중 시간 설정</summary>
+## 기술과 구조
 
-오늘 화면에서 시간 설정을 누르세요. 1분부터 180분까지 정할 수 있어요.
+React 화면과 Spring Boot API를 하나의 Docker 이미지로 빌드해 Render에서 실행합니다. 서버는 개인 할 일의 소유자와 팀 멤버 자격을 확인한 뒤 공유할 내용을 별도로 저장합니다. 원본을 수정해도 이미 공유한 내용은 그대로 유지됩니다.
 
-![45분을 선택하고 집중 타이머를 시작하는 과정](https://raw.githubusercontent.com/wiki/ljh8450/oneul-shareroom/26-12-14-assets/focus.gif)
+```mermaid
+flowchart LR
+    A[웹과 모바일] --> B[Spring Boot]
+    B <--> D[Google 로그인]
+    B <--> C[(PostgreSQL)]
+    B --> E[푸시 알림]
+```
 
-</details>
+- **화면**　React 19 / TypeScript / Vite / PWA / Android TWA
+- **서버**　Java 25 / Spring Boot 4 / Google OIDC / Spring Session JDBC
+- **데이터**　PostgreSQL (Supabase) / JPA / Flyway
+- **통화와 알림**　WebRTC / Web Push
+- **검증**　GitHub Actions / Testcontainers
 
-<details>
-<summary>팀 업무와 담당자</summary>
+### 실제 기기에서 개선한 세 가지
 
-팀 화면의 두 번째 탭에서 내 담당만 골라 보세요. 수정 화면에서 기한과 상태를 바꾸고 메모를 남길 수 있어요.
+**[모바일 스크롤 거리 54.6% 감소](https://github.com/ljh8450/oneul-shareroom/pull/122)**
 
-![발표 준비 업무 목록과 담당자 및 기한 편집](https://raw.githubusercontent.com/wiki/ljh8450/oneul-shareroom/26-12-14-assets/team.gif)
+다음 모임을 저장할 때 긴 자료 목록을 접고 선택한 건수를 표시했습니다. Galaxy S25에서 자료 8건 중 아무것도 선택하지 않고 저장하는 과정을 전후 3회씩 자동 측정했습니다. 스크롤 거리 중앙값은 1201.7px에서 545.3px로 줄었습니다.
 
-</details>
+**[Android 앱 전환 중 화면 공유 유지](https://github.com/ljh8450/oneul-shareroom/pull/105)**
 
-<details>
-<summary>채팅과 파일 공유</summary>
+다른 앱을 열면 브라우저가 발표 권한 갱신을 멈춰 약 71초 뒤 공유가 끊겼습니다. Android 전경 서비스가 직접 권한을 갱신하도록 바꿨습니다. Galaxy S25와 PC로 회차에 재입장해 공유를 다시 시작한 지 191초 후에도 PC에서 영상이 갱신됐습니다.
 
-회차에서 더보기를 열고 채팅을 선택하세요. 마크다운으로 적은 체크리스트를 공유하고 회차 파일 주고받기에서 자료를 찾을 수 있어요.
+**[웹과 설치형 앱에서 로그인 유지](https://github.com/ljh8450/oneul-shareroom/pull/161)**
 
-![체크리스트가 있는 대화에서 발표 자료로 이동](https://raw.githubusercontent.com/wiki/ljh8450/oneul-shareroom/26-12-14-assets/chat.gif)
+Google 로그인에 성공하면 세션과 쿠키를 최대 30일 유지합니다. Galaxy S25에서 새로 로그인하고 31분 뒤 설치형 웹 앱과 Chrome을 다시 열어 로그인 없이 오늘 화면으로 돌아오는 것을 확인했습니다.
 
-</details>
-
-<details>
-<summary>주간 요약과 응원</summary>
-
-이번 주에 마친 업무를 확인하고 팀원에게 응원을 보내세요. 팀 간 응원은 두 팀장이 연결에 동의한 뒤에 열려요.
-
-![주간 달성 내역과 팀원 응원 문구 선택](https://raw.githubusercontent.com/wiki/ljh8450/oneul-shareroom/26-12-14-assets/week.gif)
-
-</details>
+## 로컬 실행
 
 <details>
-<summary>고객센터와 내 문의</summary>
+<summary>Windows에서 PowerShell로 실행하기</summary>
 
-프로필 설정의 고객센터나 알림함 상단의 문의하기를 누르세요. 팀이 없어도 일반 문의를 보내고 내 문의에서 답변을 확인할 수 있어요.
+JDK 25와 Node.js 24 및 Docker Desktop의 Linux 엔진이 필요합니다. 두 터미널 모두 저장소 루트에서 시작합니다.
 
-![고객센터로 가는 두 경로와 문의 접수 화면](https://raw.githubusercontent.com/wiki/ljh8450/oneul-shareroom/26-12-14-assets/help.gif)
+휴대용 환경에서는 저장소 옆 `.dev-tools` 폴더에 `jdk-25.0.5.1+2`와 `node-v24.22.3-win-x64`를 두고 각 터미널에서 `& .\scripts\Enter-Development.ps1`을 실행합니다. 다른 위치는 `-ToolsPath`로 지정합니다.
 
-</details>
+**1. 처음 한 번만 환경 파일 준비하기**
 
-## 개발 현황
+`.env.example`을 `.env`로 복사합니다. `SPRING_DATASOURCE_PASSWORD`와 `SPRING_FLYWAY_PASSWORD`에 같은 로컬 전용 비밀번호를 넣습니다.
 
-- **운영판**에서는 Google 로그인 후 팀 초대와 회차 운영을 이용할 수 있습니다. 두 계정으로 채팅과 답장을 확인했고 PNG와 TXT는 내려받은 파일이 원본과 일치했습니다.
-- **개발판**에서는 집중 시간 설정과 팀 업무 관리 및 응원을 추가했습니다. 채팅 서식과 파일 이동을 개선했고 팀 없이도 고객센터를 이용할 수 있습니다. [검증 범위와 남은 작업](https://github.com/ljh8450/oneul-shareroom/wiki/26%E2%80%9012%E2%80%9014)
+Google 로그인까지 사용하려면 테스트용 웹 클라이언트에 리디렉션 URI `http://localhost:5173/login/oauth2/code/google`을 등록합니다. `.env`에서 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`의 주석을 풀고 값을 입력합니다. 인증 테스트는 모의 OIDC 공급자를 사용합니다.
 
-<details>
-<summary>Windows 로컬 실행 방법</summary>
+**2. 첫 번째 터미널에서 PostgreSQL과 백엔드 시작하기**
 
-Windows 로컬 개발에는 Eclipse Temurin `25.0.5.1+2`와 Node.js `24.22.3` 및 Docker Desktop의 Linux 엔진을 사용합니다. 휴대용 ZIP을 사용하는 경우 저장소와 같은 높이의 `.dev-tools` 폴더에 `jdk-25.0.5.1+2`와 `node-v24.22.3-win-x64` 디렉터리를 풀고 저장소 루트에서 `& .\scripts\Enter-Development.ps1`을 실행합니다. 런타임을 다른 위치에 뒀다면 `-ToolsPath`로 경로를 지정할 수 있습니다. Docker Desktop을 시작한 뒤 `git status`, `java -version`, `node --version`, `docker info`, `docker compose version`으로 확인합니다.
-
-로컬 DB를 처음 준비할 때는 저장소 루트의 `.env.example`을 `.env`로 복사하고 두 비밀번호 값을 같은 로컬 전용 값으로 바꿉니다. `docker compose up -d --wait postgres`를 실행하면 `127.0.0.1:5432`에서 `oneul-shareroom`을 사용할 수 있습니다. 아래 명령은 `.env`의 데이터베이스, 로그인, 선택형 Web Push 설정을 현재 PowerShell에 적용하고 Flyway 마이그레이션과 Hibernate 스키마 검증을 거쳐 백엔드를 시작합니다.
+`docker compose up -d --wait postgres`로 로컬 DB를 시작합니다. 준비가 끝나면 아래 명령으로 환경 변수를 불러오고 Spring Boot를 실행합니다.
 
 ```powershell
-Get-Content -LiteralPath .env | ForEach-Object {
-    if ($_ -match '^(SPRING_(?:DATASOURCE|FLYWAY)_[A-Z_]+|GOOGLE_CLIENT_(?:ID|SECRET)|SHAREROOM_(?:PUBLIC_ORIGIN|PUSH_(?:WORKER_ENABLED|SUBJECT)|VAPID_(?:PUBLIC|PRIVATE)_KEY|MEDIA_(?:STUN_URLS|TURN_URLS|TURN_SECRET|RELAY_ONLY)))=(.*)$') {
-        Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2]
+$allowed = @(
+    'SPRING_DATASOURCE_*'
+    'SPRING_FLYWAY_*'
+    'GOOGLE_CLIENT_ID'
+    'GOOGLE_CLIENT_SECRET'
+    'SHAREROOM_PUBLIC_ORIGIN'
+    'SHAREROOM_PUSH_*'
+    'SHAREROOM_VAPID_*'
+    'SHAREROOM_MEDIA_*'
+)
+$lines = Get-Content .env
+$pattern = '^([A-Z_]+)=(.*)$'
+foreach ($line in $lines) {
+  if ($line -cmatch $pattern) {
+    $key = $Matches[1]
+    $val = $Matches[2]
+    foreach ($name in $allowed) {
+      if ($key -like $name) {
+        Set-Item "Env:$key" $val
+      }
     }
+  }
 }
 Set-Location backend
 .\gradlew.bat bootRun
 ```
 
-별도 터미널에서 저장소 루트를 열고 `npm.cmd --prefix frontend ci`와 `npm.cmd --prefix frontend run dev`를 차례로 실행합니다.
+**3. 두 번째 터미널에서 프론트엔드 시작하기**
 
-실제 Google 로그인을 확인하려면 Google Cloud의 테스트용 웹 클라이언트에 리디렉션 URI인 `http://localhost:5173/login/oauth2/code/google`을 등록하고 로컬 `.env`에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 설정합니다. 위 명령으로 백엔드를 시작한 뒤 Vite의 `http://localhost:5173/oauth2/authorization/google`을 브라우저에서 엽니다. 인증 테스트는 로컬 모의 OIDC 공급자를 사용합니다.
+```powershell
+Set-Location frontend
+npm.cmd ci
+npm.cmd run dev
+```
+
+[백엔드 상태](http://localhost:8080/actuator/health)에서 `UP`을 확인하고 [로컬 서비스](http://localhost:5173/)를 엽니다.
 
 </details>
 
-## 프로젝트 문서
-
-- [최신 기획안](https://github.com/ljh8450/oneul-shareroom/wiki)
-- [초기 개발 기획안](https://github.com/ljh8450/oneul-shareroom/wiki/초기-개발-기획안)
-- [12월 14일 개발 기록](https://github.com/ljh8450/oneul-shareroom/wiki/26%E2%80%9012%E2%80%9014)
-- [날짜별 개발 기록](https://github.com/ljh8450/oneul-shareroom/wiki#데일리-개발-기록)
-- [데일리 개발 기록 양식](https://github.com/ljh8450/oneul-shareroom/wiki/Daily-Log-Template)
-- [회차 통화의 TURN 설정과 두 기기 인수](docs/pilot/issue-54-meeting-media.md)
+[프로젝트 Wiki](https://github.com/ljh8450/oneul-shareroom/wiki) | [Android 빌드](android/README.md) | [통화 설정](docs/pilot/issue-54-meeting-media.md)
