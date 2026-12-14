@@ -30,10 +30,17 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
     @Modifying
     @Query(value = """
-            INSERT INTO accounts (id, oidc_issuer, oidc_subject, display_name)
-            VALUES (:id, :issuer, :subject, :displayName)
+            INSERT INTO accounts (id, oidc_issuer, oidc_subject, display_name, guide_pending)
+            VALUES (:id, :issuer, :subject, :displayName, TRUE)
             ON CONFLICT (oidc_issuer, oidc_subject) DO NOTHING
             """, nativeQuery = true)
     void insertIfAbsent(@Param("id") UUID id, @Param("issuer") String issuer,
             @Param("subject") String subject, @Param("displayName") String displayName);
+
+    @Modifying
+    @Query(value = """
+            UPDATE accounts SET guide_pending = FALSE
+            WHERE id = :id AND deleted_at IS NULL AND guide_pending
+            """, nativeQuery = true)
+    int claimGuide(@Param("id") UUID id);
 }

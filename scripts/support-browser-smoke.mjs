@@ -63,7 +63,7 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   assert.equal(fixture.status, 200);
 
   await link(member, '알림함').click();
-  await link(member, '일반 문의').click();
+  await link(member, '고객센터 문의하기').click();
   const form = section(member, '문의 등록');
   await field(form, '문의 유형').waitFor();
   assert.equal(await field(form, '문의 유형').inputValue(), 'OTHER');

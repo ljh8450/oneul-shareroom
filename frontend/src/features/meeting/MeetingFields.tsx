@@ -99,9 +99,9 @@ export function PreparationFields({ draft, members, titleRef, onChange }: {
   </>;
 }
 
-export function MeetingFields({ draft, onChange, members, titleLabel, focusTitle = false }: {
+export function MeetingFields({ draft, onChange, members, titleLabel, openSchedule, mobileStep, focusTitle = false }: {
   draft: MeetingDraft; onChange: (draft: MeetingDraft) => void; members: TeamMember[];
-  titleLabel: string; focusTitle?: boolean;
+  titleLabel: string; openSchedule?: () => void; mobileStep?: string; focusTitle?: boolean;
 }) {
   const title = useRef<HTMLInputElement>(null);
   const newPreparation = useRef<string | null>(null);
@@ -120,11 +120,18 @@ export function MeetingFields({ draft, onChange, members, titleLabel, focusTitle
   }
 
   return <div className="meeting-fields">
-    <label>{titleLabel}
-      <input ref={title} required value={draft.title} onChange={event => onChange({ ...draft, title: event.target.value })} />
-    </label>
-    <ScheduleFields start={draft.start} url={draft.url} onChange={(start, url) => onChange({ ...draft, start, url })} />
-    <fieldset className="meeting-group">
+    <div className="view-panel next-title" data-mobile-hidden={mobileStep && mobileStep !== '다음 회차' || undefined}>
+      <label>{titleLabel}
+        <input ref={title} required value={draft.title} onChange={event => onChange({ ...draft, title: event.target.value })} />
+      </label>
+      {openSchedule && <button type="button" className="team-secondary schedule-options" onClick={openSchedule}>
+        {draft.start ? draft.start.replace('T', ' ') : draft.url ? '링크 수정' : '시각·링크 설정'}
+      </button>}
+    </div>
+    <div className="view-panel" data-schedule data-mobile-hidden={mobileStep && mobileStep !== '시각·링크' || undefined}>
+      <ScheduleFields start={draft.start} url={draft.url} onChange={(start, url) => onChange({ ...draft, start, url })} />
+    </div>
+    <fieldset className="meeting-group" data-preparations data-mobile-hidden={mobileStep && mobileStep !== '준비' || undefined}>
       <legend>준비 항목</legend>
       {draft.preparations.map(item => <div className="meeting-preparation-edit" key={item.id}>
         <PreparationFields draft={item} members={members}

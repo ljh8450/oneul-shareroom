@@ -32,7 +32,7 @@ function relay(request, response) {
   }, upstream => {
     if (create) teamCreateStatuses.push(upstream.statusCode);
     if (request.url === '/api/invitations/accept' && request.method === 'POST') invitePosts.push(upstream.statusCode);
-    if (firstCreate) {
+    if (firstCreate && process.env.SHAREROOM_COLLAB_SMOKE !== '1') {
       upstream.resume().once('end', () => {
         response.writeHead(502, { 'Content-Type': 'application/json' });
         response.end('{"code":"SERVER_ERROR"}');
@@ -136,6 +136,11 @@ async function expire(kind, id) {
 }
 
 try {
+  if (process.env.SHAREROOM_COLLAB_SMOKE === '1') {
+    const { exerciseCollaboration } = await import('./collaboration-browser-smoke.mjs');
+    await exerciseCollaboration({ page, signIn, address, output });
+    assert.deepEqual(errors, []);
+  } else {
   if (process.env.SHAREROOM_RESTART_SMOKE === '1') {
     const { exerciseRestart } = await import('./restart-browser-smoke.mjs');
     await exerciseRestart({ chromium, address, oidc, output });
@@ -246,7 +251,7 @@ try {
   assert.equal(await member.getByRole('button', { name: '초대 링크 발급' }).count(), 0);
   assert.equal(await member.evaluate(() => document.documentElement.scrollWidth), 390);
   await member.getByText('내 준비 확인 방법', { exact: true }).click();
-  await member.getByRole('region', { name: '시작 안내' }).getByRole('link', { name: '일반 문의' }).waitFor();
+  await member.getByRole('region', { name: '시작 안내' }).getByRole('link', { name: '고객센터' }).waitFor();
   await member.screenshot({ path: resolve(output, '04-member-home-mobile.png') });
   await member.getByRole('button', { name: '안내 건너뛰기' }).click();
   await heading(member, '현재 회차').waitFor();
@@ -326,6 +331,7 @@ try {
   await openLink(member, freshInvite);
   await member.getByRole('button', { name: '초대 수락' }).click();
   await heading(member, '데이터베이스 스터디').waitFor();
+  await member.getByRole('button', { name: '멤버', exact: true }).click();
   await member.getByRole('button', { name: '팀 탈퇴' }).click();
   await member.getByRole('dialog').getByRole('button', { name: '팀 탈퇴' }).click();
   await member.getByText(/아직 참여 중인 팀이 없어요/).waitFor();
@@ -480,6 +486,7 @@ try {
   assert.deepEqual(unexpectedTabs, [], 'Team navigation must stay in each existing browser tab.');
   console.log('PASS rejoin, self-leave, session expiry and OIDC account switch denying the prior team address');
   console.log('PASS team navigation did not open extra tabs in the desktop or mobile browser contexts');
+  }
 } catch (error) {
   console.error(error);
   throw error;

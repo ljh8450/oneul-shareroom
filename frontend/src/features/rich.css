@@ -1,0 +1,11 @@
+.formatted-text {min-width:0;max-width:100%;overflow-wrap:anywhere;text-align:start;line-height:1.6;white-space:normal}
+.formatted-text :is(p,li,blockquote) {white-space:pre-wrap;margin:.25em 0}
+.formatted-text :is(h1,h2,h3,h4,h5,h6){font-size:1.05em;margin:.5em 0}
+.formatted-text :is(ul,ol){display:block;padding-inline-start:1.4em;list-style:revert}
+.formatted-text li {display:list-item;padding:0;border:0}
+.formatted-text pre,.formatted-text .table-scroll {overflow:auto;max-width:100%}
+.formatted-text pre {background:#183638;color:#f5fffc;border-radius:10px;padding:12px;white-space:pre}
+.formatted-text table {border-collapse:collapse}
+.formatted-text :is(td,th){border:1px solid #acc6c1;padding:4px 8px}
+.formatted-text input[type=checkbox]{width:1em;min-height:0;height:1em}
+.chat-feed {max-height:40dvh;overflow:auto;overscroll-behavior:contain}

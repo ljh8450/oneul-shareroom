@@ -1,0 +1,510 @@
+.calendar-day .day-count, .mobile-icon, .team-initial, .focus-dial, .task-progress { display: none; }
+
+@media (max-width: 640px) {
+  .team-site {
+    --team-ink: #152f2b;
+    --team-primary: #096653;
+    --team-muted: #526963;
+    --team-line: #dce7e2;
+    --team-accent: #def4ea;
+    --team-surface: #fff;
+    background: #f3f7f5;
+    letter-spacing: -.025em;
+  }
+
+  .mobile-icon {
+    display: inline-block;
+    flex: none;
+    width: 1.15rem;
+    height: 1.15rem;
+    vertical-align: middle;
+    margin-right: .3rem;
+  }
+
+  .team-header-inner { gap: 0 .4rem; padding-block: .25rem .6rem; }
+  .team-brand { gap: .45rem; letter-spacing: -.05em; color: #114838; }
+  .team-account:not([inert]) { display: contents; }
+  .team-account > div:first-child {
+    order: 1;
+    flex: 1 0 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: .2rem .7rem;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .team-account h2, .team-account time { font-size: .84rem; color: var(--team-muted); }
+  .team-account-actions { gap: .8rem; font-size: .82rem; }
+  .team-account-actions > * { padding-inline: 0; border: none; text-decoration: none; }
+  .team-account-actions button { color: var(--team-muted); font-weight: 500; }
+
+  .workspace-nav {
+    padding: .3rem .6rem calc(.3rem + env(safe-area-inset-bottom));
+    gap: .2rem;
+    box-shadow: 0 -4px 18px #15372e08;
+  }
+  .workspace-nav a {
+    flex-direction: column;
+    gap: .22rem;
+    padding: .35rem .1rem;
+    font-size: .8rem;
+    line-height: 1.35;
+    border-radius: .85rem;
+  }
+  .workspace-nav .mobile-icon { width: 22px; height: 22px; margin: 0; }
+  .workspace-nav a[aria-current] { color: #075746; background: var(--team-accent); font-weight: 800; }
+  .workspace-nav a[aria-current] svg { stroke-width: 2.35; }
+  body { min-height: 100dvh; }
+  .team-main { padding-block: 1rem calc(4.9rem + env(safe-area-inset-bottom)); }
+  html { scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+  .team-page-heading { margin-bottom: .9rem; gap: .6rem; }
+  .team-main h1 { font-size: 1.75rem; }
+  .team-main h2 { font-size: 1.1rem; }
+  .team-card, .team-dialog {
+    border-radius: 1.15rem;
+    box-shadow: 0 4px 14px #103f3106;
+  }
+  .team-main :is(.team-primary, .team-secondary) { font-size: .93rem; border-radius: .8rem; }
+  .team-secondary { border-color: #b9cec5; }
+  .team-site :is(button, a):active { filter: brightness(.93); }
+  .team-main :is(input,textarea,select) { accent-color: var(--team-primary); }
+
+  /* Team directory */
+  .team-list-heading {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+  }
+  .team-list-heading > div { display: contents; }
+  .team-list-heading p {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin: 0;
+    font-size: .9rem;
+  }
+  #joined-teams ~ .team-rows { margin-top: .45rem; gap: 0; }
+  #joined-teams ~ .team-rows li + li { border-top: 1px solid var(--team-line); }
+  #joined-teams ~ .team-rows .team-row {
+    padding: .85rem 0;
+    border: 0;
+    gap: .55rem;
+  }
+  .team-initial {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 2.45rem;
+    height: 2.45rem;
+    font-weight: 750;
+    color: #12604e;
+    background: #dff4e9;
+    border-radius: .85rem;
+  }
+  li:nth-child(3n+2) .team-initial { background: #e7edff; color: #43538e; }
+  li:nth-child(3n) .team-initial { background: #fff0d4; color: #80541b; }
+  .team-role { font-size: .79rem; }
+  .notification-settings .team-page-heading { margin-bottom: 0; }
+  .notification-settings h2 .mobile-icon, .notice-empty .mobile-icon {
+    box-sizing: content-box;
+    background: var(--team-accent);
+    color: var(--team-primary);
+    border-radius: .85rem;
+    padding: .65rem;
+    margin-right: .6rem;
+  }
+  .notification-settings .team-actions button { flex: auto; }
+  .team-main .notice-empty {
+    display: grid;
+    justify-items: center;
+    gap: .85rem;
+    padding-block: 2.75rem;
+    border-block: 1px solid var(--team-line);
+  }
+  .notice-empty .mobile-icon { margin: 0; width: 2rem; height: 2rem; padding: 1rem; border-radius: 50%; }
+  .notice-unread { border-inline-start: 3px solid var(--team-primary); }
+
+  /* Daily planner */
+  .team-page-heading > div:has(.today-date) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem .8rem;
+    align-items: baseline;
+  }
+  .today-date { margin: 0; font-size: .87rem; }
+  .planner-focus {
+    padding: .65rem .85rem;
+    color: white;
+    background: linear-gradient(110deg, #123f37, #126754);
+    border: none;
+    gap: .4rem;
+    margin-bottom: .75rem;
+  }
+  .planner-focus > div {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0 .65rem;
+    align-items: center;
+  }
+  .focus-dial {
+    display: block;
+    grid-row: span 2;
+    width: 2.4rem;
+    fill: none;
+    stroke: #c8efa3;
+    stroke-width: 3;
+    stroke-linecap: round;
+  }
+  .focus-dial circle { transform-origin: center; transform: rotate(-90deg); }
+  .planner-focus h2 { font-size: .8rem; color: #d1eee1; }
+  .planner-focus time { font-size: 1.4rem; font-weight: 650; line-height: 1.25; }
+  .planner-focus p { color: white; }
+  .planner-focus .team-secondary { background: #d4f5b9; color: #153e30; border: none; }
+  .planner-date-nav { margin-bottom: .85rem; gap: .4rem; }
+  .planner-date-nav label { flex: 1 1 8rem; min-width: 0; }
+  .planner-date-nav label span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .planner-date-nav .team-secondary:disabled { color: var(--team-muted); background: #edf2ef; opacity: 1; }
+  .planner-date-nav input { padding-inline: .4rem; text-align: center; }
+  .planner-date-nav button[aria-label] { font-size: 1.45rem; line-height: 1; padding: 0; }
+  .planner-date-nav button[aria-expanded], .planner-date-nav .planner-add-task { flex: 1 1 45%; }
+  .planner-date-nav button[aria-expanded=true], .today-task-heading .planner-add-event {
+    color: var(--team-primary);
+    background: var(--team-accent);
+    border-color: transparent;
+  }
+  .team-main .planner-add-task { color: white; background: var(--team-primary); border-color: transparent; }
+  .today-schedule { padding-block: .75rem; }
+  .today-schedule ul { margin-top: .4rem; }
+  .today-schedule li {
+    grid-template-columns: minmax(0, 1fr) fit-content(44%);
+    align-items: center;
+    column-gap: .4rem;
+    padding-block: .4rem .75rem;
+  }
+  .today-schedule li > * { grid-column: 1 / -1; min-width: 0; }
+  .today-schedule li > .team-role { grid-area: 1 / 2; padding-inline: .45rem; text-align: center; word-break: keep-all; }
+  .today-schedule li > .today-schedule-actions { grid-area: 1 / 1; }
+  .today-schedule-actions :is(a.team-text-link, button.planner-event-title) {
+    padding-inline: 0;
+    font-size: 1rem;
+    text-decoration: none;
+    color: var(--team-ink);
+  }
+  .today-schedule time { font-size: .83rem; font-variant-numeric: tabular-nums; }
+  .task-progress { display: block; width: 100%; height: .5rem; margin-top: .75rem; accent-color: var(--team-primary); }
+  .task-progress { appearance: none; border: none; border-radius: 1rem; overflow: hidden; background: var(--team-accent); }
+  .task-progress::-webkit-progress-bar { background: var(--team-accent); }
+  .task-progress::-webkit-progress-value { background: var(--team-primary); }
+  .task-progress::-moz-progress-bar { background: var(--team-primary); }
+  .planner-calendar header { flex-wrap: wrap; }
+  .planner-calendar header .team-actions { margin: 0; }
+  .calendar-day small { display: none; }
+  .planner-calendar .calendar-day .day-count {
+    display: block;
+    min-width: 1.3rem;
+    border-radius: 1rem;
+    padding: .1rem .2rem;
+    background: var(--team-primary);
+    color: #fff;
+    font-size: .75rem;
+    font-weight: 700;
+  }
+  .calendar-day { align-items: center; padding-inline: .1rem; border-color: transparent; border-radius: .6rem; }
+  .calendar-day[aria-pressed=true] { background: var(--team-accent); }
+}
+
+.view-panel { display: contents; }
+.mobile-views, .mobile-review { display: none; }
+
+.focus-controls, .focus-presets { display: flex; gap: .45rem; flex-wrap: wrap; }
+.focus-settings { width: min(24rem, 100% - 1.5rem); }
+.focus-settings h2 { color: var(--team-ink); font-size: 1.2rem; }
+.focus-presets { margin-block: 1rem; }
+.focus-presets button, .focus-settings .team-actions button { flex: 1 1 auto; padding-inline: .45rem; }
+.focus-presets button[aria-pressed=true] { background: var(--team-primary); color: white; }
+.focus-settings input { margin-top: .35rem; }
+
+@media (max-width: 640px) {
+  [data-mobile-hidden] { display: none !important; }
+  .mobile-views {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    gap: .2rem;
+    padding: .25rem;
+    margin-bottom: .75rem;
+    border-radius: .95rem;
+    background: #e2eee8;
+    box-shadow: 0 0 0 3px #f3f7f5;
+  }
+  .mobile-views > * {
+    min-width: 0;
+    flex: 1 1 0;
+    min-height: 44px;
+    padding: .2rem;
+    border: none;
+    border-radius: .75rem;
+    background: transparent;
+    font: inherit;
+    font-size: .87rem;
+    font-weight: 650;
+    color: #38574e;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+  .mobile-views select { flex: 1.45 1 0; text-align-last: center; }
+  .mobile-views :is([aria-pressed=true], [data-active=true]) {
+    background: white;
+    color: #005643;
+    box-shadow: 0 2px 5px #0c49351a;
+  }
+  .mobile-views :focus-visible { outline-offset: -3px; }
+  html:has(.mobile-views) { scroll-padding-top: 4rem; }
+  .mobile-review { display: block; font-size: .86rem; }
+  .planner-focus .focus-controls { gap: .25rem; }
+  .focus-controls .team-text-button { color: white; padding-inline: .35rem; font-size: .85rem; }
+  .focus-controls .team-secondary { padding-inline: .65rem; }
+  .planner-focus .focus-settings { background: white; }
+  .planner-focus .focus-settings .team-secondary { background: #eef5f1; }
+  .planner-focus .focus-settings [aria-pressed=true] { background: var(--team-primary); color: white; }
+  .planner-date-nav .planner-add-task, .today-schedule .planner-add-event { display: none; }
+  .planner-compact-actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: .7rem; }
+  .planner-compact-actions .team-secondary { flex: 1 1 auto; padding-inline: .45rem; }
+  .planner-date-nav button[aria-expanded] { flex: 1 1 auto; }
+  .today-tasks .planner-subsection[aria-label="내 준비"] { margin: 0; padding: 0; border: 0; }
+  .planner-day-sections { margin-top: 0; }
+  .team-main .meeting-home-grid, .team-main .team-detail-grid { grid-template-columns: minmax(0, 1fr); }
+  .team-main .meeting-current-context { display: block; }
+  .meeting-finalization-grid .finalize-actions { display: flex; align-items: center; justify-content: space-between; gap: .3rem; flex-wrap: wrap; }
+  .team-main :is(.team-card, .meeting-fields, .team-settings) { overflow-wrap: anywhere; }
+  .team-main .team-card :is(input,select,textarea) { max-width: 100%; }
+}
+@media (max-width: 374px) {
+  .planner-focus > div { gap: 0; grid-template-columns: 1fr; }
+  .focus-dial { display: none; }
+}
+@media (max-width: 640px) and (max-height: 480px) {
+  .mobile-views { position: static; }
+}
+
+
+.return-call { display: none; }
+@media (max-width: 640px) {
+  .team-main:has([data-call-active]) .return-call {
+    display: flex;
+    position: sticky;
+    top: 3.5rem;
+    z-index: 1;
+    width: 100%;
+    margin-bottom: .75rem;
+  }
+  .planner-date-nav button[aria-expanded] { flex: 0 0 44px; padding: 0; }
+  .planner-date-nav button[aria-expanded] span { display: none; }
+  .planner-date-nav .mobile-icon { margin: 0; }
+  .planner-date-nav label { flex: 1 1 7.5rem; }
+  .planner-date-nav .team-secondary { padding-inline: .45rem; }
+  .planner-date-nav[data-expanded=true] + .planner-calendar { margin-top: 0; }
+  .team-main:has(.planner-calendar) :is(.planner-compact-actions,.planner-focus,.today-live-stages) { display: none; }
+  .notification-settings .mobile-views { margin: 0; }
+  .meeting-finalization-grid .meeting-form-section { margin: 0; padding: 0; border: none; }
+  .next-meeting-label { display: none; }
+  .meeting-finalization-grid .meeting-fields, .meeting-finalization-grid .meeting-plain { gap: .65rem; }
+  .meeting-finalization-grid .meeting-form-section .meeting-fields { margin-top: 0; }
+  .meeting-finalization-grid .mobile-review { margin: 0; }
+  .meeting-finalization-grid .meeting-plain { gap: .5rem; }
+}
+@media (max-width: 360px) {
+  .planner-date-nav { gap: .25rem; }
+  .planner-date-nav label { flex-basis: 5.5rem; }
+  .planner-date-nav button:disabled:not([aria-label]) { display: none; }
+  .planner-date-nav .team-secondary:not([aria-label]) { min-width: 44px; }
+  .planner-date-nav input { font-size: .82rem; padding-inline: .2rem; }
+  .planner-date-nav .team-secondary { font-size: .8rem; padding-inline: .2rem; }
+  .planner-date-nav button[aria-label]:not([aria-expanded]) { font-size: 1.4rem; }
+  .team-page-heading > div:has(.today-date) { gap: .35rem; }
+  .today-date { font-size: .8rem; }
+}
+
+
+.planner-top { display: contents; }
+.compose-next, .schedule-options, .planner-weekday { display: none; }
+
+@media (max-width: 640px) {
+  /* Avoid a second date row on short portrait screens. */
+  .planner-top {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: .6rem .5rem;
+    margin-bottom: .7rem;
+  }
+  .planner-top > *, .planner-top .today-live-stages { grid-column: 1 / -1; margin-block: 0; }
+  .planner-top .team-page-heading { grid-area: 1 / 1; }
+  .planner-top .team-page-heading > div { display: block; }
+  .planner-top h1 { font-size: 1.42rem; }
+  .planner-top .today-date {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .planner-top .planner-weekday { display: block; font-size: .75rem; color: var(--team-muted); }
+  .planner-top .planner-date-nav { grid-area: 1 / 2; }
+  .planner-top .planner-date-nav button:disabled:not([aria-label]) { display: none; }
+  .planner-top .planner-date-nav input { font-size: .9rem; }
+  .planner-top .planner-date-nav label { flex-basis: 6.5rem; }
+  .planner-top .planner-date-nav .team-secondary { padding-inline: .2rem; }
+  .planner-top .planner-date-nav button { min-width: 44px; }
+  .planner-top[data-selected-day=true] .team-page-heading { grid-column: 1 / -1; }
+  .planner-top[data-selected-day=true] .planner-date-nav { grid-area: 2 / 1 / auto / -1; }
+  .planner-focus { padding-block: .45rem; }
+  .team-main:has(.planner-top) { padding-top: .6rem; }
+  .today-schedule ul { margin-top: .15rem; }
+  .today-schedule li { padding-block: 0 .4rem; }
+  .today-schedule .today-schedule-actions > :first-child { align-items: end; padding-bottom: .24rem; }
+  .today-tasks .today-task { padding-block: .4rem; }
+  .today-tasks .today-task .team-actions { margin-top: .12rem; }
+  .today-tasks .today-task .team-actions .team-text-button { padding-inline: .35rem; font-size: .89rem; }
+  .today-tasks .team-meta { margin-block: .35rem; }
+  .task-progress { margin-top: .45rem; }
+  .planner-quick-entry { padding-block: .75rem; }
+  .planner-quick-entry .planner-form { margin-top: .4rem; gap: .35rem; }
+  .planner-quick-entry .planner-fields label { gap: .25rem; }
+  .planner-quick-entry .team-actions { margin-top: .1rem; }
+  .planner-quick-entry .team-actions > button { flex: 1 1 auto; }
+  .planner-quick-entry .planner-options-heading { margin-top: .2rem; }
+  .meeting-guide:not(:has([aria-expanded=true])) {
+    border: none;
+    background: transparent;
+    padding: 0;
+    margin: -.55rem 0 .3rem;
+    box-shadow: none;
+  }
+  .meeting-guide > button:first-child { padding-inline: 0; font-size: .9rem; }
+  .meeting-guide > button:first-child::after { content: ''; width: .4rem; height: .4rem; margin: 0 0 .2rem .6rem;
+    border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .meeting-guide > button[aria-expanded=true]::after { transform: rotate(225deg); margin-bottom: -.2rem; }
+  .team-main h1[tabindex="-1"]:focus-visible { outline: none; text-decoration: underline; text-decoration-color: #90c8b0; text-underline-offset: .2em; }
+  .team-main .mobile-review { word-break: keep-all; }
+  .compose-next, .schedule-options { display: inline-flex; }
+  .team-main [data-compose] { margin-top: 0; padding-block: .8rem; }
+  [data-compose] > h2:has(~ form) { display: none; }
+  [data-compose] .meeting-editor { margin-top: 0; }
+  [data-compose] .meeting-plain { gap: .5rem; }
+  [data-compose] .team-actions { margin-top: .15rem; }
+  [data-compose] .team-primary { width: 100%; }
+  [data-compose] textarea { height: 5rem; }
+  .team-main .schedule-options { font-size: .86rem; }
+  .notification-settings { gap: .75rem; }
+  .team-main .catalog-panel:has(#inbox-heading) { margin-top: 0; }
+  .notice-row { padding-inline: .65rem; border-radius: .65rem; }
+  .notice-row p { margin-block: .25rem; }
+  .notice-row .team-text-button { padding-inline: 0; }
+}
+
+
+.finalize-actions { display: contents; }
+@media (max-width: 640px) {
+  .meeting-finalization-grid .finalize-actions .mobile-review { font-size: .79rem; line-height: 1.45; }
+  .meeting-finalization-grid .finalize-actions .team-primary { min-width: 6.75rem; }
+  .meeting-finalization-grid .team-card { padding-block: .7rem; }
+  .meeting-finalization-grid .meeting-form-section .meeting-fields { gap: .4rem; }
+  .meeting-finalization-grid .meeting-fields label { gap: .2rem; }
+  .planner-calendar { padding-block: .7rem; margin-bottom: 0; }
+  .planner-calendar header { margin-bottom: .4rem; }
+  .calendar-day { min-height: 44px; padding-block: .05rem; gap: 0; }
+  .calendar-day > span { line-height: 1.25; }
+  .planner-calendar .calendar-day .day-count { line-height: 1.25; }
+  .planner-top[data-selected-day=true] .team-page-heading > div { display: flex; align-items: baseline; }
+  .planner-top[data-selected-day=true] .planner-weekday { display: none; }
+  .planner-top[data-selected-day=true] .today-date {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+  .planner-top[data-selected-day=true] .planner-date-nav label { flex-basis: 5.5rem; }
+  .planner-top[data-selected-day=true] .planner-date-nav input { font-size: .81rem; }
+  .planner-quick-entry .planner-fields label { gap: .42rem; }
+  .planner-quick-entry input:focus-visible { outline-offset: 1px; }
+
+}
+@media (max-width: 340px) {
+  .planner-top .planner-date-nav label { flex-basis: 5.5rem; }
+  .planner-top .planner-date-nav input { font-size: .79rem; }
+  .meeting-finalization-grid .finalize-actions .team-primary { padding-inline: .55rem; min-width: 0; }
+}
+
+.account-identifier summary { min-height: 44px; padding-block: .6rem; cursor: pointer; }
+.finalize-actions > button { justify-self: start; }
+
+@media (max-width: 640px) {
+  .meeting-finalization-grid .next-title {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .35rem .25rem;
+  }
+  .meeting-finalization-grid .next-title label { display: contents; }
+  .meeting-finalization-grid .next-title input { grid-area: 2 / 1 / auto / -1; }
+  .meeting-finalization-grid .schedule-options {
+    grid-area: 1 / 2;
+    border-color: transparent;
+    background: var(--team-accent);
+    padding-inline: .5rem;
+    max-width: 10rem;
+  }
+  .meeting-finalization-grid :is(input,textarea):focus-visible { outline-offset: 1px; }
+  .team-main .team-settings:has(#profile-heading) { margin-block: 0; }
+  .account-identifier { font-size: .85rem; padding-inline: .45rem; color: var(--team-muted); overflow-wrap: anywhere; }
+  .meeting-overview { margin-bottom: 0; }
+  .meeting-overview .meeting-hero { padding-block: .75rem; }
+  .meeting-overview .meeting-hero-preparations { padding-top: .55rem; margin-top: .65rem; }
+  .meeting-overview .meeting-hero-preparations > p:last-child { margin-bottom: 0; }
+}
+@media (max-width: 340px) {
+  .planner-top .team-page-heading { grid-column: 1 / -1; }
+  .planner-top .team-page-heading > div { display: flex; align-items: baseline; }
+  .planner-top .planner-date-nav { grid-area: 2 / 1 / auto / -1; }
+  .planner-top .planner-weekday { font-size: .83rem; }
+  .planner-top[data-selected-day=true] .planner-date-nav label { flex-basis: 6.5rem; }
+}
+
+@media (max-width:640px) {
+  .team-site:has(.mobile-views:is([data-current="업무·응원"],[data-current="채팅"],[data-current="첨부"]:is([aria-label="회차 보기"]))) {
+    .team-header,.team-back,.meeting-guide {display:none}
+    .team-main {padding-top:6px;padding-bottom:calc(68px + env(safe-area-inset-bottom))}
+    .team-page-heading {margin:0 0 4px;min-height:32px}
+    .team-page-heading h1 {font-size:1rem;text-decoration:none}
+    .mobile-views {margin:0 0 6px}
+    .team-card:is(.board,.live-meeting,#room-files .team-card) {margin:0;padding:10px 12px}
+    .team-actions,.meeting-fields,.meeting-summary-block,.meeting-plain,.meeting-field,.meeting-fields label {margin:0;gap:6px}
+    .board > .team-actions {justify-content:space-between;min-height:34px}
+    .board-tabs {gap:2px;padding:2px}
+    .board-tabs button {font-size:.8rem}
+    .board article {padding:6px 0}
+    .board :is(p,h3) {margin:3px 0;font-size:.88rem}
+    .board textarea {min-height:48px;height:48px}
+    .board:has(form) > .team-actions {display:none}
+    .board-week {padding:10px}
+    #live-stage {display:none}
+    .live-meeting > .team-meta {margin:0;font-size:.78rem}
+    [aria-label="회차 채팅"] {border:0;padding:0;margin:0}
+    [aria-label="회차 채팅"] h3 {font-size:1rem;margin:0}
+    #room-files .catalog-items {max-height:clamp(150px,calc(100dvh - 355px),650px);overflow:auto}
+    #room-files .meeting-editor {margin-top:6px}
+    .chat-feed {margin:2px 0 6px;max-height:clamp(96px,calc(100dvh - 394px),460px);gap:6px}
+    .chat-feed > li {padding:6px 0}
+    [aria-label="회차 채팅"] textarea {height:48px;min-height:44px}
+    [aria-label="회차 채팅"] .team-actions {justify-content:space-between}
+    [aria-label="회차 채팅"] .meeting-field label {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  }
+}

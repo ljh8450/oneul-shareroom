@@ -1,3 +1,4 @@
+import { RichText } from '../RichText';
 import { useCallback, useId, useRef, useState } from 'react';
 import { CatalogMore, CatalogStatus } from './AttachmentPanel';
 import { archiveTemplate, createTemplate, getMeetingTemplates, getTemplates, getTemplateVersions, reviseTemplate, selectTemplate } from './catalogApi';
@@ -94,7 +95,7 @@ function TemplateVersions({ teamId, accountId, verified, checkSession, template,
       <details>
         <summary>v{version.number} · {version.title}</summary>
         <p className="team-meta"><SeoulDate value={version.createdAt} /></p>
-        <p className="meeting-summary">{version.body}</p>
+        <RichText text={version.body} />
       </details>
       <div className="team-actions">
         {onSelect && <button type="button" className="team-secondary" disabled={!verified || catalog.checking}
@@ -196,7 +197,7 @@ export function MeetingTemplates({ teamId, meetingId, accountId, verified, check
         <details>
           <summary>{version.title} · v{version.number}</summary>
           <p className="team-meta">{kinds[kind]} · <SeoulDate value={version.createdAt} /></p>
-          <p className="meeting-summary">{version.body}</p>
+          <RichText text={version.body} />
         </details>
       </li>)}
     </ul>

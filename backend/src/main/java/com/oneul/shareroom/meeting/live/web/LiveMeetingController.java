@@ -31,6 +31,7 @@ import static com.oneul.shareroom.api.ApiRequest.optionalUuid;
 import static com.oneul.shareroom.api.ApiRequest.parseUuid;
 import static com.oneul.shareroom.api.ApiRequest.requireObjectSize;
 import static com.oneul.shareroom.api.ApiRequest.requiredText;
+import static com.oneul.shareroom.api.ApiRequest.boundedText;
 import static com.oneul.shareroom.api.ApiRequest.stringValue;
 import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 import static com.oneul.shareroom.meeting.web.TeamCatalogController.privateResponse;
@@ -133,8 +134,10 @@ class LiveMeetingController {
             @PathVariable String teamId, @PathVariable String meetingId, @RequestHeader("Idempotency-Key") String key,
             @RequestBody JsonNode body) {
         requireObjectSize(body, 1);
+        String message = boundedText(stringValue(body.path("body")), 2000);
+        if (message.isBlank()) throw new ApiFailure(ApiFailure.Reason.VALIDATION_FAILED);
         var result = conversation.postChat(parseUuid(teamId), parseUuid(meetingId), accountId(user), parseUuid(key),
-                requiredText(stringValue(body.path("body")), 2000));
+                message);
         return privateResponse(result.created() ? HttpStatus.CREATED : HttpStatus.OK, result.value());
     }
 

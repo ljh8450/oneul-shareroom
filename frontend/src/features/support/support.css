@@ -82,3 +82,44 @@
     padding-inline: 0.5rem;
   }
 }
+
+.support-entry {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 44px;
+  border-radius: .9rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+.support-entry .mobile-icon { display: block; flex: none; width: 21px; height: 21px; margin: 0; }
+.profile-support {
+  margin-top: .85rem;
+  padding: .7rem .85rem;
+  gap: .75rem;
+  background: var(--team-accent);
+  color: var(--team-primary);
+}
+.profile-support .mobile-icon { box-sizing: content-box; padding: .55rem; background: var(--team-surface); border-radius: .8rem; }
+.profile-support small { display: block; margin-top: .12rem; font-size: .82rem; font-weight: 500; color: #365b50; }
+.profile-support span:last-child { margin-left: auto; font-size: 1.55rem; line-height: 1; }
+.profile-support:hover { background: #cceee1; }
+.inbox-title {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .4rem;
+  background: var(--team-surface);
+  padding-block: .35rem;
+}
+.inbox-title h1 { margin: 0; }
+.inbox-support { padding: 0 .9rem; font-size: .92rem; color: white; background: var(--team-primary); }
+.inbox-support:hover { background: #064a3e; }
+.inbox-meta { align-items: center; margin-bottom: .45rem; }
+.inbox-meta .team-text-link { margin-left: auto; display: inline-flex; align-items: center; min-height: 44px; font-size: .9rem; }
+.inbox-title ~ .mobile-views { position: static; }
+.inbox-title ~ ul button { scroll-margin-top: 4rem; }

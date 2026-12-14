@@ -1,0 +1,10 @@
+.board {overflow-wrap:anywhere}
+.board-tabs,.board-pair {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+.board-tabs {background:#edf2f2;border-radius:14px;padding:4px}
+.board-tabs button {border:0;border-radius:10px;background:transparent;color:#385558;min-height:44px;font:inherit;font-size:.86rem;padding:2px}
+.board-tabs [aria-pressed=true]{background:#146360;color:white;font-weight:700}
+.board article {border-top:1px solid #dbe6e5;padding:12px 0}
+.board :is(label,select,input,textarea) {min-width:0;max-width:100%}
+.board-week {background:#eff9f4;color:#164c41;padding:16px;border-radius:16px}
+.board-week progress {width:100%;accent-color:#146360}
+.board summary {cursor:pointer;padding:10px 0}

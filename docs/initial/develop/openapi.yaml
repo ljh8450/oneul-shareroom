@@ -166,6 +166,28 @@ x-background-operations:
     name: "동의한 회의 전사 처리"
     description: "현재 참여자의 동의 상태와 보관 정책을 작업 전 확인한다."
 paths:
+  /api/me/first-guide:
+    post:
+      tags: ["계정"]
+      summary: "첫 이용 안내를 계정당 한 번 표시"
+      operationId: claimFirstGuide
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      x-access: "본인"
+      x-priority: "상"
+      x-feature-ids: [ACC-01, UX-01]
+      description: "신규 계정의 첫 요청만 true를 반환한다. 기존 계정과 재시도는 false다. 프로필에서 안내를 다시 열 때는 호출하지 않는다."
+      responses:
+        "200":
+          description: "현재 화면의 최초 안내 표시 여부"
+          content:
+            application/json:
+              schema: { type: boolean }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "CSRF 검증 실패"
   /api/me:
     get:
       tags: ["계정"]
@@ -337,6 +359,72 @@ paths:
       x-priority: "상"
       x-feature-ids: [TEAM-01]
       x-design-status: "파일럿 계약"
+  /api/teams/{teamId}/board:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+    get:
+      tags: ["팀"]
+      operationId: getTeamBoard
+      summary: "활성 멤버의 업무 목록과 팀 연결, 서울 기준 이번 주 응원 조회"
+      responses:
+        "200":
+          description: "업무, 연결 상태, 받은 응원과 기준일"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [goals, links, cheers, today]
+                properties:
+                  goals: { type: array, items: { type: object } }
+                  links: { type: array, items: { type: object } }
+                  cheers: { type: array, items: { type: object } }
+                  today: { type: string, format: date }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: ["팀"]
+      operationId: changeTeamBoard
+      summary: "업무 저장, 응원 또는 팀 연결 변경"
+      description: "멤버는 업무를 저장하고 팀원을 응원한다. 팀 간 요청, 수락, 해제와 상대 팀 응원은 팀장 전용이다."
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [goal, cheer, request, accept, unlink, send] }
+                id: { type: [string, "null"], format: uuid }
+                title: { type: string, maxLength: 120 }
+                notes: { type: string, maxLength: 2000 }
+                state: { type: string, enum: [TODO, DOING, DONE] }
+                due: { type: string, description: "YYYY-MM-DD 또는 빈 문자열" }
+                owner: { type: string, format: uuid }
+                version: { type: integer }
+                target: { type: string, format: uuid }
+                partner: { type: string, format: uuid }
+                phrase: { type: string, enum: ["응원해요", "고마워요", "달성을 축하해요"] }
+      responses:
+        "204":
+          description: "변경 완료 또는 같은 요청의 재시도"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/teams/{teamId}:
     get:
       tags: ["팀"]
@@ -3185,7 +3273,7 @@ paths:
           $ref: "#/components/responses/FileTooLarge"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "개인 또는 같은 팀의 회차에 10 MiB 이하 PDF, PNG, JPEG, UTF-8 텍스트를 첨부한다. 캡처는 PNG와 JPEG를 받는다."
+      description: "개인 또는 같은 팀의 회차에 10 MiB 이하 PDF, PNG, JPEG, WebP, UTF-8 TXT·MD·CSV·JSON을 첨부한다. 캡처는 PNG와 JPEG를 받는다."
       x-priority: "중"
       x-feature-ids: [MAT-04]
       x-design-status: "구현 계약"
@@ -4370,7 +4458,7 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "활성 멤버가 회차 또는 현재 팀과 연결해 문의를 남긴다."
+      description: "팀이 없는 일반 문의는 teamId와 meetingId를 모두 null로 보낸다. 활성 멤버는 현재 팀이나 회차를 지정할 수 있다."
       x-priority: "중"
       x-feature-ids: [OPS-01]
       x-design-status: "구현 계약"
@@ -7031,8 +7119,11 @@ components:
     Me:
       type: object
       additionalProperties: false
-      required: [id, displayName, today, timeZone, operator, master, aiUsage, incidentOperator]
+      required: [id, displayName, today, timeZone, operator, master, aiUsage, incidentOperator, guidePending]
       properties:
+        guidePending:
+          type: boolean
+          description: "이 계정이 아직 첫 이용 안내를 받지 않았는지 표시한다."
         id:
           type: string
           format: uuid
@@ -9514,7 +9605,7 @@ components:
       required: [teamId, meetingId, category, title, body]
       properties:
         teamId:
-          type: string
+          type: [string, "null"]
           format: uuid
         meetingId:
           oneOf:
@@ -9553,7 +9644,7 @@ components:
           type: string
           format: uuid
         teamId:
-          type: string
+          type: [string, "null"]
           format: uuid
         meetingId:
           oneOf:

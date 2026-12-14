@@ -13,7 +13,10 @@ const memo = card => byRole(card, 'textbox', '개인 메모');
 const prep = (tab, name) => byRole(tab, 'region', '회차 준비').getByRole('listitem')
   .filter({ has: tab.getByText(name, { exact: true }) });
 const nav = tab => byRole(tab, 'navigation', '주요 탐색');
-const goToday = tab => byRole(nav(tab), 'link', '오늘').click();
+async function goToday(tab) {
+  await byRole(nav(tab), 'link', '오늘').click();
+  if (tab.viewportSize().width <= 640) await byRole(tab, 'button', '내 준비').click();
+}
 const focused = target => target.evaluate(node => node === document.activeElement);
 const refreshSession = tab => tab.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 const failure = { status: 503, json: { code: 'SERVER_ERROR' } };
@@ -185,6 +188,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     await member.setViewportSize({ width: 360, height: 780 });
     await member.bringToFront();
     await member.goto(source);
+    await byRole(member, 'button', '준비').click();
     const theirRow = prep(member, leaderOnly);
     await theirRow.getByText(/박여름/).waitFor();
     assert.equal(await byRole(theirRow, 'button', '내 오늘에 담기').count(), 0);
@@ -227,6 +231,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     await member.reload();
     await byRole(member, 'heading', title).waitFor();
     assert.equal(member.url(), source);
+    await byRole(member, 'button', '준비').click();
     await press(member, byRole(prep(member, common), 'button', '내 오늘에 담기'));
     await expectFocus(member, mobileTask);
     assert.equal(await memo(mobileTask).inputValue(), privateMemo);
@@ -290,9 +295,11 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     await submit(member, byRole(mobileTask, 'button', '메모 저장'), 'PATCH');
     console.log('PASS failed draft survives Seoul date change and same-tab session refresh outside the daily list');
     await member.goto(todayUrl);
+    await byRole(member, 'button', '내 준비').click();
     await byRole(member, 'heading', '내 준비').waitFor();
     assert.equal(await mobileTask.count(), 0);
     await member.goto(source);
+    await byRole(member, 'button', '준비').click();
     await press(member, byRole(prep(member, common), 'button', '내 오늘에 담기'));
     await expectFocus(member, mobileTask);
     assert.equal(await memo(mobileTask).inputValue(), midnightDraft);
@@ -307,6 +314,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     console.log('PASS second-session conflict shows both values, explicit reapply, and prior-day completed capture reopening');
 
     await press(member, byRole(mobileTask, 'link', '출처 회차 열기'));
+    await byRole(member, 'button', '준비').click();
     await press(member, byRole(prep(member, fixed), 'button', '내 오늘에 담기'));
     const fixedTask = task(member, fixed);
     await expectFocus(member, fixedTask);
@@ -362,6 +370,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
       async checkAccountSwitch(tab) {
         await byRole(tab, 'heading', '정겨울님, 안녕하세요.').waitFor();
         await tab.waitForURL(todayUrl);
+        await byRole(tab, 'button', '내 준비').click();
         await byRole(tab, 'heading', '내 준비').waitFor();
         assert.equal(await tab.getByRole('article').count(), 0);
         assert.ok(!(await tab.locator('body').innerText()).includes(midnightDraft));

@@ -45,7 +45,7 @@ export function PlannerCalendar({ selected, today, revision, chooseDay, browseMo
           aria-label={date + (event ? ', 일정 ' + event.count + '개, ' + event.firstTitle : '')}
           style={day === 1 ? { gridColumnStart: first.getUTCDay() + 1 } : undefined} onClick={() => chooseDay(date)}>
           <span>{day}</span>
-          {event && <><small>{event.firstTitle}</small>{event.count > 1 && <small>+{event.count - 1}</small>}</>}
+          {event && <><small className="day-count">{event.count}건</small><small>{event.firstTitle}</small>{event.count > 1 && <small>+{event.count - 1}</small>}</>}
         </button>;
       })}
     </div>

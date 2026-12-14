@@ -1,3 +1,5 @@
+import { TeamBoard } from './TeamBoard';
+import { useMobileViews } from '../../shared/ui/useMobileViews';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { changeTeamName, getTeam, issueInvite, revokeInvite, revokeMember, transferTeamLeader } from './teamApi';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
@@ -198,6 +200,8 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
     setConfirmation(next);
   }
 
+  const leaderView = result.kind === 'ready' && result.data.team.role === 'LEADER';
+  const views = useMobileViews(leaderView && location.hash === '#team-notices' ? '공지' : '회차', location.hash + leaderView);
   if (result.kind === 'loading') return <p role="status">팀을 불러오고 있어요.</p>;
   if (result.kind === 'error') {
     if (result.error instanceof TeamApiError && result.error.status === 404) return <TeamUnavailable />;
@@ -226,36 +230,60 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         </div>
         <span className="team-role">{team.role === 'LEADER' ? '팀장' : '멤버'}</span>
       </div>
+      {views.navigation('팀 보기', ['회차', '업무·응원', '멤버', '자료', '지난 회차', '양식', '첨부', '알림 설정',
+        ...(entitlement?.searchEnabled ? ['자료 검색'] : []),
+        ...(leaderView ? ['초대', '공지', '검토', '팀 설정', '이용 범위', '결제', ...(entitlement?.auditHistoryEnabled ? ['이력'] : [])] : [])])}
       {status && <p className="team-message" role="status">{status}</p>}
       {action.error != null && !confirmation && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
-      <MeetingOverview key={team.role} data={result.data} accountId={accountId} active={teamVisible}
+      <div className="view-panel" {...views.panel('업무·응원')}>
+        <TeamBoard key={teamId + accountId} {...{teamId,accountId,members,memberLabel,checkSession}} active={teamVisible} />
+      </div>
+      <MeetingOverview views={views} key={team.role} data={result.data} accountId={accountId} active={teamVisible}
         checkSession={checkSession} reloadTeam={reload} />
-      {entitlement?.searchEnabled ? <TeamHistory teamId={teamId} verified={teamVisible && !checking && !access.checking}
-        checkSession={checkSession} /> : entitlement && <section className="team-card">
-        <h2>팀 자료 검색</h2><p className="team-meta">현재 이용 범위에서는 자료 검색을 사용할 수 없어요.</p>
-      </section>}
-      {team.role === 'LEADER' && <section className="team-card">
-        <h2>팀 이용 범위</h2>
-        {entitlement && <EntitlementSummary access={entitlement} />}
-        {access.result.kind === 'error' && <><RequestError error={access.result.error} />
-          <button className="team-secondary" type="button" onClick={access.reload}>다시 시도</button></>}
-      </section>}
-      {team.role === 'LEADER' && teamVisible && <TeamBillingPanel key={teamId + accountId} teamId={teamId}
-        accountId={accountId} checkSession={checkSession} refreshAccess={access.reload} />}
-      {team.role === 'LEADER' && entitlement?.auditHistoryEnabled && <TeamAudit teamId={teamId}
-        active={teamVisible && !checking && !access.checking} checkSession={checkSession} />}
-      <TeamNoticeSettings key={team.id + team.role} teamId={teamId} accountId={accountId} role={team.role}
-        active={teamVisible} checkSession={checkSession} />
-      {team.role === 'LEADER' && <TeamNotices teamId={teamId} accountId={accountId} members={members}
-        verified={teamVisible && !checking} checkSession={checkSession} />}
-      {team.role === 'LEADER' && <LeaderReviews teamId={teamId} accountId={accountId}
-        verified={teamVisible && !checking} checkSession={checkSession} />}
-      <TeamTemplateLibrary key={'templates-' + team.role} teamId={teamId} leader={team.role === 'LEADER'}
-        accountId={accountId} verified={teamVisible && !checking} checkSession={checkSession} />
-      <AttachmentPanel key={'files-' + team.role} context={{ kind: 'team', teamId }} accountId={accountId}
-        verified={teamVisible && !checking} checkSession={checkSession} />
-      <div className="team-detail-grid">
-        <section className="team-card" aria-labelledby="team-members">
+      <div className="view-panel" {...views.panel('자료 검색')}>
+        {entitlement?.searchEnabled ? <TeamHistory teamId={teamId} verified={teamVisible && !checking && !access.checking}
+          checkSession={checkSession} /> : entitlement && <section className="team-card">
+          <h2>팀 자료 검색</h2><p className="team-meta">현재 이용 범위에서는 자료 검색을 사용할 수 없어요.</p>
+        </section>}
+      </div>
+      <div className="view-panel" {...views.panel('이용 범위')}>
+        {team.role === 'LEADER' && <section className="team-card">
+          <h2>팀 이용 범위</h2>
+          {entitlement && <EntitlementSummary access={entitlement} />}
+          {access.result.kind === 'error' && <><RequestError error={access.result.error} />
+            <button className="team-secondary" type="button" onClick={access.reload}>다시 시도</button></>}
+        </section>}
+      </div>
+      <div className="view-panel" {...views.panel('결제')}>
+        {team.role === 'LEADER' && teamVisible && <TeamBillingPanel key={teamId + accountId} teamId={teamId}
+          accountId={accountId} checkSession={checkSession} refreshAccess={access.reload} />}
+      </div>
+      <div className="view-panel" {...views.panel('이력')}>
+        {team.role === 'LEADER' && entitlement?.auditHistoryEnabled && <TeamAudit teamId={teamId}
+          active={teamVisible && !checking && !access.checking} checkSession={checkSession} />}
+      </div>
+      <div className="view-panel" {...views.panel('알림 설정')}>
+        <TeamNoticeSettings key={team.id + team.role} teamId={teamId} accountId={accountId} role={team.role}
+          active={teamVisible} checkSession={checkSession} />
+      </div>
+      <div className="view-panel" {...views.panel('공지')}>
+        {team.role === 'LEADER' && <TeamNotices teamId={teamId} accountId={accountId} members={members}
+          verified={teamVisible && !checking} checkSession={checkSession} />}
+      </div>
+      <div className="view-panel" {...views.panel('검토')}>
+        {team.role === 'LEADER' && <LeaderReviews teamId={teamId} accountId={accountId}
+          verified={teamVisible && !checking} checkSession={checkSession} />}
+      </div>
+      <div className="view-panel" {...views.panel('양식')}>
+        <TeamTemplateLibrary key={'templates-' + team.role} teamId={teamId} leader={team.role === 'LEADER'}
+          accountId={accountId} verified={teamVisible && !checking} checkSession={checkSession} />
+      </div>
+      <div className="view-panel" {...views.panel('첨부')}>
+        <AttachmentPanel key={'files-' + team.role} context={{ kind: 'team', teamId }} accountId={accountId}
+          verified={teamVisible && !checking} checkSession={checkSession} />
+      </div>
+      <div className="team-detail-grid" {...views.panel('멤버', '초대')}>
+        <section className="team-card" {...views.panel('멤버')} aria-labelledby="team-members">
           <h2 id="team-members" ref={membersHeading} tabIndex={-1}>팀 멤버</h2>
           <ul className="team-rows">
             {members.map(member => (
@@ -277,7 +305,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
           )}
         </section>
         {team.role === 'LEADER' && (
-          <section className="team-card" aria-labelledby="team-invites">
+          <section className="team-card" {...views.panel('초대')} aria-labelledby="team-invites">
             <h2 id="team-invites">초대 링크</h2>
             <p>발급한 링크로 24시간 안에 한 명이 참여할 수 있어요.</p>
             {invite ? (
@@ -304,7 +332,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
           </section>
         )}
       </div>
-      {team.role === 'LEADER' && <section className="team-card team-settings" aria-labelledby="team-settings-heading">
+      {team.role === 'LEADER' && <section className="team-card team-settings" {...views.panel('팀 설정')} aria-labelledby="team-settings-heading">
         <h2 id="team-settings-heading">팀 설정</h2>
         <form onSubmit={event => {
           event.preventDefault();

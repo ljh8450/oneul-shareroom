@@ -1,3 +1,4 @@
+import { MobileIcon } from '../../MobileIcon';
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createTeam, listTeams } from './teamApi';
@@ -36,13 +37,13 @@ export function TeamList({ accountId, active, checkSession }: {
 
   return (
     <>
-      <div className="team-page-heading">
+      <div className="team-page-heading team-list-heading">
         <div>
           <h1>내 팀</h1>
           <p>프로젝트와 스터디 팀을 한곳에서 확인하세요.</p>
         </div>
         <button className="team-primary" type="button" ref={createButton} aria-expanded={creating}
-          onClick={() => setCreating(true)}>팀 만들기</button>
+          onClick={() => setCreating(true)}><MobileIcon name="plus" />팀 만들기</button>
       </div>
       {creating && (
         <section className="team-card team-create" aria-labelledby="team-create-title">
@@ -85,7 +86,7 @@ export function TeamList({ accountId, active, checkSession }: {
             {result.data.items.map(team => (
               <li key={team.id}>
                 <a className="team-row team-row-link" href={teamPath(team.id)}>
-                  <strong>{team.name}</strong>
+                  <span className="team-initial" aria-hidden="true">{Array.from(team.name.trim())[0]}</span><strong>{team.name}</strong>
                   <span className="team-role">{team.role === 'LEADER' ? '팀장' : '멤버'}</span>
                   <span className="team-row-arrow" aria-hidden="true">›</span>
                 </a>

@@ -38,6 +38,10 @@ try {
     const add = button('할 일 추가');
     await add.waitFor();
     assert.equal(await add.count(), 1);
+    if (width <= 640) {
+      const controls = await page.locator('.planner-date-nav').boundingBox();
+      assert.ok(controls.width >= width - 100 && controls.height <= 55, 'Date controls should stay in one row');
+    }
     if (live) {
       const stage = page.getByRole('link',{name:/책 3장 독서 토론/});
       await stage.waitFor();

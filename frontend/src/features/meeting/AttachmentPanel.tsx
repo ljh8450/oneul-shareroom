@@ -38,8 +38,8 @@ type AttachmentContext =
   | { kind: 'team'; teamId: string }
   | { kind: 'meeting'; teamId: string; meetingId: string; canUpload: boolean; canSelect: boolean };
 
-export function AttachmentPanel({ context, accountId, verified, checkSession }: {
-  context: AttachmentContext; accountId: string; verified: boolean; checkSession: () => void;
+export function AttachmentPanel({ revision = 0, context, accountId, verified, checkSession }: {
+  revision?: number; context: AttachmentContext; accountId: string; verified: boolean; checkSession: () => void;
 }) {
   const teamId = context.kind === 'personal' ? null : context.teamId;
   const meetingId = context.kind === 'meeting' ? context.meetingId : null;
@@ -53,18 +53,24 @@ export function AttachmentPanel({ context, accountId, verified, checkSession }: 
   const read = useCallback((cursor: string | null, signal: AbortSignal) =>
     library && teamId ? getLatestTeamFiles(teamId, cursor, signal) : getAttachments(meetingId, cursor, signal),
     [library, teamId, meetingId]);
-  const catalog = useCatalog(read, true, checkSession);
+  const catalog = useCatalog(read, true, checkSession, revision);
   const enabled = verified && !catalog.checking && !action.busy;
   const canUpload = context.kind === 'personal' || (context.kind === 'meeting' && context.canUpload);
 
   return <section className="team-card catalog-panel" aria-labelledby={heading}>
-    <h2 id={heading}>{library ? '팀 파일' : meetingId ? '회차 첨부' : '내 첨부'}</h2>
+    <div className="file-title"><h2 id={heading}>{library ? '팀 파일' : meetingId ? '회차 첨부' : '내 첨부'}</h2>{meetingId && <button className="team-text-button" type="button" onClick={catalog.reload}>첨부 새로고침</button>}</div>
+    <div className="team-actions">
+      {canUpload && !editing && !choosing && <button className="team-secondary" disabled={!enabled} type="button"
+        onClick={() => { setEditing({ source: null }); setNotice(''); }}>파일 첨부</button>}
+      {context.kind === 'meeting' && context.canSelect && !choosing && !editing && <button className="team-secondary" type="button"
+        disabled={!verified} onClick={() => setChoosing(true)}>팀 파일 가져오기</button>}
+    </div>
     <CatalogStatus catalog={catalog} empty={library ? '팀에 올린 파일이 없어요.' : '첨부한 파일이 없어요.'} />
-    {catalog.data && <>
+    {catalog.data && !editing && !choosing && <>
       <ul className="meeting-preparations catalog-items">
         {catalog.data.items.map(file => <li key={file.id}>
           <strong>{file.name}</strong>
-          <p className="team-meta">{file.kind === 'CAPTURE' ? '캡처' : '파일'} · v{file.version}
+          <p className="team-meta">{file.kind === 'CAPTURE' ? '캡처' : '파일'} · {file.contentType} · v{file.version}
             {' · '}{file.size < 1024 ? fileSize.format(file.size) + ' B' : fileSize.format(file.size / 1024) + ' KiB'}
             {' · '}<SeoulDate value={file.createdAt} /></p>
           <div className="meeting-inline-actions">
@@ -82,12 +88,6 @@ export function AttachmentPanel({ context, accountId, verified, checkSession }: 
       </ul>
       <CatalogMore catalog={catalog} />
     </>}
-    <div className="team-actions">
-      {canUpload && !editing && <button className="team-secondary" disabled={!enabled} type="button"
-        onClick={() => { setEditing({ source: null }); setNotice(''); }}>파일 첨부</button>}
-      {context.kind === 'meeting' && context.canSelect && !choosing && <button className="team-secondary" type="button"
-        disabled={!verified} onClick={() => setChoosing(true)}>팀 파일 가져오기</button>}
-    </div>
     {editing && <UploadEditor source={editing.source} meetingId={meetingId} accountId={accountId}
       verified={verified} checkSession={checkSession} close={() => setEditing(null)} onStale={catalog.reload}
       onSaved={file => {
@@ -170,14 +170,14 @@ function UploadEditor({ source, meetingId, accountId, verified, checkSession, cl
         </select>
       </div>}
       <label htmlFor={filename}>첨부할 파일</label>
-      <input autoFocus id={filename} type="file" accept={capture ? '.png,.jpg,.jpeg' : '.pdf,.png,.jpg,.jpeg,.txt'}
+      <input autoFocus id={filename} type="file" accept={capture ? '.png,.jpg,.jpeg' : '.pdf,.png,.jpg,.jpeg,.txt,.md,.csv,.json,.webp'}
         required onChange={event => {
           setFile(event.target.files?.[0] ?? null);
           setInvalid('');
           pending.current = null;
           action.setError(null);
         }} />
-      <p className="team-meta">{capture ? 'PNG 또는 JPEG' : 'PDF, PNG, JPEG 또는 UTF-8 텍스트'} · 최대 10 MiB</p>
+      <p className="team-meta">{capture ? 'PNG 또는 JPEG' : 'PDF, PNG, JPEG, WebP 또는 UTF-8 TXT·MD·CSV·JSON'} · 최대 10 MiB</p>
       {invalid && <p className="team-message team-error" role="alert">{invalid}</p>}
       {stale && <p role="status">최신 파일 목록에서 원본을 다시 선택해 주세요.</p>}
       <div className="team-actions">

@@ -68,7 +68,7 @@ export function MeetingCallPanel({ teamId, meetingId, accountId, members, verifi
     disabled={view.busy.includes(source) || (source === 'screen' && !view.local.screen && !!presenter)}
     aria-pressed={!!view.local[source]} onClick={() => void session.current?.toggle(source)}>{view.local[source] ? on : off}</button>;
 
-  return <section className="meeting-summary-block" aria-label="회차 통화">
+  return <section className="meeting-summary-block" data-call-active={view.joined || joining || undefined} aria-label="회차 통화">
     <h3>회차 통화</h3>
     {!view.joined && !captureAvailable && <p className="team-meta">
       이 브라우저에서는 내 화면을 공유할 수 없어요. 통화에 입장하면 상대가 공유하는 화면을 볼 수 있어요.

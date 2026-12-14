@@ -523,6 +523,25 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void onlyOneSessionOfANewAccountCanClaimItsGuide() throws Exception {
+        String path = "/api/me/first-guide";
+        var first = signIn("guide-a", "첫 사용자");
+        var otherDevice = signIn("guide-a", "다른 기기");
+        var otherAccount = signIn("guide-b", "별도 사용자");
+        assertError(new Browser().write(path, "POST", null, "{}"), 401, "AUTH_REQUIRED");
+        assertError(first.write(path, "POST", null, "{}"), 403, "CSRF_INVALID");
+        assertThat(json.readTree(first.get("/api/me").body()).path("guidePending").asBoolean()).isTrue();
+        var claim = first.write(path, "POST", csrfToken(first), "{}");
+        assertPrivateNoStore(claim);
+        assertThat(claim.statusCode()).isEqualTo(200);
+        assertThat(claim.body()).isEqualTo("true");
+        assertThat(otherDevice.write(path, "POST", csrfToken(otherDevice), "{}").body()).isEqualTo("false");
+        var again = signIn("guide-a", "재로그인");
+        assertThat(json.readTree(again.get("/api/me").body()).path("guidePending").asBoolean()).isFalse();
+        assertThat(otherAccount.write(path, "POST", csrfToken(otherAccount), "{}").body()).isEqualTo("true");
+    }
+
+    @Test
     void linksRepeatedSignInsToOneInternalAccountAndPersistsTheSession() throws Exception {
         var first = signIn("repeat-subject", "스터디 멤버");
         var today = LocalDate.now(SEOUL);
@@ -3664,6 +3683,35 @@ class OidcSessionIntegrationTest {
         assertThat(absent.get(minutes).body()).contains("수정한 결정");
         assertThat(absent.get(minutes + "/" + publishedId).body()).contains("원래 결정").doesNotContain("수정한 결정");
         assertError(removed.get(minutes + "/" + publishedId), 404, "NOT_FOUND");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.oneul.shareroom.support.application.SupportTickets support;
+
+    @Test
+    void generalTicketsArePrivateAndReplyableWithoutTeamMembership() throws Exception {
+        var requester = signIn("general-requester", "일반 사용자");
+        var operator = signIn("general-operator", "다른 팀 운영자");
+        var master = signIn("general-master", "서비스 관리자");
+        UUID masterId = accountId(master);
+        String path = "/api/support/tickets";
+        var team = createTeamPath(operator, csrfToken(operator));
+        jdbc.update("INSERT INTO operator_roles (account_id, team_id) VALUES (?, ?)", accountId(operator), pathId(team));
+        var draft = json.createObjectNode().putNull("teamId").putNull("meetingId").put("title","계정 문의")
+                .put("body","사용 문의").put("category","ACCESS");
+        var response = requester.postWithKey(path, UUID.randomUUID().toString(), csrfToken(requester), draft.toString());
+        assertThat(response.statusCode()).isEqualTo(201);
+        UUID id = UUID.fromString(json.readTree(response.body()).path("id").asString());
+        assertError(operator.get("/api/operator/tickets/" + id), 404, "NOT_FOUND");
+        assertThat(operator.get("/api/operator/tickets").body()).doesNotContain(id.toString());
+        assertThat(support.list(masterId,true,null,com.oneul.shareroom.support.OpsPage.parse(null,"30")).items())
+                .anyMatch(t -> t.id().equals(id));
+        assertThat(support.view(masterId,true,id).teamId()).isNull();
+        support.reply(masterId,true,id,UUID.randomUUID(),
+                new com.oneul.shareroom.support.domain.Ticket.ReplyWrite("확인했어요",true));
+        assertThat(requester.get(path).body()).contains("확인했어요","CLOSED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM operator_audit_events WHERE ticket_id=?",Integer.class,id))
+                .isEqualTo(2);
     }
 
     @Test

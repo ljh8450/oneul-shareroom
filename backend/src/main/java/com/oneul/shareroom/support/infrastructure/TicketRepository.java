@@ -58,11 +58,12 @@ public class TicketRepository {
                 page.before(), page.beforeId(), page.limit() + 1), Ticket::createdAt, Ticket::id);
     }
 
-    public OpsPage.Page<Ticket> list(UUID actor, Status status, OpsPage page) {
+    public OpsPage.Page<Ticket> list(UUID actor, boolean master, Status status, OpsPage page) {
         return page.page(jdbc.query(SELECT + """
-                JOIN operator_roles access ON access.team_id = t.team_id AND access.revoked_at IS NULL
-                WHERE access.account_id = ? AND (?::text IS NULL OR t.status = ?)
-                """ + PAGE, this::read, actor, status == null ? null : status.name(), status == null ? null : status.name(),
+                WHERE ((t.team_id IS NULL AND ?) OR EXISTS (
+                    SELECT 1 FROM operator_roles access WHERE access.team_id = t.team_id
+                    AND access.revoked_at IS NULL AND access.account_id = ?)) AND (?::text IS NULL OR t.status = ?)
+                """ + PAGE, this::read, master, actor, status == null ? null : status.name(), status == null ? null : status.name(),
                 page.before(), page.beforeId(), page.limit() + 1), Ticket::createdAt, Ticket::id);
     }
 
@@ -73,8 +74,9 @@ public class TicketRepository {
     }
 
     public UUID teamOf(UUID id) {
-        return jdbc.queryForList("SELECT team_id FROM support_tickets WHERE id = ?", UUID.class, id)
-                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+        var rows = jdbc.queryForList("SELECT team_id FROM support_tickets WHERE id = ?", UUID.class, id);
+        if (rows.isEmpty()) throw new ApiFailure(NOT_FOUND);
+        return rows.getFirst();
     }
 
     public void lock(UUID id) {

@@ -1,3 +1,4 @@
+import { useMobileViews } from '../../shared/ui/useMobileViews';
 import { MobileHelp } from '../push/MobileHelp';
 import { Welcome } from '../account/RoleHelp';
 import { AiPanel } from '../ai/AiPanel';
@@ -154,6 +155,12 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
   const action = useTeamAction(checkSession);
   const currentPath = meetingPath(teamId, id);
   const fragment = window.location.hash;
+  const available = meeting.status !== 'CANCELED';
+  const views = useMobileViews(fragment.startsWith('#preparation') ? '준비'
+    : available && minutesFragment.test(fragment) ? '회의록'
+    : myMembership && /^#(meeting-feedback|agenda-)/.test(fragment) ? '피드백'
+    : myMembership && /^#(live-stage|meeting-|agenda-)/.test(fragment) ? '실시간'
+    : '일정', fragment + meeting.status);
   const openedPreparationList = useRef(false);
   useEffect(() => {
     if (fragment !== '#preparations') openedPreparationList.current = false;
@@ -210,27 +217,36 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
       <PageHeading>{meeting.title}</PageHeading>
       <MeetingBadge meeting={meeting} />
     </div>
-    {open && myMembership && <MobileHelp key={accountId} accountId={accountId} meeting />}
+    {views.navigation('회차 보기', ['일정', '준비', '자료', ...(myMembership ? ['실시간', '채팅', '피드백', '초안'] : []),
+      ...(available ? ['출석', '회의록', ...(myMembership ? ['AI'] : [])] : []),
+      ...(open && myMembership ? ['시간 조율'] : []), ...(leader ? ['공지'] : []), '공유 할 일', '양식', '첨부'])}
+    {views.current !== '실시간' && <button type="button" className="team-primary return-call" onClick={() => {
+      views.select('실시간');
+      requestAnimationFrame(() => document.querySelector('[data-call-active]')?.scrollIntoView({ block: 'center' }));
+    }}>통화 중 · 통화로 돌아가기</button>}
+    {open && myMembership && <MobileHelp key={accountId} meeting />}
     {leader && open && <Welcome role="leader" teamId={teamId} />}
     {notice && <p className="team-message" role="status">{notice}</p>}
-    <div className="meeting-home-grid">
-      <section className="team-card meeting-hero" aria-label="회차 일정">
-        <h2>회차 일정</h2>
-        {meeting.startsAt ? <p><SeoulDate value={meeting.startsAt} /></p>
-          : meeting.status !== 'UNSCHEDULED' && <p>확정된 시작 시각이 없어요.</p>}
-        {open && meeting.callUrl ? <a className="team-primary" href={meeting.callUrl} target="_blank" rel="noopener noreferrer">
-          외부 회의 열기 ↗
-        </a> : open && <p>외부 회의 링크가 아직 없어요.</p>}
-        {leader && open && <div className="team-actions">
-          {!scheduleEdit && <button className="team-secondary" type="button" ref={trigger} onClick={event => openEditor(null, event.currentTarget)}>
-            {meeting.status === 'UNSCHEDULED' ? '일정 확정' : '일정 편집'}
-          </button>}
-          <a className="team-primary" href={currentPath + '/finalize'}>회차 마무리</a>
-          <button className="team-text-button team-danger-text" type="button" onClick={() => {
-            action.setError(null);
-            setCancelVersion(meeting.version);
-          }}>회차 취소</button>
-        </div>}
+    <div className="meeting-home-grid" {...views.panel('일정','준비','시간 조율','공지')}>
+      <section className="team-card meeting-hero" {...views.panel('일정','시간 조율','공지')} aria-label="회차 일정">
+        <div className="view-panel" {...views.panel('일정')}>
+          <h2>회차 일정</h2>
+          {meeting.startsAt ? <p><SeoulDate value={meeting.startsAt} /></p>
+            : meeting.status !== 'UNSCHEDULED' && <p>확정된 시작 시각이 없어요.</p>}
+          {open && meeting.callUrl ? <a className="team-primary" href={meeting.callUrl} target="_blank" rel="noopener noreferrer">
+            외부 회의 열기 ↗
+          </a> : open && <p>외부 회의 링크가 아직 없어요.</p>}
+          {leader && open && <div className="team-actions">
+            {!scheduleEdit && <button className="team-secondary" type="button" ref={trigger} onClick={event => openEditor(null, event.currentTarget)}>
+              {meeting.status === 'UNSCHEDULED' ? '일정 확정' : '일정 편집'}
+            </button>}
+            <a className="team-primary" href={currentPath + '/finalize'}>회차 마무리</a>
+            <button className="team-text-button team-danger-text" type="button" onClick={() => {
+              action.setError(null);
+              setCancelVersion(meeting.version);
+            }}>회차 취소</button>
+          </div>}
+        </div>
         {scheduleEdit && leader && open && <ScheduleEditor candidate={scheduleEdit.candidate}
           meeting={meeting} accountId={accountId} checkSession={checkSession}
           refresh={refresh} recheck={recheck} close={closeEditor} onSaved={updated => {
@@ -238,27 +254,35 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
             setNotice(updated.startsAt ? '회차 일정을 저장했어요.' : '회차를 일정 미정으로 저장했어요.');
             closeEditor();
           }} />}
-        <MeetingReminder meeting={meeting} accountId={accountId} enabled={detail.reminderEnabled}
-          device={device} verified={verified} checkSession={checkSession} recheck={recheck}
-          onSaved={reminderEnabled => updateDetail(previous => ({ ...previous, reminderEnabled }))} />
-        {leader && <div className="meeting-fields">
-          <NoticeComposer teamId={teamId} meetingId={id} accountId={accountId} members={team.members}
-            verified={verified} checkSession={checkSession} />
-          <a className="team-text-link" href={teamPath(teamId) + '#team-notices'}>팀 공지 내역</a>
-        </div>}
-        {open && myMembership && <MeetingAvailability {...coordination} membershipId={myMembership.membershipId}
-          selectCandidate={leader ? openEditor : undefined} scheduleEditing={scheduleEdit !== null} />}
-        {meeting.summary && <div className="meeting-summary-block">
-          <h2>마무리 기록</h2><p className="meeting-summary">{meeting.summary}</p>
-          {meeting.completedAt && <p className="team-meta"><SeoulDate value={meeting.completedAt} /></p>}
-        </div>}
-        {(meeting.previousMeetingId || meeting.nextMeetingId) && <div className="team-actions">
-          {meeting.previousMeetingId && <a className="team-text-link" href={meetingPath(teamId, meeting.previousMeetingId)}>이전 회차 보기</a>}
-          {verified && meeting.nextMeetingId && <NextMeeting key={teamId + meeting.nextMeetingId + ':' + coordinationRevision}
-            teamId={teamId} id={meeting.nextMeetingId} checkSession={checkSession} />}
-        </div>}
+        <div className="view-panel" {...views.panel('일정')}>
+          <MeetingReminder meeting={meeting} accountId={accountId} enabled={detail.reminderEnabled}
+            device={device} verified={verified} checkSession={checkSession} recheck={recheck}
+            onSaved={reminderEnabled => updateDetail(previous => ({ ...previous, reminderEnabled }))} />
+        </div>
+        <div className="view-panel" {...views.panel('공지')}>
+          {leader && <div className="meeting-fields">
+            <NoticeComposer teamId={teamId} meetingId={id} accountId={accountId} members={team.members}
+              verified={verified} checkSession={checkSession} />
+            <a className="team-text-link" href={teamPath(teamId) + '#team-notices'}>팀 공지 내역</a>
+          </div>}
+        </div>
+        <div className="view-panel" {...views.panel('시간 조율')}>
+          {open && myMembership && <MeetingAvailability {...coordination} membershipId={myMembership.membershipId}
+            selectCandidate={leader ? openEditor : undefined} scheduleEditing={scheduleEdit !== null} />}
+        </div>
+        <div className="view-panel" {...views.panel('일정')}>
+          {meeting.summary && <div className="meeting-summary-block">
+            <h2>마무리 기록</h2><p className="meeting-summary">{meeting.summary}</p>
+            {meeting.completedAt && <p className="team-meta"><SeoulDate value={meeting.completedAt} /></p>}
+          </div>}
+          {(meeting.previousMeetingId || meeting.nextMeetingId) && <div className="team-actions">
+            {meeting.previousMeetingId && <a className="team-text-link" href={meetingPath(teamId, meeting.previousMeetingId)}>이전 회차 보기</a>}
+            {verified && meeting.nextMeetingId && <NextMeeting key={teamId + meeting.nextMeetingId + ':' + coordinationRevision}
+              teamId={teamId} id={meeting.nextMeetingId} checkSession={checkSession} />}
+          </div>}
+        </div>
       </section>
-      <section className="team-card" aria-label="회차 준비">
+      <section className="team-card" {...views.panel('준비')} aria-label="회차 준비">
         <h2 id="preparations" ref={preparationHeading} tabIndex={-1}>회차 준비</h2>
         {leader && <MeetingPreparationEditor meeting={meeting} members={team.members} accountId={accountId}
           verified={verified} checkSession={checkSession} refresh={refresh}
@@ -286,29 +310,44 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
         </>} />
       </section>
     </div>
-    {meeting.status !== 'CANCELED' && <div className="meeting-home-grid meeting-coordination-grid">
-      <MeetingAttendance key={'attendance-' + leader} {...coordination} leader={leader}
-        onSaved={() => setCoordinationRevision(value => value + 1)} />
-      <MeetingMinutes key={'minutes-' + leader} meeting={meeting} accountId={accountId} leader={leader} members={team.members}
-        verified={verified} checkSession={checkSession} recheck={recheck} dataRevision={coordinationRevision}
-        linkedId={minutesFragment.exec(fragment)?.[1] ?? null} />
+    {meeting.status !== 'CANCELED' && <div className="meeting-home-grid meeting-coordination-grid" {...views.panel('출석', '회의록')}>
+      <div className="view-panel" {...views.panel('출석')}>
+        <MeetingAttendance key={'attendance-' + leader} {...coordination} leader={leader}
+          onSaved={() => setCoordinationRevision(value => value + 1)} />
+      </div>
+      <div className="view-panel" {...views.panel('회의록')}>
+        <MeetingMinutes key={'minutes-' + leader} meeting={meeting} accountId={accountId} leader={leader} members={team.members}
+          verified={verified} checkSession={checkSession} recheck={recheck} dataRevision={coordinationRevision}
+          linkedId={minutesFragment.exec(fragment)?.[1] ?? null} />
+      </div>
     </div>}
-    {verified && myMembership && meeting.status !== 'CANCELED' && <AiPanel key={accountId+id} accountId={accountId} teamId={teamId} meetingId={id} memberId={myMembership.membershipId} previousMeetingId={meeting.previousMeetingId} leader={leader} materials={materials}
-      onApplied={()=>setCoordinationRevision(v=>v+1)}/>}
-    {myMembership && <MeetingDraftPanel key={coordinationRevision} teamId={teamId} meetingId={id} accountId={accountId}
-      membershipId={myMembership.membershipId} verified={verified} checkSession={checkSession}
-      canWrite={meeting.status !== 'CANCELED'} linkedMaterials={materials} />}
-    {myMembership && <LiveMeeting teamId={teamId} meetingId={id} accountId={accountId} membershipId={myMembership.membershipId}
-      meeting={meeting} members={team.members} materials={materials} leader={leader} verified={verified}
-      checkSession={checkSession} recheck={recheck} />}
-    <div className="meeting-command-row">
-      {canAddMaterial && <MaterialEditor teamId={teamId} meetingId={id} accountId={accountId} checkSession={checkSession}
-        recheck={recheck} onSaved={material => {
-          updateDetail(previous => ({ ...previous, materials: previous.materials.some(item => item.id === material.id)
-            ? previous.materials : [...previous.materials, material] }));
-          setCoordinationRevision(value => value + 1);
-          setNotice('원문 링크를 등록했어요.');
-        }} />}
+    <div className="view-panel" {...views.panel('AI')}>
+        {verified && myMembership && meeting.status !== 'CANCELED' && <AiPanel key={accountId+id} accountId={accountId} teamId={teamId} meetingId={id} memberId={myMembership.membershipId} previousMeetingId={meeting.previousMeetingId} leader={leader} materials={materials}
+        onApplied={()=>setCoordinationRevision(v=>v+1)}/>}
+    </div>
+    <div className="view-panel" {...views.panel('초안')}>
+      {myMembership && <MeetingDraftPanel key={coordinationRevision} teamId={teamId} meetingId={id} accountId={accountId}
+        membershipId={myMembership.membershipId} verified={verified} checkSession={checkSession}
+        canWrite={meeting.status !== 'CANCELED'} linkedMaterials={materials} />}
+    </div>
+    <div className="view-panel" {...views.panel('실시간', '채팅', '피드백')}>
+      {myMembership && <LiveMeeting openFiles={() => {
+        views.select('첨부');
+        requestAnimationFrame(() => matchMedia('(max-width:640px)').matches ? window.scrollTo(0,0) : document.getElementById('room-files')?.scrollIntoView({ block:'center' }));
+      }} mobileView={views.current} teamId={teamId} meetingId={id} accountId={accountId} membershipId={myMembership.membershipId}
+        meeting={meeting} members={team.members} materials={materials} leader={leader} verified={verified}
+        checkSession={checkSession} recheck={recheck} />}
+    </div>
+    <div className="meeting-command-row" {...views.panel('자료', '일정')}>
+      <div className="view-panel" {...views.panel('자료')}>
+        {canAddMaterial && <MaterialEditor teamId={teamId} meetingId={id} accountId={accountId} checkSession={checkSession}
+          recheck={recheck} onSaved={material => {
+            updateDetail(previous => ({ ...previous, materials: previous.materials.some(item => item.id === material.id)
+              ? previous.materials : [...previous.materials, material] }));
+            setCoordinationRevision(value => value + 1);
+            setNotice('원문 링크를 등록했어요.');
+          }} />}
+      </div>
       <button className="team-secondary" disabled={action.busy} type="button"
         onClick={() => void action.run(async signal => {
           await refresh(signal);
@@ -316,35 +355,47 @@ function MeetingRecord({ data, accountId, device, verified, checkSession, refres
         })}>회차 새로고침</button>
     </div>
     {cancelVersion === null && <RequestError error={action.error} />}
-    <SharedTaskList items={data.sharedTasks} membershipId={myMembership?.membershipId} enabled={verified} checkSession={checkSession}
-      onRevoke={async (shareId, signal) => {
-        try {
-          await revokeTaskShare(teamId, id, shareId, accountId, signal);
-          if (!signal.aborted) { removeShare(shareId); setNotice('할 일 공유를 철회했어요.'); }
-        } catch (error) {
-          await recheck(error, signal);
-          throw error;
-        }
-      }} />
-    <MeetingTemplates teamId={teamId} meetingId={id} accountId={accountId} verified={verified} checkSession={checkSession}
-      canSelect={leader && meeting.status !== 'CANCELED'} />
-    <AttachmentPanel context={{ kind: 'meeting', teamId, meetingId: id, canUpload: canAddMaterial,
-      canSelect: leader && meeting.status !== 'CANCELED' }} accountId={accountId} verified={verified} checkSession={checkSession} />
-    <MaterialsPanel title="회차 자료" teamId={teamId} meetingId={id} accountId={accountId} items={materials}
-      canConfirm={verified} checkSession={checkSession}
-      revoke={leader ? async (materialId, signal) => {
-        try {
-          await revokeMaterial(teamId, materialId, accountId, signal);
-          if (!signal.aborted) {
-            updateDetail(previous => ({ ...previous, materials: previous.materials.filter(item => item.id !== materialId) }));
-            setCoordinationRevision(value => value + 1);
-            setNotice('자료의 공개를 철회했어요.');
+    <div className="view-panel" {...views.panel('공유 할 일')}>
+      <SharedTaskList items={data.sharedTasks} membershipId={myMembership?.membershipId} enabled={verified} checkSession={checkSession}
+        onRevoke={async (shareId, signal) => {
+          try {
+            await revokeTaskShare(teamId, id, shareId, accountId, signal);
+            if (!signal.aborted) { removeShare(shareId); setNotice('할 일 공유를 철회했어요.'); }
+          } catch (error) {
+            await recheck(error, signal);
+            throw error;
           }
-        } catch (error) {
-          await recheck(error, signal);
-          throw error;
-        }
-      } : undefined} />
+        }} />
+    </div>
+    <div className="view-panel" {...views.panel('양식')}>
+      <MeetingTemplates teamId={teamId} meetingId={id} accountId={accountId} verified={verified} checkSession={checkSession}
+        canSelect={leader && meeting.status !== 'CANCELED'} />
+    </div>
+      <div id="room-files" className="view-panel" {...views.panel('첨부')}>
+        <button type="button" className="team-text-button" onClick={() => {
+          views.select('채팅');
+          requestAnimationFrame(() => matchMedia('(max-width:640px)').matches ? window.scrollTo(0,0) : document.querySelector('[aria-label="회차 채팅"]')?.scrollIntoView({ block:'center' }));
+        }}>채팅으로</button>
+        <AttachmentPanel revision={views.current === '첨부' ? 1 : 0} context={{ kind: 'meeting', teamId, meetingId: id, canUpload: canAddMaterial,
+        canSelect: leader && meeting.status !== 'CANCELED' }} accountId={accountId} verified={verified} checkSession={checkSession} />
+      </div>
+    <div className="view-panel" {...views.panel('자료')}>
+      <MaterialsPanel title="회차 자료" teamId={teamId} meetingId={id} accountId={accountId} items={materials}
+        canConfirm={verified} checkSession={checkSession}
+        revoke={leader ? async (materialId, signal) => {
+          try {
+            await revokeMaterial(teamId, materialId, accountId, signal);
+            if (!signal.aborted) {
+              updateDetail(previous => ({ ...previous, materials: previous.materials.filter(item => item.id !== materialId) }));
+              setCoordinationRevision(value => value + 1);
+              setNotice('자료의 공개를 철회했어요.');
+            }
+          } catch (error) {
+            await recheck(error, signal);
+            throw error;
+          }
+        } : undefined} />
+    </div>
     {verified && meeting.nextMeetingId && <div className="team-actions">
       <a className="team-secondary" href={meetingPath(teamId, meeting.nextMeetingId) + '#preparations'}>다음 회차 준비로 이동</a>
     </div>}

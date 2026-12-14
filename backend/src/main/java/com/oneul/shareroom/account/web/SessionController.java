@@ -59,26 +59,32 @@ class SessionController {
             errors.loginRequired(response);
             return null;
         }
-        var displayName = accountService.displayName(user.getAccountId());
-        if (displayName.isEmpty()) {
+        var profile = accountService.profile(user.getAccountId());
+        if (profile.isEmpty()) {
             errors.loginRequired(response);
             return null;
         }
-        return meResponse(user, displayName.orElseThrow());
+        return meResponse(user, profile.orElseThrow());
+    }
+
+    @PostMapping("/me/first-guide")
+    ResponseEntity<Boolean> claimGuide(@AuthenticationPrincipal AccountOidcUser user) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
+                .body(accountService.claimGuide(ApiRequest.accountId(user)));
     }
 
     @PatchMapping("/me")
     ResponseEntity<Me> updateProfile(@AuthenticationPrincipal AccountOidcUser user, @RequestBody JsonNode body) {
         UUID id = ApiRequest.accountId(user);
         ApiRequest.requireObjectSize(body, 1);
-        String displayName = accountService.updateDisplayName(id, ApiRequest.stringValue(body.path("displayName")));
-        return meResponse(user, displayName);
+        accountService.updateDisplayName(id, ApiRequest.stringValue(body.path("displayName")));
+        return meResponse(user, accountService.profile(id).orElseThrow());
     }
 
-    private ResponseEntity<Me> meResponse(AccountOidcUser user, String displayName) {
+    private ResponseEntity<Me> meResponse(AccountOidcUser user, AccountService.Profile profile) {
         UUID id = user.getAccountId();
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
-                .body(new Me(id, displayName, LocalDate.now(SEOUL), SEOUL.getId(), operators.hasAccess(id),
+                .body(new Me(id, profile.displayName(), profile.guidePending(), LocalDate.now(SEOUL), SEOUL.getId(), operators.hasAccess(id),
                         operators.isMaster(user), operators.canReadAiUsage(user), incidents.canManage(id)));
     }
 
@@ -102,7 +108,7 @@ class SessionController {
         response.setHeader(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE);
     }
 
-    private record Me(UUID id, String displayName, LocalDate today, String timeZone, boolean operator, boolean master, boolean aiUsage, boolean incidentOperator) {
+    private record Me(UUID id, String displayName, boolean guidePending, LocalDate today, String timeZone, boolean operator, boolean master, boolean aiUsage, boolean incidentOperator) {
     }
 
     private record Csrf(String headerName, String token) {

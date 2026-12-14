@@ -9,8 +9,10 @@ import { MaterialsPanel } from './MeetingMaterials';
 import { meetingPath, navigateTo } from '../../teamEntry';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 
-export function MeetingOverview({ data, accountId, active, checkSession, reloadTeam }: {
-  data: TeamDetail; accountId: string; active: boolean; checkSession: () => void; reloadTeam: () => void;
+import type { useMobileViews } from '../../shared/ui/useMobileViews';
+
+export function MeetingOverview({ views, data, accountId, active, checkSession, reloadTeam }: {
+  views: ReturnType<typeof useMobileViews>; data: TeamDetail; accountId: string; active: boolean; checkSession: () => void; reloadTeam: () => void;
 }) {
   const teamId = data.team.id;
   const leader = data.team.role === 'LEADER';
@@ -46,10 +48,10 @@ export function MeetingOverview({ data, accountId, active, checkSession, reloadT
     requestAnimationFrame(() => createTrigger.current?.focus());
   }
 
-  return <div className="meeting-overview">
+  return <div className="meeting-overview" {...views.panel('회차', '지난 회차', '자료')}>
     {!leader && <Welcome role="member" teamId={teamId} />}
-    <div className="meeting-home-grid">
-      <section className="team-card meeting-hero" aria-labelledby="current-meeting">
+    <div className="meeting-home-grid" {...views.panel('회차', '지난 회차')}>
+      <section className="team-card meeting-hero" {...views.panel('회차')} aria-labelledby="current-meeting">
         <div className="meeting-section-heading">
           <h2 id="current-meeting">현재 회차</h2>
           {current && <MeetingBadge meeting={current.meeting} />}
@@ -97,7 +99,7 @@ export function MeetingOverview({ data, accountId, active, checkSession, reloadT
             })}>저장 결과 확인</button>}
         </form>}
       </section>
-      <section className="team-card" aria-labelledby="recent-meetings">
+      <section className="team-card" {...views.panel('지난 회차')} aria-labelledby="recent-meetings">
         <h2 id="recent-meetings">지난 회차</h2>
         {recent.length ? <ul className="team-rows">
           {recent.map(meeting => <li key={meeting.id}>
@@ -108,16 +110,18 @@ export function MeetingOverview({ data, accountId, active, checkSession, reloadT
         </ul> : <p>마무리되거나 취소된 회차가 여기에 표시돼요.</p>}
       </section>
     </div>
-    <MaterialsPanel title="팀 자료" teamId={teamId} accountId={accountId} items={catalog}
-      canConfirm={active && !checking} checkSession={checkSession}
-      revoke={leader ? async (id, signal) => {
-        try {
-          await revokeMaterial(teamId, id, accountId, signal);
-          if (!signal.aborted) update(previous => ({ ...previous, catalog: previous.catalog.filter(material => material.id !== id) }));
-        } catch (error) {
-          if (!signal.aborted && hasErrorStatus(error, 403, 404)) reloadTeam();
-          throw error;
-        }
-      } : undefined} />
+    <div className="view-panel" {...views.panel('자료')}>
+      <MaterialsPanel title="팀 자료" teamId={teamId} accountId={accountId} items={catalog}
+        canConfirm={active && !checking} checkSession={checkSession}
+        revoke={leader ? async (id, signal) => {
+          try {
+            await revokeMaterial(teamId, id, accountId, signal);
+            if (!signal.aborted) update(previous => ({ ...previous, catalog: previous.catalog.filter(material => material.id !== id) }));
+          } catch (error) {
+            if (!signal.aborted && hasErrorStatus(error, 403, 404)) reloadTeam();
+            throw error;
+          }
+        } : undefined} />
+    </div>
   </div>;
 }

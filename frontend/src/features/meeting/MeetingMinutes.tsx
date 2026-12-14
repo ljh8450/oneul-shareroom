@@ -1,3 +1,4 @@
+import { RichText } from '../RichText';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { getAttendance, getMaterials, getMinutes, getMinutesById, getMinutesDraft, hasErrorStatus, publishMinutes, saveMinutesDraft } from './meetingApi';
 import type { Meeting, MinutesDraft, MinutesFields, MinutesPublication } from './meetingApi';
@@ -251,7 +252,7 @@ function PublishedMinutes({ publication }: { publication: MinutesPublication }) 
       {publication.blocks.map(block => <div key={block.title}>
         <dt>{block.title}</dt>
         <dd className="meeting-summary">{block.title === '기한' || block.title === '다음 시각'
-          ? <SeoulDate value={block.body} /> : block.body}</dd>
+          ? <SeoulDate value={block.body} /> : <RichText text={block.body} />}</dd>
       </div>)}
     </dl>
   </div>;

@@ -384,3 +384,6 @@
 .call-participants { display: flex; flex-wrap: wrap; gap: 1rem; }
 .call-participants > * { max-width: min(15rem, 100%); }
 .call-tile span, .call-screen span { font-size: .875rem; }
+
+.file-title {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.4rem}
+.file-title h2 {margin:0}

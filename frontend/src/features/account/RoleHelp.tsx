@@ -11,7 +11,7 @@ function Instructions({ role, teamId }: { role: Guide; teamId?: string }) {
       <p>‘발표와 회차 대화’에서 ‘발표할 팀 공유본’을 선택한 뒤 ‘발표 시작’을 누르세요.</p>
       {teamId && <a className="team-text-link" href={teamPath(teamId)}>팀 홈에서 초대하기</a>}
     </> : <p>팀 홈의 ‘현재 회차’에서 일정과 준비를 확인하세요. ‘회차 상세’에서 맡은 준비를 ‘내 오늘에 담기’로 추가할 수 있어요. 열린 회차가 없다면 팀장이 등록한 뒤 다시 확인하세요.</p>}
-    <p><a className="team-text-link" href={supportPath}>일반 문의</a>에서 새 문의를 등록하거나 ‘내 문의’에서 답변을 확인하세요.</p>
+    <p><a className="team-text-link" href={supportPath}>고객센터</a>에서 새 문의를 등록하거나 ‘내 문의’에서 답변을 확인하세요.</p>
   </>;
 }
 

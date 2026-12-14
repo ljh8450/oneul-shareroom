@@ -3,6 +3,7 @@ package com.oneul.shareroom.support.web;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.support.OpsPage;
+import com.oneul.shareroom.support.OperatorScope;
 import com.oneul.shareroom.support.application.SupportTickets;
 import com.oneul.shareroom.support.domain.Ticket;
 import com.oneul.shareroom.support.domain.Ticket.Category;
@@ -32,7 +33,10 @@ import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 class TicketController {
     private final SupportTickets tickets;
 
-    TicketController(SupportTickets tickets) {
+    private final OperatorScope operators;
+
+    TicketController(SupportTickets tickets, OperatorScope operators) {
+        this.operators = operators;
         this.tickets = tickets;
     }
 
@@ -53,25 +57,27 @@ class TicketController {
     ResponseEntity<OpsPage.Page<Ticket>> tickets(@AuthenticationPrincipal AccountOidcUser user,
             @RequestParam(required = false) String status, @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "30") String limit) {
-        return ok(tickets.list(accountId(user), status == null ? null : enumValue(Status.class, status),
+        return ok(tickets.list(accountId(user), operators.isMaster(user), status == null ? null : enumValue(Status.class, status),
                 OpsPage.parse(cursor, limit)));
     }
 
     @GetMapping("/operator/tickets/{ticketId}")
     ResponseEntity<Ticket> ticket(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String ticketId) {
-        return ok(tickets.view(accountId(user), parseUuid(ticketId)));
+        return ok(tickets.view(accountId(user), operators.isMaster(user), parseUuid(ticketId)));
     }
 
     @PostMapping("/operator/tickets/{ticketId}/replies")
     ResponseEntity<Ticket> reply(@AuthenticationPrincipal AccountOidcUser user,
             @PathVariable String ticketId, @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
-        return ok(tickets.reply(accountId(user), parseUuid(ticketId), parseUuid(key), parseReply(body)));
+        return ok(tickets.reply(accountId(user), operators.isMaster(user), parseUuid(ticketId), parseUuid(key), parseReply(body)));
     }
 
     private static TicketWrite parseTicket(JsonNode body) {
         requireObjectSize(body, 5);
         var meeting = body.path("meetingId");
-        return new TicketWrite(parseUuid(stringValue(body.path("teamId"))),
+        boolean general = body.path("teamId").isNull();
+        if (general && !meeting.isNull()) throw new ApiFailure(VALIDATION_FAILED);
+        return new TicketWrite(general ? null : parseUuid(stringValue(body.path("teamId"))),
                 meeting.isNull() ? null : parseUuid(stringValue(meeting)),
                 enumValue(Category.class, stringValue(body.path("category"))),
                 requiredText(stringValue(body.path("title")), 120), requiredText(stringValue(body.path("body")), 4000));

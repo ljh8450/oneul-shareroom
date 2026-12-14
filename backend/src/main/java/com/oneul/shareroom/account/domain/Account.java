@@ -26,6 +26,13 @@ public class Account {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Column(name = "guide_pending", nullable = false)
+    private boolean guidePending;
+
+    public boolean isGuidePending() {
+        return guidePending;
+    }
+
     protected Account() {
     }
 

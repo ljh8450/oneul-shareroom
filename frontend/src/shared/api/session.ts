@@ -1,6 +1,7 @@
 export type Account = {
   id: string;
   displayName: string;
+  guidePending?: boolean;
   today: string;
   timeZone: 'Asia/Seoul';
   operator?: boolean;

@@ -148,7 +148,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   for (const [tab, guide] of [[desktop, '멤버 · 회차 준비 확인'], [leader, '팀장 · 초대와 발표']]) {
     await link(tab, '프로필 설정').click();
     await text(tab, guide).click();
-    await link(tab, '일반 문의').click();
+    await link(tab.locator('details[open]').filter({hasText:guide}), '고객센터').click();
     await heading(tab, '문의 등록').waitFor();
     await heading(tab, '내 문의').waitFor();
     await tab.goBack();
@@ -200,6 +200,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
     await button(member, '자료 등록').click();
     await member.getByRole('checkbox', { name, exact: true }).waitFor();
   }
+  await button(member, '자료').click();
   await addMaterial('발표 양식', originalUrl);
   await addMaterial('별도 참고 문서', 'https://study.example.test/other');
   await member.bringToFront();
@@ -342,7 +343,9 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await heading(member, '인덱스 실행 계획').waitFor();
   const next = member.url();
   await text(member, '일정 미정').waitFor();
+  await button(member, '준비').click();
   await text(member, '실습 문제 한 개 풀기').waitFor();
+  await button(member, '자료').click();
   await member.getByRole('checkbox', { name: '발표 양식', exact: true }).waitFor();
   assert.equal(await member.getByRole('checkbox', { name: '별도 참고 문서', exact: true }).count(), 0);
   const nextApi = address + '/api' + new URL(next).pathname;
@@ -352,6 +355,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await shot(member, '09-next-meeting-mobile.png');
   await member.reload();
   await heading(member, '인덱스 실행 계획').waitFor();
+  await button(member, '자료').click();
   await link(member, '트랜잭션 격리 수준').click();
   await text(member, summary).waitFor();
   assert.equal(member.url(), detail);
@@ -410,6 +414,8 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await text(leader, '자료의 공개를 철회했어요.').waitFor();
   for (const url of [detail, next, team]) {
     await member.goto(url);
+    if (url === team) await field(member, '팀 보기 더보기').selectOption('자료');
+    else await button(member, '자료').click();
     await heading(member, url === team ? '팀 자료' : '회차 자료').waitFor();
     assert.equal(await member.getByRole('checkbox', { name: '발표 양식', exact: true }).count(), 0);
   }
@@ -438,6 +444,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
 
   await member.goto(next);
   await link(member, '이전 회차 보기').click();
+  await button(member, '자료').click();
   const lateLink = link(member, lateTitle + ' 원문 열기 (새 탭)');
   await lateLink.waitFor();
   assert.equal(member.url(), detail);
@@ -470,6 +477,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   await text(member, '취소').waitFor();
   await member.goto(team);
   await active(member).getByText('열린 회차가 없어요.').waitFor();
+  await field(member, '팀 보기 더보기').selectOption('지난 회차');
   await heading(member, '지난 회차').waitFor();
   console.log('PASS meeting confirmation dialogs close during refresh and on error, reopen after retry, and clear on access denial');
   console.log('PASS AT-09 mobile cancellation, canceled direct URL and history');

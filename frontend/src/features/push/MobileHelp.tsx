@@ -1,36 +1,23 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { installApp, useInstallState } from '../../pwa';
 import { hasAndroidScreen, observeAndroidScreen } from '../meeting/live/androidScreen';
 import { androidApp, appleMobile as apple } from './devicePush';
 
 const mobile = apple || androidApp || /Android/.test(navigator.userAgent);
-const seen = new Set<string>();
 
-function firstVisit(key: string) {
-  if (seen.has(key)) return false;
-  try { return !localStorage.getItem(key); } catch { return true; }
-}
-
-export function MobileHelp({ accountId, meeting = false }: { accountId: string; meeting?: boolean }) {
+export function MobileHelp({ meeting = false }: { meeting?: boolean }) {
   const install = useInstallState();
   const nativeCapture = useSyncExternalStore(observeAndroidScreen, hasAndroidScreen);
   const installed = androidApp || install === 'installed';
   const mode = androidApp ? 'Android 앱' : apple
     ? installed ? 'iPhone·iPad 홈 화면' : 'iPhone·iPad Safari'
     : installed ? 'Android 설치 앱' : 'Android 웹';
-  const key = 'shareroom:mobile-help:' + accountId + ':' + mode;
-  const [expanded, setExpanded] = useState(() => mobile && meeting && !location.hash && firstVisit(key));
+  const [expanded, setExpanded] = useState(false);
   const [failed, setFailed] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    if (!expanded || !meeting) return;
-    seen.add(key);
-    try { localStorage.setItem(key, '1'); } catch { /* Keep the choice in memory. */ }
-  }, [expanded, meeting, key]);
-
   if (!mobile) return null;
-  return <section className="team-card mobile-help" aria-label="모바일 도움말">
+  return <section className={'team-card mobile-help' + (meeting ? ' meeting-guide' : '')} aria-label="모바일 도움말">
     <button className="team-text-button" ref={trigger} type="button" aria-expanded={expanded}
       onClick={() => setExpanded(!expanded)}>{mode} 이용 안내</button>
     {expanded && <>

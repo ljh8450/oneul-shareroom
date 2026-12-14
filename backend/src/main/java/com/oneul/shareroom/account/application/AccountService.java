@@ -22,8 +22,15 @@ public class AccountService {
         this.accounts = accounts;
     }
 
-    public Optional<String> displayName(UUID accountId) {
-        return accounts.findById(accountId).map(Account::getDisplayName);
+    public record Profile(String displayName, boolean guidePending) {}
+
+    public Optional<Profile> profile(UUID accountId) {
+        return accounts.findById(accountId).map(a -> new Profile(a.getDisplayName(), a.isGuidePending()));
+    }
+
+    @Transactional
+    public boolean claimGuide(UUID accountId) {
+        return accounts.claimGuide(accountId) == 1;
     }
 
     public boolean isActive(UUID accountId) {

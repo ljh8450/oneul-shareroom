@@ -1,3 +1,4 @@
+import { RichText } from '../RichText';
 import { useCallback, useId, useRef, useState } from 'react';
 import { CatalogMore, CatalogStatus, FileDownload } from './AttachmentPanel';
 import { getTemplateVersion } from './catalogApi';
@@ -98,7 +99,7 @@ function DraftReadOnly({ draft, teamId, meetingId, verified, checkSession }: Dra
   return <div className="draft-readonly">
     {draft.blocks.map((block, index) => <section className="draft-block" key={index}>
       <h4>{draft.kind === 'PRESENTATION' ? (index + 1) + '장 · ' : ''}{block.title}</h4>
-      <p className="meeting-summary">{block.body}</p>
+      <RichText text={block.body} />
       {block.speakerNotes && <details className="meeting-help">
         <summary>발표 노트</summary>
         <p className="meeting-summary">{block.speakerNotes}</p>

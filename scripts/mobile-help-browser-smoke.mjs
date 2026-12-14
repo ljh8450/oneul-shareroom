@@ -7,6 +7,9 @@ const button = (tab, name) => tab.getByRole('button', { name, exact: true });
 export async function checkMobileHelp(tab, mode, output, file) {
   const guide = tab.getByRole('region', { name: '모바일 도움말' });
   const toggle = button(tab, mode + ' 이용 안내');
+  await toggle.waitFor();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  await toggle.click();
   await button(tab, '안내 닫고 회차 계속하기').waitFor();
   const original = tab.url();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
@@ -35,6 +38,7 @@ export async function checkMobileHelp(tab, mode, output, file) {
   await toggle.waitFor();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
   await tab.getByRole('link', { name: '프로필 설정' }).click();
+  if (await button(tab, '도움말').isVisible()) await button(tab, '도움말').click();
   await toggle.click();
   await button(tab, '안내 닫기').click();
   await tab.goBack();

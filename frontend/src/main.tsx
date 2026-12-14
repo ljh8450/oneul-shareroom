@@ -5,6 +5,7 @@ import { App } from './App';
 import { captureInvite, restoreTeamReturn } from './teamEntry';
 import { canRegisterWorker, registerPushWorker } from './pwa';
 import './styles.css';
+import './mobile.css';
 
 restoreTeamReturn();
 captureInvite();

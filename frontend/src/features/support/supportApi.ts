@@ -7,7 +7,7 @@ export const runStates = { QUEUED: '대기', RUNNING: '실행 중', REVIEW_OPERA
   DONE: '완료', FAILED: '실패', CANCELED: '취소' };
 export const reviewReasons = { ATTENDANCE_UNCONFIRMED: '참석 확정', SHARE_CONFIRMATION: '회의록 게시' };
 
-export type TicketWrite = { teamId: string; meetingId: string | null; category: keyof typeof ticketCategories; title: string; body: string };
+export type TicketWrite = { teamId: string | null; meetingId: string | null; category: keyof typeof ticketCategories; title: string; body: string };
 export type Ticket = TicketWrite & { id: string; status: keyof typeof ticketStates; createdAt: string;
   replies: { body: string; repliedAt: string }[] };
 export type Delivery = { id: string; attempts: number; state: string; dueAt: string; acceptedAt: string | null;

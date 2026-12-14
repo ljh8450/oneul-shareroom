@@ -80,7 +80,7 @@ function OperatorTickets(props: SelectableProps) {
 function OperatorTicket({ id, onReply, accountId, active, checkSession }: Props & { id: string; onReply: () => void }) {
   const read = useCallback(async (signal: AbortSignal) => {
     const ticket = await getOperatorTicket(id, signal);
-    const timeline = await getTimeline(id, signal);
+    const timeline = ticket.teamId ? await getTimeline(id, signal) : { deliveries: [], items: [] };
     return { ticket, timeline };
   }, [id]);
   const query = useTeamQuery(read, active, checkSession, true);
@@ -98,7 +98,7 @@ function OperatorTicket({ id, onReply, accountId, active, checkSession }: Props 
       ? query.result.refreshFailure?.error : null} />
     {result && <>
       <TicketDetails ticket={result.ticket} />
-      <TicketIncidentPanel id={id} accountId={accountId} active={active} checkSession={checkSession} />
+      {result.ticket.teamId && <><TicketIncidentPanel id={id} accountId={accountId} active={active} checkSession={checkSession} />
       <section aria-label="발송 이력">
         <h3>발송 이력</h3>
         {result.timeline.deliveries.length ? <ul className="meeting-preparations catalog-items">
@@ -124,7 +124,7 @@ function OperatorTicket({ id, onReply, accountId, active, checkSession }: Props 
             <p className="team-meta">{entry.actorName && `${entry.actorName} · `}<SeoulDate value={entry.at} /></p>
           </li>)}
         </ul>
-      </section>
+      </section></>}
       {result.ticket.status !== 'CLOSED' && <form className="meeting-editor" onSubmit={event => {
         event.preventDefault();
         if (!body.trim()) return;
@@ -259,8 +259,8 @@ export function OperationsPage({ permitted, master, aiUsage, incidentAccess, ...
     <div className="team-actions operations-tabs" aria-label="서비스 운영 화면">
       <button type="button" className="team-secondary" aria-pressed={tab === 'overview'}
         onClick={() => setTab('overview')}>운영 요약</button>
+      {(permitted || master) && <button type="button" className="team-secondary" aria-pressed={tab === 'tickets'} onClick={() => setTab('tickets')}>운영 문의함</button>}
       {permitted && <>
-      <button type="button" className="team-secondary" aria-pressed={tab === 'tickets'} onClick={() => setTab('tickets')}>운영 문의함</button>
       <button type="button" className="team-secondary" aria-pressed={tab === 'runs'} onClick={() => setTab('runs')}>자동화 현황</button>
       <button type="button" className="team-secondary" aria-pressed={tab === 'entitlements'}
         onClick={() => setTab('entitlements')}>팀 이용 범위</button></>}
@@ -279,7 +279,7 @@ export function OperationsPage({ permitted, master, aiUsage, incidentAccess, ...
       {incidentAccess && tab === 'incidents' && <IncidentConsole {...props} initialSelection={id} />}
       {aiUsage && tab === 'usage' && <AiUsagePanel {...props} />}
       {master && tab === 'roles' && <ServiceRoles {...props} />}
-      {permitted && tab === 'tickets' && <OperatorTickets {...props} initialSelection={id} />}
+      {(permitted || master) && tab === 'tickets' && <OperatorTickets {...props} initialSelection={id} />}
       {permitted && tab === 'runs' && <RunConsole {...props} initialSelection={id} />}
       {permitted && tab === 'entitlements' && <EntitlementOperations {...props} />}
     </div>

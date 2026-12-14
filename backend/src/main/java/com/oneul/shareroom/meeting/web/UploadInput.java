@@ -50,9 +50,13 @@ final class UploadInput {
             case "jpg", "jpeg" -> jpeg(bytes) ? "image/jpeg" : null;
             case "pdf" -> pdf(bytes) ? "application/pdf" : null;
             case "txt" -> text(bytes) ? "text/plain" : null;
+            case "md" -> text(bytes) ? "text/markdown" : null;
+            case "csv" -> text(bytes) ? "text/csv" : null;
+            case "json" -> json(bytes) ? "application/json" : null;
+            case "webp" -> webp(bytes) ? "image/webp" : null;
             default -> null;
         };
-        if (lower.lastIndexOf('.') <= 0 || type == null || (kind == AttachmentUpload.Kind.CAPTURE && !type.startsWith("image/"))) {
+        if (lower.lastIndexOf('.') <= 0 || type == null || (kind == AttachmentUpload.Kind.CAPTURE && !type.equals("image/jpeg") && !type.equals("image/png"))) {
             throw new ApiFailure(FILE_TYPE_UNSUPPORTED);
         }
         try {
@@ -61,6 +65,31 @@ final class UploadInput {
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }
+    }
+
+    private static final tools.jackson.databind.ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder()
+            .enable(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+
+    private static boolean json(byte[] bytes) {
+        if (!text(bytes)) return false;
+        try {
+            return !JSON.readTree(bytes).isMissingNode();
+        } catch (tools.jackson.core.JacksonException invalid) {
+            return false;
+        }
+    }
+
+    private static boolean webp(byte[] bytes) {
+        if (bytes.length < 26) return false;
+        var buf = ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        if (buf.getInt(4) != bytes.length - 8 || buf.getInt(16) <= 0 || buf.getInt(16) > bytes.length - 20
+                || !startsWith(bytes, "RIFF".getBytes(StandardCharsets.US_ASCII))) return false;
+        return switch (new String(bytes, 8, 8, StandardCharsets.US_ASCII)) {
+            case "WEBPVP8 " -> bytes.length >= 30 && bytes[23] == (byte) 0x9d && bytes[24] == 1 && bytes[25] == 42;
+            case "WEBPVP8L" -> bytes[20] == 0x2f;
+            case "WEBPVP8X" -> buf.getInt(16) == 10 && bytes.length > 38;
+            default -> false;
+        };
     }
 
     private static boolean png(byte[] bytes) {

@@ -1,3 +1,5 @@
+import { useMobileViews } from '../../shared/ui/useMobileViews';
+import { MobileIcon } from '../../MobileIcon';
 import { useEffect, useRef, useState } from 'react';
 import { androidApp, appleMobile, type useDevicePush } from './devicePush';
 import { installApp, useInstallState } from '../../pwa';
@@ -25,10 +27,12 @@ export function NotificationSettings({ device, active }: { device: ReturnType<ty
   const registered = device.state === 'registered';
   const canEnable = device.state === 'off';
   const canCheck = device.state === 'denied' || device.state === 'unsupported' || device.state === 'unavailable';
+  const views = useMobileViews('기기 알림');
   return <div className="notification-settings">
     <div className="team-page-heading"><h1 ref={heading} tabIndex={-1}>알림 설정</h1></div>
-    <section className="team-card" aria-labelledby="device-notification-title" aria-busy={device.busy}>
-      <h2 id="device-notification-title">이 기기의 알림</h2>
+    {views.navigation('설정 보기', ['기기 알림', '앱 설치'])}
+    <section {...views.panel('기기 알림')} className="team-card" aria-labelledby="device-notification-title" aria-busy={device.busy}>
+      <h2 id="device-notification-title"><MobileIcon name="phone" />이 기기의 알림</h2>
       <p role="status">{device.busy ? '기기 알림을 변경하고 있어요.' : deviceText[device.state]}</p>
       {device.error != null && <p className="team-message team-error" role="alert">
         기기 알림 설정을 완료하지 못했어요. 연결을 확인하고 다시 시도해 주세요.
@@ -49,8 +53,8 @@ export function NotificationSettings({ device, active }: { device: ReturnType<ty
           </button>}
       </div>
     </section>
-    <section className="team-card" aria-labelledby="app-install-title">
-      <h2 id="app-install-title" ref={installHeading} tabIndex={-1}>앱 설치</h2>
+    <section {...views.panel('앱 설치')} className="team-card" aria-labelledby="app-install-title">
+      <h2 id="app-install-title" ref={installHeading} tabIndex={-1}><MobileIcon name="download" />앱 설치</h2>
       {androidApp || installation === 'installed' ? <p role="status">앱이 설치됐어요.</p>
         : installation === 'available' ? <button className="team-secondary" type="button" onClick={() => {
           setInstallError(false);

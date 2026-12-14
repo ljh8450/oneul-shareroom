@@ -1,0 +1,70 @@
+.team-site .team-card.first-guide {
+  border: 1px solid var(--team-line);
+  border-inline-start: .3rem solid var(--team-primary);
+  background: var(--team-accent);
+  display: grid;
+  margin-bottom: 1rem;
+  gap: .65rem;
+}
+.first-guide > :is(h2, p, .team-actions), .guide-dialog :is(h2, h3, p, ul) { margin: 0; }
+.first-guide > small, .guide-dialog .guide-hint { color: var(--team-muted); font-size: .88rem; }
+.team-site .guide-dialog {
+  width: min(38rem, 100vw - 1.25rem);
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: 1.1rem;
+  color: var(--team-ink);
+  background: var(--team-surface);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.guide-dialog[open] { display: flex; flex-direction: column; max-height: 90dvh; }
+.guide-dialog::backdrop { background: rgb(12 29 22 / 52%); }
+.guide-dialog header, .guide-dialog .guide-row, .guide-dialog .guide-choices {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem;
+  flex-wrap: wrap;
+}
+.guide-dialog header { padding: .75rem 1rem; border-bottom: 1px solid var(--team-line); }
+.guide-dialog h2 { font-size: 1.15rem; }
+.guide-dialog .guide-scroll { overflow-y: auto; overscroll-behavior: contain; padding: 1rem; }
+.guide-dialog .guide-choices { justify-content: start; margin: .8rem 0; }
+.guide-dialog input[type="search"], .guide-dialog .guide-choices button {
+  background: white;
+  color: var(--team-ink);
+  border: 1px solid var(--team-line);
+  min-height: 44px;
+  padding: .45rem .75rem;
+  border-radius: 1.5rem;
+  font-size: .93rem;
+  cursor: pointer;
+}
+.guide-dialog input[type="search"] { width: 100%; border-radius: .65rem; font-size: 1rem; cursor: text; }
+.guide-dialog .guide-choices button[aria-pressed=true] { color: white; background: var(--team-primary); }
+.guide-dialog .guide-row { margin-top: 1rem; padding-block: .35rem; }
+.guide-dialog ul { list-style: none; padding: 0; }
+.guide-dialog li { border-top: 1px solid var(--team-line); padding-block: .75rem; }
+.guide-dialog li p { margin-top: .2rem; color: var(--team-muted); }
+html:has(.guide-dialog[open]) { overflow: hidden; }
+.guide-dialog .guide-select, .guide-dialog .guide-phone-tip { display: none; }
+@media (max-width: 640px) {
+  .guide-dialog .guide-choices, .guide-dialog .guide-wide-tip { display: none; }
+  .guide-dialog .guide-phone-tip { display: inline; }
+  .guide-dialog .guide-select {
+    display: block;
+    width: 100%;
+    margin-block: .65rem;
+    padding: .55rem;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--team-primary);
+    background-color: var(--team-accent);
+    border: 1px solid var(--team-line);
+    border-radius: .65rem;
+    min-height: 44px;
+  }
+}

@@ -1,3 +1,5 @@
+import { useMobileViews } from '../../shared/ui/useMobileViews';
+import { MobileIcon } from '../../MobileIcon';
 import { AiPanel } from '../ai/AiPanel';
 import { useEffect, useRef, useState } from 'react';
 import { SeoulDate } from '../../shared/ui/SeoulDate';
@@ -19,6 +21,7 @@ import { useTodayPage } from './useTodayPage';
 import { TodayTask } from './TodayTask';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 
+const weekday = new Intl.DateTimeFormat('ko-KR', { weekday: 'short', timeZone: 'Asia/Seoul' });
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
 });
@@ -107,6 +110,10 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     ? location.hash.slice(('#date-' + date + '-event-').length) : null;
   const [sharingTaskId, setSharingTaskId] = useState<string | null>(null);
   const [reflectionRevision, setReflectionRevision] = useState(0);
+  useEffect(() => { if (taskId || eventId || location.hash.includes('-routine-')) setCalendarOpen(false); }, [taskId, eventId, date]);
+  const linkedTask = taskId && data && [...data.tasks, ...data.unplannedTasks, ...data.extra].find(task => task.id === taskId);
+  const views = useMobileViews(linkedTask ? linkedTask.capturedDate ? '내 준비' : '할 일'
+    : location.hash.includes('-routine-') ? '루틴' : '일정', taskId || eventId || (location.hash.includes('-routine-') ? location.hash : ''));
   const heading = useRef<HTMLHeadingElement>(null);
   const targetEvent = useRef<HTMLButtonElement>(null);
   const lastEvent = useRef<string | null>(null);
@@ -158,11 +165,20 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   }
 
   function chooseDay(next: string | null) {
+    if (!calendarFocus.current && matchMedia('(max-width: 640px)').matches) setCalendarOpen(false);
     setNotice(null);
     navigateTo(next ? '/today#date-' + next : '/today');
   }
 
   function navigateCalendar(next: string, headingId: string) {
+    if (headingId === 'planner-schedule-heading' && matchMedia('(max-width: 640px)').matches) {
+      setCalendarOpen(false);
+      views.select('일정');
+      if (visible && data?.date === next) {
+        requestAnimationFrame(() => document.getElementById(headingId)?.focus());
+        return;
+      }
+    }
     if (visible && data?.date === next) {
       document.getElementById(headingId)?.focus();
       return;
@@ -192,8 +208,8 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     ...data.events.map(event => ({ type: 'event' as const, item: event })),
   ].sort((first, second) => Date.parse(first.item.startsAt) - Date.parse(second.item.startsAt)) : [];
   const addTask = <button type="button" className="team-secondary planner-add-task"
-    onClick={() => setEditor({ kind: 'task', item: null })}>할 일 추가</button>;
-  const addEvent = <button className="team-secondary planner-add-event" type="button" onClick={() => setEditor({ kind: 'event', item: null })}>개인 약속 추가</button>;
+    onClick={() => setEditor({ kind: 'task', item: null })}><MobileIcon name="plus" />할 일 추가</button>;
+  const addEvent = <button className="team-secondary planner-add-event" type="button" onClick={() => setEditor({ kind: 'event', item: null })}><MobileIcon name="plus" />개인 약속 추가</button>;
   const manualTasks = data?.tasks.filter(task => !task.capturedDate) ?? [];
   const capturedTasks = data?.tasks.filter(task => !!task.capturedDate) ?? [];
 
@@ -220,35 +236,43 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   }
 
   function jumpToTask(id: string) {
-    const target = document.getElementById('task-' + id);
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: 'center' });
+    views.select('내 준비');
+    requestAnimationFrame(() => {
+      const target = document.getElementById('task-' + id);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'center' });
+    });
   }
 
   return <>
-    <div className="team-page-heading">
-      <div>
-        <h1 ref={heading} tabIndex={-1}>오늘</h1>
-        {visible && data && <time className="today-date" dateTime={data.date}>
-          {dateFormat.format(new Date(data.date + 'T00:00:00+09:00'))} · 서울 기준
-        </time>}
+    <div className="planner-top" data-selected-day={!!date}>
+      <div className="team-page-heading">
+        <div>
+          <h1 ref={heading} tabIndex={-1}>오늘</h1>
+          {visible && data && <time className="today-date" dateTime={data.date}>
+            {dateFormat.format(new Date(data.date + 'T00:00:00+09:00'))} · 서울 기준
+          </time>}
+          {visible && data && <span className="planner-weekday">{weekday.format(new Date(data.date))} · 서울</span>}
+        </div>
       </div>
+      {visible && data && <div className="planner-compact-actions">{addTask}{addEvent}</div>}
+      {active && <FocusTimer key={accountId} accountId={accountId} />}
+      <div className="view-panel" {...views.panel('일정')}>
+        <TodayLiveStages active={active} checkSession={checkSession} />
+      </div>
+      {data && <div className="planner-date-nav" data-expanded={calendarOpen} aria-label="날짜 이동">
+        <button className="team-secondary" type="button" aria-label="이전 날짜" disabled={!visible || data.date === '0001-01-01'}
+          onClick={() => chooseDay(shiftDate(data.date, -1))}>‹</button>
+        <label><span>볼 날짜</span><input type="date" min="0001-01-01" max="9999-12-31" value={data.date} disabled={!visible}
+          onChange={event => { if (event.target.value && event.target.validity.valid) chooseDay(event.target.value); }} /></label>
+        <button className="team-secondary" type="button" aria-label="다음 날짜" disabled={!visible || data.date === '9999-12-31'}
+          onClick={() => chooseDay(shiftDate(data.date, 1))}>›</button>
+        <button className="team-secondary" type="button" disabled={!date} onClick={() => chooseDay(null)}>오늘로</button>
+        <button className="team-secondary" type="button" aria-label="월간 캘린더" aria-expanded={calendarOpen}
+          onClick={() => setCalendarOpen(open => !open)}><MobileIcon name="today" /><span>월간 캘린더</span></button>
+        {visible && addTask}
+      </div>}
     </div>
-    {visible && data && <div className="planner-compact-actions">{addTask}{addEvent}</div>}
-    {active && <FocusTimer accountId={accountId} />}
-    <TodayLiveStages active={active} checkSession={checkSession} />
-    {data && <div className="planner-date-nav" aria-label="날짜 이동">
-      <button className="team-secondary" type="button" aria-label="이전 날짜" disabled={!visible || data.date === '0001-01-01'}
-        onClick={() => chooseDay(shiftDate(data.date, -1))}>‹</button>
-      <label>볼 날짜<input type="date" min="0001-01-01" max="9999-12-31" value={data.date} disabled={!visible}
-        onChange={event => { if (event.target.value && event.target.validity.valid) chooseDay(event.target.value); }} /></label>
-      <button className="team-secondary" type="button" aria-label="다음 날짜" disabled={!visible || data.date === '9999-12-31'}
-        onClick={() => chooseDay(shiftDate(data.date, 1))}>›</button>
-      <button className="team-secondary" type="button" disabled={!date} onClick={() => chooseDay(null)}>오늘로</button>
-      <button className="team-secondary" type="button" aria-expanded={calendarOpen}
-        onClick={() => setCalendarOpen(open => !open)}>월간 캘린더</button>
-      {visible && addTask}
-    </div>}
     {calendarOpen && visible && data && <PlannerCalendar key={accountId + data.date.slice(0, 7)}
       selected={data.date} today={accountToday} revision={aiRevision}
       chooseDay={next => navigateCalendar(next, 'planner-schedule-heading')}
@@ -275,11 +299,12 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     </p>}
     {visible && eventId && data && !data.events.some(item => item.id === eventId) &&
       <p role="status" className="team-message">이 날짜에 해당 약속이 없어요. 현재 목록을 확인해 주세요.</p>}
-    {data && <div hidden={!visible}>
+    {data && <div hidden={!visible} data-mobile-hidden={calendarOpen && visible || undefined}>
       {taskId && ![...data.tasks, ...data.extra, ...data.unplannedTasks].some(task => task.id === taskId) &&
         <p role="alert" className="team-message">이 준비를 열 수 없어요.</p>}
-      <div className="today-columns">
-        <section className="team-card today-schedule" aria-label={date ? '선택한 날짜 일정' : '오늘 일정'}>
+      {views.navigation('오늘 보기', ['일정', '할 일', '내 준비', '루틴', '회고', 'AI', '첨부'], () => setCalendarOpen(false))}
+      <div className="today-columns" {...views.panel('일정', '할 일', '내 준비')}>
+        <section {...views.panel('일정')} className="team-card today-schedule" aria-label={date ? '선택한 날짜 일정' : '오늘 일정'}>
           <div className="today-task-heading">
             <h2 id="planner-schedule-heading" tabIndex={-1}>{date ? '일정' : '오늘 일정'}</h2>
             {addEvent}
@@ -312,12 +337,14 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
             })}
           </ul> : <p>{date ? '예정된 일정이 없어요.' : '오늘 예정된 일정이 없어요.'}</p>}
         </section>
-        <div className="team-card today-tasks">
-          <section aria-label="할 일">
+        <div className="team-card today-tasks" {...views.panel('할 일', '내 준비')}>
+          <section aria-label="할 일" {...views.panel('할 일')}>
             <div className="today-task-heading">
               <h2>할 일</h2>
               {addTask}
             </div>
+            {data.progress.total > 0 && <progress className="task-progress" aria-label="할 일 완료"
+              max={data.progress.total} value={data.progress.done} />}
             <p className="team-meta">날짜별 진행률 {data.progress.done} / {data.progress.total} 완료</p>
             {manualTasks.length ? manualTasks.map(manualRow) : <p>이 날짜에 계획했거나 기한이 있는 개인 할 일이 없어요.</p>}
             {(data.unplannedTasks.length > 0 || data.unplannedNextCursor) && <section aria-label="날짜 미정 할 일" className="planner-subsection">
@@ -328,7 +355,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
               {more.error != null && <p role="alert">{teamErrorMessage(more.error)}</p>}
             </section>}
           </section>
-          <section aria-label="내 준비" className="planner-subsection">
+          <section {...views.panel('내 준비')} aria-label="내 준비" className="planner-subsection">
             <h2>내 준비</h2>
             {!capturedTasks.length && <p>{date ? '이 날짜에 담긴 준비가 없어요.' : '오늘 목록에 담긴 준비가 없어요.'}</p>}
             {[...capturedTasks, ...data.extra.filter(task => task.capturedDate)].map((task, index) => <div className="today-item" key={task.id}>
@@ -339,24 +366,34 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
               {task.dueAt && !task.completedAt && <ItemReminder kind="TASK" id={task.id}/>}
             </div>)}
           </section>
-          {data.extra.filter(task => !task.capturedDate).map(manualRow)}
+          <div className="view-panel" {...views.panel('할 일')}>{data.extra.filter(task => !task.capturedDate).map(manualRow)}</div>
         </div>
       </div>
-      <div className="planner-day-sections" key={data.date}>
-        <RoutinePanel date={data.date} editable={!date || data.date === accountToday} accountId={accountId} checkSession={checkSession}
-          onChange={refreshReflection} dataRevision={aiRevision} />
-        <ReflectionPanel date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}
-          accountId={accountId} checkSession={checkSession} reloadToday={query.reload} dataRevision={reflectionRevision} />
+      <div className="planner-day-sections" key={data.date} {...views.panel('루틴', '회고')}>
+        <div className="view-panel" {...views.panel('루틴')}>
+          <RoutinePanel date={data.date} editable={!date || data.date === accountToday} accountId={accountId} checkSession={checkSession}
+            onChange={refreshReflection} dataRevision={aiRevision} />
+        </div>
+        <div className="view-panel" {...views.panel('회고')}>
+          <ReflectionPanel date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}
+            accountId={accountId} checkSession={checkSession} reloadToday={query.reload} dataRevision={reflectionRevision} />
+        </div>
       </div>
-      {visible && <AiPanel key={accountId} accountId={accountId} date={data.date} dataRevision={reflectionRevision} targets={[
-        ...[...data.tasks,...data.unplannedTasks].filter((t,i,a)=>!t.source && a.findIndex(x=>x.id===t.id)===i).map(t=>({...t,resource:'TASK' as const})),
-        ...data.events.map(e=>({...e,resource:'EVENT' as const}))]} onApplied={()=>{setAiRevision(v=>v+1);refreshReflection();}}/>}
-      <AttachmentPanel context={{ kind: 'personal' }} accountId={accountId} verified={visible && !query.checking}
-        checkSession={checkSession} />
+      <div className="view-panel" {...views.panel('AI')}>
+        {visible && <AiPanel key={accountId} accountId={accountId} date={data.date} dataRevision={reflectionRevision} targets={[
+          ...[...data.tasks,...data.unplannedTasks].filter((t,i,a)=>!t.source && a.findIndex(x=>x.id===t.id)===i).map(t=>({...t,resource:'TASK' as const})),
+          ...data.events.map(e=>({...e,resource:'EVENT' as const}))]} onApplied={()=>{setAiRevision(v=>v+1);refreshReflection();}}/>}
+      </div>
+      <div className="view-panel" {...views.panel('첨부')}>
+        <AttachmentPanel context={{ kind: 'personal' }} accountId={accountId} verified={visible && !query.checking}
+          checkSession={checkSession} />
+      </div>
     </div>}
     {editor && active && data && <PlannerEditor kind={editor.kind} item={editor.item} date={data.date} accountId={accountId}
       checkSession={checkSession} close={() => setEditor(null)} onSaved={(message, saved) => {
         if (editor.kind === 'task') refreshReflection();
+        if (saved) views.select(editor.kind === 'task' ? '할 일' : '일정');
+        setCalendarOpen(false);
         setEditor(null);
         const day = saved && 'startsAt' in saved ? seoulDay.format(new Date(saved.startsAt)) : null;
         setNotice({ message, event: saved && day && day !== data.date ? { date: day, id: saved.id } : undefined });

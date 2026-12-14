@@ -1,3 +1,4 @@
+import { useMobileViews } from '../../shared/ui/useMobileViews';
 import { useEffect, useRef, useState } from 'react';
 import { finalizeMeeting, hasErrorStatus, isOpenMeeting, isUncertainWrite } from './meetingApi';
 import type { FinalizeWrite, Material, Meeting } from './meetingApi';
@@ -17,6 +18,7 @@ export function MeetingFinalization({ meeting, materials, members, accountId, ch
   refresh: (signal: AbortSignal) => Promise<Meeting>;
   recheck: (error: unknown, signal: AbortSignal) => Promise<void>;
 }) {
+  const views = useMobileViews('요약');
   const [version, setVersion] = useState(meeting.version);
   const [summary, setSummary] = useState('');
   const [next, setNext] = useState(emptyMeeting);
@@ -87,8 +89,22 @@ export function MeetingFinalization({ meeting, materials, members, accountId, ch
       <div><PageHeading>회차 마무리</PageHeading><p>{meeting.title}</p></div>
       <MeetingBadge meeting={meeting} />
     </div>
+    {views.navigation('마무리 단계', ['요약', '다음 회차', '준비', '시각·링크', '자료', '저장된 회차'])}
     <div className="meeting-finalization-grid">
-      <form className="team-card meeting-fields" aria-label="회차 마무리" onSubmit={event => {
+      <form className="team-card meeting-fields" aria-label="회차 마무리" {...views.panel('요약', '다음 회차', '준비', '시각·링크', '자료')}
+        onInvalidCapture={event => {
+          const input = event.target as HTMLInputElement;
+          if (!matchMedia('(max-width: 640px)').matches || input !== event.currentTarget.querySelector(':invalid:not(fieldset)')) return;
+          if (input.closest('[data-mobile-hidden]')) {
+            event.preventDefault();
+            views.select(input.id === 'meeting-summary' ? '요약' : input.closest('[data-preparations]') ? '준비'
+              : input.closest('[data-schedule]') ? '시각·링크' : '다음 회차');
+            requestAnimationFrame(() => {
+              input.closest('form')?.scrollIntoView({ block: 'start' });
+              input.reportValidity();
+            });
+          }
+        }} onSubmit={event => {
         event.preventDefault();
         if (action.busy || !open || recovery === 'check' || missing.length) return;
         const body: FinalizeWrite = {
@@ -118,13 +134,13 @@ export function MeetingFinalization({ meeting, materials, members, accountId, ch
               onClick={() => { if (pending.current) save(pending.current); }}>같은 요청으로 확인</button>}
         </div>}
         {(open || posted) && <fieldset className="meeting-plain" disabled={action.busy || recovery === 'check' || !open}>
-          <div className="meeting-field">
+          <div className="meeting-field" {...views.panel('요약')}>
             <label htmlFor="meeting-summary">이번 회차 요약</label>
             <textarea id="meeting-summary" required rows={2} value={summary} onChange={event => setSummary(event.target.value)} />
           </div>
-          <div className="meeting-form-section">
-            <h2>다음 회차</h2>
-            <MeetingFields draft={next} onChange={setNext} members={members} titleLabel="다음 회차 제목" />
+          <div className="meeting-form-section" {...views.panel('다음 회차', '준비', '시각·링크')}>
+            <h2 className="next-meeting-label">다음 회차</h2>
+            <MeetingFields openSchedule={() => views.select('시각·링크')} mobileStep={views.current} draft={next} onChange={setNext} members={members} titleLabel="다음 회차 제목" />
           </div>
           {missing.length > 0 && <div>
             <p className="team-error">선택한 자료 중 {missing.length}건을 열 수 없어요.</p>
@@ -132,7 +148,7 @@ export function MeetingFinalization({ meeting, materials, members, accountId, ch
               열 수 없는 자료 선택 해제
             </button>
           </div>}
-          <details className="meeting-carry">
+          <details className="meeting-carry" {...views.panel('자료')} open={views.current === '자료'}>
             <summary>다음 회차에 가져올 자료 · {selected.length}건 선택</summary>
             <fieldset className="meeting-group" aria-label="다음 회차에 가져올 자료">
               {materials.length ? <ul className="meeting-material-options">
@@ -145,12 +161,16 @@ export function MeetingFinalization({ meeting, materials, members, accountId, ch
               </ul> : <p>가져올 팀 자료가 없어요.</p>}
             </fieldset>
           </details>
-          <button className="team-primary" disabled={Boolean(missing.length)}>
-            {action.busy ? '저장 중' : recovery === 'retry' ? '다시 저장' : '마무리 저장'}
-          </button>
+          <div className="finalize-actions">
+            <p className="mobile-review">{summary.trim() ? '요약 작성됨' : '요약 필요'} · {next.title.trim() ? '제목 작성됨' : '제목 필요'}<br />
+                준비 {next.preparations.length}건 · 자료 {selected.length}건</p>
+            <button className="team-primary" disabled={Boolean(missing.length)}>
+              {action.busy ? '저장 중' : recovery === 'retry' ? '다시 저장' : '마무리 저장'}
+            </button>
+          </div>
         </fieldset>}
       </form>
-      <aside className="team-card meeting-current-context">
+      <aside className="team-card meeting-current-context" {...views.panel('저장된 회차')}>
         <h2>현재 저장된 회차</h2>
         <p><strong>{meeting.title}</strong></p>
         <p>{meeting.startsAt ? <SeoulDate value={meeting.startsAt} /> : '일정 미정'}</p>

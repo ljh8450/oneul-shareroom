@@ -40,7 +40,7 @@ public class SupportTickets {
 
     @Transactional
     public Created create(UUID actor, UUID key, TicketWrite request) {
-        UUID membership = teams.lockForMember(request.teamId(), actor);
+        UUID membership = request.teamId() == null ? null : teams.lockForMember(request.teamId(), actor);
         UUID id = UUID.randomUUID();
         var previous = writes.claimSingle(actor, "createSupportTicket", key, json.writeValueAsString(request), id);
         if (previous.isPresent()) return new Created(repository.find(previous.get()), false);
@@ -55,21 +55,21 @@ public class SupportTickets {
         return repository.mine(actor, page);
     }
 
-    public OpsPage.Page<Ticket> list(UUID actor, Status status, OpsPage page) {
-        operators.requireOperator(actor);
-        return repository.list(actor, status, page);
+    public OpsPage.Page<Ticket> list(UUID actor, boolean master, Status status, OpsPage page) {
+        if (!master) operators.requireOperator(actor);
+        return repository.list(actor, master, status, page);
     }
 
     @Transactional
-    public Ticket view(UUID actor, UUID id) {
-        var ticket = forOperator(actor, id, false);
+    public Ticket view(UUID actor, boolean master, UUID id) {
+        var ticket = forOperator(actor, id, false, master);
         operators.audit(ticket.teamId(), actor, id, null, "TICKET_VIEWED");
         return ticket;
     }
 
     @Transactional
-    public Ticket reply(UUID actor, UUID id, UUID key, ReplyWrite request) {
-        var ticket = forOperator(actor, id, true);
+    public Ticket reply(UUID actor, boolean master, UUID id, UUID key, ReplyWrite request) {
+        var ticket = forOperator(actor, id, true, master);
         UUID replyId = UUID.randomUUID();
         var previous = writes.claimSingle(actor, "replyToSupportTicket", key, id + "/" + json.writeValueAsString(request), replyId);
         if (previous.isPresent()) return ticket;
@@ -80,8 +80,14 @@ public class SupportTickets {
     }
 
     public Ticket forOperator(UUID actor, UUID id, boolean lock) {
-        operators.requireOperator(actor);
-        operators.requireTeam(actor, repository.teamOf(id));
+        return forOperator(actor, id, lock, false);
+    }
+
+    private Ticket forOperator(UUID actor, UUID id, boolean lock, boolean master) {
+        if (!master) operators.requireOperator(actor);
+        UUID team = repository.teamOf(id);
+        if (team != null) operators.requireTeam(actor, team);
+        else if (!master) throw new ApiFailure(NOT_FOUND);
         if (lock) repository.lock(id);
         return repository.find(id);
     }

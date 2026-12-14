@@ -62,6 +62,7 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   await desktop.screenshot({ path: resolve(output, '43-routine-desktop.png') });
 
   await phone.goto(address + '/today');
+  await phone.getByLabel('오늘 보기 더보기').selectOption({ label: '루틴' });
   const mobileRoutine = region(phone, '반복 루틴');
   const mobileDaily = mobileRoutine.getByRole('listitem').filter({ hasText: '영어 읽기' });
   await mobileDaily.getByText('완료', { exact: true }).waitFor();

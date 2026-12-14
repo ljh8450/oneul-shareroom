@@ -1,3 +1,4 @@
+import { MobileIcon } from './MobileIcon';
 import { lazy, Suspense, type MouseEvent } from 'react';
 import type { Account } from './shared/api/session';
 import { useDevicePush } from './features/push/devicePush';
@@ -9,6 +10,7 @@ import { PlannerSession, ReminderDestination } from './features/today/ConnectedP
 import { NotificationSettings } from './features/push/NotificationSettings';
 import { NoticeInbox } from './features/notice/NoticeInbox';
 import { ProfileSettings } from './features/account/ProfileSettings';
+import { FirstGuide } from './features/account/FirstGuide';
 import { SupportPage } from './features/support/SupportPage';
 import { OperationsPage } from './features/operations/OperationsPage';
 import { acceptInvite } from './features/team/teamApi';
@@ -123,18 +125,19 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
       </header>
       <div className="workspace-layout">
         <nav className="workspace-nav" aria-label="주요 탐색">
-          <a href="/today" aria-current={entry.kind === 'today' ? 'page' : entry.kind === 'personal-reminder' ? 'location' : undefined}>오늘</a>
+          <a href="/today" aria-current={entry.kind === 'today' ? 'page' : entry.kind === 'personal-reminder' ? 'location' : undefined}><MobileIcon name="today" />오늘</a>
           <a href="/" aria-current={entry.kind === 'list' ? 'page'
-            : ['today', 'personal-reminder', 'inbox', 'notifications', 'profile', 'support', 'operations'].includes(entry.kind) ? undefined : 'location'}>팀</a>
-          <a href={inboxPath} aria-current={entry.kind === 'inbox' ? 'page' : undefined}>알림함</a>
-          <a href={notificationsPath} aria-current={entry.kind === 'notifications' ? 'page' : undefined}>알림 설정</a>
-          {(account.operator || account.aiUsage || account.incidentOperator) && <a href={operationsPath} aria-current={entry.kind === 'operations' ? 'page' : undefined}>운영</a>}
+            : ['today', 'personal-reminder', 'inbox', 'notifications', 'profile', 'support', 'operations'].includes(entry.kind) ? undefined : 'location'}><MobileIcon name="team" />팀</a>
+          <a href={inboxPath} aria-current={entry.kind === 'inbox' ? 'page' : undefined}><MobileIcon name="bell" />알림함</a>
+          <a href={notificationsPath} aria-current={entry.kind === 'notifications' ? 'page' : undefined}><MobileIcon name="settings" />알림 설정</a>
+          {(account.operator || account.aiUsage || account.incidentOperator) && <a href={operationsPath} aria-current={entry.kind === 'operations' ? 'page' : undefined}><MobileIcon name="operations" />운영</a>}
         </nav>
         <main className="team-main">
           {!active && <p className="loading" role="status">
             <span className="spinner" aria-hidden="true" />화면을 준비하고 있어요.
           </p>}
           <PlannerSession.Provider value={{ accountId: account.id, checkSession }}><div hidden={!active}>
+            <FirstGuide account={account} active={active} kind={entry.kind} />
             {device.offer && entry.kind !== 'notifications' && <section className="team-card" aria-label="기기 알림">
               <p>이 기기에서 {account.displayName}님의 일정 알림을 받을까요?</p>
               <div className="team-actions">
