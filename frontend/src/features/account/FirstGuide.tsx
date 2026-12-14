@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Account } from '../../shared/api/session';
 import { write } from '../../shared/api/http';
 import { guideTopics } from './guideTopics';
+import { PlannerIntro } from './PlannerIntro';
 import './firstGuide.css';
 
 const normal = (value: string) => value.toLowerCase().replace(/\s/g, '');
@@ -108,7 +109,7 @@ export function FirstGuide({ account, active, kind }: { account: Account; active
     <h2>{invite ? '초대받은 팀에 참여해 볼까요?' : '오늘, 공유함 시작하기'}</h2>
     <p>{invite
       ? '아래에서 계정을 확인하고 초대를 수락하세요. 팀의 현재 회차에서 맡은 준비를 내 오늘에 담을 수 있어요.'
-      : '오늘에서 할 일을 추가해 보세요. 팀에서는 모임을 준비하고 서로 응원할 수 있어요.'}</p>
+      : <PlannerIntro />}</p>
     <div className="team-actions">
       <GuideButton account={account} initial={entryTopics[kind]} onDone={finish} />
       <button className="team-text-button" type="button" onClick={finish}>건너뛰기</button>

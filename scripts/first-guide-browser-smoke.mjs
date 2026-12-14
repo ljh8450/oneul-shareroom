@@ -48,6 +48,7 @@ try {
     };
     await tab.goto(origin);
     await welcome.waitFor();
+    assert.equal(await welcome.locator('p').textContent(), '나의 계획부터 우리의 약속까지 오늘 하루를 함께하는 플래너');
     await snap('first');
     await open.click();
     await guide.waitFor();
@@ -80,6 +81,7 @@ try {
     id = 'invited';
     await tab.goto(origin + '/invite#token=' + 'a'.repeat(40));
     await welcome.getByText(/초대받은 팀/).waitFor();
+    await welcome.getByText(/계정을 확인하고 초대를 수락하세요/).waitFor();
     await open.click();
     await guide.getByRole('heading', { name: '모임 참여' }).waitFor();
     await button('닫기').click();

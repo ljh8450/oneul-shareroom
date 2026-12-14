@@ -7,6 +7,7 @@
   gap: .65rem;
 }
 .first-guide > :is(h2, p, .team-actions), .guide-dialog :is(h2, h3, p, ul) { margin: 0; }
+.first-guide > p { word-break: keep-all; text-wrap: balance; }
 .first-guide > small, .guide-dialog .guide-hint { color: var(--team-muted); font-size: .88rem; }
 .team-site .guide-dialog {
   width: min(38rem, 100vw - 1.25rem);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import googleLogo from './assets/google-g.png';
 import { clearDeviceAfterLogout, receiptFor } from './features/push/devicePush';
 import { googleLoginPath } from './features/account/session';
+import { PlannerIntro } from './features/account/PlannerIntro';
 import { captureInvite, clearInvite, clearTeamReturn, readTeamEntry, rememberTeamReturn, teamNavigation } from './teamEntry';
 import { TeamWorkspace } from './TeamWorkspace';
 import { rememberLoginAttempt, useSession } from './features/account/useSession';
@@ -76,7 +77,7 @@ export function App() {
         </header>
         <main className="auth-layout">
           <section className="intro">
-            <h1>오늘의 계획에서<br />다음 모임까지.</h1>
+            <h1><PlannerIntro /></h1>
             <div className="paper-stack" aria-hidden="true">
               <div className="sheet sheet-back" />
               <div className="sheet sheet-middle" />
