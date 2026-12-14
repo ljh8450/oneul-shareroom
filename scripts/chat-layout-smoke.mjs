@@ -45,6 +45,7 @@ try {
   });
   const go=path=>tab.goto('https://qa.invalid'+path);
   const button=name=>tab.getByRole('button',{name,exact:true});
+  const viewport=()=>tab.locator('meta[name="viewport"]').getAttribute('content');
   const aligned=async selector=>{
    await tab.locator(selector).first().waitFor();
    const bounds=await tab.locator(selector).evaluateAll(nodes=>nodes.filter(n=>n.offsetWidth).map(n=>n.getBoundingClientRect()));
@@ -81,6 +82,7 @@ try {
    await tab.screenshot({path:resolve(output,name+'-'+width+'.png')});
   };
   await go(meeting);
+  const baseViewport=await viewport();
   if(before){
    if(width<=640)await tab.locator('.mobile-views select').selectOption({label:'채팅'});
    await snap('before');
@@ -91,7 +93,10 @@ try {
    if(width===320||width===390)await tab.screenshot({path:resolve(output,'meeting-home-'+width+'.png')});
    await button('통화 채팅').click();
    await snap('call');
+   const chatViewport=width<=640?baseViewport+', interactive-widget=resizes-content':baseViewport;
+   assert.equal(await viewport(),chatViewport);
    await button('채팅 닫기').click();
+   assert.equal(await viewport(),baseViewport);
    await go(team);
    await tab.locator('.meeting-overview .meeting-hero').waitFor({state:'attached'});
    if(width<=640)await aligned('.mobile-views > *');
@@ -104,6 +109,7 @@ try {
    if(width===1440||width===390)await tab.screenshot({path:resolve(output,'team-home-'+width+'.png')});
    await button('팀 채팅').click();
    await snap('team');
+   assert.equal(await viewport(),chatViewport);
    if(width===1440||width===390){
     const list=tab.locator('.chat-feed');
     const key='/api'+team+'/chat';
@@ -117,6 +123,7 @@ try {
     data[key]=original;
    }
    await button('채팅 닫기').click();
+   assert.equal(await viewport(),baseViewport);
    await go('/friends');
    await button('친구 추가').click();
    const actions=await tab.locator('.friend-add .friend-actions button').evaluateAll(els=>els.map(b=>[b.offsetWidth,b.offsetHeight]));
@@ -126,6 +133,7 @@ try {
    await button('취소').click();
    await tab.locator('.friend-contact').first().click();
    await snap('friend');
+   assert.equal(await viewport(),chatViewport);
    const editor=tab.getByLabel('채팅 메시지');
    await editor.fill('한글 조합 중');
    await editor.dispatchEvent('keydown',{key:'Enter',isComposing:true});

@@ -41,12 +41,22 @@ export function ChatDock({ close, label, children }: { close: () => void; label:
     const box = ref.current!;
     const mobile = matchMedia('(max-width: 640px)');
     const view = window.visualViewport;
+    // With collapsed browser bars Android Chrome can report a visual viewport
+    // taller than the space above the keyboard. Resize the layout for this modal only.
+    const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    const original = viewport?.content;
+    function resizeForKeyboard(active: boolean) {
+      if (!viewport || !original) return;
+      const content = active ? original + ', interactive-widget=resizes-content' : original;
+      if (viewport.content !== content) viewport.content = content;
+    }
     function size() {
       box.style.setProperty('--chat-height', (view?.height ?? innerHeight) + 'px');
       box.style.setProperty('--chat-top', (view?.offsetTop ?? 0) + 'px');
     }
     function display() {
       if (box.open) box.close();
+      resizeForKeyboard(mobile.matches);
       size();
       if (mobile.matches) box.showModal();
       else box.show();
@@ -57,6 +67,7 @@ export function ChatDock({ close, label, children }: { close: () => void; label:
     mobile.addEventListener('change', display);
     return () => {
       box.close();
+      resizeForKeyboard(false);
       mobile.removeEventListener('change', display);
       view?.removeEventListener('resize', size);
       view?.removeEventListener('scroll', size);
