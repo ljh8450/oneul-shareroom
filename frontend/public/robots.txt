@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /oauth2/
+Disallow: /login/
+Disallow: /actuator/
+
+Sitemap: https://oneul-shareroom.onrender.com/sitemap.xml

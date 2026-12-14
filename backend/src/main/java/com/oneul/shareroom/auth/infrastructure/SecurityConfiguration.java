@@ -112,6 +112,7 @@ class SecurityConfiguration {
                     .successHandler((request, response, authentication) -> {
                         var session = request.getSession();
                         session.setMaxInactiveInterval(GoogleOidcConfiguration.LOGIN_SECONDS);
+                        session.setAttribute("skipLoginReturn", Boolean.TRUE);
                         request.setAttribute(GoogleOidcConfiguration.LOGIN_SUCCESS, true);
                         session.removeAttribute(org.springframework.security.web.WebAttributes.AUTHENTICATION_EXCEPTION);
                         response.sendRedirect(request.getContextPath() + "/");

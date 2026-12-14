@@ -108,6 +108,8 @@ export function App() {
                   <span>Google로 로그인</span>
                 </a>
                 <p>창을 닫아도 최대 30일 동안 로그인 상태가 유지돼요. 공용 기기에서는 사용 후 오른쪽 위 로그아웃을 눌러 주세요.</p>
+                {entry.kind !== 'invite' && entry.kind !== 'meeting' &&
+                  <a href="https://oneul-shareroom-guide.dev-miniberry.workers.dev/" style={{ color: '#155a49', fontSize: 14 }}>서비스 소개와 이용 가이드</a>}
               </div>
             )}
             {state.kind === 'unavailable' && (

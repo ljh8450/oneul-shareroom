@@ -1,0 +1,99 @@
+import { useCallback, useState } from 'react';
+import { readTeamJson, TeamApiError } from '../../shared/api/http';
+import { useTeamQuery } from '../../shared/api/useTeamRequests';
+import { RequestError } from '../../shared/ui/RequestError';
+import './performance.css';
+
+type Report = {
+  viewerId: string; asOf: string; startedAt: string; lastFailure: string | null;
+  dau: number; wau: number; mau: number; repeatWeekly: number;
+  days: { date: string; active: number; entries: number }[];
+  sources: { channel: string; entries: number }[];
+};
+const labels: Record<string,string> = {
+  GOOGLE: 'Google', NAVER: '네이버', BING: 'Bing', CHATGPT: 'ChatGPT', GEMINI: 'Gemini',
+  PERPLEXITY: 'Perplexity', COPILOT: 'Copilot', CLAUDE: 'Claude', GITHUB: 'GitHub',
+  SOCIAL: '소셜 미디어', INVITE: '팀 초대', ANDROID: 'Android', GUIDE: '서비스 소개',
+  OTHER: '기타 외부 사이트', DIRECT: '직접 방문 · 미상',
+};
+const count = (n: number) => n.toLocaleString('ko-KR');
+const stamp = (s: string) => new Date(s).toLocaleString('ko-KR', {
+  timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+});
+const percent = (n: number, total: number) => total ? (100 * n / total).toFixed(1) + '%' : '—';
+
+export function PerformancePanel({ accountId, active, checkSession }: {
+  accountId: string; active: boolean; checkSession: () => void;
+}) {
+  const [range, setRange] = useState(7);
+  return <section aria-label="서비스 성과" className="performance">
+    <PerformanceData key={range} {...{ accountId, active, checkSession, range, setRange }} />
+  </section>;
+}
+
+function PerformanceData({ accountId, active, checkSession, range, setRange }: {
+  accountId: string; active: boolean; checkSession: () => void; range: number; setRange: (n: number) => void;
+}) {
+  const read = useCallback(async (signal: AbortSignal) => {
+    const data = await readTeamJson<Report>('/api/operator/performance?days=' + range,
+      AbortSignal.any([signal, AbortSignal.timeout(10000)]));
+    if (data.viewerId !== accountId) throw new TeamApiError(401, 'AUTH_REQUIRED');
+    return data;
+  }, [accountId, range]);
+  const query = useTeamQuery(read, active, checkSession);
+  const data = active && !query.loading && query.result.kind === 'ready' ? query.result.data : null;
+  const total = data?.sources.reduce((sum, row) => sum + row.entries, 0) ?? 0;
+  const peak = Math.max(1, ...data?.days.map(day => day.active) ?? []);
+  return <>
+    <div className="ops-heading"><h2>서비스 성과</h2>
+      <button type="button" className="team-secondary" onClick={query.reload} disabled={query.checking || !active}>새로고침</button>
+    </div>
+    {query.loading && <p role="status">성과를 집계하고 있어요.</p>}
+    {query.result.kind === 'error' && <RequestError error={query.result.error} />}
+    {data && <>
+      <p className="team-meta">서울 기준 {stamp(data.asOf)} · 오늘 집계 중 · 수집 시작 {stamp(data.startedAt)}</p>
+      {data.lastFailure && <p role="alert">현재 서버에서 {stamp(data.lastFailure)}에 수집 오류가 발생해 일부 기록이 빠졌을 수 있어요.</p>}
+      {Date.parse(data.asOf) - Date.parse(data.startedAt) < 30 * 86400000 &&
+        <p className="perf-note">수집한 지 30일이 되지 않아 시작 시점 이후의 기록만 표시해요.</p>}
+      <dl className="perf-cards">
+        {([['DAU', '오늘', data.dau], ['WAU', '최근 7일', data.wau], ['MAU', '최근 30일', data.mau]] as const)
+          .map(([metric, period, value]) => <div key={metric}><dt>{metric} <span>{period}</span></dt>
+            <dd>{count(value)}<small>명</small></dd></div>)}
+      </dl>
+      <p className="perf-summary">주 2일 이상 활동 <strong>{count(data.repeatWeekly)}명</strong> · DAU/MAU <strong>{percent(data.dau, data.mau)}</strong></p>
+      <p className="team-meta">일정·할 일·회고 저장, 준비 담기, 회차 마무리에 성공한 계정을 기간별로 한 번씩 세요. 단순 조회와 로그인은 제외해요.</p>
+      <div className="ops-heading perf-range">
+        <h3>일별 활동과 유입</h3>
+        <div className="ops-range" role="group" aria-label="일별 활동과 유입 기간">
+          {[1, 7, 30].map(n => <button type="button" key={n} aria-pressed={range === n}
+            onClick={() => setRange(n)}>{n === 1 ? '오늘' : n + '일'}</button>)}
+        </div>
+      </div>
+      <div className="perf-grid">
+        <section className="team-card"><h3>활성 계정 추이</h3>
+          {data.days.some(day => day.active > 0) ? <>
+            <p className="team-meta">하루 최대 {count(peak)}명</p>
+            <div className="perf-bars" aria-hidden="true">{data.days.map(day =>
+              <div key={day.date} title={day.date + ' · ' + day.active + '명'} style={{ height: day.active / peak * 100 + '%' }}/>)}</div>
+            <div className="ops-chart-labels"><span>{data.days[0]?.date}</span>{data.days.length > 1 && <span>{data.days.at(-1)?.date}</span>}</div>
+          </> : <p className="team-meta">이 기간에 기록된 활동이 없어요.</p>}
+          <details><summary>날짜별 수치 보기</summary>
+            <table><thead><tr><th>날짜</th><th>활성 계정</th><th>앱 진입</th></tr></thead>
+              <tbody>{[...data.days].reverse().map(day => <tr key={day.date}>
+                <td>{day.date.slice(5)}</td><td>{count(day.active)}명</td><td>{count(day.entries)}회</td>
+              </tr>)}</tbody></table>
+          </details>
+        </section>
+        <section className="team-card"><h3>유입 경로 · 앱 진입 {count(total)}회</h3>
+          {data.sources.length === 0 && <p className="team-meta">아직 집계된 유입이 없어요.</p>}
+          {data.sources.map(row => <div className="perf-source" key={row.channel}>
+            <span>{labels[row.channel] ?? '기타'}</span><span>{count(row.entries)}회 · {percent(row.entries, total)}</span>
+            <progress aria-label={labels[row.channel]} value={row.entries} max={total || 1}/>
+          </div>)}
+        </section>
+      </div>
+      <p className="team-meta">홈·오늘·초대 주소를 연 횟수로 새로고침을 포함해요. 소개만 읽고 떠난 경우는 제외해요.
+        초대 주소, 캠페인 표시, 이전 사이트 순으로 분류하며 출처가 전달되지 않으면 직접 방문으로 표시해요.</p>
+    </>}
+  </>;
+}

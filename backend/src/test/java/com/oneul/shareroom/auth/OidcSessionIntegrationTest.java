@@ -3194,7 +3194,11 @@ class OidcSessionIntegrationTest {
         assertError(owner.postWithKey(tasks, key, null, both.toString()), 403, "CSRF_INVALID");
         assertError(owner.postWithKey(tasks, key, csrf, both.deepCopy().put("plannedDate", "2030-02-30").toString()),
                 400, "VALIDATION_FAILED");
+        UUID analyticsOwner = accountId(owner);
+        String activityCount = "SELECT count(*) FROM service_active_days WHERE account_id = ? AND activity_day = DATE '2030-06-12'";
+        assertThat(jdbc.queryForObject(activityCount, Long.class, analyticsOwner)).isZero();
         var created = owner.postWithKey(tasks, key, csrf, both.toString());
+        assertThat(jdbc.queryForObject(activityCount, Long.class, analyticsOwner)).isOne();
         assertThat(created.statusCode()).isEqualTo(201);
         assertPrivateNoStore(created);
         var original = json.readTree(created.body());
@@ -3203,6 +3207,7 @@ class OidcSessionIntegrationTest {
         assertThat(json.readTree(retry.body())).isEqualTo(original);
         assertError(owner.postWithKey(tasks, key, csrf, both.deepCopy().put("title", "다른 요청").toString()),
                 409, "IDEMPOTENCY_KEY_REUSED");
+        assertThat(jdbc.queryForObject(activityCount, Long.class, analyticsOwner)).isOne();
         var dueOnly = postPlanner(owner, csrf, tasks, both.deepCopy().put("title", "기한만").putNull("plannedDate"));
         var planOnly = postPlanner(owner, csrf, tasks, both.deepCopy().put("title", "할 날짜만").putNull("dueAt"));
         var unplanned = postPlanner(owner, csrf, tasks, both.deepCopy().put("title", "날짜 미정")

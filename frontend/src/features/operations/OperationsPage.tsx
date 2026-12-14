@@ -3,6 +3,7 @@ import { TeamApiError } from '../../shared/api/http';
 import { RefreshControls, useOperationsPulse } from './OperationsSignals';
 import './operations.css';
 import { OperatorOverview } from './OperatorOverview';
+import { PerformancePanel } from './PerformancePanel';
 import type { OverviewDestination } from './OperatorOverview';
 import { ServiceRoles } from './ServiceOperations';
 import { AiUsagePanel } from '../ai/AiUsagePanel';
@@ -298,7 +299,7 @@ function RunPanel({ id, active, accountId, checkSession, onChange, back }: Props
 }
 
 export function OperationsPage({ permitted, master, aiUsage, incidentAccess, ...props }: Props & { permitted: boolean; master: boolean; aiUsage: boolean; incidentAccess: boolean }) {
-  type Tab = 'overview' | OverviewDestination | 'entitlements' | 'roles';
+  type Tab = 'overview' | OverviewDestination | 'entitlements' | 'roles' | 'performance';
   const [{ tab, id, filter }, setDestination] = useState<{ tab: Tab; id?: string; filter?: string }>({ tab: 'overview' });
   const focusDestination = useRef(false);
   function setTab(tab: Tab, id?: string, filter?: string) {
@@ -312,6 +313,8 @@ export function OperationsPage({ permitted, master, aiUsage, incidentAccess, ...
     <div className="operations-tabs" aria-label="서비스 운영 화면">
       <button type="button" className="team-secondary" aria-pressed={tab === 'overview'}
         onClick={() => setTab('overview')}>운영 요약</button>
+      {master && <button type="button" className="team-secondary" aria-pressed={tab === 'performance'}
+        onClick={() => setTab('performance')}>서비스 성과</button>}
       {(permitted || master) && <button type="button" className="team-secondary" aria-pressed={tab === 'tickets'} onClick={() => setTab('tickets')}>운영 문의함</button>}
       {permitted && <>
       <button type="button" className="team-secondary" aria-pressed={tab === 'runs'} onClick={() => setTab('runs')}>자동화 현황</button>
@@ -331,6 +334,7 @@ export function OperationsPage({ permitted, master, aiUsage, incidentAccess, ...
       {tab === 'overview' && <OperatorOverview {...props} {...{ permitted, master, aiUsage, incidentAccess }} open={setTab} />}
       {incidentAccess && tab === 'incidents' && <IncidentConsole {...props} initialSelection={id} />}
       {aiUsage && tab === 'usage' && <AiUsagePanel {...props} />}
+      {master && tab === 'performance' && <PerformancePanel {...props} />}
       {master && tab === 'roles' && <ServiceRoles {...props} />}
       {(permitted || master) && tab === 'tickets' && <OperatorTickets {...props} master={master} permitted={permitted} initialSelection={id} />}
       {permitted && tab === 'runs' && <RunConsole {...props} initialFilter={filter} initialSelection={id} />}

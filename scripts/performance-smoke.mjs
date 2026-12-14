@@ -1,0 +1,69 @@
+import { resolve } from 'node:path';
+import { mkdir } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import assert from 'node:assert/strict';
+
+const { chromium } = await import(pathToFileURL(process.argv[2]));
+const out = resolve(process.argv[3]);
+await mkdir(out,{recursive:true});
+const browser = await chromium.launch({channel:'chrome'});
+try {
+  for (const width of [360,1280,320]) {
+    const page = await browser.newPage({viewport:{width,height:900},serviceWorkers:'block'});
+    page.setDefaultTimeout(7000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    let master = true, fail = false;
+    await page.route('**/*',route => {
+      const url = new URL(route.request().url()), path = url.pathname;
+      if (url.hostname !== 'qa.invalid') return route.abort();
+      const json = value => route.fulfill({json:value});
+      if (path === '/api/me') return json({id:'qa', displayName:'운영 담당자', operator:true,master,
+        timeZone:'Asia/Seoul',today:'2026-12-15'});
+      if (path === '/api/operator/overview') return json({viewerId:'qa',asOf:'2026-12-15T06:01:00Z'});
+      if (path === '/api/operator/performance') {
+        if (fail) return route.fulfill({status:503,json:{code:'SERVER_ERROR'}});
+        const days = Number(url.searchParams.get('days'));
+        return json({viewerId:'qa',asOf:'2026-12-15T06:01:00Z',startedAt:'2026-10-21T09:01:00Z',
+          dau:18,wau:53,mau:149,repeatWeekly:22,lastFailure:null,
+          days:Array.from({length:days},(_,i)=>({date:new Date(Date.UTC(2026,11,16-days+i)).toISOString().slice(0,10),
+            active:i===days-1?18:12+i%5*4, entries:42})),
+          sources:[{channel:'GOOGLE',entries:26*days},{channel:'CHATGPT',entries:10*days},{channel:'DIRECT',entries:6*days}]});
+      }
+      if (path.startsWith('/api/')) return json({items:[]});
+      return route.fulfill({path:resolve('frontend/dist',path==='/operations'?'index.html':path.slice(1))});
+    });
+    const button = name => page.getByRole('button',{name,exact:true});
+    const check = async key => {
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),key+' overflow '+width);
+      await page.screenshot({path:resolve(out,key+'-'+width+'.png'),fullPage:true});
+    };
+    await page.goto('https://qa.invalid/operations');
+    await button('서비스 성과').click();
+    await page.getByText('유입 경로 · 앱 진입 294회').waitFor();
+    await check('performance');
+    await button('30일').click();
+    await page.getByText('유입 경로 · 앱 진입 1,260회').waitFor();
+    await page.getByText('날짜별 수치 보기').click();
+    assert.equal(await page.locator('.performance tbody tr').count(),30);
+    fail = true;
+    await button('새로고침').click();
+    await page.locator('.performance [role=alert]').waitFor();
+    assert.equal(await page.locator('.perf-cards').count(),0);
+    fail = false;
+    await button('새로고침').click();
+    await page.locator('.perf-cards').waitFor();
+    master = false;
+    await page.reload();
+    await button('운영 요약').waitFor();
+    assert.equal(await button('서비스 성과').count(),0);
+    await page.goto('https://qa.invalid/about.html',{referer:'https://chatgpt.com/c/private'});
+    await check('guide');
+    await page.getByRole('link',{name:'하루 계획',exact:true}).click();
+    await page.waitForLoadState('load');
+    assert.equal(await page.locator('[data-start]').getAttribute('href'),'https://oneul-shareroom.onrender.com/?utm_source=chatgpt');
+    assert.deepEqual(errors,[]);
+    console.log(width,'passed');
+    await page.close();
+  }
+} finally { await browser.close(); }
