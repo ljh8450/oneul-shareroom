@@ -54,6 +54,8 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   const daily = routines.getByRole('listitem').filter({ hasText: '영어 읽기' });
   await daily.getByText('완료', { exact: true }).waitFor();
   await stats.getByLabel(/루틴 완료 1건/).waitFor();
+  assert.equal(await label(daily, '오늘 분량').count(), 0);
+  await button(daily, '기록 편집').click();
   await label(daily, '오늘 분량').fill('12쪽');
   await label(daily, '오늘 진행 메모').fill('다음은 13쪽부터');
   const memoSaved = routineWrite(desktop);
@@ -66,8 +68,15 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   const mobileRoutine = region(phone, '반복 루틴');
   const mobileDaily = mobileRoutine.getByRole('listitem').filter({ hasText: '영어 읽기' });
   await mobileDaily.getByText('완료', { exact: true }).waitFor();
+  await mobileDaily.getByText('다음은 13쪽부터', { exact: true }).waitFor();
+  await button(mobileDaily, '기록 편집').click();
   assert.equal(await label(mobileDaily, '오늘 진행 메모').inputValue(), '다음은 13쪽부터');
 
+  await label(mobileDaily, '오늘 진행 메모').fill('저장하지 않을 입력');
+  await button(mobileDaily, '취소').click();
+  await mobileDaily.getByText('다음은 13쪽부터', { exact: true }).waitFor();
+  await button(mobileDaily, '기록 편집').click();
+  await button(daily, '기록 편집').click();
   const updatedMemo = '다른 기기에서 다시 읽은 기록';
   await label(mobileDaily, '오늘 진행 메모').fill(updatedMemo);
   const remoteSave = routineWrite(phone);

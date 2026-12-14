@@ -1,5 +1,5 @@
 .board {overflow-wrap:anywhere;margin-bottom:1rem}
-.board-tabs,.board-pair {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+.board-tabs {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
 .board-tabs {background:#edf2f2;border-radius:14px;padding:4px}
 .board-tabs button {border:0;border-radius:10px;background:transparent;color:#385558;min-height:44px;font:inherit;font-size:.86rem;padding:2px}
 .board-tabs [aria-pressed=true]{background:#146360;color:white;font-weight:700}
@@ -8,3 +8,30 @@
 .board-week {background:#eff9f4;color:#164c41;padding:16px;border-radius:16px}
 .board-week progress {width:100%;accent-color:#146360}
 .board summary {cursor:pointer;padding:10px 0}
+
+.board-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); align-items: end; gap: .65rem 1rem; }
+.board-status { display: grid; gap: .4rem; font-weight: 650; }
+.board-list, .board-fields > *, .board-toolbar > * { min-width: 0; }
+.board-toolbar { display: grid; grid-template-columns: 1fr auto; gap: .45rem 1rem; align-items: center; margin: .15rem 0 .6rem; }
+.board-toolbar .choice-bar { grid-column: 1 / -1; }
+.board-toolbar label.today-check { display: flex; align-items: center; font-size: .92rem; }
+.board .board-goal { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto; gap: .25rem .5rem; padding: .55rem 0 .85rem; }
+.board-goal > * { grid-column: 1 / -1; min-width: 0; }
+.board-goal .goal-heading { grid-column: 1; display: flex; gap: .5rem; align-items: baseline; }
+.board-goal > button { grid-column: 2; grid-row: 1; }
+.goal-state { flex: none; border-radius: .45rem; padding: .28rem .45rem; font-size: .78rem; font-weight: 700; background: #eef1f1; color: #405259; }
+.goal-state[data-state=DOING] { background: #fff2d5; color: #774302; }
+.goal-state[data-state=DONE] { background: #e2f4ec; color: #125e48; }
+.goal-meta { display: flex; flex-wrap: wrap; gap: .4rem 1rem; line-height: 1.45; }
+.board-goal p { margin: .25rem 0; font-size: .93rem; }
+.board { container-type: inline-size; }
+@container (min-width: 42rem) {
+  .board-toolbar { grid-template-columns: minmax(0,1fr) auto auto; }
+  .board-toolbar .choice-bar { grid-column: 1; }
+  .board-goal .goal-meta { grid-column: 1; justify-content: space-between; }
+  .board-goal > button { grid-row: 1 / span 2; }
+}
+
+@container (max-width: 18rem) {
+  .board-toolbar .choice-bar span { display: block; margin-top: .15rem; }
+}

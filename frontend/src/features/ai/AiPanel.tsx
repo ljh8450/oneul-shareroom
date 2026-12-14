@@ -42,6 +42,32 @@ export function AiPanel(props:Props) {
   </section>;
 }
 
+function TargetPicker({ items, target, choose }: {
+  items: Target[]; target: string; choose: (id: string) => void;
+}) {
+  const [search, setSearch] = useState('');
+  const term = items.length > 5 ? search.trim().toLocaleLowerCase() : '';
+  const caption = (item: Target) => names[item.resource] + ' · ' + item.title;
+  const matching = items.filter(item => caption(item).toLocaleLowerCase().includes(term));
+  const selected = items.find(item => item.id === target);
+  return <fieldset className="ai-targets">
+    <legend>어디에 적용할까요?</legend>
+    <label><input type="radio" name="ai-target" checked={!target} onChange={() => choose('')} />새로 만들기</label>
+    {items.length > 5 && <input type="search" aria-label="수정할 항목 찾기" placeholder="종류나 제목으로 찾기"
+      value={search} onChange={event => setSearch(event.target.value)} />}
+    <p className="team-meta" role="status">수정할 항목 {matching.length}개{selected && <> · 선택한 항목은 {caption(selected)}</>}</p>
+    <div className="target-results">
+      {matching.map(item => <label key={item.id}>
+        <input type="radio" name="ai-target" checked={target === item.id}
+          onChange={() => choose(item.id)} />{caption(item)}
+      </label>)}
+    </div>
+    {term && !matching.length && <button type="button" className="team-text-button" onClick={() => setSearch('')}>
+      검색 지우고 전체 보기
+    </button>}
+  </fieldset>;
+}
+
 function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId,meetingId,memberId,leader,materials=[],targets=[],onApplied}:Props & {visible:boolean}) {
   const [page, setPage] = useState<'create'|'history'|'review'|'source'>('create');
   const [request, setRequest] = useState('');
@@ -176,11 +202,8 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
       <textarea rows={2} maxLength={12000} value={request} placeholder={teamId ? '예) 결정한 내용과 논의할 내용을 나눠 줘' : '예) 약속과 준비할 일을 따로 만들어 줘'}
         onChange={e=>setRequest(e.target.value)}/></label>
     {message.length > 12000 && <p role="alert">원문과 요청을 합쳐 12,000자 이내로 줄여 주세요.</p>}
-    {allTargets.length>0 && <fieldset className="ai-targets"><legend>어디에 적용할까요?</legend>
-      <label><input type="radio" name="ai-target" checked={!target} onChange={()=>setTarget('')}/>새로 만들기</label>
-      <div>{allTargets.map(t=><label key={t.id}><input type="radio" name="ai-target" checked={target===t.id}
-        onChange={()=>setTarget(t.id)}/>{names[t.resource]} · {t.title}</label>)}</div>
-    </fieldset>}
+    {allTargets.length > 0 && <TargetPicker key={date} items={allTargets} target={target}
+      choose={id => { setTarget(id); setApproved(false); }} />}
     {sourcesList(decisions,'이전 회의록의 결정')}{sourcesList(materials,'참고 자료')}{sourcesList(files,teamId?'참고할 회차 파일':'참고할 내 파일')}{sourcesList(feedback,'참고할 질문·피드백')}
     <label><input type="checkbox" checked={approved} onChange={e=>setApproved(e.target.checked)}/>선택한 원본의 외부 AI 처리에 동의합니다. 작업은 최대 30일 보관됩니다.</label>
     {targetMissing && <p role="alert">변경 대상이 사라졌어요. <button type="button" onClick={()=>setTarget('')}>새로 만들기</button></p>}

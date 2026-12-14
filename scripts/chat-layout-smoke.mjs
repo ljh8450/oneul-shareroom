@@ -178,7 +178,8 @@ try {
    else {
     await tab.locator('.board-tabs button').first().waitFor();
     await aligned('.board-tabs > *');
-    await aligned('.board-pair > *');
+    await aligned('.board-toolbar .choice-bar > button');
+    assert.equal(await tab.locator('.board-toolbar .choice-bar > button').count(),4);
     await aligned('.meeting-home-grid:has(> .meeting-hero) > section');
    }
    if(width===1440||width===390)await tab.screenshot({path:resolve(output,'team-home-'+width+'.png')});

@@ -230,7 +230,7 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
       ['실시간', myMembership ? ['실시간', '피드백'] : []],
       ['기록', [...(available ? ['회의록', '출석'] : []), ...(myMembership ? ['초안'] : []),
         ...(available && myMembership ? ['AI'] : [])]],
-    ])}
+    ], { shortcuts: true })}
     {views.current !== '실시간' && <button type="button" className="team-primary return-call" onClick={() => {
       views.select('실시간');
       requestAnimationFrame(() => document.querySelector('[data-call-active]')?.scrollIntoView({ block: 'center' }));
