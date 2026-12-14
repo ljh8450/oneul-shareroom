@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
 import { fromInputTime, SeoulDate } from '../../shared/ui/SeoulDate';
 import { RequestError } from '../../shared/ui/RequestError';
@@ -7,12 +7,14 @@ import type { NoticeCompose, NoticeDispatch } from './noticeApi';
 import type { TeamMember } from '../team/teamApi';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 
-export function NoticeComposer({ teamId, meetingId, accountId, members, verified, checkSession, source, onSent }: {
+export function NoticeComposer({ teamId, meetingId, accountId, members, verified, checkSession, source, onSent, chatEditor }: {
   teamId: string; meetingId?: string; accountId: string; members: TeamMember[]; verified: boolean;
   checkSession: () => void; source?: { id: string; body: string }; onSent?: (dispatch: NoticeDispatch) => void;
+  chatEditor?: { open: boolean; setOpen: (open: boolean) => void };
 }) {
   const heading = useId();
-  const [open, setOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const { open, setOpen } = chatEditor ?? { open: localOpen, setOpen: setLocalOpen };
   const [title, setTitle] = useState('');
   const [body, setBody] = useState(source?.body ?? '');
   const [audience, setAudience] = useState<NoticeCompose['audience']>('SELECTED');
@@ -24,6 +26,13 @@ export function NoticeComposer({ teamId, meetingId, accountId, members, verified
   const [validation, setValidation] = useState('');
   const request = useRef<{ signature: string; key: string } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const draft = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = draft.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [open]);
   const action = useTeamAction(checkSession);
   const recipients = members.filter(member => selected.includes(member.membershipId));
   const disabled = !verified || action.busy;
@@ -53,13 +62,7 @@ export function NoticeComposer({ teamId, meetingId, accountId, members, verified
     onSent?.(saved);
   }
 
-  return <div className="notice-composer">
-    {!open && <button ref={trigger} className="team-secondary" type="button" disabled={disabled} onClick={() => {
-      action.setError(null);
-      setMessage('');
-      setOpen(true);
-    }}>{titleText}</button>}
-    {open && <form aria-labelledby={heading} className="meeting-editor" onSubmit={event => {
+  const editor = open && <form aria-labelledby={heading} className="meeting-editor" onSubmit={event => {
       event.preventDefault();
       const deliverAt = when === 'later' ? fromInputTime(time) : null;
       if (when === 'later' && (!deliverAt || Date.parse(deliverAt) <= Date.now())) {
@@ -72,10 +75,16 @@ export function NoticeComposer({ teamId, meetingId, accountId, members, verified
         membershipIds: audience === 'SELECTED' ? recipients.map(member => member.membershipId) : [],
         deliverAt, sourceMessageId: source?.id ?? null });
     }}>
-      <h3 id={heading}>{titleText}</h3>
+      <div className="notice-heading">
+        <h3 id={heading}>{titleText}</h3>
+        {chatEditor && <button className="chat-close" type="button" aria-label="공지 작성 닫기" disabled={action.busy}
+          onClick={closeEditor}><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+          <path d="M6 6l12 12M6 18L18 6" stroke="currentColor" strokeLinecap="round" strokeWidth="2"/>
+        </svg></button>}
+      </div>
       <fieldset className="meeting-plain meeting-fields" disabled={disabled || review !== null}>
         {source && <p className="team-meta meeting-summary">출처 · {source.body}</p>}
-        <label>공지 제목<input autoFocus value={title} onChange={event => setTitle(event.target.value)} required maxLength={120} /></label>
+        <label>공지 제목<input autoFocus={!chatEditor} value={title} onChange={event => setTitle(event.target.value)} required maxLength={120} /></label>
         <div className="meeting-field">
           <label htmlFor={heading + '-body'}>공지 내용</label>
           <textarea id={heading + '-body'} value={body} onChange={event => setBody(event.target.value)} required maxLength={2000} rows={3} />
@@ -112,7 +121,17 @@ export function NoticeComposer({ teamId, meetingId, accountId, members, verified
           <button type="button" className="team-text-button" onClick={closeEditor}>닫기</button>
         </div>
       </fieldset>
-    </form>}
+    </form>;
+  return <div className="notice-composer">
+    {!open && !chatEditor && <button ref={trigger} className="team-secondary" type="button" disabled={disabled} onClick={() => {
+      action.setError(null);
+      setMessage('');
+      setOpen(true);
+    }}>{titleText}</button>}
+    {chatEditor && open ? <dialog className="team-dialog chat-notice-draft" aria-labelledby={heading} ref={draft}
+      onCancel={event => { event.preventDefault(); if (!action.busy) closeEditor(); }}>
+      {editor}
+    </dialog> : editor}
     {review && <ConfirmationDialog title="공지 내용을 확인해 주세요" description={<>
       <strong>{review.title}</strong><span className="notice-review-body">{review.body}</span>
       <span className="notice-review-body">받는 사람 · {review.audience === 'TEAM' ? '발송 시점에 참여 중인 팀 전체'
@@ -124,6 +143,6 @@ export function NoticeComposer({ teamId, meetingId, accountId, members, verified
         void action.run(send);
       }} />}
     {!review && <RequestError error={action.error} />}
-    {message && <p className="team-message" role="status">{message}</p>}
+    {message && !open && <p className="team-message" role="status">{message}</p>}
   </div>;
 }

@@ -5,6 +5,7 @@ import { useTeamAction } from '../../shared/api/useTeamRequests';
 import { useCatalog, type CatalogPage } from '../../shared/api/useCatalog';
 import { RequestError } from '../../shared/ui/RequestError';
 import { RichText } from '../RichText';
+import { NoticeBubble } from './NoticeBubble';
 
 type Space = '친구 채팅' | '팀 채팅' | '통화 채팅';
 type Message = { id: string; sequence: number; mine: boolean; name: string; body: string; createdAt: string };
@@ -13,7 +14,7 @@ type ThreadProps = {
   read: (cursor: string | null, signal: AbortSignal) => Promise<CatalogPage<Message>>;
   send: (text: string, key: string, signal: AbortSignal) => Promise<unknown>;
   close: () => void; revision?: number; readOnly?: boolean; paused?: boolean;
-  tools?: ReactNode; actionFor?: (id: string) => ReactNode; notice?: ReactNode;
+  tools?: ReactNode; noticeAction?: { disabled: boolean; select: (id: string) => void }; notice?: ReactNode;
 };
 const cursorOf = (item: Message) => String(item.sequence);
 const time = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: 'numeric', minute: '2-digit' });
@@ -73,8 +74,10 @@ export function ChatDock({ close, label, children }: { close: () => void; label:
       view?.removeEventListener('scroll', size);
     };
   }, []);
-  return <dialog ref={ref} className="chat-dock" aria-label={label} onCancel={close}
+  return <dialog ref={ref} className="chat-dock" aria-label={label}
+    onCancel={event => { if (event.target === event.currentTarget) close(); }}
     onKeyDown={event => {
+      if (!(event.target instanceof Element) || event.target.closest('dialog') !== event.currentTarget) return;
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); close(); }
     }}>{children}</dialog>;
 }
@@ -99,7 +102,7 @@ export function Room({ space, title, audience, accountId, path, close, checkSess
 }
 
 export function ChatThread({ space, title, audience, read, send, checkSession, close,
-  revision, readOnly, paused, tools, actionFor, notice }: ThreadProps) {
+  revision, readOnly, paused, tools, noticeAction, notice }: ThreadProps) {
   const [tick, refresh] = useState(0);
   const catalog = useCatalog(read, true, checkSession, revision ?? tick, cursorOf);
   const [text, setText] = useState('');
@@ -217,9 +220,10 @@ export function ChatThread({ space, title, audience, read, send, checkSession, c
             {newDay && <span className="chat-date">{day.format(date)}</span>}
             {!item.mine && <strong className="chat-author">{item.name}</strong>}
             <div className="chat-message">
-              <div className="chat-bubble"><RichText text={item.body} /></div>
+              {noticeAction
+                ? <NoticeBubble text={item.body} disabled={noticeAction.disabled} select={() => noticeAction.select(item.id)} />
+                : <div className="chat-bubble"><RichText text={item.body} /></div>}
               <div className="chat-meta">
-                {actionFor?.(item.id)}
                 <time dateTime={item.createdAt} title={day.format(date)}>{time.format(date)}</time>
               </div>
             </div>

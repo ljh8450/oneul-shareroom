@@ -299,19 +299,20 @@ function ChatPanel({ openFiles, close, title, membershipId, teamId, meetingId, a
     tools={<button type="button" className="chat-link" onClick={openFiles}>회차 파일 주고받기</button>}
     revision={connected ? revision : undefined} paused={!verified} readOnly={!canWrite} checkSession={checkSession}
     send={(body,key,signal) => postChat(teamId, meetingId, accountId, body, key, signal)}
-    actionFor={leader ? id => <button type="button" className="chat-pin" disabled={!verified || action.busy || chosen?.id === id}
-      title={chosen?.id === id ? '공지 출처로 선택됨' : '공지 출처로 선택'}
-      aria-label={chosen?.id === id ? '공지 출처로 선택됨' : '공지 출처로 선택'}
-      onClick={() => void action.run(async signal => {
-        const selected = await setChatSource(teamId, meetingId, accountId, id, signal);
-        if (!signal.aborted) { setSelectedHere(id); source.update(() => selected); }
-      })}>{chosen?.id === id ? '선택됨' : '공지로'}</button> : undefined}
+    noticeAction={leader && canWrite ? {
+      disabled: !verified || action.busy,
+      select(id) {
+        if (chosen?.id === id) { setSelectedHere(id); return; }
+        void action.run(async signal => {
+          const selected = await setChatSource(teamId, meetingId, accountId, id, signal);
+          if (!signal.aborted) { setSelectedHere(id); source.update(() => selected); }
+        });
+      },
+    } : undefined}
     notice={leader && (error != null || chosen) ? <>
       <RequestError error={error} />
-      {chosen && <details key={chosen.id} open={chosen.id === selectedHere}>
-        <summary>선택한 공지 출처 · {chosen.body}</summary>
-        <NoticeComposer teamId={teamId} meetingId={meetingId} accountId={accountId} members={members}
-          verified={verified} checkSession={checkSession} source={chosen} />
-      </details>}
+      {chosen && canWrite && <NoticeComposer key={chosen.id} teamId={teamId} meetingId={meetingId} accountId={accountId} members={members}
+          verified={verified} checkSession={checkSession} source={chosen}
+          chatEditor={{ open: chosen.id === selectedHere, setOpen: open => setSelectedHere(open ? chosen.id : '') }} />}
     </> : undefined} />;
 }

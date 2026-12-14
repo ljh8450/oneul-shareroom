@@ -153,9 +153,15 @@ export async function exerciseLiveMeeting({ page, signIn, address, output }) {
   await field(region(member, '회차 채팅'), '채팅 메시지').fill('두 번째 검토는 다음 회차에서 이어가요.');
   await button(member, '채팅 보내기').click();
   const hostChat = region(leader, '회차 채팅');
+  const memberChat = region(member, '회차 채팅');
+  await memberChat.getByText('두 번째 검토는 다음 회차에서 이어가요.', { exact:true }).waitFor();
+  assert.equal(await memberChat.locator('.chat-actionable').count(), 0);
   const chatRow = hostChat.getByRole('listitem').filter({ hasText: '두 번째 검토는 다음 회차에서 이어가요.' });
-  await button(chatRow, '공지 출처로 선택').click();
-  await button(chatRow, '공지 출처로 선택됨').waitFor();
+  await chatRow.locator('.chat-bubble').click({ button:'right' });
+  await button(leader.getByRole('dialog', { name:'메시지 메뉴' }), '공지로 등록').click();
+  const noticeDraft = leader.getByRole('dialog', { name:'선택한 채팅으로 공지 작성' });
+  assert.equal(await field(noticeDraft, '공지 내용').inputValue(), '두 번째 검토는 다음 회차에서 이어가요.');
+  await button(noticeDraft,'공지 작성 닫기').click();
   await Promise.all([leader,member].map(tab=>button(tab,'채팅 닫기').click()));
   await host.screenshot({ path: resolve(output, '48-live-stage-desktop.png') });
   await memberFeedback.screenshot({ path: resolve(output, '48-feedback-mobile.png') });

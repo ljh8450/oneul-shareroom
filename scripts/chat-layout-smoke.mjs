@@ -17,6 +17,7 @@ const history = (scope, count) => ({viewer: me, items: Array.from({length:count}
  createdAt:'2026-12-14T10:'+String(i).padStart(2,'0')+':00Z',
 })).reverse(), nextCursor:null});
 const data = {
+ '/api/csrf':{token:'fixture',headerName:'X-CSRF-TOKEN'},
  '/api/me':{ id:me, displayName:'지우', timeZone:'Asia/Seoul', today:'2026-12-14' },
  '/api/teams':{items:[group]}, ['/api'+team]:{team:group,members},
  ['/api'+team+'/meetings']:{current:record,recent:[]}, ['/api'+team+'/materials']:{items:[]},
@@ -28,6 +29,62 @@ const data = {
  '/api/friends':{viewer:me,items:['민서','준호','하늘','유진'].map((displayName,i)=>({id:peer+i,displayName,codeSuffix:'10000'+i,status:'FRIEND'}))},
  ['/api/friends/'+peer+'0/chat']:history('friend',7), ['/api/friends/'+peer+'1/chat']:history('other',0),
 };
+async function checkMessageMenu(tab,width,button) {
+  const leader=tab.locator('.chat-bubble').last();
+  const menu=tab.getByRole('dialog',{name:'메시지 메뉴'});
+  const register=button('공지로 등록');
+  const shot=name=>tab.screenshot({path:resolve(output,name+'-'+width+'.png')});
+  const press=(type,opts={})=>leader.dispatchEvent(type,{pointerId:5,pointerType:'touch',isPrimary:true,
+    button:0,clientX:110,clientY:250,...opts});
+  const touch=width<=640;
+  assert.equal(await register.count(),0);
+  assert.equal(await tab.locator('.chat-pin').count(),0);
+  if(touch){
+    await leader.tap();
+    await press('pointerdown');
+    await press('pointermove',{clientY:277});
+    await tab.waitForTimeout(600);
+    assert.equal(await menu.count(),0,'drag opens menu');
+    await press('pointerdown');
+    await press('pointercancel');
+    await tab.waitForTimeout(600);
+    assert.equal(await menu.count(),0,'canceled hold opens menu');
+    await press('pointerdown');
+    await menu.waitFor();
+    await press('pointerup');
+  }else{
+    await leader.click({button:'right'});
+  }
+  await register.waitFor();
+  await shot('notice-menu');
+  const bounds=await menu.boundingBox();
+  assert.ok(bounds.x>=0 && bounds.y>=0 && bounds.x+bounds.width<=width+1 &&
+    bounds.y+bounds.height<=tab.viewportSize().height+1);
+  if (touch) await menu.getByRole('button',{name:'취소'}).click();
+  else await tab.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+  assert.equal(await tab.getByLabel('채팅 메시지').count(),1);
+  await leader.press('Shift+F10');
+  await register.waitFor();
+  await tab.mouse.click(3,3);
+  await menu.waitFor({state:'hidden'});
+  assert.equal(await tab.locator('.chat-notice').count(),0);
+  const row=tab.locator('.chat-bubble').nth(-2);
+  const expected=await row.locator('p').innerText();
+  if(touch){
+    await row.dispatchEvent('pointerdown',{pointerId:6,pointerType:'touch',isPrimary:true,button:0});
+    await menu.waitFor();
+    await row.dispatchEvent('pointerup',{pointerId:6,pointerType:'touch',isPrimary:true,button:0});
+  }else await row.click({button:'right'});
+  await register.click();
+  const field=tab.getByLabel('공지 내용',{exact:true});
+  await field.waitFor();
+  assert.equal(await field.inputValue(),expected);
+  await shot('notice-draft');
+  await tab.getByRole('form',{name:'선택한 채팅으로 공지 작성'}).getByRole('button',{name:'닫기',exact:true}).click();
+  await field.waitFor({state:'hidden'});
+  console.log('notice menu passed',width);
+}
 try {
  for(const width of before?[1440,390]:[1920,1440,1366,1280,1024,820,768,720,641,640,430,390,360,320]) {
   data['/api/me'].operator=width===320;
@@ -39,6 +96,11 @@ try {
   await tab.route('**/*',route=>{
    const url=new URL(route.request().url()),path=url.pathname;
    if(url.host!=='qa.invalid')return route.abort();
+   if(path==='/api'+meeting+'/chat/notice-source' && route.request().method()==='PUT'){
+    const message=data['/api'+meeting+'/chat'].items.find(item=>item.id===route.request().postDataJSON().messageId);
+    assert.ok(message);
+    return route.fulfill({json:{message}});
+   }
    if(route.request().isNavigationRequest()||path.startsWith('/assets/'))return route.fulfill({path:resolve('frontend/dist',path.startsWith('/assets/')?path.slice(1):'index.html')});
    if(path.endsWith('/events'))return route.fulfill({contentType:'text/event-stream',body:'event: ready\ndata: {}\n\n'});
    return route.fulfill({status:data[path]?200:404,json:data[path]??{}});
@@ -93,6 +155,7 @@ try {
    if(width===320||width===390)await tab.screenshot({path:resolve(output,'meeting-home-'+width+'.png')});
    await button('통화 채팅').click();
    await snap('call');
+   if([1440,390,320].includes(width))await checkMessageMenu(tab,width,button);
    const chatViewport=width<=640?baseViewport+', interactive-widget=resizes-content':baseViewport;
    assert.equal(await viewport(),chatViewport);
    await button('채팅 닫기').click();
@@ -109,6 +172,7 @@ try {
    if(width===1440||width===390)await tab.screenshot({path:resolve(output,'team-home-'+width+'.png')});
    await button('팀 채팅').click();
    await snap('team');
+   assert.equal(await tab.locator('.chat-actionable').count(),0);
    assert.equal(await viewport(),chatViewport);
    if(width===1440||width===390){
     const list=tab.locator('.chat-feed');
@@ -133,6 +197,7 @@ try {
    await button('취소').click();
    await tab.locator('.friend-contact').first().click();
    await snap('friend');
+   assert.equal(await tab.locator('.chat-actionable').count(),0);
    assert.equal(await viewport(),chatViewport);
    const editor=tab.getByLabel('채팅 메시지');
    await editor.fill('한글 조합 중');
