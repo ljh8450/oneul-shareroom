@@ -12,9 +12,20 @@ public final class AccountOidcUser extends DefaultOidcUser {
 
     private final UUID accountId;
 
+    private final transient boolean newRegistration;
+
     public AccountOidcUser(UUID accountId, OidcUser verifiedUser) {
+        this(accountId, verifiedUser, false);
+    }
+
+    public AccountOidcUser(UUID accountId, OidcUser verifiedUser, boolean newRegistration) {
         super(verifiedUser.getAuthorities(), verifiedUser.getIdToken(), verifiedUser.getUserInfo());
         this.accountId = accountId;
+        this.newRegistration = newRegistration;
+    }
+
+    public boolean newRegistration() {
+        return newRegistration;
     }
 
     public UUID getAccountId() {

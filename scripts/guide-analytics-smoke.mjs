@@ -1,0 +1,52 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import assert from 'node:assert/strict';
+const { chromium } = await import(pathToFileURL(process.argv[2]));
+const browser = await chromium.launch({channel:'chrome'});
+const site = 'https://oneul-shareroom-guide.dev-miniberry.workers.dev';
+try {
+  const page = await browser.newPage({viewport:{width:320,height:730}});
+  page.setDefaultTimeout(5000);
+  const external = [];
+  await page.route('**/*',route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== site) {
+      external.push(url.href);
+      return route.fulfill({contentType:'text/javascript',body:'/* intercepted */'});
+    }
+    let file = url.pathname.slice(1) || 'index';
+    if (!file.includes('.')) file += '.html';
+    return route.fulfill({path:resolve('public-site',file)});
+  });
+  const panel = page.locator('#analytics');
+  const choose = value => panel.locator('[value='+value+']').click();
+  const events = () => page.evaluate(()=>window.dataLayer?.map(args=>Array.from(args)).filter(a=>a[0]==='event') ?? []);
+  await page.goto(site+'/?utm_source=chatgpt&secret=private#sensitive');
+  await choose('no');
+  await page.reload();
+  assert.deepEqual(external,[]);
+  await panel.locator('summary').click();
+  await choose('yes');
+  await page.waitForFunction(()=>window.dataLayer?.length);
+  await page.locator('[data-start]').evaluate(el=>el.addEventListener('click',e=>e.preventDefault()));
+  await page.locator('[data-start]').click();
+  const hits = await events();
+  assert.deepEqual(hits.map(hit=>hit[1]),['page_view','planner_start']);
+  assert.equal(hits[0][2].campaign_source,'chatgpt');
+  assert.doesNotMatch(JSON.stringify(hits),/private|sensitive/);
+  assert.deepEqual(external,['https://www.googletagmanager.com/gtag/js?id=G-M207PYS2GS']);
+  await page.goto(site+'/daily');
+  assert.equal((await events()).length,1);
+  await panel.locator('summary').click();
+  await choose('no');
+  await page.goto(site+'/study');
+  assert.equal(external.length,2);
+  assert.deepEqual(await events(),[]);
+  await panel.locator('summary').click();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await page.addInitScript(()=>Object.defineProperty(navigator,'globalPrivacyControl',{value:true}));
+  await page.reload();
+  assert.ok(await panel.locator('[value=yes]').isDisabled());
+  assert.equal(external.length,2);
+  console.log('PASS opt-in, redaction, CTA, persistence, withdrawal, GPC, mobile');
+} finally { await browser.close(); }

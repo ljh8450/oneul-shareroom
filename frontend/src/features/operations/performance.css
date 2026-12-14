@@ -10,6 +10,12 @@
 .perf-cards dd { margin:12px 0 0; font-size:clamp(22px,3vw,34px); font-weight:750; line-height:1.2; }
 .perf-cards small { font-size:13px; margin-left:4px; }
 .perf-summary strong { color:#154f40; font-size:16px; }
+.perf-retention { margin-top:24px; }
+.perf-retention strong, .perf-conversion a { color:#155a49; }
+.perf-conversion { background:#eff6f2; border-radius:16px; padding:16px; margin:0 0 14px; }
+.perf-conversion p:last-child { margin-bottom:0; }
+.perf-funnel { display:flex; gap:4px 16px; flex-wrap:wrap; align-items:baseline; color:#164f40; font-size:14px; margin-top:8px; }
+.perf-funnel strong { font-size:28px; }
 .perf-range { margin:26px 0 12px; }
 .perf-range .ops-range { grid-template-columns:repeat(3,1fr); }
 .perf-grid { display:grid; grid-template-columns:1.1fr 1fr; gap:14px; align-items:start; }

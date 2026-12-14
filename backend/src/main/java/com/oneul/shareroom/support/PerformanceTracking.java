@@ -43,18 +43,27 @@ class PerformanceTracking extends OncePerRequestFilter {
                 || path.startsWith("/api/") || path.startsWith("/oauth2/") || path.startsWith("/login/")) {
             res.setHeader("X-Robots-Tag", "noindex, nofollow");
         }
+        boolean entry = "GET".equals(req.getMethod()) && ENTRIES.contains(path)
+                && "document".equals(req.getHeader("Sec-Fetch-Dest"));
+        String agent = req.getHeader("User-Agent");
+        boolean eligible = entry && agent != null && !BOT.matcher(agent).find()
+                && !"1".equals(req.getHeader("DNT")) && !"1".equals(req.getHeader("Sec-GPC"))
+                && req.getParameter("login") == null;
+        var principal = SecurityContextHolder.getContext().getAuthentication();
+        // Allocate the existing first-party session before a streamed response commits its headers.
+        var visit = eligible && !(principal != null && principal.getPrincipal() instanceof AccountOidcUser)
+                ? req.getSession() : null;
         chain.doFilter(req, res);
         if (res.getStatus() < 200 || res.getStatus() >= 300 || req.isAsyncStarted()) return;
 
-        if ("GET".equals(req.getMethod()) && ENTRIES.contains(path) && "document".equals(req.getHeader("Sec-Fetch-Dest"))) {
+        if (entry) {
             var session = req.getSession(false);
             if (session != null && session.getAttribute("skipLoginReturn") != null && path.equals("/")) {
                 session.removeAttribute("skipLoginReturn");
                 return;
             }
-            String agent = req.getHeader("User-Agent");
-            if (agent == null || BOT.matcher(agent).find() || "1".equals(req.getHeader("DNT"))
-                    || "1".equals(req.getHeader("Sec-GPC")) || req.getParameter("login") != null) return;
+            if (!eligible) return;
+            if (visit != null) performance.startVisit(visit);
             performance.recordEntry(channel(path, req.getParameter("utm_source"), req.getHeader("Referer"), req.getServerName()));
             return;
         }

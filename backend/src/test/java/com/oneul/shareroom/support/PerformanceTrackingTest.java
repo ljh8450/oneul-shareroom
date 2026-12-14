@@ -27,6 +27,7 @@ class PerformanceTrackingTest {
         verifyNoInteractions(service);
         tracking.doFilter(request,response,(req,res) -> {});
         verify(service).recordEntry(Channel.CHATGPT);
+        verify(service).startVisit(request.getSession());
         request.addHeader("DNT","1");
         tracking.doFilter(request,response,(req,res) -> {});
         verifyNoMoreInteractions(service);
@@ -38,6 +39,23 @@ class PerformanceTrackingTest {
         assertThat(PerformanceTracking.channel("/","chatgpt.com",null,"local")).isEqualTo(Channel.CHATGPT);
         assertThat(PerformanceTracking.channel("/invite","google",null,"local")).isEqualTo(Channel.INVITE);
         assertThat(PerformanceTracking.channel("/","arbitrary","broken url","local")).isEqualTo(Channel.DIRECT);
+    }
+
+    @Test void signupWindowIsFixedAndCreditedToTheEntryDay() {
+        var db = mock(JdbcTemplate.class);
+        var clock = mock(Clock.class);
+        var service = new ServicePerformance(db, clock);
+        var session = new org.springframework.mock.web.MockHttpSession();
+        long midnight = java.time.Instant.parse("2026-12-15T15:00:00Z").toEpochMilli();
+        when(clock.millis()).thenReturn(midnight - 1, midnight, midnight + 1, midnight, midnight + 1800000);
+        service.startVisit(session);
+        service.startVisit(session);
+        service.finishVisit(session,true);
+        service.startVisit(session);
+        service.finishVisit(session,true);
+        verify(db).update(startsWith("UPDATE service_signup_days"), eq(java.time.LocalDate.parse("2026-12-15")));
+        verify(db,times(2)).update(startsWith("INSERT INTO service_signup_days"), any(java.time.LocalDate.class));
+        verifyNoMoreInteractions(db);
     }
 
     @Test void samplingFailureDoesNotFailProductRequest() {

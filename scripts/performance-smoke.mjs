@@ -26,6 +26,10 @@ try {
         const days = Number(url.searchParams.get('days'));
         return json({viewerId:'qa',asOf:'2026-12-15T06:01:00Z',startedAt:'2026-10-21T09:01:00Z',
           dau:18,wau:53,mau:149,repeatWeekly:22,lastFailure:null,
+          conversion:{startedAt:'2026-10-21T09:01:00Z',sessions:days===1?0:50,signups:days===1?0:12},
+          retention:[{offsetDays:1,firstSignup:'2026-11-16',lastSignup:'2026-12-13',eligible:25,retained:7},
+            {offsetDays:7,firstSignup:'2026-11-10',lastSignup:'2026-12-07',eligible:10,retained:0},
+            {offsetDays:30,firstSignup:'2026-11-16',lastSignup:'2026-11-14',eligible:0,retained:0}],
           days:Array.from({length:days},(_,i)=>({date:new Date(Date.UTC(2026,11,16-days+i)).toISOString().slice(0,10),
             active:i===days-1?18:12+i%5*4, entries:42})),
           sources:[{channel:'GOOGLE',entries:26*days},{channel:'CHATGPT',entries:10*days},{channel:'DIRECT',entries:6*days}]});
@@ -41,11 +45,16 @@ try {
     await page.goto('https://qa.invalid/operations');
     await button('서비스 성과').click();
     await page.getByText('유입 경로 · 앱 진입 294회').waitFor();
+    assert.equal(await page.locator('.perf-funnel strong').innerText(),'24.0%');
+    assert.deepEqual(await page.locator('.perf-retention strong').allTextContents(),['28.0%','0.0%','관찰 중']);
     await check('performance');
+    await button('오늘').click();
+    await page.getByText('비로그인 진입 0회 → 신규 가입 0명').waitFor();
+    assert.equal(await page.locator('.perf-funnel strong').innerText(),'—');
     await button('30일').click();
     await page.getByText('유입 경로 · 앱 진입 1,260회').waitFor();
     await page.getByText('날짜별 수치 보기').click();
-    assert.equal(await page.locator('.performance tbody tr').count(),30);
+    assert.equal(await page.locator('.performance details tbody tr').count(),30);
     fail = true;
     await button('새로고침').click();
     await page.locator('.performance [role=alert]').waitFor();

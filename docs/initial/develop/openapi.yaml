@@ -4847,7 +4847,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [viewerId, asOf, startedAt, dau, wau, mau, repeatWeekly, days, sources]
+                required: [viewerId, asOf, startedAt, dau, wau, mau, repeatWeekly, days, sources, conversion, retention]
                 properties:
                   viewerId: { type: string, format: uuid }
                   asOf: { type: string, format: date-time }
@@ -4857,6 +4857,24 @@ paths:
                   wau: { type: integer, minimum: 0 }
                   mau: { type: integer, minimum: 0 }
                   repeatWeekly: { type: integer, minimum: 0 }
+                  conversion:
+                    type: object
+                    required: [startedAt, sessions, signups]
+                    properties:
+                      startedAt: { type: string, format: date-time }
+                      sessions: { type: integer, minimum: 0 }
+                      signups: { type: integer, minimum: 0 }
+                  retention:
+                    type: array
+                    items:
+                      type: object
+                      required: [offsetDays, firstSignup, lastSignup, eligible, retained]
+                      properties:
+                        offsetDays: { type: integer, enum: [1, 7, 30] }
+                        firstSignup: { type: string, format: date }
+                        lastSignup: { type: string, format: date }
+                        eligible: { type: integer, minimum: 0 }
+                        retained: { type: integer, minimum: 0 }
                   days:
                     type: array
                     items:

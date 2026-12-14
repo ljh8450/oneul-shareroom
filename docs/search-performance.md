@@ -4,7 +4,7 @@
 
 ## 공개 문서
 
-소개와 가이드의 원본은 frontend/public에 있다. 저장소 루트에서 Node 24로 `node scripts/build-public-site.mjs`를 실행하면 public-site에 소개·가이드·아이콘·스타일·유입 분류 스크립트와 404·robots·sitemap만 만든다. 별도 미리보기 주소는 첫 인수로 지정한다. Cloudflare Workers 정적 자산 프로젝트에만 `wrangler deploy --config ops/public-site/wrangler.jsonc`로 배포한다. 감시 작업자와 별개다. 미리보기 전용 주소를 운영 대표 URL로 배포하지 않는다.
+소개와 가이드의 원본은 frontend/public에 있다. 저장소 루트에서 Node 24로 `node scripts/build-public-site.mjs`를 실행하면 public-site에 소개·가이드·아이콘·스타일·유입 분류와 운영 도메인 전용 분석 스크립트, 404·robots·sitemap만 만든다. 별도 미리보기 주소는 첫 인수로 지정한다. Cloudflare Workers 정적 자산 프로젝트에만 `wrangler deploy --config ops/public-site/wrangler.jsonc`로 배포한다. 감시 작업자와 별개다. 미리보기 전용 주소를 운영 대표 URL로 배포하지 않는다.
 
 배포 후 /, /daily, /study는 200, 미등록 주소는 404이며 JavaScript 없이 제목·설명·기능·시작 링크가 있어야 한다. 공개 URL과 canonical, og:url, 구조화 데이터 URL, [사이트맵](https://oneul-shareroom-guide.dev-miniberry.workers.dev/sitemap.xml)을 대조한다. 공개 문서 robots는 전체 수집을 허용한다. 앱의 팀과 개인 경로는 HTTP noindex와 기존 데이터 접근 제어를 사용한다. 앱에 복제된 가이드는 소개 사이트의 URL이 대표 주소이다.
 
@@ -12,13 +12,17 @@ Google Search Console URL 접두어 속성과 Bing, 네이버 소유 확인 후 
 
 ## 지표 정의
 
-마스터가 서비스 운영 → 서비스 성과에서 확인한다. /api/operator/performance?days=7 은 오늘·7일·30일 중 일별 수치와 유입 조회 범위만 바꾼다. 앱 서버의 한국 날짜 기준으로 오늘은 잠정치다. 초기 30일에는 도입 후 표본만 보여 준다.
+마스터가 서비스 운영 → 서비스 성과에서 확인한다. /api/operator/performance?days=7 은 오늘·7일·30일 중 일별 수치, 가입 전환과 유입 조회 범위만 바꾼다. 앱 서버의 한국 날짜 기준으로 오늘은 잠정치다. 초기 30일에는 도입 후 표본만 보여 준다.
 
 * DAU·WAU·MAU는 각각 오늘, 오늘 포함 최근 7일과 30일의 중복 없는 계정 수다. 일정·할 일 생성과 수정, 오늘 할 일 상태 변경, 회고 저장, 준비 담기, 회차 마무리 성공만 집계한다. 로그인·조회·오류와 생성 요청의 기존 결과 재전송은 제외한다. 7일 중 2일 이상 쓴 계정도 별도 표시한다. 팀별 합의에 따른 기존 사용 사건이나 계정별 행동 내역은 반환하지 않는다.
 * 유입은 홈·오늘·초대에 대한 성공한 브라우저 문서 요청 건수다. 새로고침과 비회원 방문을 포함한다. 로그인 복귀, 대표적인 로봇, DNT·GPC 요청을 제외한다. Sec-Fetch-Dest가 없는 클라이언트는 집계되지 않는다. 초대, 허용된 utm_source, 이전 호스트 순으로 분류한다. 캠페인 표시는 조작할 수 있고 누락된 출처는 직접 방문에 포함된다. 공개 가이드만 읽고 떠난 경우, 검색 노출, 검색어, AI 답변 인용, 고유 방문자나 가입 전환율은 이 수치로 추정하지 않는다.
-* 분석 테이블은 계정별 활동일과 채널별 일간 합계만 기록한다. 원문, URL, IP를 보관하지 않는다. 계정을 삭제하면 활동일도 삭제한다. 매시간 17분에 30일 범위 이전 기록을 지운다. 집계 실패는 서비스 저장에 영향을 주지 않는다. 현재 인스턴스에서 발생한 마지막 수집 오류는 재기동 전까지 표시한다.
+* 가입 전환율은 선택 기간 비로그인 앱 진입 세션 중 30분 안에 Google 로그인으로 새 계정을 만든 비율이다. 새로고침하면 기존 30분 구간을 유지한다. 기존 회원 로그인은 분모에만 포함하고, 자정을 넘긴 가입은 진입일에 반영한다. 로그인이 끝나면 세션에서 시각을 지운다. 쿠키 차단, 다른 브라우저, 직접 OAuth 진입은 연결되지 않을 수 있다.
+* 리텐션은 서울 기준 어제까지 28일 중 가입 후 정확히 1·7·30일째를 맞은 가입자 중 해당 날짜에 주요 활동을 한 계정 비율이다. 각 행은 가입일 범위가 다르다. 활동 수집 시작 전 가입과 탈퇴 계정은 제외한다. 첫 관찰일이 끝나지 않으면 관찰 중, 완료된 구간의 가입자가 0명이면 대상 없음으로 표시한다.
+* GA4는 공개 가이드에서 선택 동의한 경우에만 page_view와 planner_start를 기록한다. 유입 분류를 사용하고 앱에는 Google 태그를 싣지 않는다. 시작 클릭은 실제 가입과 다르다. 마스터 화면 링크는 GA4 속성에 접근 권한이 있어야 열린다. 가이드 하단에서 거부하거나 철회할 수 있다.
+* 분석 테이블은 계정별 활동일, 채널별 유입과 일별 세션·가입 합계만 기록한다. 원문, URL, IP를 보관하지 않는다. 계정을 삭제하면 활동일도 삭제한다. 매시간 17분에 30일 범위 이전 기록을 지운다. 집계 실패는 서비스 저장에 영향을 주지 않는다. 현재 인스턴스에서 발생한 마지막 수집 오류는 재기동 전까지 표시한다.
+* V41은 V40 다음에 적용한다. V40 앱으로 되돌려도 집계 테이블은 유지한다. Flyway 버전은 정수 변환 없이 installed_rank 순서로 확인한다.
 * V39는 기존 업무 테이블에 열을 추가하지 않는다. 복구 시 이전 앱을 재배포하고 V39 데이터는 유지한다. 기존 Flyway에서 미래 버전을 허용하는 설정인지 사전 확인한다. 정적 자산은 직전 정상 버전의 원본으로 재생성해 재배포한다.
 
 ## 검증
 
-백엔드에서 Gradle test의 PerformanceTrackingTest, ServiceRolesIntegrationTest, ShareroomApplicationTest, OidcSessionIntegrationTest의 plansManualTasks 및 linksRepeatedSignIns, ApiTrafficTest와 OperatorOverviewTest를 실행한다. PostgreSQL 17 테스트 컨테이너가 필요하다. 프런트엔드 빌드 후 저장소 루트에서 `node scripts/performance-smoke.mjs <playwright-core의 index.mjs 절대경로> <결과 경로>`로 합성 계정 권한, 기간 변경, 오류 후 재시도, 모바일 폭과 ChatGPT 유입 전달을 점검한다.
+백엔드에서 Gradle test의 PerformanceTrackingTest, ServiceRolesIntegrationTest, ShareroomApplicationTest, OidcSessionIntegrationTest의 plansManualTasks 및 countsSignup, linksRepeatedSignIns, ApiTrafficTest와 OperatorOverviewTest를 실행한다. PostgreSQL 17 테스트 컨테이너가 필요하다. 프런트엔드 빌드 후 저장소 루트에서 `node scripts/performance-smoke.mjs <playwright-core의 index.mjs 절대경로> <결과 경로>`로 합성 계정 권한, 기간 변경, 오류 후 재시도, 모바일 폭과 ChatGPT 유입 전달을 점검한다. 공개 사이트를 빌드한 뒤 같은 인수로 scripts/guide-analytics-smoke.mjs를 실행해 외부 전송 없이 동의·철회와 이벤트를 확인한다.

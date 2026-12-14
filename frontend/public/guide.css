@@ -25,6 +25,11 @@ article span { flex:none; color:#357555; font-weight:700; margin-top:2px }
 h2 { font-size:23px; margin:0 }
 details { font-size:14px; margin-bottom:50px }
 summary { cursor:pointer }
+#analytics { background:#e5efe6; padding:16px 20px; border-radius:16px; margin:16px 0 36px }
+#analytics summary { font-weight:700 }
+#analytics button { color:#155a49; background:white; border:1px solid #82a79b; border-radius:10px; min-height:44px; padding:8px 18px; font:inherit; cursor:pointer }
+#analytics button:disabled { background:transparent; cursor:default }
+#analytics [role=status] { margin-bottom:0 }
 @media(max-width:760px) {
   .lead { grid-template-columns:1fr; gap:24px; padding:28px 20px }
   aside { transform:none; padding:18px; font-size:15px }
