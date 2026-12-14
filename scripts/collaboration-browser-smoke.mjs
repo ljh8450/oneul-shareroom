@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
@@ -214,6 +215,55 @@ export async function exerciseCollaboration({ page, signIn, address, output }) {
     assert.deepEqual(await download.body(),buffer);
   }
   console.log('PASS file round trips');
+  const friendship = '/api/friends/'+friend.id;
+  async function share(sender, receiver, path, category, name, buffer, caption = '') {
+    const media = category !== '파일';
+    if (caption) await input(sender).fill(caption);
+    await button(sender,'첨부 및 도구').click();
+    const picker = sender.waitForEvent('filechooser');
+    await button(sender,category).click();
+    await (await picker).setFiles({name, mimeType:'application/octet-stream', buffer});
+    await button(sender,'첨부 취소').waitFor();
+    await shot(sender,'ready-'+name.split('.').at(-1));
+    await button(sender,'채팅 보내기').click();
+    const receive = button(receiver,name+(media ? ' 열기' : ' 내려받기'));
+    await receive.waitFor({timeout:15000});
+    await button(sender,'첨부 취소').waitFor({state:'hidden'});
+    const messages = (await get(receiver,path+'/chat')).items.filter(m=>m.file?.name===name);
+    assert.equal(messages.length,1);
+    const [message] = messages;
+    assert.equal(message.file.size,buffer.length);
+    assert.equal(message.body,caption || name);
+    for (const other of [friendship,room,teamApi].filter(other=>other!==path)) {
+      assert.equal((await receiver.request.get(address+other+'/chat/files/'+message.id)).status(),404);
+      assert.ok(!(await get(receiver,other+'/chat')).items.some(m=>m.file?.name===name));
+    }
+    const preview = receiver.getByRole('dialog',{name:'첨부 미리보기'});
+    if (media) {
+      await receive.click();
+      await preview.waitFor();
+      await receiver.waitForFunction(()=> {
+        const element = document.querySelector('.chat-media img, .chat-media audio, .chat-media video');
+        return element?.naturalWidth > 0 || element?.readyState >= 2;
+      },null,{timeout:7000});
+    }
+    await shot(receiver,'received-'+name.split('.').at(-1));
+    const download = receiver.waitForEvent('download');
+    await (media ? button(preview,'원본 내려받기') : receive).click();
+    const result = await download;
+    assert.equal(result.suggestedFilename(),name);
+    assert.deepEqual(await readFile(await result.path()),buffer);
+    if (media) await button(preview,'첨부 미리보기 닫기').click();
+    console.log('PASS chat file, download, scope',category,name);
+    return message.id;
+  }
+  const wave = Buffer.alloc(844,128);
+  Buffer.from('524946464403000057415645666d74201000000001000100401f0000401f0000010008006461746120030000','hex').copy(wave);
+  await share(member,leader,room,'오디오','음성.wav',wave,'**녹음**\n확인');
+  // Fixed 1-second silent 64x64 color sample, independent of headless capture timing.
+  const movie = await readFile(new URL('./chat-sample.mp4',import.meta.url));
+  await share(leader,member,room,'동영상','영상.mp4',movie);
+  await button(member,'첨부 및 도구').click();
   await button(member,'회차 파일 주고받기').click();
   await button(member,'첨부 새로고침').waitFor();
   await member.getByText('테스트.md',{exact:true}).waitFor();
@@ -221,14 +271,36 @@ export async function exerciseCollaboration({ page, signIn, address, output }) {
   await button(member,'통화 채팅으로').click();
   await feed.getByText('답장 확인',{exact:true}).first().waitFor();
   await button(member,'채팅 닫기').click();
+  await both(tab=>tab.goto(address+teamApi.slice(4)));
+  await both(tab=>button(tab,'팀 채팅').click());
+  await both(tab=>conversation(tab).getByText('팀에서 답장').waitFor());
+  const teamFile = await share(leader,member,teamApi,'사진','발표 사진.png',fixtures[4][2],'팀 공유');
+  const wrongTeam = address+'/api/teams/'+other.id+'/chat/files/'+teamFile;
+  assert.equal((await member.request.get(wrongTeam)).status(),404);
+  const upload = (name,buffer,key=randomUUID()) => member.request.post(address+teamApi+'/chat/files',{
+    headers:{'X-CSRF-TOKEN':csrf,'Idempotency-Key':key},
+    multipart:{file:{name,mimeType:'application/octet-stream',buffer}},
+  });
+  const key = randomUUID();
+  for (let i=0;i<2;i++) assert.equal((await upload('재시도.txt',Buffer.from('ok'),key)).status(),204);
+  assert.equal((await upload('재시도.txt',Buffer.from('changed'),key)).status(),409);
+  assert.equal((await upload('크기 초과.txt',Buffer.alloc(10*1024*1024+1,65))).status(),413);
+  for (const [name,buffer] of [['표지.png',Buffer.from('text')],['본문.txt',Buffer.alloc(0)],['회의.mp4',Buffer.alloc(64)]]) {
+    assert.ok([400,415,422].includes((await upload(name,buffer)).status()));
+  }
+  assert.equal((await get(leader,teamApi+'/chat')).items.filter(m=>m.file).length,2);
+  console.log('PASS retry, conflict, invalid files');
   await both(tab=>tab.goto(address+'/friends'));
-  await member.locator('.friend-contact').click();
+  await both(tab=>tab.locator('.friend-contact').click());
   await conversation(member).getByText('둘만 보는 답장').waitFor();
+  const privateId = await share(member,leader,friendship,'파일','친구 메모.md',Buffer.from('친구에게만'));
+  await button(leader,'채팅 닫기').click();
   await leader.locator('.friend-manage').click();
   await button(leader,'친구 해제').click();
   await leader.getByText('친구 관계를 해제했어요.').waitFor();
   await member.getByText(/이 대화에 더 이상 접근할 수 없어요|친구 목록이 변경됐어요/).waitFor();
   assert.equal(await conversation(member).getByText('둘만 보는 답장').count(),0);
+  await both(async tab => assert.ok([403,404].includes((await tab.request.get(address+friendship+'/chat/files/'+privateId)).status())));
   console.log('PASS file return, friend revocation and clearing conversation');
   await leader.close();
   await member.close();

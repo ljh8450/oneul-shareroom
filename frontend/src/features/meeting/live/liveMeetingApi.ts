@@ -20,7 +20,8 @@ export type Feedback = {
   id: string; sequence: number; kind: FeedbackKind; body: string; anchor: Anchor; status: 'OPEN' | 'RESOLVED';
   authorMembershipId: string; version: number; createdAt: string;
 };
-export type Chat = { id: string; sequence: number; authorMembershipId: string; body: string; createdAt: string };
+export type Chat = { id: string; sequence: number; authorMembershipId: string; body: string; createdAt: string;
+  file?: import('../../chat/ChatFiles').SharedFile | null };
 export type TransferTarget = 'NEXT_AGENDA' | 'NEXT_PREPARATION' | 'MY_TASK';
 export type TransferItem = {
   feedbackId: string; sourceVersion: number; sourceBody: string; target: TransferTarget;
@@ -61,8 +62,7 @@ export const setFeedbackStatus = (teamId: string, meetingId: string, id: string,
   send<Feedback>(resource(teamId, meetingId, '/feedback/' + encodeURIComponent(id)), actor, signal, 'PATCH', body);
 export const getChat = (teamId: string, meetingId: string, cursor: string | null, signal: AbortSignal) =>
   page<Chat>(resource(teamId, meetingId, '/chat'), cursor, signal);
-export const postChat = (teamId: string, meetingId: string, actor: string, body: string, key: string, signal: AbortSignal) =>
-  send<Chat>(resource(teamId, meetingId, '/chat'), actor, signal, 'POST', { body }, key);
+export const chatPath = (teamId: string, meetingId: string) => resource(teamId, meetingId, '/chat');
 export const getChatSource = (teamId: string, meetingId: string, signal: AbortSignal) =>
   readTeamJson<{ message: Chat | null }>(resource(teamId, meetingId, '/chat/notice-source'), signal);
 export const setChatSource = (teamId: string, meetingId: string, actor: string, messageId: string, signal: AbortSignal) =>

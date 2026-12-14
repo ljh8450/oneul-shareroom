@@ -96,6 +96,8 @@ try {
   await tab.route('**/*',route=>{
    const url=new URL(route.request().url()),path=url.pathname;
    if(url.host!=='qa.invalid')return route.abort();
+   if(path.endsWith('/chat/files')&&route.request().method()==='POST')
+    return route.fulfill({status:400,json:{code:'FILE_TYPE_UNSUPPORTED'}});
    if(path==='/api'+meeting+'/chat/notice-source' && route.request().method()==='PUT'){
     const message=data['/api'+meeting+'/chat'].items.find(item=>item.id===route.request().postDataJSON().messageId);
     assert.ok(message);
@@ -155,6 +157,15 @@ try {
    if(width===320||width===390)await tab.screenshot({path:resolve(output,'meeting-home-'+width+'.png')});
    await button('통화 채팅').click();
    await snap('call');
+   assert.equal(await button('마크다운 미리보기').count(),0);
+   await button('첨부 및 도구').click();
+   await aligned('.chat-file-types button');
+   const tray=tab.getByRole('group',{name:'첨부 및 도구'});
+   await tray.getByText('회차 파일 주고받기',{exact:true}).waitFor();
+   assert.ok(await tab.locator('.chat-editor').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   if([1440,390,320].includes(width))await tab.screenshot({path:resolve(output,'tools-'+width+'.png')});
+   await tab.keyboard.press('Escape');
+   await tray.waitFor({state:'hidden'});
    if([1440,390,320].includes(width))await checkMessageMenu(tab,width,button);
    const chatViewport=width<=640?baseViewport+', interactive-widget=resizes-content':baseViewport;
    assert.equal(await viewport(),chatViewport);
@@ -197,6 +208,31 @@ try {
    await button('취소').click();
    await tab.locator('.friend-contact').first().click();
    await snap('friend');
+   if(width===390){
+    await button('첨부 및 도구').click();
+    assert.equal(await button('회차 파일 주고받기').count(),0);
+    const pick=tab.waitForEvent('filechooser');
+    await button('파일').click();
+    await (await pick).setFiles({name:'취소.txt',mimeType:'text/plain',buffer:Buffer.from('취소')});
+    await button('첨부 취소').click();
+    assert.equal(await button('채팅 보내기').isDisabled(),true);
+    await button('첨부 및 도구').click();
+    const bad=tab.waitForEvent('filechooser');
+    await button('사진').click();
+    await (await bad).setFiles({name:'크기초과.jpg',mimeType:'image/jpeg',buffer:Buffer.alloc(10485761)});
+    await tab.getByText(/10 MiB 이하의 파일/).waitFor();
+    assert.equal(await button('채팅 보내기').isDisabled(),true);
+    await tab.getByLabel('채팅 메시지').fill('작성 중인 메시지');
+    await button('첨부 및 도구').click();
+    const invalid=tab.waitForEvent('filechooser');
+    await button('사진').click();
+    await (await invalid).setFiles({name:'형식오류.jpg',mimeType:'image/jpeg',buffer:Buffer.from('text')});
+    await button('채팅 보내기').click();
+    await tab.getByText(/파일 형식이나 내용이 올바르지/).waitFor();
+    await button('첨부 취소').click();
+    assert.equal(await tab.getByLabel('채팅 메시지').inputValue(),'작성 중인 메시지');
+    assert.equal(await tab.locator('.chat-error').count(),0);
+   }
    assert.equal(await tab.locator('.chat-actionable').count(),0);
    assert.equal(await viewport(),chatViewport);
    const editor=tab.getByLabel('채팅 메시지');
@@ -204,10 +240,26 @@ try {
    await editor.dispatchEvent('keydown',{key:'Enter',isComposing:true});
    assert.equal(await editor.inputValue(),'한글 조합 중');
    if(width===320||width===1440) {
+    await button('첨부 및 도구').click();
+    const pick=tab.waitForEvent('filechooser');
+    await button('파일').click();
+    await (await pick).setFiles({name:'긴파일명'.repeat(30)+'.txt',mimeType:'text/plain',buffer:Buffer.from('취소')});
     await tab.getByLabel('채팅 메시지').fill('긴메시지'.repeat(500));
+    await button('첨부 및 도구').click();
     await button('마크다운 미리보기').click();
     assert.ok(await tab.locator('.chat-compose').evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().bottom<=innerHeight));
+    await button('첨부 및 도구').click();
+    if(width===320) {
+     await tab.setViewportSize({width,height:380});
+     await tab.waitForFunction(()=>document.querySelector('.chat-dock').clientHeight<=380);
+     assert.ok(await tab.locator('.chat-feed').evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('.chat-compose').getBoundingClientRect().top+1));
+     await tab.screenshot({path:resolve(output,'compact-tools.png')});
+    }
+    assert.ok(await tab.locator('.chat-compose').evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().bottom<=innerHeight));
+    assert.ok(await button('채팅 보내기').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
     await button('미리보기 닫기').click();
+    if(width===320)await tab.setViewportSize({width,height});
+    await button('첨부 취소').click();
    }
    if(width>=768) {
     const panels=await tab.locator('.friend-list,.friend-conversation').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().height));

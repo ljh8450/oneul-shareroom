@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { MobileIcon } from '../../MobileIcon';
-import { RichText } from '../RichText';
 
 type Position = { x: number; y: number; touch: boolean };
 type Press = Position & { pointer: number; timer: number };
@@ -8,8 +7,8 @@ const interactive = (target: EventTarget) => target instanceof Element && !!targ
 const holdTime = 500;
 const movementLimit = 10;
 
-export function NoticeBubble({ text, disabled, select }: {
-  text: string; disabled: boolean; select: () => void;
+export function NoticeBubble({ text, disabled, select, children }: {
+  text: string; disabled: boolean; select: () => void; children: ReactNode;
 }) {
   const press = useRef<Press | null>(null);
   const [menu, setMenu] = useState<Position | null>(null);
@@ -57,7 +56,7 @@ export function NoticeBubble({ text, disabled, select }: {
           setMenu({ x: rect.left, y: rect.bottom, touch: false });
         }
       }}>
-      <RichText text={text} />
+      {children}
     </div>
     {menu && <MessageActions position={menu} text={text} disabled={disabled}
       close={() => setMenu(null)} select={select} />}

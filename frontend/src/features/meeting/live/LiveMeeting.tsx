@@ -6,7 +6,7 @@ import { CatalogMore, CatalogStatus } from '../AttachmentPanel';
 import { useCatalog } from '../../../shared/api/useCatalog';
 import { useTeamAction, useTeamQuery } from '../../../shared/api/useTeamRequests';
 import { RequestError } from '../../../shared/ui/RequestError';
-import { eventPath, getAgenda, getChat, getChatSource, getDecks, getStage, getTodayStages, postChat, setChatSource, setStage } from './liveMeetingApi';
+import { chatPath, eventPath, getAgenda, getChat, getChatSource, getDecks, getStage, getTodayStages, setChatSource, setStage } from './liveMeetingApi';
 import type { Deck, Stage, StageMode } from './liveMeetingApi';
 import { TeamApiError } from '../../../shared/api/http';
 import type { TeamMember } from '../../team/teamApi';
@@ -298,7 +298,7 @@ function ChatPanel({ openFiles, close, title, membershipId, teamId, meetingId, a
     audience={connected ? '이 회차의 팀원에게 공개' : '다시 연결 중 · 회차 팀원 공개'}
     tools={<button type="button" className="chat-link" onClick={openFiles}>회차 파일 주고받기</button>}
     revision={connected ? revision : undefined} paused={!verified} readOnly={!canWrite} checkSession={checkSession}
-    send={(body,key,signal) => postChat(teamId, meetingId, accountId, body, key, signal)}
+    path={chatPath(teamId, meetingId)} accountId={accountId}
     noticeAction={leader && canWrite ? {
       disabled: !verified || action.busy,
       select(id) {

@@ -523,6 +523,113 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /api/friends/{id}/chat/files:
+    parameters:
+      - $ref: "#/components/parameters/FriendshipId"
+    post:
+      tags: ["발표와 채팅"]
+      summary: "친구 채팅에 파일과 메시지 전송"
+      operationId: postFriendChatFile
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody: { $ref: "#/components/requestBodies/ChatFileUpload" }
+      responses:
+        "204": { description: "메시지와 파일이 함께 저장됐거나 같은 요청이 이미 처리됨" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/FileTooLarge" }
+  /api/friends/{id}/chat/files/{messageId}:
+    parameters:
+      - $ref: "#/components/parameters/FriendshipId"
+      - $ref: "#/components/parameters/ChatMessageId"
+    get:
+      tags: ["발표와 채팅"]
+      summary: "친구 채팅 참여 권한을 확인하고 해당 메시지의 파일 내려받기"
+      operationId: getFriendChatFile
+      responses:
+        "200": { $ref: "#/components/responses/ChatFileDownload" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/teams/{teamId}/chat/files:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+    post:
+      tags: ["발표와 채팅"]
+      summary: "팀 채팅에 파일과 메시지 전송"
+      operationId: postTeamChatFile
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody: { $ref: "#/components/requestBodies/ChatFileUpload" }
+      responses:
+        "204": { description: "메시지와 파일이 함께 저장됐거나 같은 요청이 이미 처리됨" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/FileTooLarge" }
+  /api/teams/{teamId}/chat/files/{messageId}:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - $ref: "#/components/parameters/ChatMessageId"
+    get:
+      tags: ["발표와 채팅"]
+      summary: "팀 채팅 참여 권한을 확인하고 해당 메시지의 파일 내려받기"
+      operationId: getTeamChatFile
+      responses:
+        "200": { $ref: "#/components/responses/ChatFileDownload" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/teams/{teamId}/meetings/{meetingId}/chat/files:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - $ref: "#/components/parameters/MeetingId"
+    post:
+      tags: ["발표와 채팅"]
+      summary: "통화 채팅에 파일과 메시지 전송"
+      operationId: postMeetingChatFile
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody: { $ref: "#/components/requestBodies/ChatFileUpload" }
+      responses:
+        "204": { description: "메시지와 파일이 함께 저장됐거나 같은 요청이 이미 처리됨" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/FileTooLarge" }
+  /api/teams/{teamId}/meetings/{meetingId}/chat/files/{messageId}:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - $ref: "#/components/parameters/MeetingId"
+      - $ref: "#/components/parameters/ChatMessageId"
+    get:
+      tags: ["발표와 채팅"]
+      summary: "통화 채팅 참여 권한을 확인하고 해당 메시지의 파일 내려받기"
+      operationId: getMeetingChatFile
+      responses:
+        "200": { $ref: "#/components/responses/ChatFileDownload" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/teams/{teamId}/board:
     parameters:
       - $ref: "#/components/parameters/TeamId"
@@ -6822,6 +6929,11 @@ components:
       schema:
         type: string
         format: uuid
+    ChatMessageId:
+      name: messageId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     IdempotencyKey:
       in: header
       name: Idempotency-Key
@@ -7094,7 +7206,29 @@ components:
       schema:
         type: string
         format: uuid
+  requestBodies:
+    ChatFileUpload:
+      description: "최대 10 MiB의 파일 1개. JPG·JPEG·PNG·WebP, MP4·M4V·MOV, MP3·WAV·M4A, PDF·TXT·MD·CSV·JSON을 지원한다. 본문이 없으면 파일명을 사용한다."
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            type: object
+            required: [file]
+            properties:
+              file: { type: string, format: binary }
+              body: { type: string, maxLength: 2000 }
   responses:
+    ChatFileDownload:
+      description: "요청한 대화에 속한 메시지의 첨부 원본"
+      headers:
+        Cache-Control:
+          schema: { type: string, example: "private, no-store" }
+        Content-Disposition:
+          schema: { type: string, example: 'attachment; filename="example.txt"' }
+      content:
+        application/octet-stream:
+          schema: { type: string, format: binary }
     InvalidRequest:
       description: "잘못된 입력 형식, 값, 시각 또는 검증에 실패한 데이터"
       content:
@@ -9420,11 +9554,19 @@ components:
           type: string
           minLength: 1
           maxLength: 2000
+    ChatFile:
+      type: [object, "null"]
+      required: [name, contentType, size]
+      properties:
+        name: { type: string, maxLength: 255 }
+        contentType: { type: string }
+        size: { type: integer, minimum: 1, maximum: 10485760 }
     ChatMessage:
       type: object
       additionalProperties: false
       required: [id, sequence, authorMembershipId, body, createdAt]
       properties:
+        file: { $ref: "#/components/schemas/ChatFile" }
         sequence:
           type: integer
           format: int64
@@ -9454,6 +9596,7 @@ components:
             type: object
             required: [id, sequence, mine, name, body, createdAt]
             properties:
+              file: { $ref: "#/components/schemas/ChatFile" }
               id: { type: string, format: uuid }
               sequence: { type: integer, format: int64 }
               mine: { type: boolean }

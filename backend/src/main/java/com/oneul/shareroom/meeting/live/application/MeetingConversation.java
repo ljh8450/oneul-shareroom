@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
+import com.oneul.shareroom.chat.ChatFile;
 import com.oneul.shareroom.meeting.application.MeetingService;
 import com.oneul.shareroom.meeting.domain.CatalogPage;
 import com.oneul.shareroom.meeting.domain.Meeting;
@@ -33,8 +34,9 @@ public class MeetingConversation {
             FROM meeting_feedback WHERE team_id = ? AND meeting_id = ?
             """;
     private static final String CHAT = """
-            SELECT id, sequence, author_membership_id, body, created_at
-            FROM meeting_chat_messages WHERE team_id = ? AND meeting_id = ?
+            SELECT id, sequence, author_membership_id, body, created_at, file_name, content_type, byte_count
+            FROM meeting_chat_messages m LEFT JOIN chat_attachments f ON f.meeting_message_id = m.id
+            WHERE team_id = ? AND meeting_id = ?
             """;
     private static final String BEFORE = " AND sequence < ? ORDER BY sequence DESC LIMIT ?";
     private final JdbcTemplate jdbc;
@@ -109,17 +111,25 @@ public class MeetingConversation {
     }
 
     @Transactional
-    public Written<Chat> postChat(UUID teamId, UUID meetingId, UUID actor, UUID key, String body) {
+    public Written<Chat> postChat(UUID teamId, UUID meetingId, UUID actor, UUID key, String body, ChatFile.Upload file) {
         UUID member = lockForWrite(teamId, meetingId, actor);
         UUID id = UUID.randomUUID();
-        var previous = writes.claimSingle(actor, "postMeetingChat", key, teamId + "/" + meetingId + "\n" + body, id);
+        var previous = writes.claimSingle(actor, "postMeetingChat", key,
+                teamId + "/" + meetingId + "\n" + ChatFile.fingerprint(body, file), id);
         if (previous.isPresent()) return new Written<>(requireChat(teamId, meetingId, previous.get()), false);
         jdbc.update("""
                 INSERT INTO meeting_chat_messages (id, team_id, meeting_id, author_membership_id, body, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """, id, teamId, meetingId, member, body, Timestamp.from(clock.instant()));
+        ChatFile.save(jdbc, ChatFile.Room.MEETING, id, file);
         events.record(teamId, meetingId, MeetingEvents.Kind.CHAT, id);
         return new Written<>(requireChat(teamId, meetingId, id), true);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ChatFile.Download chatFile(UUID teamId, UUID meetingId, UUID actor, UUID message) {
+        requireRead(teamId, meetingId, actor);
+        return ChatFile.read(jdbc, ChatFile.Room.MEETING, meetingId, message);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -211,7 +221,7 @@ public class MeetingConversation {
 
     private static Chat chat(ResultSet row, int index) throws SQLException {
         return new Chat(row.getObject("id", UUID.class), row.getLong("sequence"), row.getObject("author_membership_id", UUID.class),
-                row.getString("body"), row.getTimestamp("created_at").toInstant());
+                row.getString("body"), row.getTimestamp("created_at").toInstant(), ChatFile.metadata(row));
     }
 
     public enum AnchorKind { MEETING, SLIDE, DOCUMENT, CAPTURE }
@@ -223,7 +233,7 @@ public class MeetingConversation {
     public record FeedbackUpdate(String body, FeedbackStatus status, int expectedVersion) {}
     public record Feedback(UUID id, long sequence, FeedbackKind kind, String body, Anchor anchor, FeedbackStatus status,
             UUID authorMembershipId, int version, Instant createdAt) {}
-    public record Chat(UUID id, long sequence, UUID authorMembershipId, String body, Instant createdAt) {}
+    public record Chat(UUID id, long sequence, UUID authorMembershipId, String body, Instant createdAt, ChatFile file) {}
     public record ChatSource(Chat message) {}
     public record Written<T>(T value, boolean created) {}
 }

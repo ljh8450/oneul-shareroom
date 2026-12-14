@@ -2,9 +2,16 @@ package com.oneul.shareroom.chat;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
+import com.oneul.shareroom.meeting.live.application.MeetingConversation;
+import com.oneul.shareroom.meeting.web.UploadInput;
+import java.nio.charset.StandardCharsets;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.databind.JsonNode;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
@@ -16,8 +23,12 @@ import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 class ChatController {
     private final ChatService chats;
 
-    ChatController(ChatService chats) {
+    private final MeetingConversation meetings;
+    private static final String MEETING_FILES = "/teams/{teamId}/meetings/{meetingId}/chat/files";
+
+    ChatController(ChatService chats, MeetingConversation meetings) {
         this.chats = chats;
+        this.meetings = meetings;
     }
 
     @GetMapping("/friends")
@@ -59,15 +70,69 @@ class ChatController {
     @PostMapping("/friends/{id}/chat")
     ResponseEntity<Void> sendDirect(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String id,
             @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
-        chats.sendDirect(accountId(user), parseUuid(id), parseUuid(key), stringValue(body.path("body")));
+        chats.sendDirect(accountId(user), parseUuid(id), parseUuid(key), stringValue(body.path("body")), null);
         return done();
     }
 
     @PostMapping("/teams/{id}/chat")
     ResponseEntity<Void> sendTeam(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String id,
             @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
-        chats.sendTeam(accountId(user), parseUuid(id), parseUuid(key), stringValue(body.path("body")));
+        chats.sendTeam(accountId(user), parseUuid(id), parseUuid(key), stringValue(body.path("body")), null);
         return done();
+    }
+
+    @PostMapping(value = "/friends/{id}/chat/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    ResponseEntity<Void> sendDirectFile(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String id,
+            @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
+            @RequestParam(defaultValue = "") String body) {
+        var upload = UploadInput.chat(file);
+        chats.sendDirect(accountId(user), parseUuid(id), parseUuid(key), upload.caption(body), upload);
+        return done();
+    }
+
+    @PostMapping(value = "/teams/{id}/chat/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    ResponseEntity<Void> sendTeamFile(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String id,
+            @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
+            @RequestParam(defaultValue = "") String body) {
+        var upload = UploadInput.chat(file);
+        chats.sendTeam(accountId(user), parseUuid(id), parseUuid(key), upload.caption(body), upload);
+        return done();
+    }
+
+    @PostMapping(value = MEETING_FILES, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    ResponseEntity<Void> sendMeetingFile(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String teamId,
+            @PathVariable String meetingId, @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
+            @RequestParam(defaultValue = "") String body) {
+        var upload = UploadInput.chat(file);
+        meetings.postChat(parseUuid(teamId), parseUuid(meetingId), accountId(user), parseUuid(key), upload.caption(body), upload);
+        return done();
+    }
+
+    @GetMapping("/friends/{id}/chat/files/{messageId}")
+    ResponseEntity<byte[]> directFile(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String id,
+            @PathVariable String messageId) {
+        return download(chats.directFile(accountId(user), parseUuid(id), parseUuid(messageId)));
+    }
+
+    @GetMapping("/teams/{id}/chat/files/{messageId}")
+    ResponseEntity<byte[]> teamFile(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String id,
+            @PathVariable String messageId) {
+        return download(chats.teamFile(accountId(user), parseUuid(id), parseUuid(messageId)));
+    }
+
+    @GetMapping(MEETING_FILES + "/{messageId}")
+    ResponseEntity<byte[]> meetingFile(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String teamId,
+            @PathVariable String meetingId, @PathVariable String messageId) {
+        return download(meetings.chatFile(parseUuid(teamId), parseUuid(meetingId), accountId(user), parseUuid(messageId)));
+    }
+
+    private ResponseEntity<byte[]> download(ChatFile.Download file) {
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
+                .header("X-Content-Type-Options", "nosniff")
+                .headers(headers -> headers.setContentDisposition(ContentDisposition.attachment()
+                        .filename(file.name(), StandardCharsets.UTF_8).build()))
+                .body(file.bytes());
     }
 
     private long before(String cursor) {

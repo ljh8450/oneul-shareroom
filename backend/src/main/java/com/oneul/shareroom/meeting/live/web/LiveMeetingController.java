@@ -137,7 +137,7 @@ class LiveMeetingController {
         String message = boundedText(stringValue(body.path("body")), 2000);
         if (message.isBlank()) throw new ApiFailure(ApiFailure.Reason.VALIDATION_FAILED);
         var result = conversation.postChat(parseUuid(teamId), parseUuid(meetingId), accountId(user), parseUuid(key),
-                message);
+                message, null);
         return privateResponse(result.created() ? HttpStatus.CREATED : HttpStatus.OK, result.value());
     }
 

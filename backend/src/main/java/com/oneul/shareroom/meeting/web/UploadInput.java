@@ -12,6 +12,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.chat.ChatFile;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -21,7 +22,7 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.SERVER_ERROR;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 import static com.oneul.shareroom.api.ApiRequest.requiredText;
 
-final class UploadInput {
+public final class UploadInput {
     private UploadInput() {}
 
     static final int MAX_BYTES = 10 * 1024 * 1024;
@@ -32,6 +33,17 @@ final class UploadInput {
 
     static AttachmentUpload read(MultipartFile file, AttachmentUpload.Scope scope, UUID meetingId, AttachmentUpload.Kind kind) {
         if ((scope == AttachmentUpload.Scope.MEETING) != (meetingId != null)) throw new ApiFailure(VALIDATION_FAILED);
+        var input = verified(file, false);
+        if (kind == AttachmentUpload.Kind.CAPTURE && !input.contentType().equals("image/jpeg")
+                && !input.contentType().equals("image/png")) throw new ApiFailure(FILE_TYPE_UNSUPPORTED);
+        return new AttachmentUpload(scope, meetingId, kind, input.name(), input.contentType(), input.bytes(), input.checksum());
+    }
+
+    public static ChatFile.Upload chat(MultipartFile file) {
+        return verified(file, true);
+    }
+
+    private static ChatFile.Upload verified(MultipartFile file, boolean chat) {
         String filename = file.getOriginalFilename();
         if (filename == null || filename.codePoints().anyMatch(Character::isISOControl)
                 || filename.contains("/") || filename.contains("\\")) throw new ApiFailure(VALIDATION_FAILED);
@@ -54,17 +66,58 @@ final class UploadInput {
             case "csv" -> text(bytes) ? "text/csv" : null;
             case "json" -> json(bytes) ? "application/json" : null;
             case "webp" -> webp(bytes) ? "image/webp" : null;
+            case "mp4", "m4v" -> chat && mediaBox(bytes, "isom", "iso2", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "M4V ") ? "video/mp4" : null;
+            case "mov" -> chat && mediaBox(bytes, "qt  ") ? "video/quicktime" : null;
+            case "m4a" -> chat && mediaBox(bytes, "M4A ", "isom", "mp42") ? "audio/mp4" : null;
+            case "mp3" -> chat && mp3(bytes) ? "audio/mpeg" : null;
+            case "wav" -> chat && bytes.length >= 44 && ascii(bytes, 0, "RIFF") && ascii(bytes, 8, "WAVE")
+                    && ascii(bytes, 12, "fmt ") ? "audio/wav" : null;
             default -> null;
         };
-        if (lower.lastIndexOf('.') <= 0 || type == null || (kind == AttachmentUpload.Kind.CAPTURE && !type.equals("image/jpeg") && !type.equals("image/png"))) {
+        if (lower.lastIndexOf('.') <= 0 || type == null) {
             throw new ApiFailure(FILE_TYPE_UNSUPPORTED);
         }
         try {
             String checksum = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-            return new AttachmentUpload(scope, meetingId, kind, name, type, bytes, checksum);
+            return new ChatFile.Upload(name, type, bytes, checksum);
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }
+    }
+
+    private static boolean ascii(byte[] data, int offset, String tag) {
+        return offset >= 0 && offset <= data.length - tag.length()
+                && tag.equals(new String(data, offset, tag.length(), StandardCharsets.US_ASCII));
+    }
+
+    private static boolean mediaBox(byte[] data, String... brands) {
+        if (!ascii(data, 4, "ftyp") || data.length < 32) return false;
+        var buffer = ByteBuffer.wrap(data);
+        int start = buffer.getInt(0);
+        if (start < 16 || start > data.length - 8 || Arrays.stream(brands).noneMatch(b -> ascii(data, 8, b))) return false;
+        boolean media = false, metadata = false;
+        for (int pos = start; pos <= data.length - 8;) {
+            int length = buffer.getInt(pos);
+            if (length == 0) length = data.length - pos;
+            if (length < 8 || length > data.length - pos) return false;
+            if (length > 8 && ascii(data, pos + 4, "mdat")) media = true;
+            if (length > 8 && ascii(data, pos + 4, "moov")) metadata = true;
+            pos += length;
+        }
+        return media && metadata;
+    }
+
+    private static boolean mp3(byte[] data) {
+        int pos = 0;
+        if (data.length >= 10 && ascii(data, 0, "ID3")) {
+            for (int i = 6; i < 10; i++) {
+                if (data[i] < 0) return false;
+                pos = (pos << 7) | data[i];
+            }
+            pos += 10;
+        }
+        return pos <= data.length - 4 && (data[pos] & 255) == 255 && (data[pos + 1] & 0xe6) == 0xe2
+                && (data[pos + 2] & 0xf0) != 0xf0 && (data[pos + 2] & 12) != 12;
     }
 
     private static final tools.jackson.databind.ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder()

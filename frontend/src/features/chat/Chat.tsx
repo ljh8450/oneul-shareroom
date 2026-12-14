@@ -6,13 +6,14 @@ import { useCatalog, type CatalogPage } from '../../shared/api/useCatalog';
 import { RequestError } from '../../shared/ui/RequestError';
 import { RichText } from '../RichText';
 import { NoticeBubble } from './NoticeBubble';
+import { ChatExtras, ChatFileCard, type SharedFile } from './ChatFiles';
 
 type Space = '친구 채팅' | '팀 채팅' | '통화 채팅';
-type Message = { id: string; sequence: number; mine: boolean; name: string; body: string; createdAt: string };
+type Message = { id: string; sequence: number; mine: boolean; name: string; body: string; createdAt: string; file?: SharedFile | null };
 type ThreadProps = {
   space: Space; title: string; audience: string; checkSession: () => void;
   read: (cursor: string | null, signal: AbortSignal) => Promise<CatalogPage<Message>>;
-  send: (text: string, key: string, signal: AbortSignal) => Promise<unknown>;
+  path: string; accountId: string;
   close: () => void; revision?: number; readOnly?: boolean; paused?: boolean;
   tools?: ReactNode; noticeAction?: { disabled: boolean; select: (id: string) => void }; notice?: ReactNode;
 };
@@ -95,22 +96,20 @@ export function Room({ space, title, audience, accountId, path, close, checkSess
   const read = useCallback((cursor: string | null, signal: AbortSignal) =>
     readForViewer<CatalogPage<Message>>(path + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), accountId, signal),
     [path, accountId]);
-  return <ChatThread key={accountId + path} {...{ space, title, audience, close, checkSession, read }}
-    send={(body, key, signal) => write(path, accountId, signal, {
-      method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ body }),
-    })} />;
+  return <ChatThread key={accountId + path} {...{ space, title, audience, close, checkSession, read, path, accountId }} />;
 }
 
-export function ChatThread({ space, title, audience, read, send, checkSession, close,
+export function ChatThread({ space, title, audience, read, path, accountId, checkSession, close,
   revision, readOnly, paused, tools, noticeAction, notice }: ThreadProps) {
   const [tick, refresh] = useState(0);
   const catalog = useCatalog(read, true, checkSession, revision ?? tick, cursorOf);
   const [text, setText] = useState('');
+  const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState(false);
   const [unread, setUnread] = useState(false);
   const [minimized, minimize] = useState(false);
   const action = useTeamAction(checkSession);
-  const pending = useRef<{ text: string; key: string } | null>(null);
+  const pending = useRef<{ text: string; file: File | null; key: string } | null>(null);
   const feed = useRef<HTMLUListElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
@@ -167,15 +166,25 @@ export function ChatThread({ space, title, audience, read, send, checkSession, c
 
   const disabled = !catalog.data || paused || action.busy;
   function submit() {
-    if (!text.trim() || disabled || readOnly) return;
-    if (pending.current?.text !== text) pending.current = { text, key: crypto.randomUUID() };
+    if ((!text.trim() && !file) || disabled || readOnly) return;
+    if (pending.current?.text !== text || pending.current.file !== file)
+      pending.current = { text, file, key: crypto.randomUUID() };
     const { key } = pending.current;
-    input.current?.focus({ preventScroll: true });
+    if (!file) input.current?.focus({ preventScroll: true });
     void action.run(async signal => {
-      await send(text, key, signal);
+      let body: FormData | string;
+      if (file) {
+        body = new FormData();
+        body.set('file', file);
+        body.set('body', text);
+      } else body = JSON.stringify({ body: text });
+      await write(file ? path + '/files' : path, accountId, signal, {
+        method: 'POST', headers: { 'Idempotency-Key': key }, body,
+      });
       if (signal.aborted) return;
       pending.current = null;
       setText(value => value === text ? '' : value);
+      setFile(null);
       setPreview(false);
       follow.current = true;
       catalog.reload();
@@ -196,7 +205,7 @@ export function ChatThread({ space, title, audience, read, send, checkSession, c
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
       </button>
     </div>
-    <div className="chat-audience">{audience}{tools}</div>
+    <div className="chat-audience">{audience}</div>
     <div className="chat-stream">
       <ul className="chat-feed" ref={feed} aria-label="대화 내역" aria-live="polite" aria-relevant="additions"
         onScroll={event => {
@@ -216,13 +225,17 @@ export function ChatThread({ space, title, audience, read, send, checkSession, c
           const date = new Date(item.createdAt);
           const previous = ordered[index - 1];
           const newDay = !previous || day.format(date) !== day.format(new Date(previous.createdAt));
+          const content = <>
+            {item.file && <ChatFileCard file={item.file} path={path + '/files/' + encodeURIComponent(item.id)} checkSession={checkSession}/>}
+            {item.file?.name !== item.body && <RichText text={item.body} />}
+          </>;
           return <li key={item.id} className={'chat-line' + (item.mine ? ' mine' : '')}>
             {newDay && <span className="chat-date">{day.format(date)}</span>}
             {!item.mine && <strong className="chat-author">{item.name}</strong>}
             <div className="chat-message">
               {noticeAction
-                ? <NoticeBubble text={item.body} disabled={noticeAction.disabled} select={() => noticeAction.select(item.id)} />
-                : <div className="chat-bubble"><RichText text={item.body} /></div>}
+                ? <NoticeBubble text={item.body} disabled={noticeAction.disabled} select={() => noticeAction.select(item.id)}>{content}</NoticeBubble>
+                : <div className="chat-bubble">{content}</div>}
               <div className="chat-meta">
                 <time dateTime={item.createdAt} title={day.format(date)}>{time.format(date)}</time>
               </div>
@@ -233,11 +246,15 @@ export function ChatThread({ space, title, audience, read, send, checkSession, c
       {unread && <button className="chat-unread" type="button" onClick={bottom}>새 메시지 ↓</button>}
     </div>
     {notice && <div className="chat-notice">{notice}</div>}
-    {action.error != null && <div className="chat-error"><RequestError error={action.error} /></div>}
+    {action.error != null && <div className="chat-error">
+      {file && action.error instanceof TeamApiError && action.error.code === 'FILE_TYPE_UNSUPPORTED'
+        ? <p role="alert" className="team-message team-error">파일 형식이나 내용이 올바르지 않아요. +에서 다른 파일을 선택해 주세요.</p>
+        : <RequestError error={action.error} />}
+    </div>}
     {!readOnly && !closed && <form className="chat-compose" onSubmit={e => {e.preventDefault(); submit();}}>
       {preview && <div className="chat-preview">{text ? <RichText text={text}/> : '메시지를 입력하면 서식을 확인할 수 있어요.'}</div>}
       <div className="chat-editor">
-        <textarea ref={input} rows={1} aria-label="채팅 메시지" placeholder="메시지 입력" maxLength={2000}
+        <textarea ref={input} rows={1} aria-label="채팅 메시지" placeholder="메시지 입력" maxLength={2000} title="Shift + Enter 줄바꿈"
           value={text} onChange={e => setText(e.target.value)}
           onKeyDown={e => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -245,13 +262,12 @@ export function ChatThread({ space, title, audience, read, send, checkSession, c
             e.preventDefault();
             submit();
           }}/>
-        <button type="submit" disabled={disabled || !text.trim()} aria-label="채팅 보내기" className="chat-send">전송</button>
+        <ChatExtras disabled={!!disabled} file={file} change={value => {
+          setFile(value); action.setError(null);
+        }} preview={preview} togglePreview={() => setPreview(!preview)} tools={tools}/>
+        <button type="submit" disabled={disabled || (!text.trim() && !file)} aria-label="채팅 보내기" className="chat-send">전송</button>
       </div>
-      <div className="chat-foot">
-        <button type="button" className="chat-link" onClick={() => setPreview(!preview)}
-          aria-pressed={preview}>{preview ? '미리보기 닫기' : '마크다운 미리보기'}</button>
-        {text.length > 1750 ? <span>{text.length} / 2000</span> : <span className="chat-keys">Shift + Enter 줄바꿈</span>}
-      </div>
+      {text.length > 1750 && <div className="chat-count">{text.length} / 2000</div>}
     </form>}
     {readOnly && <div className="chat-audience">취소된 회차는 대화만 볼 수 있어요.</div>}
   </section>;
