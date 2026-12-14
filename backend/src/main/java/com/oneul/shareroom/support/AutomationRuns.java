@@ -66,9 +66,10 @@ class AutomationRuns {
         String value = status == null ? null : status.name();
         var rows = jdbc.query("SELECT work.* FROM (" + WORK + """
                 JOIN operator_roles access ON access.team_id = d.team_id AND access.account_id = ? AND access.revoked_at IS NULL
-                ) work WHERE (?::text IS NULL OR run_status = ?) AND (updated_at, id) < (?, ?)
+                ) work WHERE (?::text IS NULL OR CASE WHEN ? = 'FAILED' THEN state = 'FAILED' ELSE run_status = ? END)
+                  AND (updated_at, id) < (?, ?)
                 ORDER BY updated_at DESC, id DESC LIMIT ?
-                """, this::readRun, actor, value, value, page.before(), page.beforeId(), page.limit() + 1);
+                """, this::readRun, actor, value, value, value, page.before(), page.beforeId(), page.limit() + 1);
         return page.page(rows, Run::updatedAt, Run::id);
     }
 

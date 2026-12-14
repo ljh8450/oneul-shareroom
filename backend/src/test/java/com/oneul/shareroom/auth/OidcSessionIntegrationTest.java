@@ -3783,7 +3783,7 @@ class OidcSessionIntegrationTest {
         UUID id = UUID.fromString(json.readTree(response.body()).path("id").asString());
         assertError(operator.get("/api/operator/tickets/" + id), 404, "NOT_FOUND");
         assertThat(operator.get("/api/operator/tickets").body()).doesNotContain(id.toString());
-        assertThat(support.list(masterId,true,null,com.oneul.shareroom.support.OpsPage.parse(null,"30")).items())
+        assertThat(support.list(masterId,true,null,null,null,com.oneul.shareroom.support.OpsPage.parse(null,"30")).items())
                 .anyMatch(t -> t.id().equals(id));
         assertThat(support.view(masterId,true,id).teamId()).isNull();
         support.reply(masterId,true,id,UUID.randomUUID(),
@@ -3857,6 +3857,14 @@ class OidcSessionIntegrationTest {
         assertThat(summary.at("/unanswered/count").asLong()).isEqualTo(1);
         assertThat(summary.at("/unanswered/oldestId").asString()).isEqualTo(ticket.toString());
         assertThat(summary.at("/failedDeliveries/count").asLong()).isEqualTo(2);
+        assertThat(summary.has("traffic")).isFalse();
+        assertThat(summary.at("/automation/serviceWide").asBoolean()).isFalse();
+        assertThat(summary.at("/automation/failed").asLong()).isEqualTo(2);
+        assertThat(json.readTree(operator.get("/api/operator/runs?status=FAILED").body()).path("items").size()).isEqualTo(2);
+        assertThat(json.readTree(operator.get("/api/operator/tickets?category=PUSH_MISSING&scope=TEAM").body())
+                .path("items").size()).isEqualTo(1);
+        assertThat(json.readTree(operator.get("/api/operator/tickets?scope=GENERAL").body()).path("items").size()).isZero();
+        assertError(operator.get("/api/operator/tickets?scope=ALL"), 400, "VALIDATION_FAILED");
         assertThat(summary.at("/failedDeliveries/oldestId").asString()).isEqualTo(notice.toString());
         assertThat(summary.has("ai")).isFalse();
         assertThat(summary.has("activeIncidents")).isFalse();
@@ -4377,6 +4385,8 @@ class OidcSessionIntegrationTest {
             assertPrivateNoStore(response);
             var report = json.readTree(response.body());
             assertThat(report.has("unanswered")).isFalse();
+            assertThat(report.has("automation")).isFalse();
+            assertThat(report.has("traffic")).isFalse();
             assertThat(report.has("failedDeliveries")).isFalse();
             assertThat(report.has("activeIncidents")).isFalse();
             assertThat(report.at("/ai/failed").asLong()).isEqualTo(previous.path("failed").asLong() + 1);

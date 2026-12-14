@@ -29,10 +29,12 @@ const opsRuns = '/api/operator/runs';
 const item = (base: string, id: string) => base + '/' + encodeURIComponent(id);
 const teamReviews = (team: string) => teamApiPath(team) + '/review-requests';
 
-function page<T>(path: string, cursor: string | null, signal: AbortSignal, status = '') {
+function page<T>(path: string, cursor: string | null, signal: AbortSignal, status = '', category = '', scope = '') {
   const query = new URLSearchParams();
   if (cursor) query.set('cursor', cursor);
   if (status) query.set('status', status);
+  if (category) query.set('category', category);
+  if (scope) query.set('scope', scope);
   return readTeamJson<Page<T>>(path + (query.size ? '?' + query : ''), signal);
 }
 
@@ -44,8 +46,8 @@ async function post<T>(path: string, account: string, key: string, signal: Abort
 export const listMyTickets = (cursor: string | null, signal: AbortSignal) => page<Ticket>(mine, cursor, signal);
 export const createTicket = (account: string, body: TicketWrite, key: string, signal: AbortSignal) =>
   post<Ticket>(mine, account, key, signal, body);
-export const listOperatorTickets = (status: string, cursor: string | null, signal: AbortSignal) =>
-  page<Ticket>(opsTickets, cursor, signal, status);
+export const listOperatorTickets = (status: string, cursor: string | null, signal: AbortSignal, category = '', scope = '') =>
+  page<Ticket>(opsTickets, cursor, signal, status, category, scope);
 export const getOperatorTicket = (id: string, signal: AbortSignal) => readTeamJson<Ticket>(item(opsTickets, id), signal);
 export const getTimeline = (id: string, signal: AbortSignal) => readTeamJson<Timeline>(item(opsTickets, id) + '/timeline', signal);
 export const replyTicket = (id: string, account: string, body: string, close: boolean, key: string, signal: AbortSignal) =>

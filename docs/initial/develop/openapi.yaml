@@ -4738,7 +4738,7 @@ paths:
       tags: ["서비스 운영"]
       operationId: getOperatorOverview
       summary: "운영 권한에 따라 대기 문의, 실패 발송, AI 호출 및 진행 중 장애를 요약"
-      description: "각 요약은 현재 운영 권한이 있을 때 제공한다. 팀 요약은 담당 팀에 한정한다."
+      description: "권한별로 항목을 제공한다. 미답변은 담당 팀 문의와 마스터의 일반 문의를 합산한다. 실패 발송 상세는 담당 팀만 제공한다. 서비스 전체 발송 건수와 현재 서버의 API 트래픽은 마스터에게만 제공한다."
       responses:
         "200":
           description: "권한별 조회 시점 집계"
@@ -4756,6 +4756,36 @@ paths:
                   unanswered: { $ref: "#/components/schemas/OperatorOverviewQueue" }
                   failedDeliveries: { $ref: "#/components/schemas/OperatorOverviewQueue" }
                   activeIncidents: { $ref: "#/components/schemas/OperatorOverviewQueue" }
+                  automation:
+                    type: object
+                    description: "팀 운영자는 담당 팀만, 마스터는 서비스 전체의 발송 건수만 집계한다."
+                    required: [serviceWide, pending, overdue, sending, unknown, failed]
+                    properties:
+                      serviceWide: { type: boolean }
+                      pending: { type: integer, format: int64, minimum: 0 }
+                      overdue: { type: integer, format: int64, minimum: 0, description: "대기 건 중 예약 시각이 지난 건수" }
+                      sending: { type: integer, format: int64, minimum: 0 }
+                      unknown: { type: integer, format: int64, minimum: 0 }
+                      failed: { type: integer, format: int64, minimum: 0 }
+                  traffic:
+                    type: object
+                    description: "마스터 전용. 현재 서버 기동 후 완료된 동기 API 요청만 분당 집계한다. 운영 API와 이벤트 스트림을 제외하며 경로, 식별자, 본문은 저장하지 않는다."
+                    required: [startedAt, minutes]
+                    properties:
+                      startedAt: { type: string, format: date-time }
+                      minutes:
+                        type: array
+                        maxItems: 60
+                        description: "현재 분 포함 시각 오름차순. 요청이 없던 분의 합계는 0이다."
+                        items:
+                          type: object
+                          required: [at, requests, clientErrors, serverErrors, totalMillis]
+                          properties:
+                            at: { type: string, format: date-time }
+                            requests: { type: integer, format: int64, minimum: 0 }
+                            clientErrors: { type: integer, format: int64, minimum: 0, description: "HTTP 4xx" }
+                            serverErrors: { type: integer, format: int64, minimum: 0, description: "HTTP 5xx" }
+                            totalMillis: { type: integer, format: int64, minimum: 0, description: "응답 처리 시간 합계(ms)" }
                   ai:
                     type: object
                     required: [failed, limited, day, calls, dailyLimit, usageSource, costStatus]
@@ -4864,7 +4894,13 @@ paths:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/TicketStatus"
-      x-access: "해당 팀에 부여된 서비스 운영자"
+        - in: query
+          name: category
+          schema: { type: string, enum: [PUSH_MISSING, SCHEDULE, ACCESS, OTHER] }
+        - in: query
+          name: scope
+          schema: { type: string, enum: [GENERAL, TEAM] }
+      x-access: "팀 문의는 담당 운영자, 팀 없는 일반 문의는 마스터. 모든 필터는 권한 범위 안에서 페이지 조회 전에 함께 적용한다."
       responses:
         "200":
           description: "조회 또는 갱신 결과"
@@ -4893,7 +4929,7 @@ paths:
       operationId: getOperatorTicket
       parameters:
         - $ref: "#/components/parameters/TicketId"
-      x-access: "해당 팀에 부여된 서비스 운영자"
+      x-access: "팀 문의는 담당 운영자, 팀 없는 일반 문의는 마스터"
       responses:
         "200":
           description: "조회 또는 갱신 결과"
@@ -4926,7 +4962,7 @@ paths:
       security:
         - sessionCookie: []
           csrfHeader: []
-      x-access: "해당 팀에 부여된 서비스 운영자"
+      x-access: "팀 문의는 담당 운영자, 팀 없는 일반 문의는 마스터"
       requestBody:
         required: true
         content:
@@ -5048,7 +5084,7 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "운영 확인, 팀장 확인, 완료와 실행 결과를 상태별로 조회한다."
+      description: "운영 확인, 팀장 확인, 완료와 실행 결과를 상태별로 조회한다. FAILED는 실제 발송이 실패한 작업을 찾으며, 운영자 조치가 필요하면 반환된 작업 상태는 REVIEW_OPERATOR일 수 있다."
       x-priority: "중"
       x-feature-ids: [OPS-03]
       x-design-status: "구현 계약"

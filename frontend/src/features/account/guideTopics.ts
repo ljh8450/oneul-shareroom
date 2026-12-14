@@ -114,10 +114,11 @@ const topics: Topic[] = [
 export function guideTopics(account: Account) {
   const items: Topic['items'] = [];
   if (account.operator || account.master) {
-    items.push(['문의 응대', '운영 요약에서 대기 중인 항목을 살핀 뒤 운영 문의함에서 문의와 발송 이력을 비교하고 답변하세요.']);
+    items.push(['문의 응대', '운영 요약에서 오래 기다린 문의를 먼저 열거나 문의함에서 상태와 유형을 골라 답변하세요. 요약과 문의 목록은 30초마다 갱신되며 작성 중인 답변은 유지돼요.']);
   }
+  if (account.master) items.push(['API 트래픽', '운영 요약에서 최근 15분 또는 60분의 요청 수, 응답 시간과 오류를 확인하세요. 현재 서버가 재시작되면 집계가 초기화돼요.']);
   if (account.operator) {
-    items.push(['자동화와 이용 범위', '자동화 현황에서 실패 원인과 재시도 결과를 확인하세요. 팀 이용 범위에서는 대상 팀과 사용 가능한 기능을 확인하세요.']);
+    items.push(['자동화와 이용 범위', '발송 자동화에서 대기와 지연을 확인하고 담당 팀 실패 보기를 눌러 원인을 확인한 뒤 재시도하세요. 팀 이용 범위에서는 사용 가능한 기능을 확인하세요.']);
   }
   if (account.incidentOperator) items.push(['장애 대응', '서비스 장애에서 장애 상태와 관련 이슈를 열고 복구 기록을 확인한 뒤 조치 상태를 갱신하세요.']);
   if (account.aiUsage) items.push(['AI 호출 통계', '운영 → AI 호출 통계에서 기간을 정하고 전사와 생성 건수를 나눠 확인하세요.']);

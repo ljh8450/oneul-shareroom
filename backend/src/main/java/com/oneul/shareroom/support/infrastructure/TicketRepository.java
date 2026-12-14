@@ -58,12 +58,16 @@ public class TicketRepository {
                 page.before(), page.beforeId(), page.limit() + 1), Ticket::createdAt, Ticket::id);
     }
 
-    public OpsPage.Page<Ticket> list(UUID actor, boolean master, Status status, OpsPage page) {
+    public OpsPage.Page<Ticket> list(UUID actor, boolean master, Status status, Category category,
+            Ticket.Scope scope, OpsPage page) {
         return page.page(jdbc.query(SELECT + """
                 WHERE ((t.team_id IS NULL AND ?) OR EXISTS (
                     SELECT 1 FROM operator_roles access WHERE access.team_id = t.team_id
-                    AND access.revoked_at IS NULL AND access.account_id = ?)) AND (?::text IS NULL OR t.status = ?)
-                """ + PAGE, this::read, master, actor, status == null ? null : status.name(), status == null ? null : status.name(),
+                    AND access.revoked_at IS NULL AND access.account_id = ?))
+                  AND t.status = COALESCE(?::text, t.status) AND t.category = COALESCE(?::text, t.category)
+                  AND (t.team_id IS NULL) = COALESCE(?::boolean, (t.team_id IS NULL))
+                """ + PAGE, this::read, master, actor, status == null ? null : status.name(),
+                category == null ? null : category.name(), scope == null ? null : scope == Ticket.Scope.GENERAL,
                 page.before(), page.beforeId(), page.limit() + 1), Ticket::createdAt, Ticket::id);
     }
 

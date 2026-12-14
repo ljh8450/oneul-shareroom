@@ -55,9 +55,10 @@ public class SupportTickets {
         return repository.mine(actor, page);
     }
 
-    public OpsPage.Page<Ticket> list(UUID actor, boolean master, Status status, OpsPage page) {
+    public OpsPage.Page<Ticket> list(UUID actor, boolean master, Status status, Ticket.Category category,
+            Ticket.Scope scope, OpsPage page) {
         if (!master) operators.requireOperator(actor);
-        return repository.list(actor, master, status, page);
+        return repository.list(actor, master, status, category, scope, page);
     }
 
     @Transactional

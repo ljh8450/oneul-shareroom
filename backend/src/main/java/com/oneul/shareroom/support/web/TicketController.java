@@ -55,9 +55,12 @@ class TicketController {
 
     @GetMapping("/operator/tickets")
     ResponseEntity<OpsPage.Page<Ticket>> tickets(@AuthenticationPrincipal AccountOidcUser user,
+            @RequestParam(required = false) String category, @RequestParam(required = false) String scope,
             @RequestParam(required = false) String status, @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "30") String limit) {
         return ok(tickets.list(accountId(user), operators.isMaster(user), status == null ? null : enumValue(Status.class, status),
+                category == null ? null : enumValue(Category.class, category),
+                scope == null ? null : enumValue(Ticket.Scope.class, scope),
                 OpsPage.parse(cursor, limit)));
     }
 

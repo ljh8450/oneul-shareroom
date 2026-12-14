@@ -70,6 +70,7 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   await field(form, '문의 유형').selectOption('PUSH_MISSING');
   await field(form, '팀').selectOption(team.id);
   await field(form, '관련 회차').selectOption(meeting.id);
+  await button(form, '문의 내용 작성').click();
   await field(form, '문의 제목').fill('기기에서 알림을 받지 못했어요');
   await field(form, '문의 내용').fill('알림함에는 있지만 기기에 표시되지 않았어요.');
   await button(form, '문의 보내기').click();
@@ -87,6 +88,7 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
     await failed.getByText('예약 후 최장 지연', { exact: false }).waitFor();
     assert.equal(await section(operator, 'AI 실패와 한도').count(), 0);
     await operator.screenshot({ path: resolve(output, '110-operations-overview-desktop.png') });
+    await button(operator, '30초 자동 갱신').click();
     await operator.clock.fastForward(61000);
     await status(operator, '집계 후 1분이 지났어요').waitFor();
     assert.equal(await failed.count(), 0);
@@ -143,6 +145,7 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   assert.equal(inlineCheckbox, true);
   await operator.screenshot({ path: resolve(output, '50-operator-delivery-desktop.png'), fullPage: true });
   if (process.env.SHAREROOM_INCIDENT_BROWSER_SMOKE === '1') {
+    await ticket.getByText('장애 신고 및 이슈 연결', { exact: true }).click();
     const incidentPanel = section(ticket, 'GitHub 이슈 연결');
     await field(incidentPanel, '장애 유형').selectOption('DELIVERY_DELAY');
     await field(incidentPanel, '구성 요소').selectOption('PUSH');
@@ -170,6 +173,7 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   await field(ticket, '문의도 완료 처리').check();
   await button(ticket, '답변 저장').click();
   await status(ticket, '답변을 남기고 문의를 완료했어요.').waitFor();
+  await button(member, '내 문의').click();
   await button(member, '내 문의 새로고침').click();
   await section(member, '내 문의').getByText('기기에서 알림을 받지 못했어요', { exact: true }).click();
   const reply = member.getByText('발송을 다시 예약했어요. 알림함에서 공지를 확인할 수 있어요.', { exact: true });
@@ -268,6 +272,7 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   assert.equal(await field(general, '관련 회차').inputValue(), '');
   assert.equal(await field(general, '문의 유형').inputValue(), 'OTHER');
   const title = '회차 없이 보내는 일반 문의';
+  await button(general, '문의 내용 작성').click();
   await field(general, '문의 제목').fill(title);
   await field(general, '문의 내용').fill('팀 자료의 이용 범위를 알고 싶어요.');
   const sent = member.waitForResponse(response => response.request().method() === 'POST'
@@ -278,6 +283,7 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   assert.equal(creation.category, 'OTHER');
   assert.equal(creation.meetingId, null);
   await status(general, '문의를 접수했어요.').waitFor();
+  await button(member, '내 문의').click();
   const record = section(member, '내 문의').getByRole('listitem').filter({ hasText: title });
   await record.waitFor();
   assert.equal(await record.count(), 1);
