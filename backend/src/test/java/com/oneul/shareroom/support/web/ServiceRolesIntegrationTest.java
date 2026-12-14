@@ -62,6 +62,35 @@ class ServiceRolesIntegrationTest {
         assertThat(performance.report(master,1).getBody().dau()).isZero();
     }
 
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void exactReturnDaysExcludeImmatureAndDeletedAccountsAndRespectTrackingStart() {
+        var master = principal(UUID.randomUUID(), "master@example.org", true, "https://accounts.google.com");
+        var zone = java.time.ZoneId.of("Asia/Seoul");
+        var today = java.time.LocalDate.now(zone);
+        db.update("UPDATE service_measurement SET started_at = now() - interval '40 days'");
+        // Every group has a return yesterday, a late return today and a deleted account.
+        for (int days : List.of(1,7,30)) {
+            for (int i=0; i<3; i++) {
+                var id = UUID.randomUUID();
+                var created = today.minusDays(days+1).atStartOfDay(zone).toInstant();
+                db.update("INSERT INTO accounts(id,oidc_issuer,oidc_subject,display_name,created_at) VALUES (?,?,?,?,?)",
+                        id,"fixture",id.toString(),"member",java.sql.Timestamp.from(created));
+                db.update("INSERT INTO service_active_days VALUES (?,?)", i == 1 ? today : today.minusDays(1),id);
+                if (i == 2) db.update("UPDATE accounts SET deleted_at=now() WHERE id=?",id);
+            }
+        }
+        db.update("INSERT INTO service_signup_days VALUES (?,4,1),(?,10,3)",today,today.minusDays(7));
+        var data = performance.report(master,7).getBody();
+        assertThat(data.conversion().sessions()).isEqualTo(4);
+        assertThat(data.conversion().signups()).isEqualTo(1);
+        assertThat(performance.report(master,30).getBody().conversion().signups()).isEqualTo(4);
+        assertThat(data.retention().stream().map(r -> r.eligible()).toList()).containsExactly(4L,4L,2L);
+        assertThat(data.retention()).allSatisfy(r -> assertThat(r.retained()).isOne());
+        db.update("UPDATE service_measurement SET started_at = now()");
+        assertThat(performance.report(master,1).getBody().retention()).allSatisfy(r -> assertThat(r.eligible()).isZero());
+    }
+
     private AccountOidcUser principal(UUID id, String email, boolean verified, String issuer) {
         var user = mock(AccountOidcUser.class);
         when(user.getAccountId()).thenReturn(id);

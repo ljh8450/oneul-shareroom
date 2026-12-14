@@ -3,6 +3,7 @@ package com.oneul.shareroom.auth.infrastructure;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.auth.ApiSecurityErrors;
 import com.oneul.shareroom.account.application.AccountService;
+import com.oneul.shareroom.support.ServicePerformance;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,7 +32,7 @@ class SecurityConfiguration {
     @Bean
     SecurityFilterChain applicationSecurity(HttpSecurity http, ApiSecurityErrors errors,
             ObjectProvider<ClientRegistrationRepository> registrations, AccountService accounts,
-            ObjectProvider<PilotAccounts> pilotAccounts) {
+            ObjectProvider<PilotAccounts> pilotAccounts, ServicePerformance performance) {
         var trustResolver = new AuthenticationTrustResolverImpl();
         var pilot = pilotAccounts.getIfAvailable();
         var registration = registrations.getIfAvailable();
@@ -105,14 +106,18 @@ class SecurityConfiguration {
                             throw new OAuth2AuthenticationException("pilot_access_denied");
                         }
                         var idToken = verifiedUser.getIdToken();
-                        var accountId = accounts.linkOidcAccount(idToken.getIssuer().toExternalForm(),
+                        var linked = accounts.linkOidcAccount(idToken.getIssuer().toExternalForm(),
                                 idToken.getSubject(), verifiedUser.getFullName());
-                        return new AccountOidcUser(accountId, verifiedUser);
+                        return new AccountOidcUser(linked.id(), verifiedUser, linked.created());
                     }))
                     .successHandler((request, response, authentication) -> {
                         var session = request.getSession();
                         session.setMaxInactiveInterval(GoogleOidcConfiguration.LOGIN_SECONDS);
                         session.setAttribute("skipLoginReturn", Boolean.TRUE);
+                        if (authentication.getPrincipal() instanceof AccountOidcUser user) {
+                            performance.finishVisit(session, user.newRegistration()
+                                    && !"1".equals(request.getHeader("DNT")) && !"1".equals(request.getHeader("Sec-GPC")));
+                        }
                         request.setAttribute(GoogleOidcConfiguration.LOGIN_SUCCESS, true);
                         session.removeAttribute(org.springframework.security.web.WebAttributes.AUTHENTICATION_EXCEPTION);
                         response.sendRedirect(request.getContextPath() + "/");

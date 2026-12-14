@@ -37,17 +37,19 @@ public class AccountService {
         return accounts.isActive(accountId);
     }
 
+    public record LinkedAccount(UUID id, boolean created) {}
+
     @Transactional
-    public UUID linkOidcAccount(String issuer, String subject, String fullName) {
+    public LinkedAccount linkOidcAccount(String issuer, String subject, String fullName) {
         requireAvailableIdentity(issuer, subject);
         String displayName = fullName == null || fullName.isBlank()
                 ? "공유함 멤버" : fullName.strip();
         if (displayName.codePointCount(0, displayName.length()) > DISPLAY_NAME_LIMIT) {
             displayName = displayName.substring(0, displayName.offsetByCodePoints(0, DISPLAY_NAME_LIMIT));
         }
-        accounts.insertIfAbsent(UUID.randomUUID(), issuer, subject, displayName);
+        int inserted = accounts.insertIfAbsent(UUID.randomUUID(), issuer, subject, displayName);
         requireAvailableIdentity(issuer, subject);
-        return accounts.findByOidcIssuerAndOidcSubject(issuer, subject).orElseThrow().getId();
+        return new LinkedAccount(accounts.findByOidcIssuerAndOidcSubject(issuer, subject).orElseThrow().getId(), inserted == 1);
     }
 
     private void requireAvailableIdentity(String issuer, String subject) {

@@ -651,6 +651,28 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void countsSignupOnceAcrossRefreshAndExistingAccountLogin() throws Exception {
+        var entry = HttpRequest.newBuilder(app("/")).header("Sec-Fetch-Dest","document")
+                .header("User-Agent","Chrome").build();
+        var first = new Browser();
+        var second = new Browser();
+        String visits = "SELECT coalesce(sum(sessions),0) FROM service_signup_days";
+        String signups = "SELECT coalesce(sum(signups),0) FROM service_signup_days";
+        long before = jdbc.queryForObject(visits, Long.class);
+        long converted = jdbc.queryForObject(signups, Long.class);
+        for (Browser browser : List.of(first, second)) {
+            var landed = browser.client.send(entry, HttpResponse.BodyHandlers.discarding());
+            assertThat(landed.statusCode()).isEqualTo(200);
+            assertThat(browser.client.send(entry, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+            signIn(browser, "signup-subject", "가입 테스트", landed.headers());
+            browser.client.send(entry, HttpResponse.BodyHandlers.discarding());
+            browser.client.send(entry, HttpResponse.BodyHandlers.discarding());
+        }
+        assertThat(jdbc.queryForObject(visits, Long.class)).isEqualTo(before + 2);
+        assertThat(jdbc.queryForObject(signups, Long.class)).isEqualTo(converted + 1);
+    }
+
+    @Test
     void linksRepeatedSignInsToOneInternalAccountAndPersistsTheSession() throws Exception {
         var first = signIn("repeat-subject", "스터디 멤버");
         var today = LocalDate.now(SEOUL);
@@ -5587,11 +5609,15 @@ class OidcSessionIntegrationTest {
     }
 
     private void signIn(Browser browser, String subject, String name) throws Exception {
+        signIn(browser, subject, name, null);
+    }
+
+    private void signIn(Browser browser, String subject, String name, java.net.http.HttpHeaders landing) throws Exception {
         var start = browser.get("/oauth2/authorization/google");
         assertThat(start.statusCode()).isEqualTo(302);
-        assertThat(start.headers().allValues("set-cookie").getFirst())
-                .contains("SESSION=", "HttpOnly", "SameSite=Lax");
-        assertThat(start.headers().allValues("set-cookie").getFirst()).doesNotContain("Max-Age=2592000");
+        var firstCookie = (landing == null ? start.headers() : landing).allValues("set-cookie").getFirst();
+        assertThat(firstCookie).contains("SESSION=", "HttpOnly", "SameSite=Lax")
+                .doesNotContain("Max-Age=2592000");
         String anonymousSession = browser.sessionCookie();
         URI location = URI.create(start.headers().firstValue("location").orElseThrow());
         assertThat(formValue(location.getRawQuery(), "prompt")).isEqualTo("select_account");

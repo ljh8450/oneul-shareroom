@@ -34,7 +34,7 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
             VALUES (:id, :issuer, :subject, :displayName, TRUE)
             ON CONFLICT (oidc_issuer, oidc_subject) DO NOTHING
             """, nativeQuery = true)
-    void insertIfAbsent(@Param("id") UUID id, @Param("issuer") String issuer,
+    int insertIfAbsent(@Param("id") UUID id, @Param("issuer") String issuer,
             @Param("subject") String subject, @Param("displayName") String displayName);
 
     @Modifying
