@@ -83,20 +83,22 @@ Google로 로그인해 **오늘**을 열어 보세요. 혼자서도 바로 시�
 
 ### 화면에서 서버까지
 
-React 19와 TypeScript로 만든 화면을 Vite로 빌드해 Spring Boot 애플리케이션에 포함합니다. Render에서 하나의 Docker 컨테이너가 정적 파일과 API를 같은 도메인으로 제공합니다. Android 앱은 TWA로 같은 웹 화면을 엽니다.
+Android 앱은 TWA로 웹과 같은 플래너 화면을 엽니다. React 19와 TypeScript로 만든 화면을 Vite로 빌드해 Spring Boot 실행 JAR에 담습니다. Render의 로드밸런서가 HTTPS 연결을 받아 HTTP로 전달합니다. Docker 컨테이너 하나에서 화면과 API를 같은 도메인으로 제공합니다.
 
 <picture>
   <source media="(max-width: 767px)" srcset="docs/readme/architecture-mobile.svg">
-  <img src="docs/readme/architecture.svg" alt="웹과 Android가 Render의 Spring Boot 서버에 HTTPS로 요청합니다. 회차 이벤트는 SSE로 전달하고 음성과 화면은 WebRTC로 교환합니다. 서버는 Google 로그인과 Supabase PostgreSQL 및 푸시 서비스를 연결합니다.">
+  <img src="docs/readme/architecture.svg" alt="웹과 Android의 요청은 Render를 거쳐 Spring Boot로 들어갑니다. 앱은 Google로 사용자를 인증하고 Supabase PostgreSQL에 데이터를 저장합니다. AI 작업과 알림은 같은 앱에서 처리하며 통화 음성과 화면은 참가자가 WebRTC로 주고받습니다.">
 </picture>
 
-[구성도 크게 보기](docs/readme/architecture.svg) | [Docker 빌드](Dockerfile) | [서버 의존성](backend/build.gradle) | [로컬 실행](#로컬-실행)
+[구성도 크게 보기](docs/readme/architecture.svg) | [상세 아키텍처 Wiki](https://github.com/ljh8450/oneul-shareroom/wiki/서비스-아키텍처) | [Docker 빌드](Dockerfile) | [서버 의존성](backend/build.gradle) | [로컬 실행](#로컬-실행)
 
 Google OIDC로 사용자를 확인한 뒤 Spring Session JDBC로 로그인 세션을 관리합니다. 세션과 서비스 데이터는 Supabase의 PostgreSQL에 저장합니다. [Flyway 마이그레이션](backend/src/main/resources/db/migration)으로 스키마 변경 순서를 관리합니다.
 
 ### 하루를 따라가는 데이터
 
 - **오늘 조회**　`GET /api/today`를 받으면 서버가 서울 시간 기준으로 하루의 시작과 끝을 정합니다. 개인 일정은 소유자 기준으로 조회하고 모임은 현재 참여 중인 팀에서 가져옵니다. 화면에서 두 목록을 시작 시각순으로 정렬합니다. [하루 조회](backend/src/main/java/com/oneul/shareroom/today/application/TodayService.java) | [조회 조건](backend/src/main/java/com/oneul/shareroom/today/infrastructure/PlannerRepository.java) | [화면 구성](frontend/src/features/today/TodayPage.tsx)
+- **저장 재시도**　발표 준비를 저장한 직후 응답이 끊겨도 같은 계정에서 같은 요청 키와 내용으로 다시 보내면 할 일은 한 건만 남습니다. 요청 키와 할 일을 한 트랜잭션에 저장합니다. [중복 검사](backend/src/main/java/com/oneul/shareroom/api/WriteRequests.java) | [재시도 흐름도](https://github.com/ljh8450/oneul-shareroom/wiki/서비스-아키텍처#할-일-저장과-재시도)
+- **AI 초안**　서버는 초안을 요청받으면 작업 번호를 먼저 돌려줍니다. 같은 앱의 워커가 권한과 일일 호출 한도를 확인한 뒤 OpenAI API를 호출합니다. 사용자가 검토하고 적용한 항목만 일정에 반영합니다. [작업 처리](backend/src/main/java/com/oneul/shareroom/ai/application/AiWorker.java) | [검토와 적용](backend/src/main/java/com/oneul/shareroom/ai/web/AiController.java)
 - **집중과 알림**　집중 타이머는 브라우저에 계정별 종료 시각을 저장해 새로고침 후 남은 시간을 계산합니다. 개인 약속 알림은 서버의 예약 작업이 발송 시각과 수신 권한을 확인한 뒤 Web Push로 보냅니다. [집중 타이머](frontend/src/features/today/FocusTimer.tsx) | [알림 발송](backend/src/main/java/com/oneul/shareroom/push/application/PersonalPushWorker.java)
 - **회고와 이월**　회고 메모 저장과 선택한 할 일의 날짜 변경을 하나의 트랜잭션에서 처리합니다. 다른 기기에서 먼저 완료한 일이 있으면 변경을 취소하고 최신 목록에서 다시 선택하도록 안내합니다. [서버의 이월 처리](backend/src/main/java/com/oneul/shareroom/today/application/Reflections.java) | [다시 선택하는 화면](frontend/src/features/today/ReflectionPanel.tsx)
 - **통화와 발표**　Spring이 회차 접근과 연결 정보 교환을 맡습니다. 회차 변경은 SSE로 알리고 음성과 화면은 참가자 사이의 WebRTC로 전송합니다. 직접 연결이 어려운 환경에서는 설정한 TURN 서버를 경유할 수 있습니다. [회차 이벤트](backend/src/main/java/com/oneul/shareroom/meeting/live/web/LiveMeetingController.java) | [통화 연결](frontend/src/features/meeting/live/meetingCall.ts)
