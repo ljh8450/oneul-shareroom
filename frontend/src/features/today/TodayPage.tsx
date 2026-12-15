@@ -3,7 +3,7 @@ import { MobileIcon } from '../../MobileIcon';
 import { AiPanel } from '../ai/AiPanel';
 import { useEffect, useRef, useState } from 'react';
 import { ChoiceBar } from '../../shared/ui/ChoiceBar';
-import { SeoulDate, toInputTime } from '../../shared/ui/SeoulDate';
+import { DayTime } from '../../shared/ui/SeoulDate';
 import { recordUsage } from '../entitlement/entitlementApi';
 import { AttachmentPanel } from '../meeting/AttachmentPanel';
 import { TodayLiveStages } from '../meeting/live/LiveMeeting';
@@ -39,13 +39,6 @@ function shiftDate(date: string, days: number) {
   const value = new Date(date + 'T12:00:00Z');
   value.setUTCDate(value.getUTCDate() + days);
   return value.toISOString().slice(0, 10);
-}
-
-function DayTime({ value, date }: { value: string; date: string }) {
-  const local = toInputTime(value);
-  return local.startsWith(date)
-    ? <time dateTime={value} aria-label={local.replace('T', ' ') + ' 서울'}>{local.slice(11)}</time>
-    : <SeoulDate value={value} />;
 }
 
 function ManualTask({ task, day, accountId, checkSession, onUpdate, edit, share, reload }: {
@@ -226,6 +219,8 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   if (taskFilter.date !== date || taskFilter.taskId !== taskId) {
     setTaskFilter({ date, taskId, value: 'all' });
   }
+  const unplanned = data?.unplannedTasks.length ?? 0;
+  const hasUnplanned = !!(unplanned || data?.unplannedNextCursor);
   const completed = manualTasks.filter(task => task.completedAt).length;
   const matches = (task: PersonalTask) => filter === 'all' || !!task.completedAt === (filter === 'done');
   const capturedTasks = data?.tasks.filter(task => !!task.capturedDate) ?? [];
@@ -363,6 +358,14 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         <section className="team-card today-tasks" aria-label="할 일" {...views.panel('할 일')}>
           <div className="today-task-heading">
             <h2>할 일</h2>
+            {hasUnplanned && <button type="button" className="team-text-button jump-unplanned" onClick={() => {
+              setTaskFilter({ date, taskId, value: 'all' });
+              requestAnimationFrame(() => {
+                const heading = document.getElementById('unplanned-heading');
+                heading?.focus({ preventScroll: true });
+                heading?.scrollIntoView({ block: 'start' });
+              });
+            }}>날짜 미정 {unplanned}{data.unplannedNextCursor && '+'}건 ↓</button>}
             {addTask}
           </div>
           {data.progress.total > 0 && <progress className="task-progress" aria-label="할 일 완료"
@@ -382,21 +385,21 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
             {filter === 'open' ? '남은 개인 할 일이 없어요.' : filter === 'done' ? '완료한 개인 할 일이 없어요.'
               : '이 날짜에 계획했거나 기한이 있는 개인 할 일이 없어요.'}
           </p>}
-          {(data.unplannedTasks.length > 0 || data.unplannedNextCursor) && <section aria-label="날짜 미정 할 일" className="planner-subsection">
-            <h2>날짜 미정 할 일</h2>
+          {hasUnplanned && <section hidden={filter !== 'all'} aria-label="날짜 미정 할 일" className="planner-subsection">
+            <h2 id="unplanned-heading" tabIndex={-1}>날짜 미정 할 일</h2>
             {data.unplannedTasks.map(task => manualRow(task))}
             {data.unplannedNextCursor && <button type="button" className="team-secondary"
               disabled={!active || more.busy || query.checking} onClick={loadMore}>날짜 미정 할 일 더 보기</button>}
             {more.error != null && <p role="alert">{teamErrorMessage(more.error)}</p>}
           </section>}
-          {data.extra.filter(task => !task.capturedDate).map(task => manualRow(task))}
+          {data.extra.filter(task => !task.capturedDate).map(task => manualRow(task, !matches(task)))}
         </section>
         <section className="team-card today-preparations" aria-label="내 준비" {...views.panel('내 준비')}>
           <h2>내 준비</h2>
           {!capturedTasks.length && <p>{date ? '이 날짜에 담긴 준비가 없어요.' : '오늘 목록에 담긴 준비가 없어요.'}</p>}
           {[...capturedTasks, ...data.extra.filter(task => task.capturedDate)].map((task, index) => <div className="today-item" key={task.id}>
             {index === capturedTasks.length && <h2 className="today-selected">지난 완료</h2>}
-            <TodayTask task={task} teamLabel={!query.checking && task.source ? data.labels.get(task.source.teamId) : undefined} accountId={accountId} checkSession={checkSession}
+            <TodayTask task={task} day={data.date} teamLabel={!query.checking && task.source ? data.labels.get(task.source.teamId) : undefined} accountId={accountId} checkSession={checkSession}
               onUpdate={replaceTask} trackEditing={trackEditing} reload={query.reload} share={() => setSharingTaskId(task.id)} />
             <div className="preparation-links">
               {index < capturedTasks.length && nextPreparation(task)}

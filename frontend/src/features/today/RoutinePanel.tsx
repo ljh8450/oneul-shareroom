@@ -1,3 +1,4 @@
+import { ChoiceBar } from '../../shared/ui/ChoiceBar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ItemReminder } from './ConnectedPlanner';
 import { chooseDefault, createTemplate, getRoutine, getTemplates, prepareRoutine, updateRoutine } from './routineApi';
@@ -28,6 +29,7 @@ export function RoutinePanel({ date, editable, accountId, checkSession, onChange
   }, [accountId, date, editable]);
   const query = useTeamQuery(read, true, checkSession, true, dataRevision);
   const action = useTeamAction(checkSession);
+  const [filter, setFilter] = useState<'ALL' | RoutineEntry['status']>('ALL');
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
   const [items, setItems] = useState([blank]);
@@ -36,6 +38,10 @@ export function RoutinePanel({ date, editable, accountId, checkSession, onChange
   const data = query.result.kind === 'ready' ? query.result.data : null;
   const error = query.result.kind === 'error' ? query.result.error : query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
   const disabled = query.checking || action.busy || !!error;
+
+  const entries = data?.day.entries ?? [];
+  const count = (status: RoutineEntry['status']) => entries.filter(entry => entry.status === status).length;
+  const filtered = filter !== 'ALL';
 
   function makeTemplate(name: string, entries: RoutineItem[]) {
     const body = JSON.stringify({ name, entries });
@@ -72,12 +78,37 @@ export function RoutinePanel({ date, editable, accountId, checkSession, onChange
   }
 
   return <section className="team-card planner-section" aria-labelledby="routine-heading">
-    <h2 id="routine-heading">반복 루틴</h2>
+    <div className="today-task-heading">
+      <h2 id="routine-heading">반복 루틴</h2>
+      {editable && entries.length > 0 && !error && <button type="button" className="team-text-button" onClick={() => {
+        const settings = document.getElementById('routine-settings');
+        settings?.focus({ preventScroll: true });
+        settings?.scrollIntoView({ block: 'start' });
+      }}>루틴 설정 ↓</button>}
+    </div>
     {!data && !error && <p role="status">루틴을 불러오고 있어요.</p>}
     {error != null && <div><p className="team-error" role="alert">루틴을 불러오지 못했어요.</p>
       <button className="team-secondary" type="button" onClick={query.reload}>루틴 다시 불러오기</button></div>}
     {data && !error && <>
-      {editable && <>
+      {entries.length === 1 && <p className="routine-total">
+        {count('DONE')} / {entries.length} 완료
+        <span>남은 루틴 {count('PENDING')}개</span>
+      </p>}
+      {(entries.length > 1 || filtered) && <ChoiceBar label="루틴 상태" value={filter} onChoose={value => setFilter(value)}
+        options={[
+          { id: 'ALL', label: '전체', count: entries.length },
+          { id: 'PENDING', label: '남은 일', count: count('PENDING') },
+          { id: 'DONE', label: '완료', count: count('DONE') },
+          { id: 'SKIPPED', label: '건너뜀', count: count('SKIPPED') },
+        ]} />}
+      {filtered && !count(filter) && <div role="status">
+        이 상태의 루틴이 없어요. <button type="button" className="team-text-button" onClick={() => setFilter('ALL')}>전체 보기</button>
+      </div>}
+      {entries.length ? <ul className="team-rows planner-routine-items" aria-label="날짜별 루틴">
+        {entries.map(entry => <RoutineRow key={entry.id} entry={entry} editable={editable} disabled={disabled}
+          filter={filter} save={patch} />)}
+      </ul> : <p>{data.day.templateId ? '이 날짜에 반복하는 항목이 없어요.' : '이 날짜에 준비된 루틴이 없어요.'}</p>}
+      {editable && <div className="routine-settings" id="routine-settings" tabIndex={-1}>
         <div className="planner-settings-grid">
           <div className="planner-field"><label htmlFor="routine-default">기본 루틴</label>
           <select id="routine-default" value={data.templates.find(template => template.isDefault)?.id ?? ''} disabled={disabled}
@@ -98,6 +129,7 @@ export function RoutinePanel({ date, editable, accountId, checkSession, onChange
                 const day = await prepareRoutine(accountId, date, id, signal);
                 if (!signal.aborted) {
                   query.update(previous => ({ ...previous, day }));
+                  setFilter('ALL');
                   onChange();
                   setNotice('오늘 루틴을 바꿨어요.');
                 }
@@ -140,14 +172,7 @@ export function RoutinePanel({ date, editable, accountId, checkSession, onChange
             <button className="team-primary" disabled={disabled || !title.trim() || items.some(item => !item.title.trim())}>루틴 저장</button>
           </div>
         </form>}
-      </>}
-      {data.day.entries.length > 0 && <p className="routine-total">
-        {data.day.entries.filter(entry => entry.status === 'DONE').length} / {data.day.entries.length} 완료
-        <span>남은 루틴 {data.day.entries.filter(entry => entry.status === 'PENDING').length}개</span>
-      </p>}
-      {data.day.entries.length ? <ul className="team-rows planner-routine-items" aria-label="날짜별 루틴">
-        {data.day.entries.map(entry => <RoutineRow key={entry.id} entry={entry} editable={editable} disabled={disabled} save={patch} />)}
-      </ul> : <p>{data.day.templateId ? '이 날짜에 반복하는 항목이 없어요.' : '이 날짜에 준비된 루틴이 없어요.'}</p>}
+      </div>}
     </>}
     {action.error != null && <p className="team-error" role="alert">{action.error instanceof TeamApiError && action.error.status === 409
       ? '다른 화면에서 루틴이 바뀌었어요. 최신 항목을 확인해 주세요.' : teamErrorMessage(action.error)}</p>}
@@ -155,7 +180,8 @@ export function RoutinePanel({ date, editable, accountId, checkSession, onChange
   </section>;
 }
 
-function RoutineRow({ entry, editable, disabled, save }: {
+function RoutineRow({ entry, editable, disabled, save, filter }: {
+  filter: 'ALL' | RoutineEntry['status'];
   entry: RoutineEntry; editable: boolean; disabled: boolean;
   save: (entry: RoutineEntry, changes: RoutineChanges, onSaved?: (saved: RoutineEntry) => void) => void;
 }) {
@@ -183,7 +209,7 @@ function RoutineRow({ entry, editable, disabled, save }: {
   useEffect(() => {
     if (location.hash.endsWith('-routine-' + entry.id)) row.current?.focus();
   }, [entry.id]);
-  return <li className="planner-routine-row" tabIndex={-1} ref={row} data-status={entry.status}>
+  return <li hidden={filter !== 'ALL' && filter !== entry.status} className="planner-routine-row" tabIndex={-1} ref={row} data-status={entry.status}>
     <div className="today-task-heading"><strong>{entry.title}</strong>
       <span className="team-role">{entry.status === 'DONE' ? '완료' : entry.status === 'SKIPPED' ? '건너뜀' : '미완료'}</span>
     </div>
@@ -193,7 +219,7 @@ function RoutineRow({ entry, editable, disabled, save }: {
       {entry.startsLocalTime && entry.status === 'PENDING' && <ItemReminder kind="ROUTINE_ENTRY" id={entry.id} />}
     </div>
     {!editing && entry.progressMemo && <p className="planner-memo">{entry.progressMemo}</p>}
-    {entry.recentMemo && <p className="team-meta planner-memo">이전 기록 · {entry.recentDate} · {entry.recentMemo}</p>}
+    {entry.recentMemo && (editing || entry.recentMemo !== entry.progressMemo) && <p className="team-meta planner-memo">이전 기록 · {entry.recentDate} · {entry.recentMemo}</p>}
     {editable && <>
       <div className="team-actions routine-actions">
         <button className="team-secondary" type="button" disabled={disabled} aria-label={entry.title + ' 완료 전환'}
@@ -203,7 +229,7 @@ function RoutineRow({ entry, editable, disabled, save }: {
           {entry.status === 'SKIPPED' ? '다시 진행' : '건너뛰기'}</button>
         {!editing && <button type="button" ref={editButton} className="team-text-button"
           onClick={() => setEditing(true)}>기록 편집</button>}
-        <button className="team-text-button" type="button" aria-label={entry.title + ' 위로 이동'} disabled={disabled || entry.position === 0}
+        <button hidden={filter !== 'ALL'} className="team-text-button" type="button" aria-label={entry.title + ' 위로 이동'} disabled={disabled || entry.position === 0}
           onClick={() => save(entry, { position: entry.position - 1 })}>위로</button>
       </div>
       {editing && <form className="planner-form" onSubmit={event => {

@@ -38,14 +38,19 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
   const list = useRef<HTMLDivElement>(null);
   const returnTo = useRef<string | null>(null);
   const title = useRef<HTMLInputElement>(null);
+  const editorHeading = useRef<HTMLHeadingElement>(null);
   const editing = draft !== null;
+  const changingGoal = !!draft?.id;
   const focusEditor = useRef(false);
   useEffect(() => {
     if (action.busy || query.checking) return;
     if (editing && focusEditor.current) {
       focusEditor.current = false;
-      title.current?.focus({ preventScroll: true });
-      title.current?.scrollIntoView({ block: 'center' });
+      // On phones editing a status or date should not summon the keyboard.
+      const focusHeading = changingGoal && matchMedia('(max-width: 640px)').matches;
+      const target = focusHeading ? editorHeading.current : title.current;
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: focusHeading ? 'start' : 'center' });
     } else if (returnTo.current != null && list.current) {
       const button = Array.from(list.current.querySelectorAll('button')).find(
         node => node.dataset.goal === returnTo.current) ?? list.current.querySelector<HTMLButtonElement>('.team-primary');
@@ -53,7 +58,7 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
       button?.scrollIntoView({ block: 'center' });
       returnTo.current = null;
     }
-  }, [editing, action.busy, query.checking]);
+  }, [editing, changingGoal, action.busy, query.checking]);
   const [target, choose] = useState('');
   const [phrase, say] = useState('응원해요');
   const [partner, connect] = useState('');
@@ -116,7 +121,7 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
         e.preventDefault();
         submit({ ...draft, action: 'goal', due: draft.due ?? '' }, draft.state === 'DONE' ? '목표 달성! 수고했어요.' : '업무를 저장했어요.');
       }}>
-        <h3>{draft.id ? '업무 수정' : '업무 추가'}</h3>
+        <h3 ref={editorHeading} tabIndex={-1}>{draft.id ? '업무 수정' : '업무 추가'}</h3>
         <label>업무 제목<input ref={title} required maxLength={120} value={draft.title} onChange={e => edit({...draft,title:e.target.value})} /></label>
         <div className="board-fields">
           <label>담당자<select required value={members.some(m => m.membershipId === draft.owner) ? draft.owner : ''}

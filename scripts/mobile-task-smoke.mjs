@@ -13,6 +13,13 @@ try {
     const meetings = Array.from({length: count}, (_, i) => ({ id: 'm'+i, teamId: 't'+i, title: '주간 회의', startsAt: date+'T0'+i+':00:00Z' }));
     const tasks = Array.from({length: 4}, (_, i) => ({ id: 'p'+i, title: '개인 할 일 '+i, plannedDate: date, version: 1 }));
     const attempts = [];
+    const unplanned = { id: 'later', title: '날짜 미정 예시', version: 1 };
+    const entries = ['DONE', 'PENDING', 'SKIPPED'].map((status, position) => ({
+      id: 'r' + position, status, position, title: '루틴 ' + position, version: 1,
+    }));
+    const week = first => ({ days: Array.from({ length: 7 }, (_, i) => ({
+      date: new Date(Date.UTC(2026, 11, first + i)).toISOString().slice(0, 10), planned: 2, completed: i, routineCompleted: 1,
+    })) });
     const events = Array.from({ length: 3 }, (_, i) => ({
       id: 'event' + i, title: '저녁 약속 ' + i, version: 1,
       startsAt: date + 'T23:30:00+09:00', endsAt: '2026-12-14T00:30:00+09:00',
@@ -35,9 +42,14 @@ try {
         '/api/ai/jobs': [],
         '/api/ai/planner-targets': [],
         '/api/files': { items: [] },
-        '/api/today': { date, meetings, tasks, events, unplannedTasks: [], progress: {total: 4, done: 0} },
+        '/api/planner/routine-templates': { items: [] },
+        ['/api/planner/days/' + date + '/routine']: { date, templateId: 't', entries },
+        ['/api/planner/reflections/' + date + '/candidates']: { reflection: null, candidates: tasks },
+        ['/api/planner/weeks/' + date]: week(7),
+        '/api/planner/weeks/2026-12-06': week(0),
+        '/api/today': { date, meetings, tasks, events, unplannedTasks: [unplanned], progress: {total: 4, done: 0} },
       };
-      if (path.startsWith('/api/planner/days/')) return route.fulfill({json: {...data['/api/today'], date: path.split('/').pop()}});
+      if (!data[path] && path.startsWith('/api/planner/days/')) return route.fulfill({json: {...data['/api/today'], date: path.split('/').pop()}});
       return route.fulfill({ status: data[path] ? 200 : 404, json: data[path] ?? {} });
     });
     await page.goto('https://qa.invalid/today');
@@ -86,6 +98,35 @@ try {
     assert.equal(await tasksView.getByRole('article').count(), 0);
     await button('남은 일 4').click();
     assert.equal(await tasksView.getByRole('article').count(), 4);
+    await tasksView.locator('.jump-unplanned').click();
+    await page.locator('#unplanned-heading:focus').waitFor();
+    assert.equal(await tasksView.getByRole('article').count(), 5);
+    await choose('루틴');
+    const routine = page.getByRole('region', { name: '반복 루틴' });
+    await routine.getByRole('button', { name: '남은 일 1' }).click();
+    assert.equal(await routine.getByRole('listitem').count(), 1);
+    await routine.getByText('루틴 1', { exact: true }).waitFor();
+    await routine.getByRole('button', { name: '건너뜀 1' }).click();
+    await routine.getByText('루틴 2', { exact: true }).waitFor();
+    await choose('회고');
+    await button('이월 후보 4개').click();
+    await page.getByRole('checkbox', { name: '개인 할 일 0', exact: true }).check();
+    const move = button('회고 저장하고 1개 옮기기');
+    if (width <= 640) {
+      for (const control of [move, button('루틴')]) {
+        assert.ok(await control.evaluate(el => {
+          const b = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+        }), 'Scroll controls must remain usable');
+      }
+    }
+    await button('이월 날짜 변경 2026-12-14').click();
+    await page.locator('#reflection-target:focus').waitFor();
+    await choose('통계');
+    await button('이전 주').click();
+    await page.locator('.weekly-stats time[datetime="2026-11-30"]').waitFor();
+    await button('선택한 주로').click();
+    await page.locator('.weekly-stats time[datetime="2026-12-13"]').waitFor();
     await choose('AI 초안');
     const search = page.getByRole('searchbox', { name: '수정할 항목 찾기' });
     await search.fill('저녁 약속 2');
@@ -95,7 +136,7 @@ try {
     await search.fill('없는 항목');
     await page.getByText(/선택한 항목은 일정 · 저녁 약속 2/).waitFor();
     await button('검색 지우고 전체 보기').click();
-    assert.equal(await results.getByRole('radio').count(), 7);
+    assert.equal(await results.getByRole('radio').count(), 8);
     assert.ok(await results.getByRole('radio', { name: '일정 · 저녁 약속 2' }).isChecked());
     await choose('일정');
     await button('개인 약속 추가').click();

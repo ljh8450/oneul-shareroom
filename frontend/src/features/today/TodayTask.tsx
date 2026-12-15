@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { SeoulDate } from '../../shared/ui/SeoulDate';
+import { DayTime } from '../../shared/ui/SeoulDate';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { meetingPath } from '../../teamEntry';
 import { getPersonalTask, updatePersonalTask } from './todayApi';
@@ -8,8 +8,8 @@ import { useTeamAction } from '../../shared/api/useTeamRequests';
 
 type Conflict = { changes: TaskChanges; loaded: boolean };
 
-export function TodayTask({ task, teamLabel, accountId, checkSession, onUpdate, trackEditing, reload, share }: {
-  task: PersonalTask; teamLabel?: string; accountId: string; checkSession: () => void;
+export function TodayTask({ task, day, teamLabel, accountId, checkSession, onUpdate, trackEditing, reload, share }: {
+  task: PersonalTask; day: string; teamLabel?: string; accountId: string; checkSession: () => void;
   onUpdate: (task: PersonalTask) => void; trackEditing: (id: string, editing: boolean) => void; reload: () => void; share: () => void;
 }) {
   const [draft, setDraft] = useState<{ text: string; version: number } | null>(null);
@@ -92,7 +92,7 @@ export function TodayTask({ task, teamLabel, accountId, checkSession, onUpdate, 
       </label>
     </div>
     {task.source && <div className="today-source">
-      <span>{task.dueAt ? <>기한 <SeoulDate value={task.dueAt} /></> : '기한 미정'}</span>
+      <span>{task.dueAt ? <>기한 <DayTime value={task.dueAt} date={day} /></> : '기한 미정'}</span>
       {teamLabel && <span id={id + '-team'}>{teamLabel}</span>}
       <a className="team-text-link" aria-describedby={teamLabel ? id + '-team' : undefined} href={meetingPath(task.source.teamId, task.source.meetingId)}>출처 회차 열기</a>
     </div>}

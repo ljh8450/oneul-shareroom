@@ -123,6 +123,12 @@ export async function exerciseCollaboration({ page, signIn, address, output }) {
   await button(tasks, '진행 중 1').click();
   assert.equal(await tasks.getByRole('article').count(), 1);
   await button(tasks, '수신자 검증 수정').click();
+  await member.waitForFunction(() => document.activeElement?.textContent === '업무 수정'
+    && document.activeElement.matches('h3'));
+  assert.ok(await button(tasks, '오늘').evaluate(node => {
+    const b = node.getBoundingClientRect();
+    return b.bottom <= document.querySelector('.workspace-nav').getBoundingClientRect().top;
+  }));
   await button(tasks, '취소').click();
   await member.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '수신자 검증 수정');
   await button(tasks, '예정 0').click();
