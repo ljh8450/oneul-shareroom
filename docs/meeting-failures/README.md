@@ -20,6 +20,8 @@
 
 ## 화면 검수
 
+2026년 12월 15일 격리된 테스트 환경에서 같은 요청 번호로 조회한 화면이다. 운영자는 **운영 → 서비스 장애**에서 복구를 기록하고 사용자는 **고객센터 → 내 문의**에서 결과를 확인한다. [기존 검수 화면과 실험 기록](https://github.com/ljh8450/oneul-shareroom/tree/3b8595db12fae89ffd0531be0239ed75f479fe08/docs/meeting-failures)도 볼 수 있다.
+
 ![운영자 요청 번호로 장애 조회](68-operator-lookup.png)
 
 ![사용자 요청 번호로 복구 결과 확인](68-user-recovery.png)
