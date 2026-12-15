@@ -11,7 +11,10 @@ const output = resolve(process.argv[3] ?? 'public-site');
 const app = 'https://oneul-shareroom.onrender.com';
 const root = resolve('frontend/public');
 await mkdir(resolve(output, 'icons'), {recursive:true});
-for (const asset of ['icons/icon-192.png','icons/icon-512.png','guide.js','guide.css']) {
+for (const asset of [
+  'icons/app-icon.svg', 'icons/apple-touch-icon.png', 'icons/wordmark.svg', 'icons/study-share.png',
+  'icons/icon-192.png', 'icons/icon-512.png', 'guide.js', 'guide.css',
+]) {
   await copyFile(resolve(root,asset), resolve(output,asset));
 }
 if (origin === deployed) await copyFile(resolve('ops/public-site/analytics.js'), resolve(output,'analytics.js'));

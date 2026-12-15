@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="오늘, 공유함 · 겹친 하루 · 접힌 모서리 앱 아이콘">
+<title>오늘, 공유함 · 겹친 하루 · 접힌 모서리 앱 아이콘</title>
+<defs><linearGradient id="A2bg" gradientUnits="userSpaceOnUse" x1="82" y1="0" x2="395" y2="502">
+  <stop offset="0" stop-color="#117050"/>
+  <stop offset="0.56" stop-color="#0D5C42"/>
+  <stop offset="1" stop-color="#08362E"/>
+</linearGradient></defs>
+<rect width="512" height="512" fill="url(#A2bg)"/>
+</svg>

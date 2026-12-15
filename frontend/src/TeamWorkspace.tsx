@@ -1,3 +1,4 @@
+import { BrandLogo } from './BrandLogo';
 import { MobileIcon } from './MobileIcon';
 import { FriendsPage } from './features/chat/FriendsPage';
 import { friendsPath } from './teamEntry';
@@ -110,7 +111,9 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
           <a className="team-brand" href="/" onClick={() => {
             clearInvite();
             clearTeamReturn();
-          }}><span className="brand-mark" aria-hidden="true" />오늘, 공유함</a>
+          }}>
+            <BrandLogo />
+          </a>
           <div className="team-account" inert={!active} aria-hidden={!active}>
             <div>
               <h2>{account.displayName}님, 안녕하세요.</h2>

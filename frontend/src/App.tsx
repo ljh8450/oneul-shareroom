@@ -1,3 +1,4 @@
+import { BrandLogo } from './BrandLogo';
 import { useCallback, useEffect, useState } from 'react';
 import googleLogo from './assets/google-g.png';
 import { clearDeviceAfterLogout, receiptFor } from './features/push/devicePush';
@@ -74,8 +75,7 @@ export function App() {
       )}
       {!isBusy && !active && <div className="site">
         <header className="site-header">
-          <span className="brand-mark" aria-hidden="true" />
-          <span>오늘, 공유함</span>
+          <BrandLogo />
         </header>
         <main className="auth-layout">
           <section className="intro">

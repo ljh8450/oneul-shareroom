@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100" role="img" aria-label="오늘, 공유함 · 겹친 하루 · 접힌 모서리 심볼">
+<title>오늘, 공유함 · 겹친 하루 · 접힌 모서리 심볼</title>
+<defs>
+<linearGradient id="A2m-rear" gradientUnits="userSpaceOnUse" x1="11" y1="15" x2="35" y2="82">
+  <stop offset="0" stop-color="#B0F1A9"/>
+  <stop offset="0.47" stop-color="#7DDEA4"/>
+  <stop offset="1" stop-color="#2AB689"/>
+</linearGradient>
+<radialGradient id="A2m-shade" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(31 47) rotate(11.5) scale(17 48)">
+  <stop stop-color="#055941" stop-opacity=".52"/>
+  <stop offset=".52" stop-color="#056044" stop-opacity=".29"/>
+  <stop offset="1" stop-color="#056347" stop-opacity="0"/>
+</radialGradient>
+<linearGradient id="A2m-front" gradientUnits="userSpaceOnUse" x1="34" y1="15" x2="77" y2="89">
+  <stop offset="0" stop-color="#198C65"/>
+  <stop offset="0.42" stop-color="#106A50"/>
+  <stop offset="1" stop-color="#104534"/>
+</linearGradient>
+<linearGradient id="A2m-edge" gradientUnits="userSpaceOnUse" x1="52" y1="15" x2="80" y2="91">
+  <stop offset="0" stop-color="#ECFFE5" stop-opacity="0.41"/>
+  <stop offset="0.48" stop-color="#D9FFE5" stop-opacity="0.05"/>
+  <stop offset="1" stop-color="#00291D" stop-opacity="0.26"/>
+</linearGradient>
+<clipPath id="A2m-clip"><path d="M20.95 76.2 30.7 27.05C32.3 19.05 38.2 14.6 46.5 15.15L83.15 17.65C87.6 17.95 90.53 19.25 92.8 21.49Q93.35 22.06 92.62 22.39C78.34 29.23 66.76 39.64 54.92 53.42Q54.2 54.26 53.41 53.49L46.87 47.14C41.01 41.42 30.85 50.04 37.21 56.47Q43.53 62.75 49.49 69.08C52.75 72.57 57.15 71.68 60.04 67.57C72.11 50.85 84.7 38.81 96.38 32.62Q97.21 32.15 97.06 33.13L90.92 69.57C89.35 78.68 75.78 94.25 64.18 93.68L32.36 91.56C23.97 91 19.27 84.96 20.95 76.2Z"/></clipPath>
+<linearGradient id="A2m-curl" gradientUnits="userSpaceOnUse" x1="70" y1="73" x2="82" y2="87">
+  <stop offset="0" stop-color="#E1FABC"/>
+  <stop offset="0.34" stop-color="#A6EAA7"/>
+  <stop offset="0.73" stop-color="#4DC792"/>
+  <stop offset="1" stop-color="#218A6D"/>
+</linearGradient>
+<radialGradient id="A2m-under" cx="79.7" cy="82.7" r="15.6" gradientUnits="userSpaceOnUse">
+  <stop stop-color="#003429" stop-opacity=".47"/>
+  <stop offset=".52" stop-color="#002A1B" stop-opacity="0.3"/>
+  <stop offset="1" stop-color="#002A1B" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<path fill="url(#A2m-rear)" d="M3.75 30.2C2.15 22.3 6.25 16.9 13.8 14.85L44.55 6.6C52.1 4.6 58.1 8.28 60.1 16.0L61 20 32 32 26.5 84.9C20.2 84.65 15.2 81.35 13.6 73.8Z"/>
+<path fill="url(#A2m-shade)" d="M3.75 30.2C2.15 22.3 6.25 16.9 13.8 14.85L44.55 6.6C52.1 4.6 58.1 8.28 60.1 16.0L61 20 32 32 26.5 84.9C20.2 84.65 15.2 81.35 13.6 73.8Z"/>
+<path fill="url(#A2m-front)" d="M20.95 76.2 30.7 27.05C32.3 19.05 38.2 14.6 46.5 15.15L83.15 17.65C87.6 17.95 90.53 19.25 92.8 21.49Q93.35 22.06 92.62 22.39C78.34 29.23 66.76 39.64 54.92 53.42Q54.2 54.26 53.41 53.49L46.87 47.14C41.01 41.42 30.85 50.04 37.21 56.47Q43.53 62.75 49.49 69.08C52.75 72.57 57.15 71.68 60.04 67.57C72.11 50.85 84.7 38.81 96.38 32.62Q97.21 32.15 97.06 33.13L90.92 69.57C89.35 78.68 75.78 94.25 64.18 93.68L32.36 91.56C23.97 91 19.27 84.96 20.95 76.2Z"/>
+<path d="M21.24 77.04 31.09 27.25C32.67 19.38 38.36 15.05 46.54 15.57L83.1 18.08C87.31 18.37 90.31 19.63 92.36 21.66" fill="none" stroke="url(#A2m-edge)" stroke-width=".68" stroke-linecap="round" clip-path="url(#A2m-clip)"/>
+<g clip-path="url(#A2m-clip)"><path fill="url(#A2m-under)" d="M60 64H96V99H60Z"/></g>
+<path fill="url(#A2m-curl)" d="M64.18 93.68C68.32 93.16 68.77 88.07 69.78 82.37C70.87 76.19 74.95 72.23 81.64 72.55C85.8 72.75 89.58 73.54 90.92 69.57C89.35 78.68 75.78 94.25 64.18 93.68Z"/>
+<path d="M66.01 92.84C68.51 91.35 69 87.23 69.85 82.51C70.98 76.31 75.05 72.43 81.64 72.72C85.8 72.92 88.13 73.1 89.61 71.6" fill="none" stroke="#FAFFDB" stroke-opacity=".56" stroke-width=".34" stroke-linecap="round"/>
+</svg>

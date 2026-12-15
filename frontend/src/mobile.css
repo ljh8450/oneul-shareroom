@@ -22,7 +22,7 @@
   }
 
   .team-header-inner { gap: 0 .4rem; padding-block: .25rem .6rem; }
-  .team-brand { gap: .45rem; letter-spacing: -.05em; color: #114838; }
+  .team-brand .brand-logo { height: 28px; }
   .team-account:not([inert]) { display: contents; }
   .team-account > div:first-child {
     order: 1;
