@@ -27,13 +27,20 @@ class PerformanceTrackingTest {
         verifyNoInteractions(service);
         tracking.doFilter(request,response,(req,res) -> {});
         verify(service).recordEntry(Channel.CHATGPT);
-        verify(service).startVisit(request.getSession());
+        verify(service).startVisit(request.getSession(),Channel.CHATGPT);
+        verify(service).recordVisitor(eq(Channel.CHATGPT), any());
+        var visitor = response.getCookie("sr_visitor");
+        assertThat(visitor.isHttpOnly() && visitor.getSecure()).isTrue();
+        assertThat(visitor.getMaxAge()).isEqualTo(2592000);
         request.addHeader("DNT","1");
         tracking.doFilter(request,response,(req,res) -> {});
         verifyNoMoreInteractions(service);
     }
 
     @Test void acceptsCategoriesNotArbitraryHosts() {
+        assertThat(PerformanceTracking.channel("/","BlackMango",null,"local")).isEqualTo(Channel.BLACKMANGO);
+        assertThat(PerformanceTracking.channel("/",null,"https://www.mangomarket.ai.kr/service/x","local")).isEqualTo(Channel.BLACKMANGO);
+        assertThat(PerformanceTracking.channel("/",null,"https://mangomarket.ai.kr.example.com","local")).isEqualTo(Channel.OTHER);
         assertThat(PerformanceTracking.channel("/",null,"https://notgoogle.com/path","local")).isEqualTo(Channel.OTHER);
         assertThat(PerformanceTracking.channel("/",null,"https://gemini.google.com/","local")).isEqualTo(Channel.GEMINI);
         assertThat(PerformanceTracking.channel("/","chatgpt.com",null,"local")).isEqualTo(Channel.CHATGPT);
@@ -48,13 +55,13 @@ class PerformanceTrackingTest {
         var session = new org.springframework.mock.web.MockHttpSession();
         long midnight = java.time.Instant.parse("2026-12-15T15:00:00Z").toEpochMilli();
         when(clock.millis()).thenReturn(midnight - 1, midnight, midnight + 1, midnight, midnight + 1800000);
-        service.startVisit(session);
-        service.startVisit(session);
-        service.finishVisit(session,true);
-        service.startVisit(session);
-        service.finishVisit(session,true);
-        verify(db).update(startsWith("UPDATE service_signup_days"), eq(java.time.LocalDate.parse("2026-12-15")));
-        verify(db,times(2)).update(startsWith("INSERT INTO service_signup_days"), any(java.time.LocalDate.class));
+        service.startVisit(session,Channel.BLACKMANGO);
+        service.startVisit(session,Channel.BLACKMANGO);
+        service.finishVisit(session,java.util.UUID.randomUUID(),true);
+        service.startVisit(session,Channel.BLACKMANGO);
+        service.finishVisit(session,java.util.UUID.randomUUID(),true);
+        verify(db,times(2)).update(startsWith("WITH overall"), any(), any(), eq("BLACKMANGO"));
+        verify(db).update(startsWith("WITH new_signup"),eq("BLACKMANGO"),any(),eq(java.time.LocalDate.parse("2026-12-15")));
         verifyNoMoreInteractions(db);
     }
 

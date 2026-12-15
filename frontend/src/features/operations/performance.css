@@ -17,6 +17,20 @@
 .perf-funnel { display:flex; gap:4px 16px; flex-wrap:wrap; align-items:baseline; color:#164f40; font-size:14px; margin-top:8px; }
 .perf-funnel strong { font-size:28px; }
 .perf-range { margin:26px 0 12px; }
+.perf-acquisition { margin:24px 0; container-type:inline-size; }
+.perf-acquisition strong { color:#155a49; }
+.perf-acquisition small { display:block; color:#52655d; font-size:12px; margin-top:4px; }
+.perf-acquisition thead { background:#eff6f2; }
+.performance .perf-acquisition :is(th,td) { padding:12px 6px; }
+@container (max-width: 790px) {
+  .perf-acquisition table, .perf-acquisition tbody { display:block; }
+  .perf-acquisition thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .perf-acquisition tr { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); border:1px solid #dce9df; border-radius:14px; padding:12px; margin-top:12px; }
+  .performance .perf-acquisition th { grid-column:span 6; font-size:15px; color:#155a49; padding:2px 0 10px; }
+  .performance .perf-acquisition td { grid-column:span 3; text-align:left; border:0; padding:9px 0; }
+  .perf-acquisition td::before { content:attr(data-title); display:block; color:#52655d; font-size:12px; margin-bottom:4px; }
+  .performance .perf-acquisition td:nth-last-child(-n+3) { grid-column:span 2; border-top:1px solid #e2ebe5; padding-bottom:2px; }
+}
 .perf-range .ops-range { grid-template-columns:repeat(3,1fr); }
 .perf-grid { display:grid; grid-template-columns:1.1fr 1fr; gap:14px; align-items:start; }
 .performance .perf-grid .team-card { min-width:0; margin:0; padding:18px; }

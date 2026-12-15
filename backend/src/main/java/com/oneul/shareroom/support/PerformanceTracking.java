@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
+import jakarta.servlet.http.Cookie;
 import java.util.regex.Pattern;
 
 import com.oneul.shareroom.auth.AccountOidcUser;
@@ -53,6 +55,9 @@ class PerformanceTracking extends OncePerRequestFilter {
         // Allocate the existing first-party session before a streamed response commits its headers.
         var visit = eligible && !(principal != null && principal.getPrincipal() instanceof AccountOidcUser)
                 ? req.getSession() : null;
+        var existing = entry ? req.getSession(false) : null;
+        boolean returning = entry && path.equals("/") && existing != null && existing.getAttribute("skipLoginReturn") != null;
+        UUID visitor = eligible && !returning ? visitorId(req, res) : null;
         chain.doFilter(req, res);
         if (res.getStatus() < 200 || res.getStatus() >= 300 || req.isAsyncStarted()) return;
 
@@ -63,8 +68,10 @@ class PerformanceTracking extends OncePerRequestFilter {
                 return;
             }
             if (!eligible) return;
-            if (visit != null) performance.startVisit(visit);
-            performance.recordEntry(channel(path, req.getParameter("utm_source"), req.getHeader("Referer"), req.getServerName()));
+            var source = channel(path, req.getParameter("utm_source"), req.getHeader("Referer"), req.getServerName());
+            if (visit != null) performance.startVisit(visit, source);
+            performance.recordEntry(source);
+            if (visitor != null) performance.recordVisitor(source, visitor);
             return;
         }
         String operation = req.getMethod() + " " + req.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
@@ -73,6 +80,28 @@ class PerformanceTracking extends OncePerRequestFilter {
         if (auth != null && auth.getPrincipal() instanceof AccountOidcUser user) {
             performance.recordActivity(user.getAccountId());
         }
+    }
+
+    private static UUID visitorId(HttpServletRequest req, HttpServletResponse res) {
+        var cookies = req.getCookies();
+        if (cookies != null) {
+            for (Cookie cookie : cookies) {
+                if (!"sr_visitor".equals(cookie.getName())) continue;
+                try {
+                    UUID id = UUID.fromString(cookie.getValue());
+                    if (id.toString().equals(cookie.getValue()) && id.version() == 4) return id;
+                } catch (IllegalArgumentException ignored) { /* replace malformed values */ }
+            }
+        }
+        var id = UUID.randomUUID();
+        var cookie = new Cookie("sr_visitor", id.toString());
+        cookie.setPath("/");
+        cookie.setMaxAge(30 * 86400);
+        cookie.setHttpOnly(true);
+        cookie.setSecure(true);
+        cookie.setAttribute("SameSite", "Lax");
+        res.addCookie(cookie);
+        return id;
     }
 
     static Channel channel(String path, String campaign, String referrer, String ownHost) {
@@ -89,6 +118,7 @@ class PerformanceTracking extends OncePerRequestFilter {
             if (uri.getHost() == null) return Channel.DIRECT;
             String host = uri.getHost().toLowerCase(Locale.ROOT);
             if (host.equalsIgnoreCase(ownHost)) return Channel.DIRECT;
+            if (domain(host,"mangomarket.ai.kr")) return Channel.BLACKMANGO;
             if (domain(host,"gemini.google.com")) return Channel.GEMINI;
             if (domain(host,"google.com","google.co.kr")) return Channel.GOOGLE;
             if (domain(host,"naver.com")) return Channel.NAVER;

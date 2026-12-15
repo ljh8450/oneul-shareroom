@@ -115,7 +115,7 @@ class SecurityConfiguration {
                         session.setMaxInactiveInterval(GoogleOidcConfiguration.LOGIN_SECONDS);
                         session.setAttribute("skipLoginReturn", Boolean.TRUE);
                         if (authentication.getPrincipal() instanceof AccountOidcUser user) {
-                            performance.finishVisit(session, user.newRegistration()
+                            performance.finishVisit(session, user.getAccountId(), user.newRegistration()
                                     && !"1".equals(request.getHeader("DNT")) && !"1".equals(request.getHeader("Sec-GPC")));
                         }
                         request.setAttribute(GoogleOidcConfiguration.LOGIN_SUCCESS, true);

@@ -4,16 +4,20 @@ import { useTeamQuery } from '../../shared/api/useTeamRequests';
 import { RequestError } from '../../shared/ui/RequestError';
 import './performance.css';
 
+type ReturnRow = { offsetDays: number; firstSignup: string; lastSignup: string; eligible: number; retained: number };
+type Acquisition = { channel: string; visitors: number; sessions: number; signups: number; retention: ReturnRow[] };
 type Report = {
   viewerId: string; asOf: string; startedAt: string; lastFailure: string | null;
   dau: number; wau: number; mau: number; repeatWeekly: number;
   conversion: { startedAt: string; sessions: number; signups: number };
-  retention: { offsetDays: number; firstSignup: string; lastSignup: string; eligible: number; retained: number }[];
+  retention: ReturnRow[];
+  channelStartedAt: string;
+  acquisitions: Acquisition[];
   days: { date: string; active: number; entries: number }[];
   sources: { channel: string; entries: number }[];
 };
 const labels: Record<string,string> = {
-  GOOGLE: 'Google', NAVER: '네이버', BING: 'Bing', CHATGPT: 'ChatGPT', GEMINI: 'Gemini',
+  BLACKMANGO: '검은망고', GOOGLE: 'Google', NAVER: '네이버', BING: 'Bing', CHATGPT: 'ChatGPT', GEMINI: 'Gemini',
   PERPLEXITY: 'Perplexity', COPILOT: 'Copilot', CLAUDE: 'Claude', GITHUB: 'GitHub',
   SOCIAL: '소셜 미디어', INVITE: '팀 초대', ANDROID: 'Android', GUIDE: '서비스 소개',
   OTHER: '기타 외부 사이트', DIRECT: '직접 방문 · 미상',
@@ -23,6 +27,36 @@ const stamp = (s: string) => new Date(s).toLocaleString('ko-KR', {
   timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
 });
 const percent = (n: number, total: number) => total ? (100 * n / total).toFixed(1) + '%' : '—';
+
+function ChannelPerformance({ data }: { data: Report }) {
+  return <section className="perf-acquisition" aria-labelledby="channel-heading">
+    <h3 id="channel-heading">유입 경로별 성과</h3>
+    <p className="team-meta">{stamp(data.channelStartedAt)}부터 수집 · 선택 기간의 고유 방문자와 신규 가입을 비교해요. D1·D7·D30은 어제까지 최근 4주 기준이에요.</p>
+    <table aria-label="경로별 방문, 가입과 리텐션">
+      <thead><tr>{['경로','방문자','비로그인 진입','신규 가입','가입 전환율','D1','D7','D30'].map(title =>
+        <th key={title} scope="col">{title}</th>)}</tr></thead>
+      <tbody>{data.acquisitions.map(row => <tr key={row.channel}>
+        <th scope="row">{labels[row.channel] ?? '기타'}</th>
+        <td data-title="방문자">{count(row.visitors)}명</td>
+        <td data-title="비로그인 진입">{count(row.sessions)}회</td>
+        <td data-title="신규 가입">{count(row.signups)}명</td>
+        <td data-title="가입 전환율"><strong>{percent(row.signups, row.sessions)}</strong></td>
+        {row.retention.map(r => <td key={r.offsetDays} data-title={'D' + r.offsetDays}>
+          {r.eligible ? <><strong>{percent(r.retained, r.eligible)}</strong>
+            <small>{count(r.retained)} / {count(r.eligible)}명</small></>
+            : r.firstSignup > r.lastSignup ? '관찰 중' : '대상 없음'}
+        </td>)}
+      </tr>)}</tbody>
+    </table>
+    <p className="team-meta">같은 브라우저는 경로별로 한 번씩 세요. 가입 전환율은 신규 가입 수를 비로그인 진입 세션 수로 나눈 값이에요. 가입은 30분 동안 처음 들어온 경로에 반영해요.</p>
+    <details><summary>경로별 리텐션 계산 기준</summary>
+      <p className="team-meta">기간 선택과 관계없이 어제까지 4주간 가입 후 해당 날짜를 맞은 계정 중 그날 활동한 비율이에요. 아래 숫자는 활동 인원과 대상 인원이에요. 가입 경로를 수집하기 전의 계정과 탈퇴한 계정은 제외해요.</p>
+      {data.acquisitions[0]?.retention.map(r => <p key={r.offsetDays} className="team-meta">
+        D{r.offsetDays} · {r.firstSignup > r.lastSignup ? '관찰 중' : r.firstSignup + ' ~ ' + r.lastSignup + ' 가입자'}
+      </p>)}
+    </details>
+  </section>;
+}
 
 export function PerformancePanel({ accountId, active, checkSession }: {
   accountId: string; active: boolean; checkSession: () => void;
@@ -99,6 +133,7 @@ function PerformanceData({ accountId, active, checkSession, range, setRange }: {
         <p className="team-meta">{stamp(data.conversion.startedAt)}부터 수집 ·
           {' '}<a target="_blank" rel="noopener noreferrer" href="https://analytics.google.com/analytics/web/#/p569667159/reports/intelligenthome">공개 가이드 GA4 보기 ↗</a></p>
       </section>
+      <ChannelPerformance data={data} />
       <div className="perf-grid">
         <section className="team-card"><h3>활성 계정 추이</h3>
           {data.days.some(day => day.active > 0) ? <>
