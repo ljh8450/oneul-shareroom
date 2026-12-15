@@ -10,8 +10,8 @@ android {
         applicationId 'com.oneul.shareroom.mobile'
         minSdk 24
         targetSdk 35
-        versionCode 3
-        versionName '0.3'
+        versionCode 4
+        versionName '0.4'
         resValue 'string', 'meeting_origin', "https://${hostName}"
         manifestPlaceholders = [appHost: hostName, launchUrl: "https://${hostName}/today?source=android"]
         resValue 'string', 'asset_statements', """[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://${hostName}\"}}]""".replace('"', '\\"')
