@@ -1,0 +1,416 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1660" viewBox="0 0 1440 1660" role="img" aria-labelledby="title desc" font-family="Inter,Segoe UI,Apple SD Gothic Neo,Malgun Gothic,sans-serif" letter-spacing="-.42"><title id="title">웹 요청과 응답 · 오늘 화면</title><desc id="desc">DNS에서 앱 주소를 찾고 HTTP/2 또는 HTTP/3로 HTTPS 연결을 맺는다. Render가 앱에 요청을 전달한다. HTML과 자산을 읽은 브라우저가 세션을 확인한다. 로그인 상태에서 오늘 API를 호출하면 Spring이 PostgreSQL에 일정을 조회하고 JSON을 돌려준다. React가 화면을 갱신한다.</desc><defs>
+<marker id="tip08785f" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L15 8L1 15L4 8Z" fill="#08785f"/></marker>
+<marker id="tip205cb6" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L15 8L1 15L4 8Z" fill="#205cb6"/></marker>
+<marker id="tip6f4bc0" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L15 8L1 15L4 8Z" fill="#6f4bc0"/></marker>
+<marker id="tipac5216" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L15 8L1 15L4 8Z" fill="#ac5216"/></marker>
+<marker id="tip415b70" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L15 8L1 15L4 8Z" fill="#415b70"/></marker>
+<marker id="tip008871" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L15 8L1 15L4 8Z" fill="#008871"/></marker>
+<pattern width="23" height="23" id="grid" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.12" fill="#d1dfe9"/></pattern></defs>
+<rect x="1" y="1" width="1438" height="1658" rx="29" fill="#f7fafc" stroke="#cedde6" stroke-width="2" />
+<rect x="2" y="110" width="1436" height="1545" rx="28" fill="url(#grid)" stroke="none" stroke-width="2" />
+
+<rect x="42" y="34" width="55" height="55" rx="15" fill="#08785f" stroke="none" stroke-width="2" />
+<svg x="52.5" y="44.5" width="33" height="33" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#ffffff" data-icon="network" aria-hidden="true">
+  <rect x="16" y="16" width="6" height="6" rx="1" />
+  <rect x="2" y="16" width="6" height="6" rx="1" />
+  <rect x="9" y="2" width="6" height="6" rx="1" />
+  <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />
+  <path d="M12 12V8" />
+</svg>
+<text text-anchor="start" x="117" y="75" fill="#142d46" font-size="38" font-weight="785" data-max="314">웹 요청과 응답</text>
+<rect x="420" y="37" width="161" height="49" rx="25" fill="#e1f6ef" stroke="none" stroke-width="2" />
+<circle cx="444" cy="61" r="6" fill="#08785f"/>
+<text text-anchor="start" x="463" y="70" fill="#08785f" font-size="23" font-weight="740" data-max="0">현재 운영</text>
+<text text-anchor="end" x="1396" y="72" fill="#415b70" font-size="27" font-weight="740" data-max="0">오늘, 공유함</text>
+<path d="M42 112H1398" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#d8e3eb" stroke-width="2" />
+<rect x="42" y="140" width="1356" height="75" rx="17" fill="#123e3b" stroke="none" stroke-width="2" />
+<svg x="69.5" y="161.5" width="33" height="33" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#8fefd2" data-icon="shield-check" aria-hidden="true">
+  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path d="m9 12 2 2 4-4" />
+</svg>
+<text text-anchor="start" x="122" y="187" fill="#ffffff" font-size="28" font-weight="710" data-max="791">https://oneul-shareroom.onrender.com/today</text>
+<text text-anchor="end" x="1368" y="186" fill="#c6efe6" font-size="22" font-weight="700" data-max="0">오늘 화면  /  새 HTTPS 연결 예시</text>
+<rect x="42" y="247" width="362" height="158" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="42" y="242" width="362" height="158" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<rect x="65" y="262" width="52" height="52" rx="14" fill="#e1f6ef" stroke="none" stroke-width="2" />
+<svg x="75" y="272" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#08785f" data-icon="network" aria-hidden="true">
+  <rect x="16" y="16" width="6" height="6" rx="1" />
+  <rect x="2" y="16" width="6" height="6" rx="1" />
+  <rect x="9" y="2" width="6" height="6" rx="1" />
+  <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />
+  <path d="M12 12V8" />
+</svg>
+<text text-anchor="start" x="135" y="296" fill="#142d46" font-size="26" font-weight="760" data-max="257">DNS 조회</text>
+<text text-anchor="middle" x="223" y="343" fill="#142d46" font-size="23" font-weight="665" data-max="0">도메인  →  IP 주소</text>
+<text text-anchor="middle" x="223" y="378" fill="#08785f" font-size="20" font-weight="650" data-max="0">캐시 확인 후 필요 시 질의</text>
+<path d="M411 321H469" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" />
+<rect x="477" y="247" width="454" height="158" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="477" y="242" width="454" height="158" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<rect x="501" y="262" width="52" height="52" rx="14" fill="#e1f6ef" stroke="none" stroke-width="2" />
+<svg x="511" y="272" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#08785f" data-icon="layers" aria-hidden="true">
+  <path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" />
+  <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" />
+  <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" />
+</svg>
+<text text-anchor="start" x="574" y="296" fill="#142d46" font-size="26" font-weight="760" data-max="339">IP 패킷 전달</text>
+<text text-anchor="middle" x="704" y="343" fill="#142d46" font-size="22" font-weight="650" data-max="0">Wi-Fi · 이동통신  →  라우터</text>
+<text text-anchor="middle" x="704" y="378" fill="#08785f" font-size="20" font-weight="655" data-max="0">인터넷 경유  /  목적지 포트 443</text>
+<path d="M938 321H996" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" />
+<rect x="1004" y="247" width="394" height="158" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="1004" y="242" width="394" height="158" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<rect x="1024" y="262" width="52" height="52" rx="14" fill="#e1f6ef" stroke="none" stroke-width="2" />
+<svg x="1034" y="272" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#08785f" data-icon="key-round" aria-hidden="true">
+  <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+  <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+</svg>
+<text text-anchor="start" x="1092" y="296" fill="#142d46" font-size="25" font-weight="755" data-max="289">HTTPS 연결</text>
+<text text-anchor="middle" x="1201" y="343" fill="#205cb6" font-size="22" font-weight="705" data-max="0">TCP  →  TLS  →  HTTP/2</text>
+<text text-anchor="middle" x="1201" y="378" fill="#6f4bc0" font-size="21" font-weight="705" data-max="0">UDP  →  QUIC (TLS)  →  HTTP/3</text>
+<rect x="42" y="443" width="266" height="110" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<g transform="translate(90 484) scale(0.31)">
+<rect x="-105" y="-54" width="179" height="114" rx="11" fill="#142d46" stroke="none" stroke-width="2" />
+<rect x="-98" y="-47" width="165" height="98" rx="6" fill="#ffffff" stroke="none" stroke-width="2" />
+<rect x="-98" y="-47" width="165" height="16" rx="5" fill="#dce9f2" stroke="none" stroke-width="2" />
+<rect x="-98" y="-38" width="165" height="7" rx="0" fill="#dce9f2" stroke="none" stroke-width="2" />
+<circle cx="-87" cy="-39" r="2.7" fill="#ee9379"/>
+<circle cx="-77" cy="-39" r="2.7" fill="#f6bc55"/>
+<circle cx="-67" cy="-39" r="2.7" fill="#51b69b"/>
+<rect x="-112" y="59" width="194" height="9" rx="4" fill="#486580" stroke="none" stroke-width="2" />
+<rect x="-42" y="59" width="55" height="4" rx="2" fill="#a4bed7" stroke="none" stroke-width="2" />
+<rect x="-88" y="-20" width="28" height="60" rx="6" fill="#e1f6ef" stroke="none" stroke-width="2" />
+<rect x="-49" y="-20" width="80" height="8" rx="4" fill="#08785f" stroke="none" stroke-width="2" />
+<rect x="-48" y="-2" width="8" height="8" rx="2" fill="#08785f" stroke="none" stroke-width="2" />
+<rect x="-34" y="-1" width="56" height="6" rx="3" fill="#c5d7e3" stroke="none" stroke-width="2" />
+<rect x="-48" y="14" width="8" height="8" rx="2" fill="#08785f" stroke="none" stroke-width="2" />
+<rect x="-34" y="15" width="48" height="6" rx="3" fill="#c5d7e3" stroke="none" stroke-width="2" />
+<rect x="-48" y="30" width="8" height="8" rx="2" fill="#8fb3e1" stroke="none" stroke-width="2" />
+<rect x="-34" y="31" width="40" height="6" rx="3" fill="#c5d7e3" stroke="none" stroke-width="2" />
+<rect x="36" y="-28" width="69" height="99" rx="12" fill="#142d46" stroke="none" stroke-width="2" />
+<rect x="41" y="-23" width="59" height="89" rx="8" fill="#ffffff" stroke="none" stroke-width="2" />
+<rect x="58" y="-24" width="26" height="5" rx="3" fill="#142d46" stroke="none" stroke-width="2" />
+<rect x="49" y="-9" width="43" height="23" rx="5" fill="#08785f" stroke="none" stroke-width="2" />
+<rect x="49" y="20" width="43" height="8" rx="3" fill="#bad1df" stroke="none" stroke-width="2" />
+<rect x="49" y="34" width="36" height="7" rx="3" fill="#d2e3ec" stroke="none" stroke-width="2" />
+<path d="M62 52l6 5 12-11" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.7" />
+</g>
+<text text-anchor="start" x="141" y="491" fill="#142d46" font-size="25" font-weight="750" data-max="194">브라우저</text>
+<text text-anchor="middle" x="175" y="530" fill="#415b70" font-size="20" font-weight="675" data-max="242">React 19</text>
+<path d="M175 555V1462" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#9cb7c5" stroke-width="2.6" stroke-dasharray="7 8"/>
+<rect x="400" y="443" width="276" height="110" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<svg x="425" y="465" width="36" height="36" viewBox="0 0 24 24" color="#000" data-icon="render" aria-hidden="true"><title>Render</title><path d="M18.263.007c-3.121-.147-5.744 2.109-6.192 5.082-.018.138-.045.272-.067.405-.696 3.703-3.936 6.507-7.827 6.507-1.388 0-2.691-.356-3.825-.979a.2024.2024 0 0 0-.302.178V24H12v-8.999c0-1.656 1.338-3 2.987-3h2.988c3.382 0 6.103-2.817 5.97-6.244-.12-3.084-2.61-5.603-5.682-5.75"/></svg>
+<text text-anchor="start" x="479" y="491" fill="#142d46" font-size="25" font-weight="750" data-max="204">Render</text>
+<text text-anchor="middle" x="538" y="530" fill="#415b70" font-size="20" font-weight="675" data-max="252">TLS 종료  /  부하 분산</text>
+<path d="M538 555V1462" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#9cb7c5" stroke-width="2.6" stroke-dasharray="7 8"/>
+<rect x="758" y="443" width="290" height="110" rx="18" fill="#124a42" stroke="#124a42" stroke-width="2" />
+<svg x="790" y="465" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#a9f8dd" data-icon="server" aria-hidden="true">
+  <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
+  <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
+  <line x1="6" x2="6.01" y1="6" y2="6" />
+  <line x1="6" x2="6.01" y1="18" y2="18" />
+</svg>
+<text text-anchor="start" x="844" y="491" fill="#ffffff" font-size="25" font-weight="750" data-max="218">Spring Boot</text>
+<text text-anchor="middle" x="903" y="530" fill="#bcf6e3" font-size="20" font-weight="675" data-max="266">내장 Tomcat</text>
+<path d="M903 555V1462" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#9cb7c5" stroke-width="2.6" stroke-dasharray="7 8"/>
+<rect x="1128" y="443" width="270" height="110" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<svg x="1151" y="465" width="36" height="36" viewBox="0 0 128 128" color="#000" data-icon="supabase" aria-hidden="true"><defs><linearGradient id="i9-a" x1="53.974" x2="94.163" y1="54.974" y2="71.829" gradientTransform="translate(29.387 60.096) scale(1.1436)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#249361"/><stop offset="1" stop-color="#3ecf8e"/></linearGradient><linearGradient id="i9-b" x1="36.156" x2="54.484" y1="30.578" y2="65.081" gradientTransform="translate(29.387 60.096) scale(1.1436)" gradientUnits="userSpaceOnUse"><stop offset="0"/><stop offset="1" stop-opacity="0"/></linearGradient></defs><path fill="url(#i9-a)" d="M102.24 186.21c-3.267 4.117-9.904 1.862-9.977-3.397l-1.156-76.906h51.715c9.365 0 14.587 10.817 8.763 18.149z" transform="translate(-27.722 -60.338)"/><path fill="url(#i9-b)" fill-opacity=".2" d="M102.24 186.21c-3.267 4.117-9.904 1.862-9.977-3.397l-1.156-76.906h51.715c9.365 0 14.587 10.817 8.763 18.149z" transform="translate(-27.722 -60.338)"/><path fill="#3ecf8e" d="M53.484 2.128c3.267-4.117 9.905-1.862 9.977 3.396l.508 76.907H12.902c-9.365 0-14.587-10.817-8.764-18.149z"/></svg>
+<text text-anchor="start" x="1205" y="491" fill="#142d46" font-size="25" font-weight="750" data-max="198">Supabase</text>
+<text text-anchor="middle" x="1264" y="530" fill="#415b70" font-size="20" font-weight="675" data-max="246">PostgreSQL</text>
+<path d="M1264 555V1462" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#9cb7c5" stroke-width="2.6" stroke-dasharray="7 8"/>
+<rect x="42" y="579" width="1356" height="54" rx="13" fill="#e3f5ef" stroke="#c4e5d8" stroke-width="1.4" />
+<text text-anchor="start" x="64" y="615" fill="#08785f" font-size="23" font-weight="750" data-max="496">01   문서와 화면 파일</text>
+<text text-anchor="end" x="1374" y="615" fill="#08785f" font-size="21" font-weight="655" data-max="770">브라우저  ← HTTPS →  Render  ← HTTP →  Spring Boot</text>
+<path d="M178 684H532" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" />
+<circle cx="175" cy="684" r="5.5" fill="#08785f"/>
+<text text-anchor="middle" x="356.5" y="670" fill="#08785f" font-size="22" font-weight="710" data-max="342">GET /today</text>
+<path d="M541 684H897" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" />
+<circle cx="538" cy="684" r="5.5" fill="#08785f"/>
+<text text-anchor="middle" x="720.5" y="670" fill="#08785f" font-size="22" font-weight="710" data-max="344">GET /today</text>
+<path d="M900 761H544" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<circle cx="903" cy="761" r="5.5" fill="#205cb6"/>
+<text text-anchor="middle" x="720.5" y="747" fill="#205cb6" font-size="22" font-weight="710" data-max="344">200  ·  index.html</text>
+<path d="M535 761H181" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<circle cx="538" cy="761" r="5.5" fill="#205cb6"/>
+<text text-anchor="middle" x="356.5" y="747" fill="#205cb6" font-size="22" font-weight="710" data-max="342">200  ·  HTML</text>
+<rect x="953" y="662" width="445" height="107" rx="16" fill="#ffffff" stroke="#d1dfe8" stroke-width="1.6" />
+<text text-anchor="start" x="982" y="706" fill="#142d46" font-size="23" font-weight="755" data-max="0">Spring MVC  /  BrowserRoutes</text>
+<text text-anchor="start" x="982" y="742" fill="#415b70" font-size="21" font-weight="670" data-max="0">/today  →  /index.html 내부 전달</text>
+<rect x="42" y="797" width="1356" height="55" rx="14" fill="#eaf2ff" stroke="#cadff7" stroke-width="1.4" />
+<svg x="63.5" y="811.5" width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#205cb6" data-icon="layers" aria-hidden="true">
+  <path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" />
+  <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" />
+  <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" />
+</svg>
+<text text-anchor="start" x="109" y="833" fill="#142d46" font-size="22" font-weight="705" data-max="0">HTML 해석</text>
+<path d="M262 825H357" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<text text-anchor="start" x="392" y="833" fill="#142d46" font-size="22" font-weight="675" data-max="0">JS · CSS 별도 요청과 응답</text>
+<path d="M705 825H801" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<text text-anchor="start" x="834" y="833" fill="#142d46" font-size="22" font-weight="710" data-max="0">React 실행</text>
+<path d="M994 825H1090" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<text text-anchor="start" x="1122" y="833" fill="#142d46" font-size="22" font-weight="700" data-max="0">세션 확인 시작</text>
+<rect x="42" y="881" width="1356" height="54" rx="13" fill="#e3f5ef" stroke="#c4e5d8" stroke-width="1.4" />
+<text text-anchor="start" x="64" y="917" fill="#08785f" font-size="23" font-weight="750" data-max="496">02   로그인 세션 확인</text>
+<text text-anchor="end" x="1374" y="917" fill="#08785f" font-size="21" font-weight="655" data-max="770">유효한 세션이 있으면 오늘 데이터를 요청</text>
+<path d="M178 984H532" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" />
+<circle cx="175" cy="984" r="5.5" fill="#08785f"/>
+<text text-anchor="middle" x="356.5" y="970" fill="#08785f" font-size="22" font-weight="710" data-max="342">GET /api/me</text>
+<path d="M541 984H897" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" />
+<circle cx="538" cy="984" r="5.5" fill="#08785f"/>
+<text text-anchor="middle" x="720.5" y="970" fill="#08785f" font-size="22" font-weight="710" data-max="344">쿠키 전달</text>
+<path d="M906 984H1258" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" />
+<circle cx="903" cy="984" r="5.5" fill="#08785f"/>
+<text text-anchor="middle" x="1083.5" y="970" fill="#08785f" font-size="22" font-weight="710" data-max="340">세션 · 계정 조회</text>
+<path d="M1261 1050H909" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<circle cx="1264" cy="1050" r="5.5" fill="#205cb6"/>
+<text text-anchor="middle" x="1083.5" y="1036" fill="#205cb6" font-size="22" font-weight="710" data-max="340">로그인 계정</text>
+<path d="M900 1050H544" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<circle cx="903" cy="1050" r="5.5" fill="#205cb6"/>
+<text text-anchor="middle" x="720.5" y="1036" fill="#205cb6" font-size="22" font-weight="710" data-max="344">200  ·  계정 정보</text>
+<path d="M535 1050H181" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<circle cx="538" cy="1050" r="5.5" fill="#205cb6"/>
+<text text-anchor="middle" x="356.5" y="1036" fill="#205cb6" font-size="22" font-weight="710" data-max="342">200  ·  JSON</text>
+<rect x="42" y="1084" width="1356" height="56" rx="14" fill="#f1ecff" stroke="#decffc" stroke-width="1.5" />
+<svg x="65" y="1098" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#6f4bc0" data-icon="key-round" aria-hidden="true">
+  <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+  <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+</svg>
+<text text-anchor="start" x="113" y="1120" fill="#6f4bc0" font-size="22" font-weight="730" data-max="0">세션 없음</text>
+<text text-anchor="start" x="291" y="1120" fill="#142d46" font-size="22" font-weight="685" data-max="0">401  →  로그인 화면</text>
+<path d="M559 1112H640" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3.6" class="link" marker-end="url(#tip6f4bc0)" />
+<text text-anchor="start" x="675" y="1120" fill="#142d46" font-size="22" font-weight="670" data-max="0">Google OIDC 로그인</text>
+<path d="M967 1112H1049" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3.6" class="link" marker-end="url(#tip6f4bc0)" />
+<text text-anchor="start" x="1084" y="1120" fill="#142d46" font-size="22" font-weight="680" data-max="0">세션 생성 후 재진입</text>
+<rect x="42" y="1168" width="1356" height="54" rx="13" fill="#e3f5ef" stroke="#c4e5d8" stroke-width="1.4" />
+<text text-anchor="start" x="64" y="1204" fill="#08785f" font-size="23" font-weight="750" data-max="496">03   오늘 일정과 할 일</text>
+<text text-anchor="end" x="1374" y="1204" fill="#08785f" font-size="21" font-weight="655" data-max="770">GET /api/today?pagedUnplanned=true</text>
+<path d="M178 1275H532" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" />
+<circle cx="175" cy="1275" r="5.5" fill="#08785f"/>
+<text text-anchor="middle" x="356.5" y="1261" fill="#08785f" font-size="22" font-weight="710" data-max="342">오늘 데이터 요청</text>
+<path d="M541 1275H897" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" />
+<circle cx="538" cy="1275" r="5.5" fill="#08785f"/>
+<text text-anchor="middle" x="720.5" y="1261" fill="#08785f" font-size="22" font-weight="710" data-max="344">API 요청 전달</text>
+<path d="M906 1275H1258" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" />
+<circle cx="903" cy="1275" r="5.5" fill="#08785f"/>
+<text text-anchor="middle" x="1083.5" y="1261" fill="#08785f" font-size="22" font-weight="710" data-max="340">권한 확인 · SQL 조회</text>
+<rect x="42" y="1304" width="1356" height="63" rx="14" fill="#ffffff" stroke="#d1dfe8" stroke-width="1.6" />
+<svg x="67" y="1320" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#08785f" data-icon="calendar-days" aria-hidden="true">
+  <path d="M8 2v3" />
+  <path d="M16 2v3" />
+  <rect x="3" y="3" width="18" height="18" rx="2" />
+  <path d="M3 9h18" />
+  <path d="M8 13h.01" />
+  <path d="M12 13h.01" />
+  <path d="M16 13h.01" />
+  <path d="M8 17h.01" />
+  <path d="M12 17h.01" />
+  <path d="M16 17h.01" />
+</svg>
+<text text-anchor="start" x="115" y="1344" fill="#08785f" font-size="23" font-weight="760" data-max="0">TodayService</text>
+<text text-anchor="start" x="315" y="1344" fill="#142d46" font-size="22" font-weight="665" data-max="0">서울 기준 하루 범위</text>
+<path d="M565 1318V1352" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#d1dfe8" stroke-width="2" />
+<text text-anchor="start" x="602" y="1344" fill="#08785f" font-size="23" font-weight="760" data-max="0">PlannerRepository</text>
+<text text-anchor="start" x="870" y="1344" fill="#142d46" font-size="22" font-weight="665" data-max="491">개인 일정 소유자 · 현재 팀원 여부로 필터링</text>
+<path d="M1261 1428H909" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<circle cx="1264" cy="1428" r="5.5" fill="#205cb6"/>
+<text text-anchor="middle" x="1083.5" y="1414" fill="#205cb6" font-size="22" font-weight="710" data-max="340">조회 결과</text>
+<path d="M900 1428H544" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<circle cx="903" cy="1428" r="5.5" fill="#205cb6"/>
+<text text-anchor="middle" x="720.5" y="1414" fill="#205cb6" font-size="22" font-weight="710" data-max="344">200  ·  JSON</text>
+<path d="M535 1428H181" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<circle cx="538" cy="1428" r="5.5" fill="#205cb6"/>
+<text text-anchor="middle" x="356.5" y="1414" fill="#205cb6" font-size="22" font-weight="710" data-max="342">HTTPS 응답</text>
+<rect x="42" y="1482" width="1356" height="136" rx="21" fill="#123e3b" stroke="none" stroke-width="2" />
+<g transform="translate(169 1545) scale(0.73)">
+<rect x="-105" y="-54" width="179" height="114" rx="11" fill="#142d46" stroke="none" stroke-width="2" />
+<rect x="-98" y="-47" width="165" height="98" rx="6" fill="#ffffff" stroke="none" stroke-width="2" />
+<rect x="-98" y="-47" width="165" height="16" rx="5" fill="#dce9f2" stroke="none" stroke-width="2" />
+<rect x="-98" y="-38" width="165" height="7" rx="0" fill="#dce9f2" stroke="none" stroke-width="2" />
+<circle cx="-87" cy="-39" r="2.7" fill="#ee9379"/>
+<circle cx="-77" cy="-39" r="2.7" fill="#f6bc55"/>
+<circle cx="-67" cy="-39" r="2.7" fill="#51b69b"/>
+<rect x="-112" y="59" width="194" height="9" rx="4" fill="#486580" stroke="none" stroke-width="2" />
+<rect x="-42" y="59" width="55" height="4" rx="2" fill="#a4bed7" stroke="none" stroke-width="2" />
+<rect x="-88" y="-20" width="28" height="60" rx="6" fill="#e1f6ef" stroke="none" stroke-width="2" />
+<rect x="-49" y="-20" width="80" height="8" rx="4" fill="#08785f" stroke="none" stroke-width="2" />
+<rect x="-48" y="-2" width="8" height="8" rx="2" fill="#08785f" stroke="none" stroke-width="2" />
+<rect x="-34" y="-1" width="56" height="6" rx="3" fill="#c5d7e3" stroke="none" stroke-width="2" />
+<rect x="-48" y="14" width="8" height="8" rx="2" fill="#08785f" stroke="none" stroke-width="2" />
+<rect x="-34" y="15" width="48" height="6" rx="3" fill="#c5d7e3" stroke="none" stroke-width="2" />
+<rect x="-48" y="30" width="8" height="8" rx="2" fill="#8fb3e1" stroke="none" stroke-width="2" />
+<rect x="-34" y="31" width="40" height="6" rx="3" fill="#c5d7e3" stroke="none" stroke-width="2" />
+<rect x="36" y="-28" width="69" height="99" rx="12" fill="#142d46" stroke="none" stroke-width="2" />
+<rect x="41" y="-23" width="59" height="89" rx="8" fill="#ffffff" stroke="none" stroke-width="2" />
+<rect x="58" y="-24" width="26" height="5" rx="3" fill="#142d46" stroke="none" stroke-width="2" />
+<rect x="49" y="-9" width="43" height="23" rx="5" fill="#08785f" stroke="none" stroke-width="2" />
+<rect x="49" y="20" width="43" height="8" rx="3" fill="#bad1df" stroke="none" stroke-width="2" />
+<rect x="49" y="34" width="36" height="7" rx="3" fill="#d2e3ec" stroke="none" stroke-width="2" />
+<path d="M62 52l6 5 12-11" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.7" />
+</g>
+<text text-anchor="start" x="298" y="1542" fill="#ffffff" font-size="28" font-weight="755" data-max="604">React가 오늘 화면을 갱신</text>
+<text text-anchor="start" x="298" y="1582" fill="#bee9df" font-size="22" font-weight="625" data-max="633">개인 일정과 팀 약속을 시작 시각순으로 정렬</text>
+<rect x="977" y="1510" width="381" height="78" rx="16" fill="#20534e" stroke="none" stroke-width="2" />
+<circle cx="1011" cy="1534" r="6" fill="#6aebbc"/>
+<text text-anchor="start" x="1032" y="1541" fill="#ffffff" font-size="20" font-weight="680" data-max="0">요청  →  서버</text>
+<circle cx="1011" cy="1565" r="6" fill="#87bdff"/>
+<text text-anchor="start" x="1032" y="1572" fill="#ffffff" font-size="20" font-weight="680" data-max="0">응답  →  브라우저</text>
+<metadata>The third-party symbols identify technologies in the diagram. No affiliation or sponsorship is implied. Each trademark belongs to its respective owner. Spring and Spring Boot are trademarks of Broadcom Inc. and/or its subsidiaries. Docker is a trademark of Docker, Inc. PostgreSQL is a registered trademark of the PostgreSQL Community Association of Canada. OpenAI and its logo belong to OpenAI. Android is a trademark of Google LLC. Apache Tomcat is a trademark of the Apache Software Foundation.
+
+React (Devicon)  https://github.com/devicons/devicon/blob/master/icons/react/react-original.svg
+TypeScript (Devicon)  https://github.com/devicons/devicon/blob/master/icons/typescript/typescript-original.svg
+Supabase (Devicon)  https://github.com/devicons/devicon/blob/master/icons/supabase/supabase-original.svg
+Render (Simple Icons)  https://github.com/simple-icons/simple-icons/blob/develop/icons/render.svg
+WebRTC (Simple Icons)  https://github.com/simple-icons/simple-icons/blob/develop/icons/webrtc.svg
+OpenAI (Lobe Icons)  https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/openai.svg
+container (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/container.svg
+server (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/server.svg
+key-round (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/key-round.svg
+bell-ring (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/bell-ring.svg
+calendar-days (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/calendar-days.svg
+shield-check (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/shield-check.svg
+timer (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/timer.svg
+audio-lines (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/audio-lines.svg
+network (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/network.svg
+cpu (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/cpu.svg
+monitor-smartphone (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/monitor-smartphone.svg
+workflow (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/workflow.svg
+database (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/database.svg
+blocks (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/blocks.svg
+layers (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/layers.svg
+send (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/send.svg
+
+Devicon / MIT
+React, TypeScript, Supabase
+https://github.com/devicons/devicon/blob/master/LICENSE
+
+The MIT License (MIT)
+
+Copyright (c) 2015 konpa
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+Simple Icons / CC0 1.0
+Render, WebRTC
+https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md
+
+# CC0 1.0 Universal
+
+## Statement of Purpose
+
+The laws of most jurisdictions throughout the world automatically confer exclusive Copyright and Related Rights (defined below) upon the creator and subsequent owner(s) (each and all, an “owner”) of an original work of authorship and/or a database (each, a “Work”).
+
+Certain owners wish to permanently relinquish those rights to a Work for the purpose of contributing to a commons of creative, cultural and scientific works (“Commons”) that the public can reliably and without fear of later claims of infringement build upon, modify, incorporate in other works, reuse and redistribute as freely as possible in any form whatsoever and for any purposes, including without limitation commercial purposes. These owners may contribute to the Commons to promote the ideal of a free culture and the further production of creative, cultural and scientific works, or to gain reputation or greater distribution for their Work in part through the use and efforts of others.
+
+For these and/or other purposes and motivations, and without any expectation of additional consideration or compensation, the person associating CC0 with a Work (the “Affirmer”), to the extent that he or she is an owner of Copyright and Related Rights in the Work, voluntarily elects to apply CC0 to the Work and publicly distribute the Work under its terms, with knowledge of his or her Copyright and Related Rights in the Work and the meaning and intended legal effect of CC0 on those rights.
+
+1. Copyright and Related Rights. A Work made available under CC0 may be protected by copyright and related or neighboring rights (“Copyright and Related Rights”). Copyright and Related Rights include, but are not limited to, the following:
+    1. the right to reproduce, adapt, distribute, perform, display, communicate, and translate a Work;
+    2. moral rights retained by the original author(s) and/or performer(s);
+    3. publicity and privacy rights pertaining to a person’s image or likeness depicted in a Work;
+    4. rights protecting against unfair competition in regards to a Work, subject to the limitations in paragraph 4(i), below;
+    5. rights protecting the extraction, dissemination, use and reuse of data in a Work;
+    6. database rights (such as those arising under Directive 96/9/EC of the European Parliament and of the Council of 11 March 1996 on the legal protection of databases, and under any national implementation thereof, including any amended or successor version of such directive); and
+    7. other similar, equivalent or corresponding rights throughout the world based on applicable law or treaty, and any national implementations thereof.
+
+2. Waiver. To the greatest extent permitted by, but not in contravention of, applicable law, Affirmer hereby overtly, fully, permanently, irrevocably and unconditionally waives, abandons, and surrenders all of Affirmer’s Copyright and Related Rights and associated claims and causes of action, whether now known or unknown (including existing as well as future claims and causes of action), in the Work (i) in all territories worldwide, (ii) for the maximum duration provided by applicable law or treaty (including future time extensions), (iii) in any current or future medium and for any number of copies, and (iv) for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes (the “Waiver”). Affirmer makes the Waiver for the benefit of each member of the public at large and to the detriment of Affirmer’s heirs and successors, fully intending that such Waiver shall not be subject to revocation, rescission, cancellation, termination, or any other legal or equitable action to disrupt the quiet enjoyment of the Work by the public as contemplated by Affirmer’s express Statement of Purpose.
+
+3. Public License Fallback. Should any part of the Waiver for any reason be judged legally invalid or ineffective under applicable law, then the Waiver shall be preserved to the maximum extent permitted taking into account Affirmer’s express Statement of Purpose. In addition, to the extent the Waiver is so judged Affirmer hereby grants to each affected person a royalty-free, non transferable, non sublicensable, non exclusive, irrevocable and unconditional license to exercise Affirmer’s Copyright and Related Rights in the Work (i) in all territories worldwide, (ii) for the maximum duration provided by applicable law or treaty (including future time extensions), (iii) in any current or future medium and for any number of copies, and (iv) for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes (the “License”). The License shall be deemed effective as of the date CC0 was applied by Affirmer to the Work. Should any part of the License for any reason be judged legally invalid or ineffective under applicable law, such partial invalidity or ineffectiveness shall not invalidate the remainder of the License, and in such case Affirmer hereby affirms that he or she will not (i) exercise any of his or her remaining Copyright and Related Rights in the Work or (ii) assert any associated claims and causes of action with respect to the Work, in either case contrary to Affirmer’s express Statement of Purpose.
+
+4. Limitations and Disclaimers.
+    1. No trademark or patent rights held by Affirmer are waived, abandoned, surrendered, licensed or otherwise affected by this document.
+    2. Affirmer offers the Work as-is and makes no representations or warranties of any kind concerning the Work, express, implied, statutory or otherwise, including without limitation warranties of title, merchantability, fitness for a particular purpose, non infringement, or the absence of latent or other defects, accuracy, or the present or absence of errors, whether or not discoverable, all to the greatest extent permissible under applicable law.
+    3. Affirmer disclaims responsibility for clearing rights of other persons that may apply to the Work or any use thereof, including without limitation any person’s Copyright and Related Rights in the Work. Further, Affirmer disclaims responsibility for obtaining any necessary consents, permissions or other rights required for any use of the Work.
+    4. Affirmer understands and acknowledges that Creative Commons is not a party to this document and has no duty or obligation with respect to this CC0 or use of the Work.
+
+For more information, please see &lt;https://creativecommons.org/publicdomain/zero/1.0&gt;.
+
+
+Lobe Icons / MIT
+OpenAI
+https://github.com/lobehub/lobe-icons/blob/master/LICENSE
+
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+Lucide / ISC / MIT
+container, server, key-round, bell-ring, calendar-days, shield-check, timer, audio-lines, network, cpu, monitor-smartphone, workflow, database, blocks, layers, send
+https://github.com/lucide-icons/lucide/blob/main/LICENSE
+
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+</metadata></svg>

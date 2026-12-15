@@ -1,0 +1,798 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="2300" viewBox="0 0 1440 2300" role="img" aria-labelledby="title desc" font-family="Inter,Segoe UI,Apple SD Gothic Neo,Malgun Gothic,sans-serif" letter-spacing="-.42"><title id="title">백엔드  확장 설계안</title><desc id="desc">배포 전 설계. GitHub Actions의 배포용 OIDC와 사용자 인증용 Google OAuth 2.0 및 OpenID Connect를 구분한다. Java 25와 Spring Boot 4.1.3의 두 가용 영역이 PostgreSQL의 JDBC 세션을 공유한다. Spring Data JPA와 JPQL로 일정 목록은 DTO로 조회하고 상세의 다대일 관계는 JOIN FETCH를 사용한다. 회차 ID 페이징 후 준비물을 일괄 조회하고 쿼리 수를 테스트해 N+1을 예방한다. 월별 집계는 Spring JDBC와 SQL을 사용한다. 트랜잭션 아웃박스에서 AI 및 푸시 작업은 SQS로 전달하고 회차 변경은 Amazon MSK의 Apache Kafka로 전송한다. 실시간과 집계 소비자가 독립적으로 처리한다. OpenTelemetry로 요청을 추적한다.</desc><defs>
+<marker id="tip08785f" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L15 8L1 15L4 8Z" fill="#08785f"/></marker>
+<marker id="tip205cb6" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L15 8L1 15L4 8Z" fill="#205cb6"/></marker>
+<marker id="tip6f4bc0" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L15 8L1 15L4 8Z" fill="#6f4bc0"/></marker>
+<marker id="tipac5216" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L15 8L1 15L4 8Z" fill="#ac5216"/></marker>
+<marker id="tip415b70" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L15 8L1 15L4 8Z" fill="#415b70"/></marker>
+<marker id="tip008871" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M1 1L15 8L1 15L4 8Z" fill="#008871"/></marker>
+<pattern width="23" height="23" id="grid" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.12" fill="#d1dfe9"/></pattern></defs>
+<rect x="1" y="1" width="1438" height="2298" rx="29" fill="#f7fafc" stroke="#cedde6" stroke-width="2" />
+<rect x="2" y="110" width="1436" height="2185" rx="28" fill="url(#grid)" stroke="none" stroke-width="2" />
+<rect x="42" y="34" width="55" height="55" rx="15" fill="#205cb6" stroke="none" stroke-width="2" />
+<svg x="53" y="45" width="33" height="33" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#ffffff" data-icon="server" aria-hidden="true">
+  <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
+  <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
+  <line x1="6" x2="6.01" y1="6" y2="6" />
+  <line x1="6" x2="6.01" y1="18" y2="18" />
+</svg>
+<text text-anchor="start" x="117" y="75" fill="#142d46" font-size="39" font-weight="790" data-max="0">백엔드</text>
+<rect x="245" y="37" width="185" height="49" rx="25" fill="#eaf2ff" stroke="none" stroke-width="2" />
+<circle cx="269" cy="61.5" r="6" fill="#205cb6"/>
+<text text-anchor="start" x="288" y="70" fill="#205cb6" font-size="23" font-weight="740" data-max="0">확장 설계안</text>
+<text text-anchor="end" x="1396" y="73" fill="#415b70" font-size="27" font-weight="740" data-max="0">오늘, 공유함</text>
+<path d="M42 112H1398" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#d8e3eb" stroke-width="2" />
+<text text-anchor="start" x="464" y="73" fill="#142d46" font-size="26" font-weight="695" data-max="642">고가용성  /  대규모 트래픽</text>
+<rect x="42" y="138" width="7" height="27" rx="3" fill="#6f4bc0" stroke="none" stroke-width="2" />
+<text text-anchor="start" x="62" y="161" fill="#6f4bc0" font-size="25" font-weight="765" data-max="0">CI/CD</text>
+<text text-anchor="start" x="153" y="161" fill="#415b70" font-size="22" font-weight="655" data-max="288">무중단 배포 목표</text>
+<text text-anchor="end" x="1396" y="161" fill="#6f4bc0" font-size="21" font-weight="660" data-max="0">호환 스키마  →  순차 배포  →  상태 검사</text>
+<rect x="42" y="190" width="298" height="133" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="42" y="185" width="298" height="133" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<rect x="58" y="200" width="52" height="52" rx="14" fill="#f1ecff" stroke="none" stroke-width="2" />
+<svg x="68" y="210" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#6f4bc0" data-icon="workflow" aria-hidden="true">
+  <rect width="8" height="8" x="3" y="3" rx="2" />
+  <path d="M7 11v4a2 2 0 0 0 2 2h4" />
+  <rect width="8" height="8" x="13" y="13" rx="2" />
+</svg>
+<text text-anchor="start" x="121" y="233" fill="#142d46" font-size="25" font-weight="760" data-max="208">GitHub Actions</text>
+<text text-anchor="middle" x="191" y="271" fill="#415b70" font-size="22" font-weight="615" data-max="279">PR 테스트와 빌드</text>
+<text text-anchor="middle" x="191" y="301" fill="#6f4bc0" font-size="20" font-weight="680" data-max="279">main 배포 승인</text>
+<rect x="433" y="190" width="270" height="133" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="433" y="185" width="270" height="133" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<rect x="449" y="200" width="52" height="52" rx="14" fill="#f1ecff" stroke="none" stroke-width="2" />
+<svg x="459" y="210" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#6f4bc0" data-icon="container" aria-hidden="true">
+  <path d="M22 7.7c0-.6-.4-1.2-.8-1.5l-6.3-3.9a1.72 1.72 0 0 0-1.7 0l-10.3 6c-.5.2-.9.8-.9 1.4v6.6c0 .5.4 1.2.8 1.5l6.3 3.9a1.72 1.72 0 0 0 1.7 0l10.3-6c.5-.3.9-1 .9-1.5Z" />
+  <path d="M10 21.9V14L2.1 9.1" />
+  <path d="m10 14 11.9-6.9" />
+  <path d="M14 19.8v-8.1" />
+  <path d="M18 17.5V9.4" />
+</svg>
+<text text-anchor="start" x="512" y="233" fill="#142d46" font-size="25" font-weight="760" data-max="180">Amazon ECR</text>
+<text text-anchor="middle" x="568" y="271" fill="#415b70" font-size="22" font-weight="615" data-max="251">Docker 이미지</text>
+<text text-anchor="middle" x="568" y="301" fill="#6f4bc0" font-size="20" font-weight="680" data-max="251">버전별 보관</text>
+<rect x="765" y="190" width="271" height="133" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="765" y="185" width="271" height="133" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<rect x="781" y="200" width="52" height="52" rx="14" fill="#f1ecff" stroke="none" stroke-width="2" />
+<svg x="791" y="210" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#6f4bc0" data-icon="database" aria-hidden="true">
+  <ellipse cx="12" cy="5" rx="9" ry="3" />
+  <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+  <path d="M3 12a9 3 0 0 0 18 0" />
+</svg>
+<text text-anchor="start" x="844" y="233" fill="#142d46" font-size="25" font-weight="760" data-max="181">Flyway Job</text>
+<text text-anchor="middle" x="900.5" y="271" fill="#415b70" font-size="22" font-weight="615" data-max="252">RDS 스키마 변경</text>
+<text text-anchor="middle" x="900.5" y="301" fill="#6f4bc0" font-size="20" font-weight="680" data-max="252">성공 후 배포</text>
+<rect x="1098" y="190" width="300" height="133" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="1098" y="185" width="300" height="133" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<rect x="1114" y="200" width="52" height="52" rx="14" fill="#f1ecff" stroke="none" stroke-width="2" />
+<svg x="1124" y="210" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#6f4bc0" data-icon="blocks" aria-hidden="true">
+  <path d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2" />
+  <rect x="14" y="2" width="8" height="8" rx="1" />
+</svg>
+<text text-anchor="start" x="1177" y="233" fill="#142d46" font-size="25" font-weight="760" data-max="210">롤링 업데이트</text>
+<text text-anchor="middle" x="1248" y="271" fill="#415b70" font-size="22" font-weight="615" data-max="281">maxUnavailable = 0</text>
+<text text-anchor="middle" x="1248" y="301" fill="#6f4bc0" font-size="20" font-weight="680" data-max="281">maxSurge = 1</text>
+<path d="M347 256H425" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3.6" class="link" marker-end="url(#tip6f4bc0)" />
+<text text-anchor="middle" x="386" y="235" fill="#6f4bc0" font-size="20" font-weight="710" data-max="0">OIDC</text>
+<text text-anchor="middle" x="386" y="290" fill="#6f4bc0" font-size="20" font-weight="710" data-max="0">IAM</text>
+<path d="M710 254H757" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3.6" class="link" marker-end="url(#tip6f4bc0)" />
+<path d="M1044 254H1090" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3.6" class="link" marker-end="url(#tip6f4bc0)" />
+<path d="M1248 326V339Q1248 351 1236 351H881Q866 351 866 366V394" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3.1" class="link" marker-end="url(#tip6f4bc0)" stroke-dasharray="9 9" />
+<rect x="42" y="352" width="7" height="27" rx="3" fill="#205cb6" stroke="none" stroke-width="2" />
+<text text-anchor="start" x="62" y="375" fill="#205cb6" font-size="25" font-weight="765" data-max="0">요청 분산과 장애 복구</text>
+<rect x="42" y="410" width="267" height="152" rx="20" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="42" y="405" width="267" height="152" rx="20" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<g transform="translate(93 454) scale(0.44)">
+<path d="M-49 27C-89 27 -90 -19 -57 -23C-54 -58 3 -68 17 -34C42 -48 63 -33 64 -11C93 -6 88 27 61 27Z" stroke-linecap="round" stroke-linejoin="round" fill="#ffdfab" stroke="#ac5216" stroke-width="4" />
+<path d="M0 -20L28 -10V9C28 28 14 38 0 46C-14 38 -28 28 -28 9V-10Z" stroke-linecap="round" stroke-linejoin="round" fill="#ffffff" stroke="#ac5216" stroke-width="4" />
+<path d="M-12 8l9 9 16-19" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ac5216" stroke-width="5" />
+</g>
+<text text-anchor="start" x="140" y="464" fill="#142d46" font-size="26" font-weight="765" data-max="161">Cloudflare</text>
+<text text-anchor="middle" x="175" y="504" fill="#415b70" font-size="22" font-weight="625" data-max="0">WAF  /  요청률 제한</text>
+<text text-anchor="middle" x="175" y="537" fill="#ac5216" font-size="21" font-weight="670" data-max="0">CDN  /  TLS</text>
+<path d="M175 564V629" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<text text-anchor="start" x="195" y="606" fill="#205cb6" font-size="20" font-weight="705" data-max="0">HTTPS</text>
+<rect x="42" y="643" width="267" height="148" rx="20" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="42" y="638" width="267" height="148" rx="20" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<g transform="translate(175 683) scale(0.6)">
+<path d="M0 -9V10H-62V28" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="4" />
+<rect x="-81" y="26" width="38" height="28" rx="6" fill="#ffffff" stroke="#205cb6" stroke-width="3" />
+<path d="M-72 36h20" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3" />
+<circle cx="-70" cy="45" r="2.4" fill="#205cb6"/>
+<path d="M0 -9V10H0V28" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="4" />
+<rect x="-19" y="26" width="38" height="28" rx="6" fill="#ffffff" stroke="#205cb6" stroke-width="3" />
+<path d="M-10 36h20" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3" />
+<circle cx="-8" cy="45" r="2.4" fill="#205cb6"/>
+<path d="M0 -9V10H62V28" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="4" />
+<rect x="43" y="26" width="38" height="28" rx="6" fill="#ffffff" stroke="#205cb6" stroke-width="3" />
+<path d="M52 36h20" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3" />
+<circle cx="54" cy="45" r="2.4" fill="#205cb6"/>
+<rect x="-29" y="-49" width="58" height="43" rx="9" fill="#205cb6" stroke="none" stroke-width="2" />
+<path d="M-15 -26h30M-8 -36l-8 10 8 10M8 -36l8 10 -8 10" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ffffff" stroke-width="3.5" />
+</g>
+<text text-anchor="middle" x="175" y="745" fill="#142d46" font-size="25" font-weight="770" data-max="0">AWS ALB</text>
+<text text-anchor="middle" x="175" y="773" fill="#415b70" font-size="20" font-weight="615" data-max="0">다중 AZ  /  상태 검사</text>
+<path d="M175 858V795" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3.6" class="link" marker-end="url(#tip6f4bc0)" stroke-dasharray="9 9" />
+<text text-anchor="start" x="196" y="834" fill="#6f4bc0" font-size="20" font-weight="710" data-max="0">경로 규칙</text>
+<rect x="42" y="871" width="267" height="120" rx="20" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="42" y="866" width="267" height="120" rx="20" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<svg x="64.5" y="890.5" width="31" height="31" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#6f4bc0" data-icon="workflow" aria-hidden="true">
+  <rect width="8" height="8" x="3" y="3" rx="2" />
+  <path d="M7 11v4a2 2 0 0 0 2 2h4" />
+  <rect width="8" height="8" x="13" y="13" rx="2" />
+</svg>
+<text text-anchor="start" x="109" y="914" fill="#142d46" font-size="24" font-weight="765" data-max="193">Gateway API</text>
+<text text-anchor="middle" x="175" y="959" fill="#6f4bc0" font-size="23" font-weight="665" data-max="0">HTTPRoute</text>
+<rect x="367" y="405" width="632" height="581" rx="24" fill="#e9f1fd" stroke="#acc8ed" stroke-width="2.2" />
+<svg x="392" y="432" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#205cb6" data-icon="blocks" aria-hidden="true">
+  <path d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2" />
+  <rect x="14" y="2" width="8" height="8" rx="1" />
+</svg>
+<text text-anchor="start" x="441" y="460" fill="#142d46" font-size="28" font-weight="780" data-max="189">Amazon EKS</text>
+<text text-anchor="end" x="972" y="458" fill="#205cb6" font-size="22" font-weight="680" data-max="0">Kubernetes  /  EC2</text>
+<rect x="393" y="490" width="581" height="313" rx="18" fill="#ffffff" stroke="#b6cee9" stroke-width="2" />
+<rect x="393" y="490" width="581" height="63" rx="18" fill="#17427b" stroke="none" stroke-width="2" />
+<rect x="393" y="519" width="581" height="34" rx="0" fill="#17427b" stroke="none" stroke-width="2" />
+<svg x="411" y="506" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#b8dcff" data-icon="server" aria-hidden="true">
+  <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
+  <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
+  <line x1="6" x2="6.01" y1="6" y2="6" />
+  <line x1="6" x2="6.01" y1="18" y2="18" />
+</svg>
+<text text-anchor="start" x="454" y="530" fill="#ffffff" font-size="23" font-weight="745" data-max="297">Java 25  /  Spring Boot 4.1.3</text>
+<text text-anchor="end" x="950" y="529" fill="#e7f3ff" font-size="20" font-weight="675" data-max="0">HPA  /  Pod 4개 예시</text>
+<rect x="410" y="573" width="264" height="117" rx="17" fill="#ffffff" stroke="#bfd5ef" stroke-width="1.8" />
+<text text-anchor="middle" x="542" y="605" fill="#205cb6" font-size="22" font-weight="700" data-max="0">가용 영역 A</text>
+<g transform="translate(464 642) scale(0.42)">
+<g transform="translate(0 36) scale(1)">
+<path d="M-65 -13L9 -38L66 -15L-7 12Z" stroke-linecap="round" stroke-linejoin="round" fill="#bed6fa" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-65 -13L-7 12V42L-65 16Z" stroke-linecap="round" stroke-linejoin="round" fill="#205cb6" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-7 12L66 -15V15L-7 42Z" stroke-linecap="round" stroke-linejoin="round" fill="#ffffff" stroke="#205cb6" stroke-width="2.7" />
+<circle cx="48" cy="6" r="4" fill="#205cb6"/>
+<circle cx="35" cy="11" r="3.5" fill="#205cb6"/>
+<path d="M-52 3l25 11" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ffffff" stroke-width="3" />
+</g>
+<g transform="translate(0 0) scale(1)">
+<path d="M-65 -13L9 -38L66 -15L-7 12Z" stroke-linecap="round" stroke-linejoin="round" fill="#bed6fa" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-65 -13L-7 12V42L-65 16Z" stroke-linecap="round" stroke-linejoin="round" fill="#205cb6" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-7 12L66 -15V15L-7 42Z" stroke-linecap="round" stroke-linejoin="round" fill="#ffffff" stroke="#205cb6" stroke-width="2.7" />
+<circle cx="48" cy="6" r="4" fill="#205cb6"/>
+<circle cx="35" cy="11" r="3.5" fill="#205cb6"/>
+<path d="M-52 3l25 11" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ffffff" stroke-width="3" />
+</g>
+</g>
+<g transform="translate(528 642) scale(0.42)">
+<g transform="translate(0 36) scale(1)">
+<path d="M-65 -13L9 -38L66 -15L-7 12Z" stroke-linecap="round" stroke-linejoin="round" fill="#bed6fa" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-65 -13L-7 12V42L-65 16Z" stroke-linecap="round" stroke-linejoin="round" fill="#205cb6" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-7 12L66 -15V15L-7 42Z" stroke-linecap="round" stroke-linejoin="round" fill="#ffffff" stroke="#205cb6" stroke-width="2.7" />
+<circle cx="48" cy="6" r="4" fill="#205cb6"/>
+<circle cx="35" cy="11" r="3.5" fill="#205cb6"/>
+<path d="M-52 3l25 11" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ffffff" stroke-width="3" />
+</g>
+<g transform="translate(0 0) scale(1)">
+<path d="M-65 -13L9 -38L66 -15L-7 12Z" stroke-linecap="round" stroke-linejoin="round" fill="#bed6fa" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-65 -13L-7 12V42L-65 16Z" stroke-linecap="round" stroke-linejoin="round" fill="#205cb6" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-7 12L66 -15V15L-7 42Z" stroke-linecap="round" stroke-linejoin="round" fill="#ffffff" stroke="#205cb6" stroke-width="2.7" />
+<circle cx="48" cy="6" r="4" fill="#205cb6"/>
+<circle cx="35" cy="11" r="3.5" fill="#205cb6"/>
+<path d="M-52 3l25 11" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ffffff" stroke-width="3" />
+</g>
+</g>
+<text text-anchor="start" x="567" y="656" fill="#142d46" font-size="23" font-weight="725" data-max="0">Pod</text>
+<circle cx="635" cy="648" r="7" fill="#08785f"/>
+<rect x="693" y="573" width="264" height="117" rx="17" fill="#ffffff" stroke="#bfd5ef" stroke-width="1.8" />
+<text text-anchor="middle" x="825" y="605" fill="#205cb6" font-size="22" font-weight="700" data-max="0">가용 영역 B</text>
+<g transform="translate(747 642) scale(0.42)">
+<g transform="translate(0 36) scale(1)">
+<path d="M-65 -13L9 -38L66 -15L-7 12Z" stroke-linecap="round" stroke-linejoin="round" fill="#bed6fa" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-65 -13L-7 12V42L-65 16Z" stroke-linecap="round" stroke-linejoin="round" fill="#205cb6" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-7 12L66 -15V15L-7 42Z" stroke-linecap="round" stroke-linejoin="round" fill="#ffffff" stroke="#205cb6" stroke-width="2.7" />
+<circle cx="48" cy="6" r="4" fill="#205cb6"/>
+<circle cx="35" cy="11" r="3.5" fill="#205cb6"/>
+<path d="M-52 3l25 11" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ffffff" stroke-width="3" />
+</g>
+<g transform="translate(0 0) scale(1)">
+<path d="M-65 -13L9 -38L66 -15L-7 12Z" stroke-linecap="round" stroke-linejoin="round" fill="#bed6fa" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-65 -13L-7 12V42L-65 16Z" stroke-linecap="round" stroke-linejoin="round" fill="#205cb6" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-7 12L66 -15V15L-7 42Z" stroke-linecap="round" stroke-linejoin="round" fill="#ffffff" stroke="#205cb6" stroke-width="2.7" />
+<circle cx="48" cy="6" r="4" fill="#205cb6"/>
+<circle cx="35" cy="11" r="3.5" fill="#205cb6"/>
+<path d="M-52 3l25 11" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ffffff" stroke-width="3" />
+</g>
+</g>
+<g transform="translate(811 642) scale(0.42)">
+<g transform="translate(0 36) scale(1)">
+<path d="M-65 -13L9 -38L66 -15L-7 12Z" stroke-linecap="round" stroke-linejoin="round" fill="#bed6fa" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-65 -13L-7 12V42L-65 16Z" stroke-linecap="round" stroke-linejoin="round" fill="#205cb6" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-7 12L66 -15V15L-7 42Z" stroke-linecap="round" stroke-linejoin="round" fill="#ffffff" stroke="#205cb6" stroke-width="2.7" />
+<circle cx="48" cy="6" r="4" fill="#205cb6"/>
+<circle cx="35" cy="11" r="3.5" fill="#205cb6"/>
+<path d="M-52 3l25 11" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ffffff" stroke-width="3" />
+</g>
+<g transform="translate(0 0) scale(1)">
+<path d="M-65 -13L9 -38L66 -15L-7 12Z" stroke-linecap="round" stroke-linejoin="round" fill="#bed6fa" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-65 -13L-7 12V42L-65 16Z" stroke-linecap="round" stroke-linejoin="round" fill="#205cb6" stroke="#205cb6" stroke-width="2.7" />
+<path d="M-7 12L66 -15V15L-7 42Z" stroke-linecap="round" stroke-linejoin="round" fill="#ffffff" stroke="#205cb6" stroke-width="2.7" />
+<circle cx="48" cy="6" r="4" fill="#205cb6"/>
+<circle cx="35" cy="11" r="3.5" fill="#205cb6"/>
+<path d="M-52 3l25 11" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ffffff" stroke-width="3" />
+</g>
+</g>
+<text text-anchor="start" x="850" y="656" fill="#142d46" font-size="23" font-weight="725" data-max="0">Pod</text>
+<circle cx="918" cy="648" r="7" fill="#08785f"/>
+<path d="M684 574V690" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#c8def5" stroke-width="1.8" />
+<svg x="425.5" y="700.5" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#205cb6" data-icon="database" aria-hidden="true">
+  <ellipse cx="12" cy="5" rx="9" ry="3" />
+  <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+  <path d="M3 12a9 3 0 0 0 18 0" />
+</svg>
+<text text-anchor="start" x="465" y="721" fill="#142d46" font-size="21" font-weight="655" data-max="488">Spring MVC  /  Tomcat  /  JPA  ·  JDBC</text>
+<svg x="425.5" y="735.5" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#08785f" data-icon="shield-check" aria-hidden="true">
+  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path d="m9 12 2 2 4-4" />
+</svg>
+<text text-anchor="start" x="465" y="756" fill="#142d46" font-size="21" font-weight="640" data-max="486">준비 확인  /  ALB Readiness Gate</text>
+<svg x="425.5" y="769.5" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#08785f" data-icon="timer" aria-hidden="true">
+  <line x1="10" x2="14" y1="2" y2="2" />
+  <line x1="12" x2="15" y1="14" y2="11" />
+  <circle cx="12" cy="14" r="8" />
+</svg>
+<text text-anchor="start" x="465" y="790" fill="#142d46" font-size="21" font-weight="640" data-max="486">연결 종료 대기  /  비정상 Pod 복구</text>
+<path d="M316 702H334Q348 702 348 688V641Q348 628 360 628H385" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<rect x="393" y="820" width="581" height="67" rx="13" fill="#ffffff" stroke="#b6cee9" stroke-width="1.5" />
+<svg x="413.5" y="839.5" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#205cb6" data-icon="cpu" aria-hidden="true">
+  <path d="M12 20v2" />
+  <path d="M12 2v2" />
+  <path d="M17 20v2" />
+  <path d="M17 2v2" />
+  <path d="M2 12h2" />
+  <path d="M2 17h2" />
+  <path d="M2 7h2" />
+  <path d="M20 12h2" />
+  <path d="M20 17h2" />
+  <path d="M20 7h2" />
+  <path d="M7 20v2" />
+  <path d="M7 2v2" />
+  <rect x="4" y="4" width="16" height="16" rx="2" />
+  <rect x="8" y="8" width="8" height="8" rx="1" />
+</svg>
+<text text-anchor="start" x="454" y="862" fill="#142d46" font-size="23" font-weight="740" data-max="0">Karpenter</text>
+<text text-anchor="start" x="579" y="862" fill="#415b70" font-size="20" font-weight="605" data-max="0">노드 확장</text>
+<path d="M690 835V871" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#d1dfe8" stroke-width="2" />
+<text text-anchor="start" x="715" y="862" fill="#142d46" font-size="23" font-weight="740" data-max="0">PDB</text>
+<text text-anchor="start" x="777" y="862" fill="#415b70" font-size="20" font-weight="645" data-max="184">자발적 중단 제한</text>
+<rect x="393" y="902" width="581" height="64" rx="13" fill="#ffffff" stroke="#b6cee9" stroke-width="1.5" />
+<svg x="413.5" y="919.5" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#205cb6" data-icon="key-round" aria-hidden="true">
+  <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+  <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+</svg>
+<text text-anchor="start" x="454" y="942" fill="#142d46" font-size="22" font-weight="710" data-max="198">EKS Pod Identity</text>
+<path d="M663 935H713" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3" class="link" marker-end="url(#tip205cb6)" stroke-dasharray="9 9" />
+<text text-anchor="start" x="729" y="942" fill="#142d46" font-size="22" font-weight="690" data-max="222">Secrets Manager</text>
+<rect x="1092" y="410" width="306" height="245" rx="19" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="1092" y="405" width="306" height="245" rx="19" fill="#ffffff" stroke="#b5dacf" stroke-width="2" />
+<g transform="translate(1135 453) scale(0.67)">
+<path d="M-34 -25L-34 22C-34 43 34 43 34 22V-25Z" stroke-linecap="round" stroke-linejoin="round" fill="#e1f6ef" stroke="#08785f" stroke-width="3" />
+<ellipse cx="0" cy="-25" rx="34" ry="13" fill="#fff" stroke="#08785f" stroke-width="3"/>
+<path d="M-34 -3C-34 17 34 17 34 -3 M-34 13C-34 33 34 33 34 13" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3" />
+</g>
+<text text-anchor="start" x="1175" y="449" fill="#142d46" font-size="25" font-weight="765" data-max="215">Amazon RDS</text>
+<text text-anchor="start" x="1175" y="480" fill="#415b70" font-size="22" font-weight="635" data-max="0">PostgreSQL</text>
+<rect x="1109" y="500" width="272" height="46" rx="11" fill="#e1f6ef" stroke="none" stroke-width="2" />
+<text text-anchor="middle" x="1245" y="531" fill="#08785f" font-size="21" font-weight="690" data-max="259">RDS Proxy  /  연결 풀</text>
+<text text-anchor="middle" x="1245" y="580" fill="#142d46" font-size="22" font-weight="675" data-max="0">Multi-AZ  /  자동 전환</text>
+<text text-anchor="middle" x="1245" y="619" fill="#415b70" font-size="21" font-weight="620" data-max="0">자동 백업  /  시점 복구</text>
+<path d="M981 569H1024Q1038 569 1038 555V537Q1038 523 1052 523H1085" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" marker-start="url(#tip08785f)" />
+<text text-anchor="middle" x="1042" y="501" fill="#08785f" font-size="21" font-weight="710" data-max="0">SQL</text>
+<rect x="1092" y="680" width="306" height="143" rx="19" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="1092" y="675" width="306" height="143" rx="19" fill="#ffffff" stroke="#b5dacf" stroke-width="2" />
+<g transform="translate(1134 721) scale(0.79)">
+<path d="M-32 -23L-23 29C-21 41 21 41 23 29L32 -23Z" stroke-linecap="round" stroke-linejoin="round" fill="#cef1de" stroke="#08785f" stroke-width="3.2" />
+<ellipse cx="0" cy="-23" rx="32" ry="11.5" fill="#fff" stroke="#08785f" stroke-width="3.2"/>
+<ellipse cx="0" cy="-23" rx="22" ry="6" fill="#83d6aa"/>
+<path d="M0 -6L13 0V13L0 20L-13 13V0Z" stroke-linecap="round" stroke-linejoin="round" fill="#ffffff" stroke="#08785f" stroke-width="2.5" />
+<path d="M-12 1L0 7L12 1M0 7V19" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="2.5" />
+</g>
+<text text-anchor="start" x="1175" y="728" fill="#142d46" font-size="26" font-weight="765" data-max="205">Amazon S3</text>
+<text text-anchor="middle" x="1245" y="767" fill="#142d46" font-size="21" font-weight="675" data-max="0">첨부파일  /  회차 자료</text>
+<text text-anchor="middle" x="1245" y="798" fill="#08785f" font-size="20" font-weight="645" data-max="0">비공개  /  버전 관리</text>
+<path d="M981 645H1024Q1038 645 1038 659V706Q1038 720 1052 720H1085" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" marker-start="url(#tip08785f)" />
+<text text-anchor="middle" x="1041" y="628" fill="#08785f" font-size="20" font-weight="710" data-max="0">파일</text>
+<rect x="1092" y="849" width="306" height="142" rx="19" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="1092" y="844" width="306" height="142" rx="19" fill="#ffffff" stroke="#d6caeb" stroke-width="2" />
+<g transform="translate(1136 891) scale(0.95)">
+<g transform="translate(0 12) scale(1)">
+<path d="M-25 0L0 -12L25 0V6L0 18L-25 6Z" stroke-linecap="round" stroke-linejoin="round" fill="#aa3332" stroke="none" stroke-width="2" />
+<path d="M-25 0L0 -12L25 0L0 12Z" stroke-linecap="round" stroke-linejoin="round" fill="#eb6557" stroke="none" stroke-width="2" />
+<circle cx="0" cy="0" r="3.6" fill="#ffffff"/>
+</g>
+<g transform="translate(0 0) scale(1)">
+<path d="M-25 0L0 -12L25 0V6L0 18L-25 6Z" stroke-linecap="round" stroke-linejoin="round" fill="#aa3332" stroke="none" stroke-width="2" />
+<path d="M-25 0L0 -12L25 0L0 12Z" stroke-linecap="round" stroke-linejoin="round" fill="#eb6557" stroke="none" stroke-width="2" />
+<circle cx="0" cy="0" r="3.6" fill="#ffffff"/>
+</g>
+<g transform="translate(0 -12) scale(1)">
+<path d="M-25 0L0 -12L25 0V6L0 18L-25 6Z" stroke-linecap="round" stroke-linejoin="round" fill="#aa3332" stroke="none" stroke-width="2" />
+<path d="M-25 0L0 -12L25 0L0 12Z" stroke-linecap="round" stroke-linejoin="round" fill="#eb6557" stroke="none" stroke-width="2" />
+<circle cx="0" cy="0" r="3.6" fill="#ffffff"/>
+</g>
+</g>
+<text text-anchor="start" x="1176" y="899" fill="#142d46" font-size="25" font-weight="775" data-max="204">ElastiCache</text>
+<text text-anchor="middle" x="1245" y="938" fill="#142d46" font-size="22" font-weight="665" data-max="0">Redis  /  Multi-AZ</text>
+<text text-anchor="middle" x="1245" y="969" fill="#6f4bc0" font-size="20" font-weight="685" data-max="0">Pub/Sub  /  변경 신호</text>
+<path d="M981 762H1024Q1038 762 1038 776V880Q1038 894 1052 894H1085" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3.6" class="link" marker-end="url(#tip6f4bc0)" marker-start="url(#tip6f4bc0)" />
+<text text-anchor="middle" x="1041" y="928" fill="#6f4bc0" font-size="19" font-weight="710" data-max="0">이벤트</text>
+<rect x="42" y="1019" width="7" height="27" rx="3" fill="#205cb6" stroke="none" stroke-width="2" />
+<text text-anchor="start" x="62" y="1042" fill="#205cb6" font-size="25" font-weight="765" data-max="0">사용자 로그인과 접근 제어</text>
+<text text-anchor="end" x="1396" y="1042" fill="#205cb6" font-size="21" font-weight="670" data-max="0">로그인 콜백  /login/oauth2/code/google</text>
+<rect x="42" y="1074" width="305" height="130" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="42" y="1069" width="305" height="130" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<rect x="61" y="1087" width="52" height="52" rx="14" fill="#eaf2ff" stroke="none" stroke-width="2" />
+<svg x="71" y="1097" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#205cb6" data-icon="key-round" aria-hidden="true">
+  <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+  <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+</svg>
+<text text-anchor="start" x="127" y="1121" fill="#142d46" font-size="25" font-weight="755" data-max="201">Google 로그인</text>
+<text text-anchor="middle" x="194" y="1167" fill="#205cb6" font-size="23" font-weight="680" data-max="0">OAuth 2.0  /  OIDC</text>
+<path d="M453 1123H354" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<path d="M354 1145H453" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<text text-anchor="middle" x="403" y="1107" fill="#205cb6" font-size="19" font-weight="710" data-max="0">인가 코드</text>
+<text text-anchor="middle" x="403" y="1174" fill="#205cb6" font-size="19" font-weight="710" data-max="0">ID 토큰</text>
+<rect x="461" y="1074" width="468" height="130" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="461" y="1069" width="468" height="130" rx="18" fill="#ffffff" stroke="#b6cee9" stroke-width="2" />
+<rect x="475" y="1086" width="52" height="52" rx="14" fill="#e1f6ef" stroke="none" stroke-width="2" />
+<svg x="485" y="1096" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#08785f" data-icon="shield-check" aria-hidden="true">
+  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path d="m9 12 2 2 4-4" />
+</svg>
+<text text-anchor="start" x="538" y="1120" fill="#142d46" font-size="25" font-weight="750" data-max="201">Spring Security</text>
+<rect x="749" y="1090" width="158" height="42" rx="11" fill="#e1f6ef" stroke="none" stroke-width="2" />
+<text text-anchor="middle" x="828" y="1119" fill="#08785f" font-size="21" font-weight="685" data-max="0">토큰 검증</text>
+<text text-anchor="middle" x="695" y="1169" fill="#415b70" font-size="22" font-weight="630" data-max="446">CSRF 토큰  /  팀 멤버십  /  접근 권한</text>
+<path d="M936 1134H1043" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" marker-start="url(#tip205cb6)" />
+<text text-anchor="middle" x="989" y="1115" fill="#205cb6" font-size="21" font-weight="710" data-max="0">JDBC</text>
+<rect x="1051" y="1074" width="347" height="130" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="1051" y="1069" width="347" height="130" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<g transform="translate(1095 1113) scale(0.57)">
+<path d="M-34 -25L-34 22C-34 43 34 43 34 22V-25Z" stroke-linecap="round" stroke-linejoin="round" fill="#e1f6ef" stroke="#08785f" stroke-width="3" />
+<ellipse cx="0" cy="-25" rx="34" ry="13" fill="#fff" stroke="#08785f" stroke-width="3"/>
+<path d="M-34 -3C-34 17 34 17 34 -3 M-34 13C-34 33 34 33 34 13" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3" />
+</g>
+<text text-anchor="start" x="1136" y="1121" fill="#142d46" font-size="25" font-weight="750" data-max="251">Spring Session</text>
+<text text-anchor="middle" x="1224" y="1167" fill="#08785f" font-size="22" font-weight="660" data-max="0">RDS  /  공유 세션</text>
+<rect x="42" y="1231" width="7" height="27" rx="3" fill="#08785f" stroke="none" stroke-width="2" />
+<text text-anchor="start" x="62" y="1254" fill="#08785f" font-size="25" font-weight="765" data-max="0">조회 전략  /  Spring Data JPA + JPQL</text>
+<text text-anchor="end" x="1396" y="1254" fill="#08785f" font-size="21" font-weight="670" data-max="0">Hibernate  ·  N+1 예방  /  다중 컬렉션 조인 분리</text>
+<rect x="42" y="1285" width="309" height="128" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="42" y="1280" width="309" height="128" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<rect x="59" y="1294" width="52" height="52" rx="14" fill="#eaf2ff" stroke="none" stroke-width="2" />
+<svg x="69.5" y="1304.5" width="31" height="31" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#205cb6" data-icon="calendar-days" aria-hidden="true">
+  <path d="M8 2v3" />
+  <path d="M16 2v3" />
+  <rect x="3" y="3" width="18" height="18" rx="2" />
+  <path d="M3 9h18" />
+  <path d="M8 13h.01" />
+  <path d="M12 13h.01" />
+  <path d="M16 13h.01" />
+  <path d="M8 17h.01" />
+  <path d="M12 17h.01" />
+  <path d="M16 17h.01" />
+</svg>
+<text text-anchor="start" x="124" y="1328" fill="#142d46" font-size="23" font-weight="735" data-max="213">일정 목록</text>
+<text text-anchor="middle" x="196.5" y="1364" fill="#415b70" font-size="21" font-weight="625" data-max="281">JPQL  /  DTO 프로젝션</text>
+<text text-anchor="middle" x="196.5" y="1393" fill="#205cb6" font-size="20" font-weight="695" data-max="281">필요한 열만 조회</text>
+<rect x="365" y="1285" width="312" height="128" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="365" y="1280" width="312" height="128" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<rect x="382" y="1294" width="52" height="52" rx="14" fill="#eaf2ff" stroke="none" stroke-width="2" />
+<svg x="392.5" y="1304.5" width="31" height="31" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#205cb6" data-icon="network" aria-hidden="true">
+  <rect x="16" y="16" width="6" height="6" rx="1" />
+  <rect x="2" y="16" width="6" height="6" rx="1" />
+  <rect x="9" y="2" width="6" height="6" rx="1" />
+  <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />
+  <path d="M12 12V8" />
+</svg>
+<text text-anchor="start" x="447" y="1328" fill="#142d46" font-size="23" font-weight="735" data-max="216">회차 상세</text>
+<text text-anchor="middle" x="521" y="1364" fill="#415b70" font-size="21" font-weight="625" data-max="284">회차 → 팀  ·  LAZY 매핑</text>
+<text text-anchor="middle" x="521" y="1393" fill="#205cb6" font-size="20" font-weight="695" data-max="284">다대일  JOIN FETCH</text>
+<rect x="691" y="1285" width="365" height="128" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="691" y="1280" width="365" height="128" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<rect x="708" y="1294" width="52" height="52" rx="14" fill="#e1f6ef" stroke="none" stroke-width="2" />
+<svg x="718.5" y="1304.5" width="31" height="31" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#08785f" data-icon="layers" aria-hidden="true">
+  <path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" />
+  <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" />
+  <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" />
+</svg>
+<text text-anchor="start" x="773" y="1328" fill="#142d46" font-size="23" font-weight="735" data-max="269">회차별 준비물 목록</text>
+<text text-anchor="middle" x="873.5" y="1364" fill="#415b70" font-size="21" font-weight="625" data-max="337">권한 검사  →  회차 ID 페이징</text>
+<text text-anchor="middle" x="873.5" y="1393" fill="#08785f" font-size="20" font-weight="695" data-max="337">일괄 조회  /  meeting_id IN (…)</text>
+<rect x="1070" y="1285" width="328" height="128" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="1070" y="1280" width="328" height="128" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<rect x="1087" y="1294" width="52" height="52" rx="14" fill="#e1f6ef" stroke="none" stroke-width="2" />
+<svg x="1097.5" y="1304.5" width="31" height="31" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#08785f" data-icon="database" aria-hidden="true">
+  <ellipse cx="12" cy="5" rx="9" ry="3" />
+  <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+  <path d="M3 12a9 3 0 0 0 18 0" />
+</svg>
+<text text-anchor="start" x="1152" y="1328" fill="#142d46" font-size="23" font-weight="735" data-max="232">월별 집계</text>
+<text text-anchor="middle" x="1234" y="1364" fill="#415b70" font-size="21" font-weight="625" data-max="300">Spring JDBC  /  SQL</text>
+<text text-anchor="middle" x="1234" y="1393" fill="#08785f" font-size="20" font-weight="695" data-max="300">CTE  ·  UNION ALL</text>
+<rect x="42" y="1429" width="1356" height="51" rx="13" fill="#e7f6f2" stroke="#b5dacf" stroke-width="1.5" />
+<svg x="64" y="1440" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#08785f" data-icon="shield-check" aria-hidden="true">
+  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path d="m9 12 2 2 4-4" />
+</svg>
+<text text-anchor="start" x="108" y="1462" fill="#08785f" font-size="21" font-weight="745" data-max="0">쿼리 회귀 테스트</text>
+<path d="M298 1440V1469" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#b5dacf" stroke-width="2" />
+<text text-anchor="start" x="320" y="1462" fill="#142d46" font-size="21" font-weight="650" data-max="0">Testcontainers  /  PostgreSQL</text>
+<text text-anchor="start" x="645" y="1462" fill="#142d46" font-size="21" font-weight="650" data-max="0">회차 1건 · 50건  →  SELECT 각 2회</text>
+<path d="M1014 1440V1469" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#b5dacf" stroke-width="2" />
+<text text-anchor="start" x="1040" y="1462" fill="#08785f" font-size="21" font-weight="710" data-max="345">EXPLAIN ANALYZE  /  실행 계획</text>
+<g transform="translate(0 272) scale(1)">
+<rect x="42" y="1231" width="7" height="27" rx="3" fill="#08785f" stroke="none" stroke-width="2" />
+<text text-anchor="start" x="62" y="1254" fill="#08785f" font-size="25" font-weight="765" data-max="0">작업 큐와 이벤트 스트림</text>
+<text text-anchor="end" x="1396" y="1254" fill="#08785f" font-size="21" font-weight="670" data-max="0">작업 키  /  이벤트 ID 중복 검사</text>
+<rect x="42" y="1285" width="258" height="364" rx="20" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="42" y="1280" width="258" height="364" rx="20" fill="#ffffff" stroke="#b5dacf" stroke-width="2" />
+<g transform="translate(170 1345) scale(0.88)">
+<path d="M-34 -25L-34 22C-34 43 34 43 34 22V-25Z" stroke-linecap="round" stroke-linejoin="round" fill="#e1f6ef" stroke="#08785f" stroke-width="3" />
+<ellipse cx="0" cy="-25" rx="34" ry="13" fill="#fff" stroke="#08785f" stroke-width="3"/>
+<path d="M-34 -3C-34 17 34 17 34 -3 M-34 13C-34 33 34 33 34 13" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3" />
+</g>
+<text text-anchor="middle" x="171" y="1420" fill="#142d46" font-size="25" font-weight="760" data-max="0">RDS 아웃박스</text>
+<text text-anchor="middle" x="171" y="1463" fill="#415b70" font-size="21" font-weight="640" data-max="0">업무 변경과 발행 기록</text>
+<text text-anchor="middle" x="171" y="1496" fill="#08785f" font-size="21" font-weight="660" data-max="0">한 트랜잭션</text>
+<path d="M66 1520H275" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#d1dfe8" stroke-width="1.6" />
+<svg x="87" y="1564" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#08785f" data-icon="send" aria-hidden="true">
+  <path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z" />
+  <path d="M20.7 3.3 9.34 14.66" />
+</svg>
+<text text-anchor="start" x="131" y="1588" fill="#142d46" font-size="23" font-weight="740" data-max="0">릴레이</text>
+<path d="M307 1365H412" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" />
+<text text-anchor="middle" x="359" y="1347" fill="#08785f" font-size="22" font-weight="710" data-max="0">작업</text>
+<path d="M307 1559H412" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3.6" class="link" marker-end="url(#tip6f4bc0)" />
+<text text-anchor="middle" x="359" y="1541" fill="#6f4bc0" font-size="20" font-weight="710" data-max="0">회차 변경</text>
+<rect x="420" y="1285" width="306" height="172" rx="20" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="420" y="1280" width="306" height="172" rx="20" fill="#ffffff" stroke="#b5dacf" stroke-width="2" />
+<g transform="translate(463 1320) scale(1)">
+<rect x="-19" y="-17" width="38" height="8" rx="3" fill="#6f4bc0" stroke="none" stroke-width="2" />
+<circle cx="-12" cy="-13" r="1.8" fill="#ffffff"/>
+<rect x="-19" y="-4" width="38" height="8" rx="3" fill="#8a63cf" stroke="none" stroke-width="2" />
+<circle cx="-12" cy="0" r="1.8" fill="#ffffff"/>
+<rect x="-19" y="9" width="38" height="8" rx="3" fill="#6f4bc0" stroke="none" stroke-width="2" />
+<circle cx="-12" cy="13" r="1.8" fill="#ffffff"/>
+</g>
+<text text-anchor="start" x="502" y="1329" fill="#142d46" font-size="25" font-weight="750" data-max="212">Amazon SQS</text>
+<text text-anchor="middle" x="573" y="1372" fill="#415b70" font-size="22" font-weight="675" data-max="0">AI 큐  /  푸시 큐</text>
+<rect x="436" y="1392" width="274" height="43" rx="10" fill="#ffedf0" stroke="none" stroke-width="2" />
+<text text-anchor="middle" x="573" y="1421" fill="#a13950" font-size="20" font-weight="720" data-max="0">재시도 초과  →  DLQ</text>
+<path d="M733 1320H821" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" />
+<path d="M733 1414H821" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#08785f" stroke-width="3.6" class="link" marker-end="url(#tip08785f)" />
+<text text-anchor="middle" x="777" y="1374" fill="#08785f" font-size="20" font-weight="710" data-max="0">KEDA</text>
+<rect x="829" y="1280" width="266" height="79" rx="16" fill="#eaf2ff" stroke="#b6cee9" stroke-width="2" />
+<rect x="829" y="1373" width="266" height="79" rx="16" fill="#eaf2ff" stroke="#b6cee9" stroke-width="2" />
+<svg x="845.5" y="1304.5" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#205cb6" data-icon="cpu" aria-hidden="true">
+  <path d="M12 20v2" />
+  <path d="M12 2v2" />
+  <path d="M17 20v2" />
+  <path d="M17 2v2" />
+  <path d="M2 12h2" />
+  <path d="M2 17h2" />
+  <path d="M2 7h2" />
+  <path d="M20 12h2" />
+  <path d="M20 17h2" />
+  <path d="M20 7h2" />
+  <path d="M7 20v2" />
+  <path d="M7 2v2" />
+  <rect x="4" y="4" width="16" height="16" rx="2" />
+  <rect x="8" y="8" width="8" height="8" rx="1" />
+</svg>
+<text text-anchor="start" x="883" y="1327" fill="#142d46" font-size="22" font-weight="730" data-max="0">AI 워커</text>
+<text text-anchor="start" x="987" y="1327" fill="#205cb6" font-size="20" font-weight="675" data-max="0">한도 확인</text>
+<svg x="845.5" y="1398.5" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#205cb6" data-icon="bell-ring" aria-hidden="true">
+  <path d="M10.268 21a2 2 0 0 0 3.464 0" />
+  <path d="M22 8c0-2.3-.8-4.3-2-6" />
+  <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" />
+  <path d="M4 2C2.8 3.7 2 5.7 2 8" />
+</svg>
+<text text-anchor="start" x="883" y="1421" fill="#142d46" font-size="22" font-weight="730" data-max="0">푸시 워커</text>
+<text text-anchor="start" x="987" y="1421" fill="#205cb6" font-size="20" font-weight="675" data-max="0">권한 확인</text>
+<path d="M1102 1320H1164" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<path d="M1102 1414H1164" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#205cb6" stroke-width="3.6" class="link" marker-end="url(#tip205cb6)" />
+<rect x="1172" y="1285" width="226" height="79" rx="17" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="1172" y="1280" width="226" height="79" rx="17" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<svg x="1192" y="1301" width="38" height="38" fill="currentColor" fill-rule="evenodd" viewBox="0 0 24 24" color="#000" data-icon="lobe" aria-hidden="true"><title>OpenAI</title><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"></path></svg>
+<text text-anchor="start" x="1241" y="1328" fill="#142d46" font-size="23" font-weight="750" data-max="150">OpenAI API</text>
+<rect x="1172" y="1378" width="226" height="79" rx="17" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="1172" y="1373" width="226" height="79" rx="17" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<svg x="1194" y="1396" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#205cb6" data-icon="send" aria-hidden="true">
+  <path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z" />
+  <path d="M20.7 3.3 9.34 14.66" />
+</svg>
+<text text-anchor="start" x="1241" y="1421" fill="#142d46" font-size="23" font-weight="750" data-max="150">Web Push</text>
+<rect x="420" y="1477" width="306" height="172" rx="20" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="420" y="1472" width="306" height="172" rx="20" fill="#ffffff" stroke="#cdbdec" stroke-width="2" />
+<g transform="translate(461 1513) scale(1)">
+<path d="M-18 -16H18" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3" />
+<circle cx="-18" cy="-16" r="5.9" fill="#6f4bc0"/>
+<circle cx="-18" cy="-16" r="2.6" fill="#ffffff"/>
+<circle cx="0" cy="-16" r="5.9" fill="#6f4bc0"/>
+<circle cx="0" cy="-16" r="2.6" fill="#ffffff"/>
+<circle cx="18" cy="-16" r="5.9" fill="#6f4bc0"/>
+<circle cx="18" cy="-16" r="2.6" fill="#ffffff"/>
+<path d="M-18 0H18" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3" />
+<circle cx="-18" cy="0" r="5.9" fill="#6f4bc0"/>
+<circle cx="-18" cy="0" r="2.6" fill="#ffffff"/>
+<circle cx="0" cy="0" r="5.9" fill="#6f4bc0"/>
+<circle cx="0" cy="0" r="2.6" fill="#ffffff"/>
+<circle cx="18" cy="0" r="5.9" fill="#6f4bc0"/>
+<circle cx="18" cy="0" r="2.6" fill="#ffffff"/>
+<path d="M-18 16H18" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3" />
+<circle cx="-18" cy="16" r="5.9" fill="#6f4bc0"/>
+<circle cx="-18" cy="16" r="2.6" fill="#ffffff"/>
+<circle cx="0" cy="16" r="5.9" fill="#6f4bc0"/>
+<circle cx="0" cy="16" r="2.6" fill="#ffffff"/>
+<circle cx="18" cy="16" r="5.9" fill="#6f4bc0"/>
+<circle cx="18" cy="16" r="2.6" fill="#ffffff"/>
+</g>
+<text text-anchor="start" x="497" y="1521" fill="#142d46" font-size="25" font-weight="750" data-max="219">Apache Kafka</text>
+<text text-anchor="middle" x="573" y="1564" fill="#6f4bc0" font-size="21" font-weight="675" data-max="0">Amazon MSK  /  다중 AZ</text>
+<text text-anchor="middle" x="573" y="1610" fill="#415b70" font-size="21" font-weight="640" data-max="0">파티션 키  /  회차 ID</text>
+<path d="M733 1512H821" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3.6" class="link" marker-end="url(#tip6f4bc0)" />
+<path d="M733 1605H821" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3.6" class="link" marker-end="url(#tip6f4bc0)" />
+<text text-anchor="middle" x="777" y="1566" fill="#6f4bc0" font-size="20" font-weight="710" data-max="0">구독</text>
+<rect x="829" y="1472" width="266" height="79" rx="16" fill="#f1ecff" stroke="#d7c8f5" stroke-width="2" />
+<rect x="829" y="1565" width="266" height="79" rx="16" fill="#f1ecff" stroke="#d7c8f5" stroke-width="2" />
+<svg x="846" y="1497" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#6f4bc0" data-icon="workflow" aria-hidden="true">
+  <rect width="8" height="8" x="3" y="3" rx="2" />
+  <path d="M7 11v4a2 2 0 0 0 2 2h4" />
+  <rect width="8" height="8" x="13" y="13" rx="2" />
+</svg>
+<text text-anchor="start" x="888" y="1520" fill="#142d46" font-size="22" font-weight="710" data-max="197">실시간 소비자 그룹</text>
+<svg x="846" y="1590" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#6f4bc0" data-icon="layers" aria-hidden="true">
+  <path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" />
+  <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" />
+  <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" />
+</svg>
+<text text-anchor="start" x="888" y="1613" fill="#142d46" font-size="22" font-weight="710" data-max="197">집계 소비자 그룹</text>
+<path d="M1102 1512H1164" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3.6" class="link" marker-end="url(#tip6f4bc0)" />
+<path d="M1102 1605H1164" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#6f4bc0" stroke-width="3.6" class="link" marker-end="url(#tip6f4bc0)" />
+<rect x="1172" y="1477" width="226" height="79" rx="17" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="1172" y="1472" width="226" height="79" rx="17" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<text text-anchor="middle" x="1285" y="1506" fill="#142d46" font-size="22" font-weight="725" data-max="0">Redis  →  SSE</text>
+<text text-anchor="middle" x="1285" y="1535" fill="#6f4bc0" font-size="19" font-weight="660" data-max="0">수신 권한 재확인</text>
+<rect x="1172" y="1570" width="226" height="79" rx="17" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="1172" y="1565" width="226" height="79" rx="17" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<text text-anchor="middle" x="1285" y="1598" fill="#142d46" font-size="22" font-weight="720" data-max="0">회차별 통계</text>
+<text text-anchor="middle" x="1285" y="1628" fill="#6f4bc0" font-size="19" font-weight="660" data-max="0">오프셋 기반 재집계</text>
+<rect x="42" y="1674" width="7" height="27" rx="3" fill="#ac5216" stroke="none" stroke-width="2" />
+<text text-anchor="start" x="62" y="1697" fill="#ac5216" font-size="25" font-weight="765" data-max="0">분산 추적과 장애 대응</text>
+<text text-anchor="end" x="1396" y="1697" fill="#ac5216" font-size="21" font-weight="670" data-max="0">응답 p95  /  오류율  /  큐 적체  /  Kafka 소비 지연</text>
+<rect x="42" y="1728" width="247" height="144" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="42" y="1723" width="247" height="144" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<rect x="61" y="1745" width="52" height="52" rx="14" fill="#eaf2ff" stroke="none" stroke-width="2" />
+<svg x="71" y="1755" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#205cb6" data-icon="blocks" aria-hidden="true">
+  <path d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2" />
+  <rect x="14" y="2" width="8" height="8" rx="1" />
+</svg>
+<text text-anchor="start" x="127" y="1780" fill="#142d46" font-size="24" font-weight="740" data-max="152">앱과 워커</text>
+<text text-anchor="middle" x="165" y="1837" fill="#205cb6" font-size="21" font-weight="645" data-max="0">Trace ID 전파</text>
+<path d="M296 1794H368" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ac5216" stroke-width="3.6" class="link" marker-end="url(#tipac5216)" />
+<rect x="376" y="1728" width="333" height="144" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="376" y="1723" width="333" height="144" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<rect x="391" y="1741" width="52" height="52" rx="14" fill="#f1ecff" stroke="none" stroke-width="2" />
+<svg x="401" y="1751" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#6f4bc0" data-icon="network" aria-hidden="true">
+  <rect x="16" y="16" width="6" height="6" rx="1" />
+  <rect x="2" y="16" width="6" height="6" rx="1" />
+  <rect x="9" y="2" width="6" height="6" rx="1" />
+  <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />
+  <path d="M12 12V8" />
+</svg>
+<text text-anchor="start" x="454" y="1775" fill="#142d46" font-size="24" font-weight="750" data-max="246">OpenTelemetry</text>
+<text text-anchor="middle" x="542" y="1834" fill="#415b70" font-size="22" font-weight="630" data-max="0">Collector  /  OTLP</text>
+<path d="M717 1794H785" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ac5216" stroke-width="3.6" class="link" marker-end="url(#tipac5216)" />
+<rect x="793" y="1728" width="322" height="144" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="793" y="1723" width="322" height="144" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<svg x="814" y="1746" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#08785f" data-icon="timer" aria-hidden="true">
+  <line x1="10" x2="14" y1="2" y2="2" />
+  <line x1="12" x2="15" y1="14" y2="11" />
+  <circle cx="12" cy="14" r="8" />
+</svg>
+<text text-anchor="start" x="855" y="1768" fill="#142d46" font-size="22" font-weight="730" data-max="0">Prometheus</text>
+<text text-anchor="start" x="1046" y="1768" fill="#08785f" font-size="20" font-weight="700" data-max="0">지표</text>
+<svg x="814" y="1782" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#6f4bc0" data-icon="layers" aria-hidden="true">
+  <path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" />
+  <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" />
+  <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" />
+</svg>
+<text text-anchor="start" x="855" y="1804" fill="#142d46" font-size="22" font-weight="730" data-max="0">Loki</text>
+<text text-anchor="start" x="1046" y="1804" fill="#6f4bc0" font-size="20" font-weight="700" data-max="0">로그</text>
+<svg x="814" y="1818" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#205cb6" data-icon="workflow" aria-hidden="true">
+  <rect width="8" height="8" x="3" y="3" rx="2" />
+  <path d="M7 11v4a2 2 0 0 0 2 2h4" />
+  <rect width="8" height="8" x="13" y="13" rx="2" />
+</svg>
+<text text-anchor="start" x="855" y="1840" fill="#142d46" font-size="22" font-weight="730" data-max="0">Tempo</text>
+<text text-anchor="start" x="1046" y="1840" fill="#205cb6" font-size="20" font-weight="700" data-max="0">추적</text>
+<path d="M1122 1794H1180" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ac5216" stroke-width="3.6" class="link" marker-end="url(#tipac5216)" />
+<rect x="1188" y="1728" width="210" height="144" rx="18" fill="#e4ebf1" stroke="none" stroke-width="2" />
+<rect x="1188" y="1723" width="210" height="144" rx="18" fill="#ffffff" stroke="#d1dfe8" stroke-width="2" />
+<text text-anchor="middle" x="1293" y="1766" fill="#142d46" font-size="23" font-weight="740" data-max="0">Grafana</text>
+<text text-anchor="middle" x="1293" y="1802" fill="#142d46" font-size="22" font-weight="715" data-max="0">Alertmanager</text>
+<text text-anchor="middle" x="1293" y="1840" fill="#ac5216" font-size="20" font-weight="660" data-max="0">대시보드와 경보</text>
+<rect x="42" y="1908" width="1356" height="82" rx="16" fill="#fff3e4" stroke="#ecd3b1" stroke-width="1.5" />
+<svg x="67" y="1933" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#ac5216" data-icon="shield-check" aria-hidden="true">
+  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path d="m9 12 2 2 4-4" />
+</svg>
+<text text-anchor="start" x="117" y="1957" fill="#ac5216" font-size="24" font-weight="755" data-max="0">배포 이상</text>
+<path d="M271 1949H345" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ac5216" stroke-width="3.6" class="link" marker-end="url(#tipac5216)" />
+<text text-anchor="start" x="375" y="1957" fill="#142d46" font-size="23" font-weight="695" data-max="0">배포 중단</text>
+<path d="M535 1949H610" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ac5216" stroke-width="3.6" class="link" marker-end="url(#tipac5216)" />
+<text text-anchor="start" x="639" y="1957" fill="#142d46" font-size="23" font-weight="695" data-max="0">운영자 승인</text>
+<path d="M811 1949H887" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ac5216" stroke-width="3.6" class="link" marker-end="url(#tipac5216)" />
+<text text-anchor="start" x="915" y="1957" fill="#142d46" font-size="23" font-weight="695" data-max="0">이전 이미지 롤백</text>
+<path d="M1134 1949H1208" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#ac5216" stroke-width="3.6" class="link" marker-end="url(#tipac5216)" />
+<text text-anchor="start" x="1232" y="1957" fill="#142d46" font-size="23" font-weight="695" data-max="158">상태 재검증</text>
+</g>
+<metadata>The third-party symbols identify technologies in the diagram. No affiliation or sponsorship is implied. Each trademark belongs to its respective owner. Spring and Spring Boot are trademarks of Broadcom Inc. and/or its subsidiaries. Docker is a trademark of Docker, Inc. PostgreSQL is a registered trademark of the PostgreSQL Community Association of Canada. OpenAI and its logo belong to OpenAI. Android is a trademark of Google LLC. Apache Tomcat is a trademark of the Apache Software Foundation.
+
+React (Devicon)  https://github.com/devicons/devicon/blob/master/icons/react/react-original.svg
+TypeScript (Devicon)  https://github.com/devicons/devicon/blob/master/icons/typescript/typescript-original.svg
+Supabase (Devicon)  https://github.com/devicons/devicon/blob/master/icons/supabase/supabase-original.svg
+Render (Simple Icons)  https://github.com/simple-icons/simple-icons/blob/develop/icons/render.svg
+WebRTC (Simple Icons)  https://github.com/simple-icons/simple-icons/blob/develop/icons/webrtc.svg
+OpenAI (Lobe Icons)  https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/openai.svg
+container (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/container.svg
+server (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/server.svg
+key-round (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/key-round.svg
+bell-ring (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/bell-ring.svg
+calendar-days (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/calendar-days.svg
+shield-check (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/shield-check.svg
+timer (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/timer.svg
+audio-lines (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/audio-lines.svg
+network (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/network.svg
+cpu (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/cpu.svg
+monitor-smartphone (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/monitor-smartphone.svg
+workflow (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/workflow.svg
+database (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/database.svg
+blocks (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/blocks.svg
+layers (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/layers.svg
+send (Lucide)  https://github.com/lucide-icons/lucide/blob/main/icons/send.svg
+
+Devicon / MIT
+React, TypeScript, Supabase
+https://github.com/devicons/devicon/blob/master/LICENSE
+
+The MIT License (MIT)
+
+Copyright (c) 2015 konpa
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+Simple Icons / CC0 1.0
+Render, WebRTC
+https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md
+
+# CC0 1.0 Universal
+
+## Statement of Purpose
+
+The laws of most jurisdictions throughout the world automatically confer exclusive Copyright and Related Rights (defined below) upon the creator and subsequent owner(s) (each and all, an “owner”) of an original work of authorship and/or a database (each, a “Work”).
+
+Certain owners wish to permanently relinquish those rights to a Work for the purpose of contributing to a commons of creative, cultural and scientific works (“Commons”) that the public can reliably and without fear of later claims of infringement build upon, modify, incorporate in other works, reuse and redistribute as freely as possible in any form whatsoever and for any purposes, including without limitation commercial purposes. These owners may contribute to the Commons to promote the ideal of a free culture and the further production of creative, cultural and scientific works, or to gain reputation or greater distribution for their Work in part through the use and efforts of others.
+
+For these and/or other purposes and motivations, and without any expectation of additional consideration or compensation, the person associating CC0 with a Work (the “Affirmer”), to the extent that he or she is an owner of Copyright and Related Rights in the Work, voluntarily elects to apply CC0 to the Work and publicly distribute the Work under its terms, with knowledge of his or her Copyright and Related Rights in the Work and the meaning and intended legal effect of CC0 on those rights.
+
+1. Copyright and Related Rights. A Work made available under CC0 may be protected by copyright and related or neighboring rights (“Copyright and Related Rights”). Copyright and Related Rights include, but are not limited to, the following:
+    1. the right to reproduce, adapt, distribute, perform, display, communicate, and translate a Work;
+    2. moral rights retained by the original author(s) and/or performer(s);
+    3. publicity and privacy rights pertaining to a person’s image or likeness depicted in a Work;
+    4. rights protecting against unfair competition in regards to a Work, subject to the limitations in paragraph 4(i), below;
+    5. rights protecting the extraction, dissemination, use and reuse of data in a Work;
+    6. database rights (such as those arising under Directive 96/9/EC of the European Parliament and of the Council of 11 March 1996 on the legal protection of databases, and under any national implementation thereof, including any amended or successor version of such directive); and
+    7. other similar, equivalent or corresponding rights throughout the world based on applicable law or treaty, and any national implementations thereof.
+
+2. Waiver. To the greatest extent permitted by, but not in contravention of, applicable law, Affirmer hereby overtly, fully, permanently, irrevocably and unconditionally waives, abandons, and surrenders all of Affirmer’s Copyright and Related Rights and associated claims and causes of action, whether now known or unknown (including existing as well as future claims and causes of action), in the Work (i) in all territories worldwide, (ii) for the maximum duration provided by applicable law or treaty (including future time extensions), (iii) in any current or future medium and for any number of copies, and (iv) for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes (the “Waiver”). Affirmer makes the Waiver for the benefit of each member of the public at large and to the detriment of Affirmer’s heirs and successors, fully intending that such Waiver shall not be subject to revocation, rescission, cancellation, termination, or any other legal or equitable action to disrupt the quiet enjoyment of the Work by the public as contemplated by Affirmer’s express Statement of Purpose.
+
+3. Public License Fallback. Should any part of the Waiver for any reason be judged legally invalid or ineffective under applicable law, then the Waiver shall be preserved to the maximum extent permitted taking into account Affirmer’s express Statement of Purpose. In addition, to the extent the Waiver is so judged Affirmer hereby grants to each affected person a royalty-free, non transferable, non sublicensable, non exclusive, irrevocable and unconditional license to exercise Affirmer’s Copyright and Related Rights in the Work (i) in all territories worldwide, (ii) for the maximum duration provided by applicable law or treaty (including future time extensions), (iii) in any current or future medium and for any number of copies, and (iv) for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes (the “License”). The License shall be deemed effective as of the date CC0 was applied by Affirmer to the Work. Should any part of the License for any reason be judged legally invalid or ineffective under applicable law, such partial invalidity or ineffectiveness shall not invalidate the remainder of the License, and in such case Affirmer hereby affirms that he or she will not (i) exercise any of his or her remaining Copyright and Related Rights in the Work or (ii) assert any associated claims and causes of action with respect to the Work, in either case contrary to Affirmer’s express Statement of Purpose.
+
+4. Limitations and Disclaimers.
+    1. No trademark or patent rights held by Affirmer are waived, abandoned, surrendered, licensed or otherwise affected by this document.
+    2. Affirmer offers the Work as-is and makes no representations or warranties of any kind concerning the Work, express, implied, statutory or otherwise, including without limitation warranties of title, merchantability, fitness for a particular purpose, non infringement, or the absence of latent or other defects, accuracy, or the present or absence of errors, whether or not discoverable, all to the greatest extent permissible under applicable law.
+    3. Affirmer disclaims responsibility for clearing rights of other persons that may apply to the Work or any use thereof, including without limitation any person’s Copyright and Related Rights in the Work. Further, Affirmer disclaims responsibility for obtaining any necessary consents, permissions or other rights required for any use of the Work.
+    4. Affirmer understands and acknowledges that Creative Commons is not a party to this document and has no duty or obligation with respect to this CC0 or use of the Work.
+
+For more information, please see &lt;https://creativecommons.org/publicdomain/zero/1.0&gt;.
+
+
+Lobe Icons / MIT
+OpenAI
+https://github.com/lobehub/lobe-icons/blob/master/LICENSE
+
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+Lucide / ISC / MIT
+container, server, key-round, bell-ring, calendar-days, shield-check, timer, audio-lines, network, cpu, monitor-smartphone, workflow, database, blocks, layers, send
+https://github.com/lucide-icons/lucide/blob/main/LICENSE
+
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+</metadata></svg>

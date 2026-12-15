@@ -86,16 +86,24 @@ Google로 로그인해 **오늘**을 열어 보세요. 혼자서도 바로 시�
 
 ### 화면에서 서버까지
 
-Android 앱은 TWA로 웹과 같은 플래너 화면을 엽니다. React 19와 TypeScript로 만든 화면을 Vite로 빌드해 Spring Boot 실행 JAR에 담습니다. Render의 로드밸런서가 HTTPS 연결을 받아 HTTP로 전달합니다. Docker 컨테이너 하나에서 화면과 API를 같은 도메인으로 제공합니다.
+[오늘 화면](https://oneul-shareroom.onrender.com/today)을 열면 브라우저가 HTML과 화면 파일을 받습니다. React는 로그인 상태를 확인한 뒤 오늘의 일정과 할 일을 요청합니다.
 
-<picture>
-  <source media="(max-width: 767px)" srcset="docs/readme/architecture-mobile.svg">
-  <img src="docs/readme/architecture.svg" alt="웹과 Android의 요청은 Render를 거쳐 Spring Boot로 들어갑니다. 앱은 Google로 사용자를 인증하고 Supabase PostgreSQL에 데이터를 저장합니다. AI 작업과 알림은 같은 앱에서 처리하며 통화 음성과 화면은 참가자가 WebRTC로 주고받습니다.">
-</picture>
+[![웹 요청과 응답 · 오늘 화면의 DNS 조회와 HTTPS 연결, HTML 응답, 세션 확인, 일정 조회와 JSON 응답 순서](docs/architecture/network-roundtrip.svg)](docs/architecture/network-roundtrip.svg)
 
-[구성도 크게 보기](docs/readme/architecture.svg) | [상세 아키텍처 Wiki](https://github.com/ljh8450/oneul-shareroom/wiki/서비스-아키텍처) | [Docker 빌드](Dockerfile) | [서버 의존성](backend/build.gradle) | [로컬 실행](#로컬-실행)
+[상세 아키텍처 Wiki](https://github.com/ljh8450/oneul-shareroom/wiki/서비스-아키텍처) | [Docker 빌드](Dockerfile) | [서버 의존성](backend/build.gradle) | [Flyway](backend/src/main/resources/db/migration) | [유입과 활동 지표](docs/search-performance.md) | [로컬 실행](#로컬-실행)
 
-Google OIDC로 사용자를 확인한 뒤 Spring Session JDBC로 로그인 세션을 관리합니다. 세션과 서비스 데이터는 Supabase의 PostgreSQL에 저장합니다. [Flyway 마이그레이션](backend/src/main/resources/db/migration)으로 스키마 변경 순서를 관리합니다.
+[![프론트엔드 현재 운영 · Cloudflare 공개 가이드와 동의 기반 GA4, Render에서 제공하는 웹·Android 앱과 Google 로그인 및 WebRTC 경로](docs/architecture/frontend-current.svg)](docs/architecture/frontend-current.svg)
+
+[![백엔드 현재 운영 · 한 컨테이너 안의 Spring Boot와 PostgreSQL, 외부 API, 마스터 전용 유입과 활동 통계](docs/architecture/backend-current.svg)](docs/architecture/backend-current.svg)
+
+<details>
+<summary>고가용성과 대규모 트래픽을 위한 확장 설계안 보기 · 프론트엔드와 백엔드</summary>
+
+[![프론트엔드 확장 설계안 · 점진 배포와 복구, 공개 가이드와 개인 화면의 캐시·보안 정책, 웹 성능과 오류 관측](docs/architecture/frontend-future.svg)](docs/architecture/frontend-future.svg)
+
+[![백엔드 확장 설계안 · 가용 영역별 Kubernetes 배포와 RDS, JPA·JPQL 조회 최적화, SQS 작업과 Kafka 이벤트 처리](docs/architecture/backend-future.svg)](docs/architecture/backend-future.svg)
+
+</details>
 
 ### 하루를 따라가는 데이터
 
