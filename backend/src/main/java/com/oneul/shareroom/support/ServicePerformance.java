@@ -45,6 +45,7 @@ public class ServicePerformance {
     }
 
     void recordEntry(Channel channel) {
+        if (channel == Channel.BLACKMANGO) return;
         measure(() -> db.update("""
                 INSERT INTO service_entries(entry_day, channel, visits) VALUES (?, ?, 1)
                 ON CONFLICT (entry_day, channel) DO UPDATE SET visits = service_entries.visits + 1
@@ -52,6 +53,7 @@ public class ServicePerformance {
     }
 
     void recordVisitor(Channel source, UUID visitor) {
+        if (source == Channel.BLACKMANGO) return;
         measure(() -> db.update("""
                 INSERT INTO service_channel_visitors(entry_day, channel, visitor_hash)
                 VALUES (?, ?, sha256(uuid_send(?))) ON CONFLICT DO NOTHING
@@ -60,9 +62,15 @@ public class ServicePerformance {
 
     private static final String SOURCE = "signupWindowSource";
     private static final String VISIT = "signupWindowStart";
-    private static final long WINDOW_MILLIS = 30 * 60_000L;
+    static final long WINDOW_MILLIS = 30 * 60_000L;
+
+    static void cancelVisit(HttpSession session) {
+        session.removeAttribute(SOURCE);
+        session.removeAttribute(VISIT);
+    }
 
     void startVisit(HttpSession session, Channel channel) {
+        if (channel == Channel.BLACKMANGO) return;
         measure(() -> {
             long now = clock.millis();
             if (session.getAttribute(VISIT) instanceof Long start && now - start < WINDOW_MILLIS) return;
@@ -84,9 +92,8 @@ public class ServicePerformance {
         measure(() -> {
             Object marker = session.getAttribute(VISIT);
             Object channel = session.getAttribute(SOURCE);
-            session.removeAttribute(SOURCE);
-            session.removeAttribute(VISIT);
-            if (!(marker instanceof Long start) || !created) return;
+            cancelVisit(session);
+            if (!(marker instanceof Long start) || !created || Channel.BLACKMANGO.name().equals(channel)) return;
             long elapsed = clock.millis() - start;
             if (elapsed < 0 || elapsed >= WINDOW_MILLIS) return;
             var day = LocalDate.ofInstant(Instant.ofEpochMilli(start), SEOUL);
@@ -153,7 +160,7 @@ public class ServicePerformance {
                 }, since, end.minusDays(28), end.minusDays(1));
         var rows = new java.util.EnumMap<Channel,Acquisition>(Channel.class);
         for (var channel : Channel.values()) {
-            if (channel == Channel.BLACKMANGO || returns.containsKey(channel)) {
+            if (returns.containsKey(channel)) {
                 rows.put(channel, new Acquisition(channel, 0, 0, 0, List.of()));
             }
         }
@@ -171,7 +178,8 @@ public class ServicePerformance {
                     var channel = Channel.valueOf(r.getString(1));
                     rows.put(channel,new Acquisition(channel,r.getLong(2),r.getLong(3),r.getLong(4),List.of()));
                 }, start, end, start, end);
-        return rows.values().stream().sorted(java.util.Comparator.comparingLong(Acquisition::visitors).reversed())
+        return rows.values().stream().filter(row -> row.channel() != Channel.BLACKMANGO)
+                .sorted(java.util.Comparator.comparingLong(Acquisition::visitors).reversed())
                 .map(row -> new Acquisition(row.channel(),row.visitors(),row.sessions(),row.signups(),
                         List.of(1,7,30).stream().map(d -> returns.getOrDefault(row.channel(),java.util.Map.of())
                                 .getOrDefault(d, cohort(d,since,end,0,0))).toList())).toList();
@@ -220,7 +228,7 @@ public class ServicePerformance {
                 """, (r,n) -> new Day(r.getObject(1,LocalDate.class),r.getLong(2),r.getLong(3)),
                 start, end, start, end, start, range, LocalDate.ofInstant(since, SEOUL));
         var sources = db.query("""
-                SELECT channel, sum(visits) FROM service_entries WHERE entry_day BETWEEN ? AND ?
+                SELECT channel, sum(visits) FROM service_entries WHERE channel <> 'BLACKMANGO' AND entry_day BETWEEN ? AND ?
                 GROUP BY channel ORDER BY sum(visits) DESC, channel
                 """, (r,n) -> new Source(Channel.valueOf(r.getString(1)),r.getLong(2)), start, end);
         var conversion = db.queryForObject("""

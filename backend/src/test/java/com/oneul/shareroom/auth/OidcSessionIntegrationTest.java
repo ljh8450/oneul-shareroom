@@ -651,8 +651,45 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void excludesBlackMangoThroughRefreshAndSuccessfulSignup() throws Exception {
+        var browser = new Browser();
+        var entry = HttpRequest.newBuilder(app("/?utm_source=BlackMango&utm_campaign=open_beta"))
+                .header("Sec-Fetch-Dest","document").header("User-Agent","Chrome").build();
+        String totals = """
+                SELECT (SELECT coalesce(sum(visits),0) FROM service_entries)
+                     + (SELECT coalesce(sum(sessions+signups),0) FROM service_signup_days)
+                     + (SELECT coalesce(sum(sessions+signups),0) FROM service_channel_days)
+                     + (SELECT count(*) FROM service_channel_visitors)
+                """;
+        var before = jdbc.queryForObject(totals,Long.class);
+        var landed = browser.client.send(entry,HttpResponse.BodyHandlers.discarding());
+        assertThat(landed.statusCode()).isEqualTo(200);
+        assertThat(landed.headers().allValues("set-cookie")).noneMatch(v -> v.contains("sr_visitor="));
+        var refresh = HttpRequest.newBuilder(app("/")).header("Sec-Fetch-Dest","document")
+                .header("User-Agent","Chrome").build();
+        browser.client.send(refresh,HttpResponse.BodyHandlers.discarding());
+        signIn(browser,"excluded-signup","제외 검증",landed.headers());
+        browser.client.send(refresh,HttpResponse.BodyHandlers.discarding());
+        browser.client.send(refresh,HttpResponse.BodyHandlers.discarding());
+        assertThat(jdbc.queryForObject(totals,Long.class)).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM service_signup_channels WHERE account_id=?",
+                Long.class,accountId(browser))).isZero();
+        var next = browser.client.send(HttpRequest.newBuilder(app("/?utm_source=bing"))
+                .header("Sec-Fetch-Dest","document").header("User-Agent","Chrome").build(),
+                HttpResponse.BodyHandlers.discarding());
+        assertThat(next.statusCode()).isEqualTo(200);
+        assertThat(next.headers().allValues("set-cookie")).anyMatch(v -> v.contains("sr_visitor="));
+        // The document may arrive before the success-only filter finishes its database writes.
+        String visitors = "SELECT count(*) FROM service_channel_visitors WHERE channel='BING'";
+        var deadline = Instant.now().plusSeconds(3);
+        while (jdbc.queryForObject(visitors,Long.class) == 0 && Instant.now().isBefore(deadline)) Thread.sleep(25);
+        assertThat(jdbc.queryForObject(visitors,Long.class)).isOne();
+        assertThat(jdbc.queryForObject(totals,Long.class)).isEqualTo(before + 2);
+    }
+
+    @Test
     void countsSignupOnceAcrossRefreshAndExistingAccountLogin() throws Exception {
-        var entry = HttpRequest.newBuilder(app("/?utm_source=blackmango&utm_medium=referral&utm_campaign=open_beta")).header("Sec-Fetch-Dest","document")
+        var entry = HttpRequest.newBuilder(app("/?utm_source=naver&utm_medium=referral&utm_campaign=open_beta")).header("Sec-Fetch-Dest","document")
                 .header("User-Agent","Chrome").build();
         var first = new Browser();
         var second = new Browser();
@@ -672,10 +709,10 @@ class OidcSessionIntegrationTest {
         }
         assertThat(jdbc.queryForObject(visits, Long.class)).isEqualTo(before + 2);
         assertThat(jdbc.queryForObject(signups, Long.class)).isEqualTo(converted + 1);
-        assertThat(jdbc.queryForObject("SELECT sum(sessions) FROM service_channel_days WHERE channel='BLACKMANGO'", Long.class)).isEqualTo(2);
-        assertThat(jdbc.queryForObject("SELECT sum(signups) FROM service_channel_days WHERE channel='BLACKMANGO'", Long.class)).isOne();
-        assertThat(jdbc.queryForObject("SELECT channel FROM service_signup_channels WHERE account_id=?",String.class,accountId(first))).isEqualTo("BLACKMANGO");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM service_channel_visitors WHERE channel='BLACKMANGO'",Long.class)).isPositive();
+        assertThat(jdbc.queryForObject("SELECT sum(sessions) FROM service_channel_days WHERE channel='NAVER'", Long.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT sum(signups) FROM service_channel_days WHERE channel='NAVER'", Long.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT channel FROM service_signup_channels WHERE account_id=?",String.class,accountId(first))).isEqualTo("NAVER");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM service_channel_visitors WHERE channel='NAVER'",Long.class)).isPositive();
     }
 
     @Test

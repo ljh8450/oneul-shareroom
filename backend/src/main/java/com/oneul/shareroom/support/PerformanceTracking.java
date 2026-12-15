@@ -2,6 +2,8 @@ package com.oneul.shareroom.support;
 
 import java.io.IOException;
 import java.net.URI;
+import java.time.Clock;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -33,7 +35,11 @@ class PerformanceTracking extends OncePerRequestFilter {
             "POST /api/teams/{teamId}/meetings/{meetingId}/finalize");
     private final ServicePerformance performance;
 
-    PerformanceTracking(ServicePerformance performance) {
+    private static final String EXCLUDED_UNTIL = "skipAttributionUntil";
+    private final Clock clock;
+
+    PerformanceTracking(ServicePerformance performance, Clock clock) {
+        this.clock = clock;
         this.performance = performance;
     }
 
@@ -51,24 +57,23 @@ class PerformanceTracking extends OncePerRequestFilter {
         boolean eligible = entry && agent != null && !BOT.matcher(agent).find()
                 && !"1".equals(req.getHeader("DNT")) && !"1".equals(req.getHeader("Sec-GPC"))
                 && req.getParameter("login") == null;
+        var source = entry ? channel(path, req.getParameter("utm_source"), req.getHeader("Referer"), req.getServerName()) : null;
+        if (eligible && excluded(req, source)) eligible = false;
         var principal = SecurityContextHolder.getContext().getAuthentication();
         // Allocate the existing first-party session before a streamed response commits its headers.
         var visit = eligible && !(principal != null && principal.getPrincipal() instanceof AccountOidcUser)
                 ? req.getSession() : null;
         var existing = entry ? req.getSession(false) : null;
         boolean returning = entry && path.equals("/") && existing != null && existing.getAttribute("skipLoginReturn") != null;
-        UUID visitor = eligible && !returning ? visitorId(req, res) : null;
+        // Consume this before a streamed page commits the session. Only the bare OAuth return is skipped.
+        if (returning) existing.removeAttribute("skipLoginReturn");
+        if (returning && req.getQueryString() == null && req.getParameter("utm_source") == null) eligible = false;
+        UUID visitor = eligible ? visitorId(req, res) : null;
         chain.doFilter(req, res);
         if (res.getStatus() < 200 || res.getStatus() >= 300 || req.isAsyncStarted()) return;
 
         if (entry) {
-            var session = req.getSession(false);
-            if (session != null && session.getAttribute("skipLoginReturn") != null && path.equals("/")) {
-                session.removeAttribute("skipLoginReturn");
-                return;
-            }
             if (!eligible) return;
-            var source = channel(path, req.getParameter("utm_source"), req.getHeader("Referer"), req.getServerName());
             if (visit != null) performance.startVisit(visit, source);
             performance.recordEntry(source);
             if (visitor != null) performance.recordVisitor(source, visitor);
@@ -80,6 +85,27 @@ class PerformanceTracking extends OncePerRequestFilter {
         if (auth != null && auth.getPrincipal() instanceof AccountOidcUser user) {
             performance.recordActivity(user.getAccountId());
         }
+    }
+
+    private boolean excluded(HttpServletRequest req, Channel source) {
+        var campaigns = req.getParameterValues("utm_source");
+        var referrer = channel("/", null, req.getHeader("Referer"), req.getServerName());
+        boolean blocked = "1".equals(req.getParameter("no_analytics"))
+                || (campaigns != null && Arrays.stream(campaigns).anyMatch(v -> "blackmango".equalsIgnoreCase(v.strip())))
+                || referrer == Channel.BLACKMANGO;
+        if (blocked) {
+            var session = req.getSession();
+            ServicePerformance.cancelVisit(session);
+            // Preserve only the expiry. Do not label the account or issue a visitor cookie.
+            session.setAttribute(EXCLUDED_UNTIL, clock.millis() + ServicePerformance.WINDOW_MILLIS);
+            return true;
+        }
+        var session = req.getSession(false);
+        if (session == null || !(session.getAttribute(EXCLUDED_UNTIL) instanceof Long until)) return false;
+        if (clock.millis() < until && (source == Channel.DIRECT
+                || (source == Channel.INVITE && referrer == Channel.DIRECT && campaigns == null))) return true;
+        session.removeAttribute(EXCLUDED_UNTIL);
+        return false;
     }
 
     private static UUID visitorId(HttpServletRequest req, HttpServletResponse res) {
@@ -118,6 +144,7 @@ class PerformanceTracking extends OncePerRequestFilter {
             if (uri.getHost() == null) return Channel.DIRECT;
             String host = uri.getHost().toLowerCase(Locale.ROOT);
             if (host.equalsIgnoreCase(ownHost)) return Channel.DIRECT;
+            if (host.endsWith(".")) host = host.substring(0,host.length()-1);
             if (domain(host,"mangomarket.ai.kr")) return Channel.BLACKMANGO;
             if (domain(host,"gemini.google.com")) return Channel.GEMINI;
             if (domain(host,"google.com","google.co.kr")) return Channel.GOOGLE;

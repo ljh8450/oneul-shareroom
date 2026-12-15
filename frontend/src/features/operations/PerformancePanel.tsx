@@ -17,7 +17,7 @@ type Report = {
   sources: { channel: string; entries: number }[];
 };
 const labels: Record<string,string> = {
-  BLACKMANGO: '검은망고', GOOGLE: 'Google', NAVER: '네이버', BING: 'Bing', CHATGPT: 'ChatGPT', GEMINI: 'Gemini',
+  GOOGLE: 'Google', NAVER: '네이버', BING: 'Bing', CHATGPT: 'ChatGPT', GEMINI: 'Gemini',
   PERPLEXITY: 'Perplexity', COPILOT: 'Copilot', CLAUDE: 'Claude', GITHUB: 'GitHub',
   SOCIAL: '소셜 미디어', INVITE: '팀 초대', ANDROID: 'Android', GUIDE: '서비스 소개',
   OTHER: '기타 외부 사이트', DIRECT: '직접 방문 · 미상',
@@ -32,6 +32,7 @@ function ChannelPerformance({ data }: { data: Report }) {
   return <section className="perf-acquisition" aria-labelledby="channel-heading">
     <h3 id="channel-heading">유입 경로별 성과</h3>
     <p className="team-meta">{stamp(data.channelStartedAt)}부터 수집 · 선택 기간의 고유 방문자와 신규 가입을 비교해요. D1·D7·D30은 어제까지 최근 4주 기준이에요.</p>
+    {data.acquisitions.length === 0 ? <p className="team-meta">아직 집계된 경로별 성과가 없어요.</p> :
     <table aria-label="경로별 방문, 가입과 리텐션">
       <thead><tr>{['경로','방문자','비로그인 진입','신규 가입','가입 전환율','D1','D7','D30'].map(title =>
         <th key={title} scope="col">{title}</th>)}</tr></thead>
@@ -47,7 +48,7 @@ function ChannelPerformance({ data }: { data: Report }) {
             : r.firstSignup > r.lastSignup ? '관찰 중' : '대상 없음'}
         </td>)}
       </tr>)}</tbody>
-    </table>
+    </table>}
     <p className="team-meta">같은 브라우저는 경로별로 한 번씩 세요. 가입 전환율은 신규 가입 수를 비로그인 진입 세션 수로 나눈 값이에요. 가입은 30분 동안 처음 들어온 경로에 반영해요.</p>
     <details><summary>경로별 리텐션 계산 기준</summary>
       <p className="team-meta">기간 선택과 관계없이 어제까지 4주간 가입 후 해당 날짜를 맞은 계정 중 그날 활동한 비율이에요. 아래 숫자는 활동 인원과 대상 인원이에요. 가입 경로를 수집하기 전의 계정과 탈퇴한 계정은 제외해요.</p>

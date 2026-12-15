@@ -2,6 +2,9 @@
 (() => {
   if (location.origin !== 'https://oneul-shareroom-guide.dev-miniberry.workers.dev'
       || !['/', '/daily', '/study'].includes(location.pathname)) return;
+  if (document.documentElement.dataset.skipAnalytics === 'true' ||
+      new URLSearchParams(location.search).get('no_analytics') === '1' ||
+      new URL(document.querySelector('[data-start]').href).searchParams.get('utm_source') === 'blackmango') return;
   const id = 'G-M207PYS2GS';
   const preference = 'guide-analytics-v1';
   const disabled = 'ga-disable-' + id;
