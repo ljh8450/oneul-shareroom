@@ -19,7 +19,7 @@ self.addEventListener('push', event => {
   const preparation = (meeting || inbox) && ['팀장 준비 · 진행 순서와 준비 상태를 확인하세요.', '멤버 준비 · 회차 자료와 내 담당 항목을 확인하세요.'].includes(payload.body);
   event.waitUntil(self.registration.showNotification('오늘, 공유함', {
     body: preparation ? payload.body : validPersonal ? '개인 일정 알림이에요.' : inbox ? '새 알림이 도착했어요.' : '회차가 곧 시작돼요.',
-    icon: '/icons/icon-192.png',
+    icon: '/icons/icon-192.png?v=2',
     tag: payload.tag,
     data: { url: validPersonal ? personal[0] : inbox ? '/inbox' : meeting[0] },
   }));

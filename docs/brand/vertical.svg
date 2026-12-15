@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="480" viewBox="0 0 600 480" role="img" aria-label="오늘, 공유함 · 겹친 하루 · 접힌 모서리">
+<title>오늘, 공유함 · 겹친 하루 · 접힌 모서리</title>
+<g transform="translate(152.61 27.61) scale(2.9478)">
+<defs>
+<linearGradient id="A2v-rear" gradientUnits="userSpaceOnUse" x1="11" y1="15" x2="35" y2="82">
+  <stop offset="0" stop-color="#B0F1A9"/>
+  <stop offset="0.47" stop-color="#7DDEA4"/>
+  <stop offset="1" stop-color="#2AB689"/>
+</linearGradient>
+<radialGradient id="A2v-shade" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(31 47) rotate(11.5) scale(17 48)">
+  <stop stop-color="#055941" stop-opacity=".52"/>
+  <stop offset=".52" stop-color="#056044" stop-opacity=".29"/>
+  <stop offset="1" stop-color="#056347" stop-opacity="0"/>
+</radialGradient>
+<linearGradient id="A2v-front" gradientUnits="userSpaceOnUse" x1="34" y1="15" x2="77" y2="89">
+  <stop offset="0" stop-color="#198C65"/>
+  <stop offset="0.42" stop-color="#106A50"/>
+  <stop offset="1" stop-color="#104534"/>
+</linearGradient>
+<linearGradient id="A2v-edge" gradientUnits="userSpaceOnUse" x1="52" y1="15" x2="80" y2="91">
+  <stop offset="0" stop-color="#ECFFE5" stop-opacity="0.41"/>
+  <stop offset="0.48" stop-color="#D9FFE5" stop-opacity="0.05"/>
+  <stop offset="1" stop-color="#00291D" stop-opacity="0.26"/>
+</linearGradient>
+<clipPath id="A2v-clip"><path d="M20.95 76.2 30.7 27.05C32.3 19.05 38.2 14.6 46.5 15.15L83.15 17.65C87.6 17.95 90.53 19.25 92.8 21.49Q93.35 22.06 92.62 22.39C78.34 29.23 66.76 39.64 54.92 53.42Q54.2 54.26 53.41 53.49L46.87 47.14C41.01 41.42 30.85 50.04 37.21 56.47Q43.53 62.75 49.49 69.08C52.75 72.57 57.15 71.68 60.04 67.57C72.11 50.85 84.7 38.81 96.38 32.62Q97.21 32.15 97.06 33.13L90.92 69.57C89.35 78.68 75.78 94.25 64.18 93.68L32.36 91.56C23.97 91 19.27 84.96 20.95 76.2Z"/></clipPath>
+<linearGradient id="A2v-curl" gradientUnits="userSpaceOnUse" x1="70" y1="73" x2="82" y2="87">
+  <stop offset="0" stop-color="#E1FABC"/>
+  <stop offset="0.34" stop-color="#A6EAA7"/>
+  <stop offset="0.73" stop-color="#4DC792"/>
+  <stop offset="1" stop-color="#218A6D"/>
+</linearGradient>
+<radialGradient id="A2v-under" cx="79.7" cy="82.7" r="15.6" gradientUnits="userSpaceOnUse">
+  <stop stop-color="#003429" stop-opacity=".47"/>
+  <stop offset=".52" stop-color="#002A1B" stop-opacity="0.3"/>
+  <stop offset="1" stop-color="#002A1B" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<path fill="url(#A2v-rear)" d="M3.75 30.2C2.15 22.3 6.25 16.9 13.8 14.85L44.55 6.6C52.1 4.6 58.1 8.28 60.1 16.0L61 20 32 32 26.5 84.9C20.2 84.65 15.2 81.35 13.6 73.8Z"/>
+<path fill="url(#A2v-shade)" d="M3.75 30.2C2.15 22.3 6.25 16.9 13.8 14.85L44.55 6.6C52.1 4.6 58.1 8.28 60.1 16.0L61 20 32 32 26.5 84.9C20.2 84.65 15.2 81.35 13.6 73.8Z"/>
+<path fill="url(#A2v-front)" d="M20.95 76.2 30.7 27.05C32.3 19.05 38.2 14.6 46.5 15.15L83.15 17.65C87.6 17.95 90.53 19.25 92.8 21.49Q93.35 22.06 92.62 22.39C78.34 29.23 66.76 39.64 54.92 53.42Q54.2 54.26 53.41 53.49L46.87 47.14C41.01 41.42 30.85 50.04 37.21 56.47Q43.53 62.75 49.49 69.08C52.75 72.57 57.15 71.68 60.04 67.57C72.11 50.85 84.7 38.81 96.38 32.62Q97.21 32.15 97.06 33.13L90.92 69.57C89.35 78.68 75.78 94.25 64.18 93.68L32.36 91.56C23.97 91 19.27 84.96 20.95 76.2Z"/>
+<path d="M21.24 77.04 31.09 27.25C32.67 19.38 38.36 15.05 46.54 15.57L83.1 18.08C87.31 18.37 90.31 19.63 92.36 21.66" fill="none" stroke="url(#A2v-edge)" stroke-width=".68" stroke-linecap="round" clip-path="url(#A2v-clip)"/>
+<g clip-path="url(#A2v-clip)"><path fill="url(#A2v-under)" d="M60 64H96V99H60Z"/></g>
+<path fill="url(#A2v-curl)" d="M64.18 93.68C68.32 93.16 68.77 88.07 69.78 82.37C70.87 76.19 74.95 72.23 81.64 72.55C85.8 72.75 89.58 73.54 90.92 69.57C89.35 78.68 75.78 94.25 64.18 93.68Z"/>
+<path d="M66.01 92.84C68.51 91.35 69 87.23 69.85 82.51C70.98 76.31 75.05 72.43 81.64 72.72C85.8 72.92 88.13 73.1 89.61 71.6" fill="none" stroke="#FAFFDB" stroke-opacity=".56" stroke-width=".34" stroke-linecap="round"/>
+</g>
+<g transform="translate(59 357.3394) scale(0.9737)">
+<g fill="#143F33">
+<path fill-rule="evenodd" d="M8 32a37 28 0 1 0 74 0a37 28 0 1 0 -74 0 M26 32a19 13 0 1 0 38 0a19 13 0 1 0 -38 0Z"/><rect x="36.5" y="51" width="17" height="31" rx="5.4"/><rect x="1" y="75" width="88" height="16" rx="5.4"/>
+<g transform="translate(5 0) scale(1)">
+<rect x="97" y="3" width="17" height="26" rx="5.4"/><rect x="97" y="17" width="70" height="13.6" rx="5.4"/><rect x="91" y="35" width="82" height="13.6" rx="5.4"/><path d="M104 58.5H162V74.5H104V91H164" fill="none" stroke="#143F33" stroke-width="11.4" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<g transform="translate(7 0) scale(1)">
+<path fill="#119A6C" d="M184.4 85.1C171.4 81.35 175.1 63.1 187.7 63.1C205.7 63.1 202.1 90.6 183.6 100.4C178.2 103.3 175.1 99.1 178.7 94.35Q183 88.85 184.4 85.1Z"/>
+</g>
+<g transform="translate(13 0) scale(1)">
+<rect x="218" y="5" width="70" height="14" rx="5.4"/><rect x="271" y="5" width="17" height="31" rx="5.4"/><rect x="240" y="24" width="17" height="23" rx="5.4"/><rect x="212" y="40" width="82" height="13.6" rx="5.4"/><path fill-rule="evenodd" d="M219 77a34 20.2 0 1 0 68 0a34 20.2 0 1 0 -68 0 M237 77a16 7.6 0 1 0 32 0a16 7.6 0 1 0 -32 0Z"/>
+</g>
+<g transform="translate(18 0) scale(1)">
+<path fill-rule="evenodd" d="M303 28.3a35 24.9 0 1 0 70 0a35 24.9 0 1 0 -70 0 M321 28.3a17 10.9 0 1 0 34 0a17 10.9 0 1 0 -34 0Z"/><rect x="296.5" y="57" width="83" height="15" rx="5.4"/><rect x="313" y="65" width="17" height="30" rx="5.4"/><rect x="346" y="65" width="17" height="30" rx="5.4"/>
+</g>
+<g transform="translate(23 0) scale(1)">
+<rect x="399" y="0" width="18" height="14" rx="5.4"/><rect x="380" y="9" width="55" height="12.2" rx="5.4"/><path fill-rule="evenodd" d="M383 37a24.5 20.8 0 1 0 49 0a24.5 20.8 0 1 0 -49 0 M398 37a9.5 9.2 0 1 0 19 0a9.5 9.2 0 1 0 -19 0Z"/><rect x="439" y="4" width="17" height="54" rx="5.4"/><rect x="448" y="23" width="22" height="14" rx="5.4"/><path fill-rule="evenodd" d="M396.4 61H450.6q5.4 0 5.4 5.4V90.6q0 5.4 -5.4 5.4H396.4q-5.4 0 -5.4 -5.4V66.4q0 -5.4 5.4 -5.4Z M409 74H438V83H409Z"/>
+</g>
+</g>
+</g>
+</svg>

@@ -1,4 +1,9 @@
-# 오늘, 공유함
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/wordmark-light.svg">
+    <img src="frontend/public/icons/wordmark.svg" width="248" alt="오늘, 공유함">
+  </picture>
+</h1>
 
 **나의 계획부터 우리의 약속까지 오늘 하루를 함께하는 플래너**
 
@@ -6,7 +11,7 @@
 
 **오늘**을 열면 내 약속과 팀 모임이 시간순으로 보입니다. 빈 시간에 발표를 준비하고 밤에는 남은 일만 골라 내일로 옮기세요.
 
-[오픈 베타 시작](https://oneul-shareroom.onrender.com/) | [모바일 화면](#모바일-시연) | [기술과 구조](#기술과-구조)
+[오픈 베타 시작](https://oneul-shareroom.onrender.com/) | [모바일 화면](#모바일-시연) | [기술과 구조](#기술과-구조) | [로고와 소개 이미지](docs/brand/README.md)
 
 <picture>
   <source media="(max-width: 767px)" srcset="docs/readme/day-mobile.png">

@@ -37,44 +37,11 @@ button, a {
   padding-block: 2rem 4rem;
 }
 
-.site-header {
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  font-size: 1.12rem;
-  font-weight: 750;
-  letter-spacing: -0.045em;
-}
-
-.brand-mark {
-  position: relative;
-  width: 2rem;
+.brand-logo {
+  display: block;
+  width: auto;
   height: 2rem;
-  border-radius: 0.6rem;
-  background: #205140;
-}
-
-.brand-mark::before,
-.brand-mark::after {
-  position: absolute;
-  width: 0.65rem;
-  height: 0.86rem;
-  border-radius: 0.16rem;
-  content: '';
-}
-
-.brand-mark::before {
-  top: 0.49rem;
-  left: 0.57rem;
-  background: #b6dca6;
-  transform: rotate(-15deg);
-}
-
-.brand-mark::after {
-  top: 0.62rem;
-  left: 0.79rem;
-  background: #f3f8e9;
-  transform: rotate(12deg);
+  max-width: 100%;
 }
 
 .auth-layout {
