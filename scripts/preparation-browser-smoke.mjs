@@ -38,7 +38,7 @@ export async function exercisePreparationAddition({ page, signIn, expire, addres
   const member = await page(mobile);
   const desktopMember = await page(desktop);
   await Promise.all([[leader, 'a'], [mobileLeader, 'a'], [member, 'b'], [desktopMember, 'b']].map(async ([tab, account]) => {
-    await tab.goto(address);
+    await tab.goto(address + '/teams');
     await signIn(tab, account);
     await heading(tab, '내 팀').waitFor();
   }));

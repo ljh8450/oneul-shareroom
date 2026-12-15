@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 export async function exerciseEntitlements({ page, signIn, address, oidc, output }) {
   const lead = await page({ width: 390, height: 844 });
   const ops = await page({ width: 1440, height: 900 });
-  await Promise.all([lead.goto(address), ops.goto(address)]);
+  await Promise.all([lead.goto(address + '/teams'), ops.goto(address + '/teams')]);
   await Promise.all([signIn(lead, 'repeat-a'), signIn(ops, 'repeat-d')]);
   await Promise.all([lead, ops].map(tab => tab.getByRole('heading', { name: '내 팀', exact: true }).waitFor()));
   const token = (await (await lead.request.get(address + '/api/csrf')).json()).token;

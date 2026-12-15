@@ -15,7 +15,7 @@ const completion = card => role(card, 'checkbox', '완료');
 export async function exerciseRepeatPilot({ page, signIn, address, output, allowExternal }) {
   const accounts = await Promise.all(['a', 'b', 'c', 'd', 'e', 'f'].map(async (account, index) => {
     const tab = await page(index % 2 === 0 ? { width: 1440, height: 900 } : { width: 390, height: 844 });
-    await tab.goto(address);
+    await tab.goto(address + '/teams');
     await signIn(tab, 'repeat-' + account);
     await heading(tab, '내 팀').waitFor();
     assert.equal((await tab.request.get(address + '/api/me')).status(), 200);

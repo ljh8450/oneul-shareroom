@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 export async function exerciseTeamNoticePolicy({ page, signIn, address, oidc, output }) {
   const [leader, member] = await Promise.all(['repeat-e', 'repeat-f'].map(async (account, index) => {
     const tab = await page(index ? { width: 390, height: 844 } : { width: 1280, height: 900 });
-    await tab.goto(address);
+    await tab.goto(address + '/teams');
     await signIn(tab, account);
     await tab.getByRole('heading', { name: '내 팀', exact: true }).waitFor();
     return tab;

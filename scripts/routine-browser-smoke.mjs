@@ -28,7 +28,7 @@ async function holdResponse(tab, path) {
 export async function exerciseRoutines({ page, signIn, address, output }) {
   const [desktop, phone] = await Promise.all([1440, 390].map(async width => {
     const tab = await page({ width, height: width === 390 ? 844 : 900 });
-    await tab.goto(address);
+    await tab.goto(address + '/teams');
     await signIn(tab, 'repeat-d');
     await tab.getByRole('heading', { name: '내 팀', exact: true }).waitFor();
     return tab;

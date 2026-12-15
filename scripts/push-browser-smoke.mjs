@@ -147,7 +147,7 @@ export async function exercisePush({ page, signIn, expire, address, oidc, output
   await mockBrowserPush(member);
   await member.context().grantPermissions(['notifications'], { origin: address });
 
-  await leader.goto(address);
+  await leader.goto(address + '/teams');
   await signIn(leader, 'push-a');
   await heading(leader, '내 팀').waitFor();
   await nav(leader, '알림 설정').click();

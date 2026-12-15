@@ -8,7 +8,7 @@ export type Topic = {
   items: [title: string, steps: string][];
 };
 
-const teams: Destination = ['내 팀 열기', '/'];
+const teams: Destination = ['내 팀 열기', '/teams'];
 const today: Destination = ['오늘 열기', '/today'];
 
 const topics: Topic[] = [

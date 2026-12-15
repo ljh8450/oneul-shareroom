@@ -87,7 +87,7 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
   const accounts = await Promise.all(['repeat-a', 'repeat-b', 'repeat-f'].map(async (account, n) => {
     const tab = await page(n ? { width: 390, height: 844 } : { width: 1440, height: 900 });
     await instrument(tab, address);
-    await tab.goto(address);
+    await tab.goto(address + '/teams');
     await signIn(tab, account);
     await tab.getByRole('heading', { name: '내 팀', exact: true }).waitFor();
     return tab;

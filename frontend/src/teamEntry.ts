@@ -30,7 +30,7 @@ const todayReturn = (path: string) => path === '/today' || (path.startsWith('/to
   && (todayTask.test(path.slice(6)) || todayDate.test(path.slice(6))));
 const teamReturn = (path: string) => {
   const [pathname, hash] = path.split('#');
-  return path === invitePath || path === notificationsPath || path === profilePath || path === inboxPath
+  return path === '/teams' || path === invitePath || path === notificationsPath || path === profilePath || path === inboxPath
     || path === supportPath || path === operationsPath || path === friendsPath
     || personalRoute.test(path) || todayReturn(path) || (teamRoute.test(pathname) && (!hash || hash === 'team-notices'))
     || (meetingRoute.test(pathname) && (!hash || minutesFragment.test('#' + hash)
@@ -43,7 +43,7 @@ export const teamNavigation = 'shareroom:navigate';
 
 export function workspaceLink(url: URL) {
   return url.origin === window.location.origin && !url.search
-    && (url.pathname === '/' || url.pathname === notificationsPath || url.pathname === profilePath || url.pathname === inboxPath
+    && (url.pathname === '/' || url.pathname === '/teams' || url.pathname === notificationsPath || url.pathname === profilePath || url.pathname === inboxPath
       || url.pathname === supportPath || url.pathname === operationsPath || url.pathname === friendsPath
       || personalRoute.test(url.pathname) || todayReturn(url.pathname + url.hash)
       || teamRoute.test(url.pathname) || meetingRoute.test(url.pathname));
@@ -140,7 +140,7 @@ export function readTeamEntry() {
   if (path === operationsPath) return { kind: 'operations' } as const;
   if (path === profilePath) return { kind: 'profile' } as const;
   if (path === friendsPath) return { kind: 'friends' } as const;
-  if (path === '/today') {
+  if (path === '/' || path === '/today') {
     const hash = window.location.hash;
     return { kind: 'today', taskId: todayTask.exec(hash)?.[1].toLowerCase() ?? null,
       date: todayDate.exec(hash)?.[1] ?? null } as const;

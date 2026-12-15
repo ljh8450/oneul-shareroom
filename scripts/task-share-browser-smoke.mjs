@@ -10,7 +10,7 @@ const sharesRegion = scope => scope.getByRole('region', { name: '공유된 할 �
 export async function exerciseTaskSharing({ page, signIn, address, output }) {
   const [owner, member] = await Promise.all(['repeat-a', 'repeat-c'].map(async (fixture, index) => {
     const tab = await page(index ? { width: 390, height: 844 } : { width: 1440, height: 900 });
-    await tab.goto(address);
+    await tab.goto(address + '/teams');
     await signIn(tab, fixture);
     await tab.getByRole('heading', { name: '내 팀', exact: true }).waitFor();
     const { token } = await (await tab.request.get(address + '/api/csrf')).json();

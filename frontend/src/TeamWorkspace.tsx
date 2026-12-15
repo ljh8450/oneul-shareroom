@@ -76,7 +76,7 @@ function Invite({ token, account, checkSession }: {
             {action.busy ? '참여 중' : '초대 수락'}
           </button>
         )}
-        <a className="team-secondary" href="/" onClick={clearInvite}>팀 목록으로</a>
+        <a className="team-secondary" href="/teams" onClick={clearInvite}>팀 목록으로</a>
       </div>
     </section>
   );
@@ -131,7 +131,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
       <div className="workspace-layout">
         <nav className="workspace-nav" aria-label="주요 탐색">
           <a href="/today" aria-current={entry.kind === 'today' ? 'page' : entry.kind === 'personal-reminder' ? 'location' : undefined}><MobileIcon name="today" />오늘</a>
-          <a href="/" aria-current={entry.kind === 'list' ? 'page'
+          <a href="/teams" aria-current={entry.kind === 'list' ? 'page'
             : ['today', 'personal-reminder', 'inbox', 'notifications', 'profile', 'friends', 'support', 'operations'].includes(entry.kind) ? undefined : 'location'}><MobileIcon name="team" />팀</a>
           <a href={friendsPath} aria-label="친구 채팅" aria-current={entry.kind === 'friends' ? 'page' : undefined}>
             <MobileIcon name="chat" /><span>친구<span className="chat-nav-long"> 채팅</span></span>

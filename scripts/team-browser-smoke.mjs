@@ -66,7 +66,7 @@ const server = createServer(async (request, response) => {
   if (pathname.startsWith('/api/') || pathname.startsWith('/oauth2/') || pathname.startsWith('/login/oauth2/')) {
     return relay(request, response);
   }
-  const path = resolve(dist, pathname === '/' || pathname === '/today' || pathname === '/invite'
+  const path = resolve(dist, pathname === '/' || pathname === '/teams' || pathname === '/today' || pathname === '/invite'
     || pathname === '/notifications' || pathname === '/inbox' || pathname === '/support' || pathname === '/operations'
     || pathname === '/profile' || pathname === '/friends' || pathname.startsWith('/personal-reminders/')
     || pathname.startsWith('/teams/')
@@ -167,7 +167,7 @@ try {
       value: { writeText: () => Promise.reject(new Error('Denied for this test.')) },
     });
   });
-  await leader.goto(address);
+  await leader.goto(address + '/teams');
   await signIn(leader, 'a');
   await heading(leader, '내 팀').waitFor();
   await leader.getByText(/아직 참여 중인 팀이 없어요/).waitFor();
