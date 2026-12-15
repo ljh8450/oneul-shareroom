@@ -1,8 +1,14 @@
 import { useCallback, useRef, useState } from 'react';
-import { SeoulDate } from '../../shared/ui/SeoulDate';
+import { DayTime } from '../../shared/ui/SeoulDate';
 import { getReflection, saveReflection } from './routineApi';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
+
+function jumpTo(id: string) {
+  const section = document.getElementById(id);
+  section?.focus({ preventScroll: true });
+  section?.scrollIntoView({ block: 'start' });
+}
 
 export function ReflectionPanel({ schedule, date, editable, accountId, checkSession, reloadToday, dataRevision }: {
   schedule: {id: string; title: string; startsAt: string; origin: string}[];
@@ -26,6 +32,7 @@ export function ReflectionPanel({ schedule, date, editable, accountId, checkSess
     .map(task => [task.id, task.version]));
   const picked = focus ?? data?.reflection?.scheduleIds ?? [];
   const scheduleIds = schedule.filter(item => picked.includes(item.id)).map(item => item.id);
+  const moved = data?.reflection?.movedTaskIds.length ?? 0;
   const selectionChanged = selected.size !== currentSelection.size;
 
   function save() {
@@ -66,19 +73,25 @@ export function ReflectionPanel({ schedule, date, editable, accountId, checkSess
     {error != null && <div><p className="team-error" role="alert">회고를 불러오지 못했어요.</p>
       <button className="team-secondary" type="button" onClick={query.reload}>회고 다시 불러오기</button></div>}
     {data && !error && <>
-      {editable ? <form className="planner-form" onSubmit={event => { event.preventDefault(); save(); }}>
-        {schedule.length > 0 && <fieldset className="planner-fields reflection-items">
+      {editable ? <form className="planner-form reflection-form" onChange={() => setNotice('')}
+        onSubmit={event => { event.preventDefault(); save(); }}>
+        {(schedule.length > 0 || data.candidates.length > 0 || !!moved) && <div className="reflection-jumps" role="group" aria-label="회고 바로가기">
+          {schedule.length > 0 && <button type="button" onClick={() => jumpTo('review-events')}>일정 선택 <b>{scheduleIds.length}/{schedule.length}</b></button>}
+          {data.candidates.length > 0 && <button type="button" onClick={() => jumpTo('move-options')}>이월 후보 <b>{data.candidates.length}개</b></button>}
+          {!!moved && <button type="button" onClick={() => jumpTo('moved-tasks')}>이월 기록 <b>{moved}개</b></button>}
+        </div>}
+        <label htmlFor="reflection-note">회고 메모</label>
+        <textarea id="reflection-note" placeholder="기억할 점이나 다음에 바꾸고 싶은 점" value={note} rows={3} maxLength={1000} onChange={event => setDraft(event.target.value)} />
+        {schedule.length > 0 && <fieldset tabIndex={-1} id="review-events" className="planner-fields reflection-items">
           <legend>돌아볼 일정 · {scheduleIds.length ? scheduleIds.length + '개 선택' : '하루 전체'}</legend>
           {schedule.map(item => <label className="today-check" key={item.id}>
             <input type="checkbox" checked={scheduleIds.includes(item.id)} disabled={action.busy || (scheduleIds.length >= 50 && !scheduleIds.includes(item.id))}
               onChange={e => setFocus(e.target.checked ? [...scheduleIds, item.id] : scheduleIds.filter(id => id !== item.id))} />
-            <span>{item.title}<small>{item.origin} · {new Date(item.startsAt).toLocaleTimeString('ko-KR', {timeZone:'Asia/Seoul', hour:'numeric', minute:'2-digit'})}</small></span>
+            <span>{item.title}<small>{item.origin} · <DayTime value={item.startsAt} date={date} /></small></span>
           </label>)}
         </fieldset>}
         {picked.length > scheduleIds.length && <small role="status">현재 목록에서 빠진 일정은 다시 저장할 때 선택이 해제돼요.</small>}
-        <label htmlFor="reflection-note">회고 메모</label>
-        <textarea id="reflection-note" placeholder="기억할 점이나 다음에 바꾸고 싶은 점" value={note} rows={3} maxLength={1000} onChange={event => setDraft(event.target.value)} />
-        {data.candidates.length ? <fieldset className="planner-fields reflection-items"><legend>다른 날에 할 일 · {currentSelection.size}개 선택</legend>
+        {data.candidates.length ? <fieldset tabIndex={-1} id="move-options" className="planner-fields reflection-items"><legend>다른 날에 할 일 · {currentSelection.size}개 선택</legend>
           <small>체크한 일의 할 날짜만 바뀌어요. 기한과 약속 시간은 그대로예요.</small>
           {data.candidates.map(task => <label key={task.id} className="today-check"><input type="checkbox" aria-label={task.title} checked={currentSelection.has(task.id)}
               disabled={action.busy || query.checking || (currentSelection.size >= 50 && !currentSelection.has(task.id))} onChange={event => {
@@ -86,7 +99,7 @@ export function ReflectionPanel({ schedule, date, editable, accountId, checkSess
                 if (event.target.checked) next.set(task.id, task.version);
                 else next.delete(task.id);
                 setSelected(next);
-              }} /><span>{task.title}<small>{task.dueAt ? <>기한 <SeoulDate value={task.dueAt} /></> : '기한 없음'}</small></span></label>
+              }} /><span>{task.title}<small>{task.dueAt ? <>기한 <DayTime value={task.dueAt} date={date} /></> : '기한 없음'}</small></span></label>
           )}
         </fieldset> : <p className="team-meta">다른 날로 옮길 미완료 할 일이 없어요.</p>}
         {(currentSelection.size > 0 || target !== null) && <>
@@ -102,17 +115,24 @@ export function ReflectionPanel({ schedule, date, editable, accountId, checkSess
           <button type="button" className="team-secondary" disabled={query.checking || action.busy}
             onClick={() => setSelected(currentSelection)}>변경된 선택 해제</button>
         </div>}
-        <div className="team-actions"><button className="team-primary" disabled={action.busy || query.checking || !targetDate || selectionChanged}>
-          {currentSelection.size ? '회고 저장하고 ' + currentSelection.size + '개 옮기기' : '회고 저장'}
-        </button></div>
+        <div className="reflection-save">
+          {notice && <p role="status">{notice}</p>}
+          {action.error != null && <p className="team-error" role="alert">{action.error instanceof TeamApiError && [404, 409].includes(action.error.status)
+            ? '일정이나 할 일이 바뀌었어요. 최신 목록에서 다시 골라 주세요.' : teamErrorMessage(action.error)}</p>}
+
+          {currentSelection.size > 0 && <button type="button" className="team-text-button"
+            aria-label={'이월 날짜 변경 ' + targetDate} onClick={() => jumpTo('reflection-target')}>
+            {targetDate ? targetDate.slice(targetDate.slice(0, 4) === date.slice(0, 4) ? 5 : 0).replaceAll('-', '/') : '날짜'} 변경
+          </button>}
+          <button className="team-primary" disabled={action.busy || query.checking || !targetDate || targetDate < nextDate || selectionChanged}>
+            {currentSelection.size ? '회고 저장하고 ' + currentSelection.size + '개 옮기기' : '회고 저장'}
+          </button>
+        </div>
       </form> : <p>이 날짜의 회고는 당일 이후 작성할 수 있어요.</p>}
-      {!!data.reflection?.movedTaskIds.length && <div className="move-summary">
-        <strong>이월한 할 일 {data.reflection.movedTaskIds.length}건</strong>
-        {data.reflection.movedTasks?.map((task, i) => <div key={i}>{task.title} → {task.targetDate}</div>)}
+      {!!moved && <div id="moved-tasks" tabIndex={-1} className="move-summary">
+        <strong>이월한 할 일 {moved}건</strong>
+        {data.reflection?.movedTasks?.map((task, i) => <div key={i}>{task.title} <time dateTime={task.targetDate}>→ {task.targetDate}</time></div>)}
       </div>}
     </>}
-    {notice && <p role="status">{notice}</p>}
-    {action.error != null && <p className="team-error" role="alert">{action.error instanceof TeamApiError && [404, 409].includes(action.error.status)
-      ? '일정이나 할 일이 바뀌었어요. 최신 목록에서 다시 골라 주세요.' : teamErrorMessage(action.error)}</p>}
   </section>;
 }

@@ -26,6 +26,7 @@ export function useMobileViews(initial: string, route = location.hash) {
   const [choice, setChoice] = useState({ route, id: '' });
   if (route !== choice.route) setChoice({ route, id: '' });
   const current = choice.route === route && choice.id || initial;
+  const origin = useRef<HTMLSpanElement>(null);
   const bar = useRef<HTMLDivElement>(null);
 
   function select(id: string) {
@@ -50,13 +51,19 @@ export function useMobileViews(initial: string, route = location.hash) {
           jumpToSection(bar.current, id);
           return;
         }
+        // The sticky bar's own rectangle no longer tells us where the panel begins.
+        if (shortcuts && origin.current && matchMedia('(max-width: 640px)').matches) {
+          window.scrollBy({ top: origin.current.getBoundingClientRect().top });
+          return;
+        }
         const top = bar.current?.getBoundingClientRect().top;
         if (top != null && (top <= 1 || top > innerHeight * .32)) {
           bar.current?.scrollIntoView({ block: 'start' });
         }
       });
     }
-    return <div className="mobile-views" data-shortcuts={shortcuts || undefined} data-current={current} ref={bar} role="group" aria-label={label}>
+    return <>{shortcuts && <span ref={origin} className="view-origin" aria-hidden="true" />}
+    <div className="mobile-views" data-shortcuts={shortcuts || undefined} data-current={current} ref={bar} role="group" aria-label={label}>
       <div className="view-choices" style={{
         '--view-count': groups.length,
         '--view-columns': groups.length > 5 ? Math.ceil(groups.length / 2) : groups.length,
@@ -70,7 +77,7 @@ export function useMobileViews(initial: string, route = location.hash) {
             '멤버':'멤버 목록', '회차':'현재 회차', '자료':'링크', '실시간':'통화·발표', '일정':'회차 정보', '준비':'준비 목록',
           } as Record<string, string>)[id] ?? id : id}{shortcuts && <span className="jump-label"> 바로가기</span>}</button>)}
       </div>}
-    </div>;
+    </div></>;
   }
 
   return { current, select, panel, navigation };

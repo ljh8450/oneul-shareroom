@@ -11,3 +11,10 @@ export const fromInputTime = (value: string) => value ? value + (value.length ==
 export function SeoulDate({ value }: { value: string }) {
   return <time dateTime={value}>{dateTime.format(new Date(value))} · 서울</time>;
 }
+
+export function DayTime({ value, date }: { value: string; date: string }) {
+  const local = toInputTime(value);
+  return local.startsWith(date)
+    ? <time dateTime={value} aria-label={local.replace('T', ' ') + ' 서울'}>{local.slice(11)}</time>
+    : <SeoulDate value={value} />;
+}
