@@ -4847,7 +4847,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [viewerId, asOf, startedAt, dau, wau, mau, repeatWeekly, days, sources, conversion, retention]
+                required: [viewerId, asOf, startedAt, dau, wau, mau, repeatWeekly, days, sources, conversion, retention, channelStartedAt, acquisitions]
                 properties:
                   viewerId: { type: string, format: uuid }
                   asOf: { type: string, format: date-time }
@@ -4857,6 +4857,28 @@ paths:
                   wau: { type: integer, minimum: 0 }
                   mau: { type: integer, minimum: 0 }
                   repeatWeekly: { type: integer, minimum: 0 }
+                  channelStartedAt: { type: string, format: date-time }
+                  acquisitions:
+                    type: array
+                    items:
+                      type: object
+                      required: [channel, visitors, sessions, signups, retention]
+                      properties:
+                        channel: { type: string, enum: [BLACKMANGO, GOOGLE, NAVER, BING, CHATGPT, GEMINI, PERPLEXITY, COPILOT, CLAUDE, GITHUB, SOCIAL, INVITE, ANDROID, GUIDE, OTHER, DIRECT] }
+                        visitors: { type: integer, minimum: 0 }
+                        sessions: { type: integer, minimum: 0 }
+                        signups: { type: integer, minimum: 0 }
+                        retention:
+                          type: array
+                          items:
+                            type: object
+                            required: [offsetDays, firstSignup, lastSignup, eligible, retained]
+                            properties:
+                              offsetDays: { type: integer, enum: [1, 7, 30] }
+                              firstSignup: { type: string, format: date }
+                              lastSignup: { type: string, format: date }
+                              eligible: { type: integer, minimum: 0 }
+                              retained: { type: integer, minimum: 0 }
                   conversion:
                     type: object
                     required: [startedAt, sessions, signups]
@@ -4890,7 +4912,7 @@ paths:
                       type: object
                       required: [channel, entries]
                       properties:
-                        channel: { type: string, enum: [GOOGLE, NAVER, BING, CHATGPT, GEMINI, PERPLEXITY, COPILOT, CLAUDE, GITHUB, SOCIAL, INVITE, ANDROID, GUIDE, OTHER, DIRECT] }
+                        channel: { type: string, enum: [BLACKMANGO, GOOGLE, NAVER, BING, CHATGPT, GEMINI, PERPLEXITY, COPILOT, CLAUDE, GITHUB, SOCIAL, INVITE, ANDROID, GUIDE, OTHER, DIRECT] }
                         entries: { type: integer, minimum: 0 }
         "400": { description: "지원하지 않는 집계 기간" }
         "401": { description: "로그인 필요" }

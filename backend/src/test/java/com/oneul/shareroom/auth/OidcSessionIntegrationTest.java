@@ -652,7 +652,7 @@ class OidcSessionIntegrationTest {
 
     @Test
     void countsSignupOnceAcrossRefreshAndExistingAccountLogin() throws Exception {
-        var entry = HttpRequest.newBuilder(app("/")).header("Sec-Fetch-Dest","document")
+        var entry = HttpRequest.newBuilder(app("/?utm_source=blackmango&utm_medium=referral&utm_campaign=open_beta")).header("Sec-Fetch-Dest","document")
                 .header("User-Agent","Chrome").build();
         var first = new Browser();
         var second = new Browser();
@@ -663,13 +663,19 @@ class OidcSessionIntegrationTest {
         for (Browser browser : List.of(first, second)) {
             var landed = browser.client.send(entry, HttpResponse.BodyHandlers.discarding());
             assertThat(landed.statusCode()).isEqualTo(200);
-            assertThat(browser.client.send(entry, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+            assertThat(browser.client.send(HttpRequest.newBuilder(app("/?utm_source=google"))
+                    .header("Sec-Fetch-Dest","document").header("User-Agent","Chrome").build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
             signIn(browser, "signup-subject", "가입 테스트", landed.headers());
             browser.client.send(entry, HttpResponse.BodyHandlers.discarding());
             browser.client.send(entry, HttpResponse.BodyHandlers.discarding());
         }
         assertThat(jdbc.queryForObject(visits, Long.class)).isEqualTo(before + 2);
         assertThat(jdbc.queryForObject(signups, Long.class)).isEqualTo(converted + 1);
+        assertThat(jdbc.queryForObject("SELECT sum(sessions) FROM service_channel_days WHERE channel='BLACKMANGO'", Long.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT sum(signups) FROM service_channel_days WHERE channel='BLACKMANGO'", Long.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT channel FROM service_signup_channels WHERE account_id=?",String.class,accountId(first))).isEqualTo("BLACKMANGO");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM service_channel_visitors WHERE channel='BLACKMANGO'",Long.class)).isPositive();
     }
 
     @Test
@@ -5615,7 +5621,8 @@ class OidcSessionIntegrationTest {
     private void signIn(Browser browser, String subject, String name, java.net.http.HttpHeaders landing) throws Exception {
         var start = browser.get("/oauth2/authorization/google");
         assertThat(start.statusCode()).isEqualTo(302);
-        var firstCookie = (landing == null ? start.headers() : landing).allValues("set-cookie").getFirst();
+        var firstCookie = (landing == null ? start.headers() : landing).allValues("set-cookie")
+                .stream().filter(c -> c.startsWith("SESSION=")).findFirst().orElseThrow();
         assertThat(firstCookie).contains("SESSION=", "HttpOnly", "SameSite=Lax")
                 .doesNotContain("Max-Age=2592000");
         String anonymousSession = browser.sessionCookie();

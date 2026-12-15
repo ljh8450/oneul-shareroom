@@ -23,6 +23,15 @@ Google Search Console URL 접두어 속성과 Bing, 네이버 소유 확인 후 
 * V41은 V40 다음에 적용한다. V40 앱으로 되돌려도 집계 테이블은 유지한다. Flyway 버전은 정수 변환 없이 installed_rank 순서로 확인한다.
 * V39는 기존 업무 테이블에 열을 추가하지 않는다. 복구 시 이전 앱을 재배포하고 V39 데이터는 유지한다. 기존 Flyway에서 미래 버전을 허용하는 설정인지 사전 확인한다. 정적 자산은 직전 정상 버전의 원본으로 재생성해 재배포한다.
 
+## 유입 경로별 성과
+
+[검은망고용 앱 링크](https://oneul-shareroom.onrender.com/?utm_source=blackmango&utm_medium=referral&utm_campaign=open_beta)를 사용한다. 공개 가이드에 같은 쿼리를 붙여도 경로 분류가 유지된다. 출처가 전달된 mangomarket.ai.kr 하위 도메인도 분류한다. 검은망고로 데이터를 보내지 않는다. 외부 캠페인 표시는 임의로 작성할 수 있으므로 정산 근거로 쓰지 않는다.
+
+* V42 이후에 기록한 채널별 고유 브라우저 수와 비로그인 세션 수, 신규 가입 수를 오늘·7일·30일 단위로 조회한다. 가입 전환율의 분모는 기존 30분 비로그인 세션이다. 첫 진입 경로는 같은 세션에서 고정하며 자정을 넘겨 가입한 경우 진입일에 반영한다. 채널별 방문은 로그인 상태와 무관하며 여러 경로를 방문하면 각 경로에서 한 번씩 센다. 쿠키 차단·삭제, 다른 기기와 브라우저는 중복 측정될 수 있다.
+* 임의의 방문 쿠키 sr_visitor는 앱 호스트 전용으로 30일간 유지한다. 서버는 해시와 채널, 날짜만 30일분 저장한다. 사용자가 DNT 또는 GPC로 추적을 거부하면 쿠키를 발급하거나 방문과 가입 경로를 집계하지 않는다. 방문 해시를 계정에 연결하지 않는다.
+* 가입 경로별 리텐션은 가입한 실제 서울 날짜 기준이다. 동일한 4주 관찰 구간을 유지하며 계정별 가입일과 경로는 가입일 포함 최대 59일분 보관한다. 탈퇴하면 경로 매핑을 즉시 삭제한다. 가입자 합계는 익명 집계로 유지한다. 경로 파악이 불가능한 가입은 경로별 리텐션에서 제외한다.
+* V41에서는 BLACKMANGO 분류를 읽을 수 없다. 롤백이 필요하면 채널 열거형에 BLACKMANGO를 포함한 호환 버전을 사용한다. 별도 DB 삭제나 과거 채널 재분류는 하지 않는다.
+
 ## 검증
 
 백엔드에서 Gradle test의 PerformanceTrackingTest, ServiceRolesIntegrationTest, ShareroomApplicationTest, OidcSessionIntegrationTest의 plansManualTasks 및 countsSignup, linksRepeatedSignIns, ApiTrafficTest와 OperatorOverviewTest를 실행한다. PostgreSQL 17 테스트 컨테이너가 필요하다. 프런트엔드 빌드 후 저장소 루트에서 `node scripts/performance-smoke.mjs <playwright-core의 index.mjs 절대경로> <결과 경로>`로 합성 계정 권한, 기간 변경, 오류 후 재시도, 모바일 폭과 ChatGPT 유입 전달을 점검한다. 공개 사이트를 빌드한 뒤 같은 인수로 scripts/guide-analytics-smoke.mjs를 실행해 외부 전송 없이 동의·철회와 이벤트를 확인한다.
