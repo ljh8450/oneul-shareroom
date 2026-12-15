@@ -21,6 +21,14 @@ try {
   const panel = page.locator('#analytics');
   const choose = value => panel.locator('[value='+value+']').click();
   const events = () => page.evaluate(()=>window.dataLayer?.map(args=>Array.from(args)).filter(a=>a[0]==='event') ?? []);
+  for (const [path,referer] of [['/?utm_source=blackmango&utm_medium=referral&utm_campaign=open_beta',undefined],
+    ['/','https://www.mangomarket.ai.kr/service/fixture']]) {
+    await page.goto(site+path,{referer});
+    await page.getByRole('link',{name:'하루 계획',exact:true}).click();
+    await page.waitForLoadState('load');
+    assert.equal(await page.locator('[data-start]').getAttribute('href'),'https://oneul-shareroom.onrender.com/?utm_source=blackmango');
+    assert.deepEqual(external,[]);
+  }
   await page.goto(site+'/?utm_source=chatgpt&secret=private#sensitive');
   await choose('no');
   await page.reload();

@@ -68,7 +68,7 @@ class ServiceRolesIntegrationTest {
         var master = principal(UUID.randomUUID(), "master@example.org", true, "https://accounts.google.com");
         var zone = java.time.ZoneId.of("Asia/Seoul");
         var today = java.time.LocalDate.now(zone);
-        db.update("UPDATE service_measurement SET started_at = now() - interval '40 days'");
+        db.update("UPDATE service_measurement SET started_at = now() - interval '40 days', channel_started_at = now() - interval '40 days'");
         // Every group has a return yesterday, a late return today and a deleted account.
         for (int days : List.of(1,7,30)) {
             for (int i=0; i<3; i++) {
@@ -77,11 +77,25 @@ class ServiceRolesIntegrationTest {
                 db.update("INSERT INTO accounts(id,oidc_issuer,oidc_subject,display_name,created_at) VALUES (?,?,?,?,?)",
                         id,"fixture",id.toString(),"member",java.sql.Timestamp.from(created));
                 db.update("INSERT INTO service_active_days VALUES (?,?)", i == 1 ? today : today.minusDays(1),id);
+                db.update("INSERT INTO service_signup_channels VALUES (?,?,?)",id,
+                        i == 1 ? "GOOGLE" : "BLACKMANGO",today.minusDays(days+1));
                 if (i == 2) db.update("UPDATE accounts SET deleted_at=now() WHERE id=?",id);
             }
         }
+        db.update("INSERT INTO service_channel_visitors VALUES (?, 'BLACKMANGO', 'a'), (?, 'BLACKMANGO', 'a'), (?, 'GOOGLE', 'a'), (?, 'BLACKMANGO', 'b')",
+                today,today.minusDays(1),today,today.minusDays(7));
+        db.update("INSERT INTO service_channel_days VALUES (?, 'BLACKMANGO', 4,1),(?, 'GOOGLE', 10,3)",today,today.minusDays(7));
         db.update("INSERT INTO service_signup_days VALUES (?,4,1),(?,10,3)",today,today.minusDays(7));
         var data = performance.report(master,7).getBody();
+        var mango = data.acquisitions().getFirst();
+        assertThat(mango.channel().name()).isEqualTo("BLACKMANGO");
+        assertThat(mango.visitors()).isOne();
+        assertThat(mango.sessions()).isEqualTo(4);
+        assertThat(mango.signups()).isOne();
+        assertThat(mango.retention().stream().map(r -> r.eligible()).toList()).containsExactly(2L,2L,1L);
+        assertThat(mango.retention()).allSatisfy(r -> assertThat(r.retained()).isOne());
+        assertThat(data.acquisitions().getLast().retention()).allSatisfy(r -> assertThat(r.retained()).isZero());
+        assertThat(performance.report(master,30).getBody().acquisitions().getFirst().visitors()).isEqualTo(2);
         assertThat(data.conversion().sessions()).isEqualTo(4);
         assertThat(data.conversion().signups()).isEqualTo(1);
         assertThat(performance.report(master,30).getBody().conversion().signups()).isEqualTo(4);
