@@ -32,7 +32,7 @@ try {
             {offsetDays:7,firstSignup:'2026-11-10',lastSignup:'2026-12-07',eligible:10,retained:0},
             {offsetDays:30,firstSignup:'2026-11-16',lastSignup:'2026-11-14',eligible:0,retained:0}],
           channelStartedAt:'2026-10-21T09:01:00Z',
-          acquisitions:['BLACKMANGO','GOOGLE','CHATGPT'].map((channel,i)=>({channel,
+          acquisitions:['NAVER','GOOGLE','CHATGPT'].map((channel,i)=>({channel,
             visitors:days===1?0:32-i*3,sessions:days===1?0:[20,20,10][i],signups:days===1?0:[5,7,0][i],
             retention:[1,7,30].map((offsetDays,n)=>({offsetDays,firstSignup:'2026-10-21',
               lastSignup:i===2?'2026-10-20':'2026-11-14',eligible:i===2?0:10,retained:i===1?0:5-n}))})),
@@ -53,8 +53,9 @@ try {
     await page.getByText('유입 경로 · 앱 진입 294회').waitFor();
     assert.equal(await page.locator('.perf-funnel strong').innerText(),'24.0%');
     assert.deepEqual(await page.locator('.perf-retention strong').allTextContents(),['28.0%','0.0%','관찰 중']);
-    const mango = page.getByRole('row').filter({hasText:'검은망고'});
-    assert.deepEqual(await mango.locator('td').allTextContents(),
+    assert.equal(await page.getByText('검은망고').count(),0);
+    const naver = page.getByRole('row').filter({hasText:'네이버'});
+    assert.deepEqual(await naver.locator('td').allTextContents(),
       ['32명','20회','5명','25.0%','50.0%5 / 10명','40.0%4 / 10명','30.0%3 / 10명']);
     await page.getByText('경로별 리텐션 계산 기준').click();
     await page.getByText('D30 · 2026-10-21 ~ 2026-11-14 가입자').waitFor();
@@ -64,7 +65,7 @@ try {
     await button('오늘').click();
     await page.getByText('비로그인 진입 0회 → 신규 가입 0명').waitFor();
     assert.equal(await page.locator('.perf-funnel strong').innerText(),'—');
-    assert.equal(await mango.locator('td').nth(3).innerText().then(t=>t.endsWith('—')),true);
+    assert.equal(await naver.locator('td').nth(3).innerText().then(t=>t.endsWith('—')),true);
     await button('30일').click();
     await page.getByText('유입 경로 · 앱 진입 1,260회').waitFor();
     await page.getByText('날짜별 수치 보기').click();

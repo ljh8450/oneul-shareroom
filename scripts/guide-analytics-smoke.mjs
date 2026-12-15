@@ -21,14 +21,22 @@ try {
   const panel = page.locator('#analytics');
   const choose = value => panel.locator('[value='+value+']').click();
   const events = () => page.evaluate(()=>window.dataLayer?.map(args=>Array.from(args)).filter(a=>a[0]==='event') ?? []);
+  // Even a previous opt-in must not load a Google tag on an excluded visit.
+  await page.goto(site+'/');
+  await page.evaluate(()=>localStorage.setItem('guide-analytics-v1','yes'));
   for (const [path,referer] of [['/?utm_source=blackmango&utm_medium=referral&utm_campaign=open_beta',undefined],
-    ['/','https://www.mangomarket.ai.kr/service/fixture']]) {
+    ['/?utm_source=google','https://www.mangomarket.ai.kr/service/fixture'],
+    ['/','https://mangomarket.ai.kr/service/fixture']]) {
     await page.goto(site+path,{referer});
+    assert.equal(await panel.isHidden(),true);
+    assert.deepEqual(await events(),[]);
+    await page.reload();
     await page.getByRole('link',{name:'하루 계획',exact:true}).click();
     await page.waitForLoadState('load');
-    assert.equal(await page.locator('[data-start]').getAttribute('href'),'https://oneul-shareroom.onrender.com/?utm_source=blackmango');
+    assert.equal(await page.locator('[data-start]').getAttribute('href'),'https://oneul-shareroom.onrender.com/?no_analytics=1');
     assert.deepEqual(external,[]);
   }
+  await page.evaluate(()=>localStorage.removeItem('guide-analytics-v1'));
   await page.goto(site+'/?utm_source=chatgpt&secret=private#sensitive');
   await choose('no');
   await page.reload();
