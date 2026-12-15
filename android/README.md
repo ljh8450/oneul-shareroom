@@ -6,6 +6,12 @@ Android 앱은 Trusted Web Activity로 오늘 화면을 연다. Chrome 프로필
 
 JDK 21, Gradle 8.7, Android SDK 35를 설치한 환경에서 이 디렉터리의 `gradle assembleDebug`를 실행한다. 결과는 `build/outputs/apk/debug/ShareroomAndroid-debug.apk`다. 기본 호스트는 `oneul-shareroom.onrender.com`이다. 다른 HTTPS 검증 서버는 `gradle -PappHost=검증호스트 assembleDebug`로 지정한다.
 
+## 앱 아이콘과 업데이트
+
+0.4부터 홈 화면에 [오늘, 공유함 로고](../docs/brand/README.md)를 쓴다. Android 7에는 화면 밀도별 원형 PNG를 제공한다. Android 8부터는 런처가 배경과 앞면을 기기의 아이콘 모양에 맞춰 표시한다. Android 13 이상에서 지원하는 테마 아이콘은 두 장의 종이 사이에 여백을 둔 단색 벡터를 사용한다. 알림은 기존 `notification_icon`을 사용한다.
+
+기존 검증용 앱이 설치돼 있다면 서명이 같은지 확인한 후 `adb install -r build/outputs/apk/debug/ShareroomAndroid-debug.apk`로 업데이트한다. 서명이 다르면 기존 앱을 지우지 말고 빌드에 사용한 서명을 확인한다. 앱 목록에서 아이콘과 이름을 확인한 뒤 눌러 오늘 화면이 열리는지 확인한다.
+
 ## HTTPS 검증 환경
 
 - 서버에 이 브랜치를 적용하고 `SHAREROOM_PUBLIC_ORIGIN`을 APK가 여는 HTTPS 원점으로 맞춘다.
