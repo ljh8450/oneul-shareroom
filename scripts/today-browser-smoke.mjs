@@ -75,7 +75,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
   };
   const csrf = async tab => (await (await tab.request.get(address + '/api/csrf')).json()).token;
   const otherDevice = await page({ width: 1280, height: 800 });
-  await otherDevice.goto(address);
+  await otherDevice.goto(address + '/teams');
   await signIn(otherDevice, 'b');
   await byRole(otherDevice, 'heading', '내 팀').waitFor();
   await clock('today');

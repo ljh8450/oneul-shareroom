@@ -11,7 +11,7 @@ const status = (scope, message) => scope.getByRole('status').filter({ hasText: m
 export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   const [leader, member, operator] = await Promise.all(['repeat-a', 'repeat-c', 'repeat-b'].map(async (account, index) => {
     const tab = await page(index === 1 ? { width: 390, height: 844 } : { width: 1440, height: 900 });
-    await tab.goto(address);
+    await tab.goto(address + '/teams');
     await signIn(tab, account);
     await tab.getByRole('heading', { name: '내 팀', exact: true }).waitFor();
     return tab;
@@ -29,7 +29,7 @@ export async function exerciseSupport({ page, signIn, address, oidc, output }) {
   const overviewSmoke = process.env.SHAREROOM_OVERVIEW_BROWSER_SMOKE === '1';
   const [aiReader, incidentReader] = overviewSmoke ? await Promise.all(['repeat-e', 'repeat-f'].map(async account => {
     const tab = await page({ width: 390, height: 844 });
-    await tab.goto(address);
+    await tab.goto(address + '/teams');
     await signIn(tab, account);
     await tab.getByRole('heading', { name: '내 팀', exact: true }).waitFor();
     return tab;

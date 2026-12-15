@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 
 export async function exerciseBilling({ page, signIn, address, output }) {
   const lead = await page({ width: 390, height: 844 });
-  await lead.goto(address);
+  await lead.goto(address + '/teams');
   await signIn(lead, 'repeat-a');
   await lead.getByRole('heading', { name: '내 팀', exact: true }).waitFor();
   const csrf = (await (await lead.request.get(address + '/api/csrf')).json()).token;

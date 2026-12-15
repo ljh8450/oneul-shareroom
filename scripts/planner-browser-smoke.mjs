@@ -15,7 +15,7 @@ const dialog = (scope, name) => scope.getByRole('dialog', { name, exact: true })
 export async function exercisePlanner({ page, signIn, address, output }) {
   const [desktop, mobile, other] = await Promise.all(['repeat-e', 'repeat-e', 'repeat-f'].map(async (account, index) => {
     const tab = await page(index === 0 ? { width: 1440, height: 900 } : { width: 390, height: 844 });
-    await tab.goto(address);
+    await tab.goto(address + '/teams');
     await signIn(tab, account);
     await heading(tab, '내 팀').waitFor();
     const { token } = await (await tab.request.get(address + '/api/csrf')).json();

@@ -24,7 +24,7 @@ import org.springframework.web.servlet.HandlerMapping;
 @Component
 class PerformanceTracking extends OncePerRequestFilter {
     private static final Set<String> ENTRIES = Set.of("/", "/today", "/invite");
-    private static final Set<String> PRIVATE_ROUTES = Set.of("/today", "/invite", "/operations",
+    private static final Set<String> PRIVATE_ROUTES = Set.of("/today", "/teams", "/invite", "/operations",
             "/profile", "/friends", "/inbox", "/notifications", "/support", "/index.html");
     private static final Pattern BOT = Pattern.compile("bot|crawler|spider|preview|lighthouse|headless", Pattern.CASE_INSENSITIVE);
     private static final Set<String> WRITES = Set.of(

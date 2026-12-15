@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 export async function exerciseDataRequests({ page, signIn, address, output }) {
   const owner = await page({ width: 390, height: 844 });
   const next = await page({ width: 1440, height: 900 });
-  await Promise.all([owner.goto(address), next.goto(address)]);
+  await Promise.all([owner.goto(address + '/teams'), next.goto(address + '/teams')]);
   await Promise.all([signIn(owner, 'repeat-e'), signIn(next, 'repeat-f')]);
   await Promise.all([owner, next].map(tab => tab.getByRole('heading', { name: '내 팀', exact: true }).waitFor()));
 

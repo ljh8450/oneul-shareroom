@@ -97,7 +97,7 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, device, ac
     return <section className="team-card">
       <PageHeading>회차를 열 수 없어요</PageHeading>
       <p>현재 계정의 팀 접근 권한과 회차 주소를 확인해 주세요.</p>
-      <a className="team-secondary" href="/">팀 목록으로</a>
+      <a className="team-secondary" href="/teams">팀 목록으로</a>
     </section>;
   }
   if (result.kind === 'loading' || (checking && result.kind === 'error')) return <p role="status">회차를 불러오고 있어요.</p>;

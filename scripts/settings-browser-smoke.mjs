@@ -8,7 +8,7 @@ const button = (tab, name) => tab.getByRole('button', { name, exact: true });
 export async function exerciseSettings({ page, signIn, address, output }) {
   const [leader, member, removed] = await Promise.all(['a', 'b', 'c'].map(async (id, index) => {
     const tab = await page(index === 0 ? { width: 1440, height: 900 } : { width: 390, height: 844 });
-    await tab.goto(address);
+    await tab.goto(address + '/teams');
     await signIn(tab, 'repeat-' + id);
     await heading(tab, '내 팀').waitFor();
     const account = await (await tab.request.get(address + '/api/me')).json();

@@ -45,7 +45,7 @@ export function TeamUnavailable() {
     <section className="team-card">
       <h1 ref={heading} tabIndex={-1}>팀을 열 수 없어요</h1>
       <p>현재 계정으로 열 수 있는 팀을 목록에서 확인하세요.</p>
-      <a className="team-secondary" href="/">팀 목록으로</a>
+      <a className="team-secondary" href="/teams">팀 목록으로</a>
     </section>
   );
 }
@@ -57,7 +57,7 @@ function TeamLoadError({ error, retry }: { error: unknown; retry: () => void }) 
       <p role="alert">{teamErrorMessage(error)}</p>
       <div className="team-actions">
         <button className="team-secondary" type="button" onClick={retry}>다시 시도</button>
-        <a className="team-text-link" href="/">팀 목록으로</a>
+        <a className="team-text-link" href="/teams">팀 목록으로</a>
       </div>
     </section>
   );
@@ -165,7 +165,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
           await revokeMember(accountId, teamId, confirmation.member.membershipId, signal);
           if (signal.aborted) return;
           if (confirmation.kind === 'leave') {
-            navigateTo('/');
+            navigateTo('/teams');
             return;
           }
           update(team => ({ ...team, members: team.members.filter(
@@ -224,7 +224,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
 
   const content = (
     <>
-      <a className="team-text-link team-back" href="/">‹ 내 팀</a>
+      <a className="team-text-link team-back" href="/teams">‹ 내 팀</a>
       <div className="team-page-heading chat-heading">
         <div className="chat-heading-title">
           <h1>{team.name}</h1>

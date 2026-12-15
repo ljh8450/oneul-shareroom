@@ -11,7 +11,7 @@ const status = (scope, text) => scope.getByRole('status').filter({ hasText: text
 export async function exerciseLiveMeeting({ page, signIn, address, output }) {
   const [leader, member] = await Promise.all(['repeat-a', 'repeat-c'].map(async (account, index) => {
     const tab = await page(index ? { width: 390, height: 844 } : { width: 1440, height: 900 });
-    await tab.goto(address);
+    await tab.goto(address + '/teams');
     await signIn(tab, account);
     await tab.getByRole('heading', { name: '내 팀', exact: true }).waitFor();
     return tab;
@@ -223,7 +223,7 @@ export async function exerciseLiveMeeting({ page, signIn, address, output }) {
 }
 
 async function verifyLoadedHistory({ leader, member, write, address, room }) {
-  await leader.goto(address);
+  await leader.goto(address + '/teams');
   const anchor = { kind: 'MEETING', referenceId: null, versionId: null, sourceVersion: null,
     pageOrSlide: null, paragraph: null, x: null, y: null };
   const oldestChat = '이전에 기록한 대화입니다.';

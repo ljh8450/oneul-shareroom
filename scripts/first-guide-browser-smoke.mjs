@@ -63,7 +63,7 @@ try {
     const search = guide.getByRole('searchbox');
     await search.fill('없는단어');
     await guide.getByText(/결과가 없어요/).waitFor();
-    await search.fill('팀 코드');
+    await search.fill('팀 주소');
     await guide.getByText('다른 팀과 연결해요').waitFor();
     await tab.keyboard.press('Escape');
     await welcome.waitFor({ state: 'detached' });
@@ -101,7 +101,7 @@ try {
       id = next;
       await tab.goto(origin, { waitUntil: 'networkidle' });
       assert.equal(await welcome.count(), 0);
-      await tab.getByRole('heading', { name: '내 팀', exact: true }).waitFor();
+      await tab.getByRole('heading', { name: '오늘', exact: true }).waitFor();
     }
     assert.equal(claims, 6);
     await tab.close();
