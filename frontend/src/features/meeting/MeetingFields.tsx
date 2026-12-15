@@ -1,3 +1,4 @@
+import { ChoiceBar } from '../../shared/ui/ChoiceBar';
 import { fromInputTime, SeoulDate } from '../../shared/ui/SeoulDate';
 import { useEffect, useId, useRef } from 'react';
 import type { ReactNode, Ref } from 'react';
@@ -86,12 +87,12 @@ export function PreparationFields({ draft, members, titleRef, onChange }: {
       </select>
     </div>
     <div className="meeting-field">
-      <label htmlFor={id + '-due'}>기한</label>
-      <select id={id + '-due'} value={draft.dueKind}
-        onChange={event => onChange({ dueKind: event.target.value === 'FIXED' ? 'FIXED' : 'MEETING_START' })}>
-        <option value="MEETING_START">회차 시작까지</option>
-        <option value="FIXED">직접 지정</option>
-      </select>
+      <span>기한</span>
+      <ChoiceBar label="준비 기한 방식" value={draft.dueKind}
+        options={[{ id: 'MEETING_START', label: '회차 시작까지' }, { id: 'FIXED', label: '직접 지정' }]}
+        onChoose={dueKind => onChange({ dueKind })} />
+      <small className="team-meta">{draft.dueKind === 'MEETING_START'
+        ? '회차 시간이 바뀌면 기한도 함께 바뀌어요.' : '회차 시간이 바뀌어도 지정한 기한을 유지해요.'}</small>
     </div>
     {draft.dueKind === 'FIXED' && <label>준비 기한 (서울 기준)
       <input required type="datetime-local" value={draft.due} onChange={event => onChange({ due: event.target.value })} />

@@ -13,6 +13,10 @@ try {
     const meetings = Array.from({length: count}, (_, i) => ({ id: 'm'+i, teamId: 't'+i, title: '주간 회의', startsAt: date+'T0'+i+':00:00Z' }));
     const tasks = Array.from({length: 4}, (_, i) => ({ id: 'p'+i, title: '개인 할 일 '+i, plannedDate: date, version: 1 }));
     const attempts = [];
+    const events = Array.from({ length: 3 }, (_, i) => ({
+      id: 'event' + i, title: '저녁 약속 ' + i, version: 1,
+      startsAt: date + 'T23:30:00+09:00', endsAt: '2026-12-14T00:30:00+09:00',
+    }));
     await page.route('**/*', route => {
       const url = new URL(route.request().url()), path = url.pathname;
       if (url.hostname !== 'qa.invalid') return route.abort();
@@ -28,7 +32,10 @@ try {
         '/api/me': { id: 'qa', displayName: '테스트', timeZone: 'Asia/Seoul', today: date },
         '/api/teams': { items: meetings.map(m => ({id: m.teamId, name: '독서팀'})) },
         '/api/today/live-stages': { items: live ? [{teamId:'t0',meetingId:'m0',title:'책 3장 독서 토론',stage:{title:'함께 읽는 책 3장',slideIndex:2,slideCount:3}}] : [] },
-        '/api/today': { date, meetings, tasks, events: [], unplannedTasks: [], progress: {total: 4, done: 0} },
+        '/api/ai/jobs': [],
+        '/api/ai/planner-targets': [],
+        '/api/files': { items: [] },
+        '/api/today': { date, meetings, tasks, events, unplannedTasks: [], progress: {total: 4, done: 0} },
       };
       if (path.startsWith('/api/planner/days/')) return route.fulfill({json: {...data['/api/today'], date: path.split('/').pop()}});
       return route.fulfill({ status: data[path] ? 200 : 404, json: data[path] ?? {} });
@@ -58,6 +65,39 @@ try {
     if (width > 768) assert.ok(box.x > event.x && Math.abs(box.y - event.y) < 2);
     if (!live && count && width >= 390) assert.ok((await page.locator('.today-schedule li').first().boundingBox()).y < bottom);
     await page.screenshot({path:resolve(process.argv[3], width+'-'+count+(live?'-live':'')+'.png')});
+    const choose = async view => {
+      await button(width > 640 ? view + ' 바로가기' : view).click();
+      await page.waitForFunction(view => {
+        if (innerWidth <= 640) return document.querySelector('.mobile-views').dataset.current === view;
+        const target = document.activeElement;
+        const rect = target.getBoundingClientRect();
+        return target.closest('[data-view-anchor]')?.dataset.viewAnchor === view
+          && rect.top >= document.querySelector('.mobile-views').getBoundingClientRect().bottom
+          && rect.top < innerHeight;
+      }, view);
+    };
+    await page.locator('.schedule-line').last().waitFor();
+    const time = page.locator('.schedule-line').last().locator('time');
+    assert.equal(await time.first().innerText(), '23:30');
+    assert.match(await time.last().innerText(), /2026.*12.*14/);
+    await choose('할 일');
+    const tasksView = page.getByRole('region', { name: '할 일', exact: true });
+    await button('완료 0').click();
+    assert.equal(await tasksView.getByRole('article').count(), 0);
+    await button('남은 일 4').click();
+    assert.equal(await tasksView.getByRole('article').count(), 4);
+    await choose('AI 초안');
+    const search = page.getByRole('searchbox', { name: '수정할 항목 찾기' });
+    await search.fill('저녁 약속 2');
+    const results = page.locator('.target-results');
+    assert.equal(await results.getByRole('radio').count(), 1);
+    await results.getByRole('radio', { name: '일정 · 저녁 약속 2' }).check();
+    await search.fill('없는 항목');
+    await page.getByText(/선택한 항목은 일정 · 저녁 약속 2/).waitFor();
+    await button('검색 지우고 전체 보기').click();
+    assert.equal(await results.getByRole('radio').count(), 7);
+    assert.ok(await results.getByRole('radio', { name: '일정 · 저녁 약속 2' }).isChecked());
+    await choose('일정');
     await button('개인 약속 추가').click();
     await button('닫기').click();
     assert.ok(await button('개인 약속 추가').evaluate(e => e === document.activeElement));

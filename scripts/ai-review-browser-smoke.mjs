@@ -156,11 +156,13 @@ export async function exerciseAiReview({page,signIn,address,output}) {
   await review.getByRole('button',{name:'선택한 변경 적용'}).click();
   const renamed = routines.getByRole('listitem').filter({hasText:'영어 한 장 읽기'});
   await renamed.getByText('완료',{exact:true}).waitFor();
-  assert.equal(await renamed.getByLabel('오늘 진행 메모').inputValue(),'승인한 원문에서 작성');
+  await renamed.getByText('승인한 원문에서 작성',{exact:true}).waitFor();
   await review.getByRole('button',{name:'되돌리기',exact:true}).click();
   const restored = routines.getByRole('listitem').filter({hasText:'영어 읽기'});
   await restored.getByText('미완료',{exact:true}).waitFor();
+  await restored.getByRole('button',{name:'기록 편집'}).click();
   assert.equal(await restored.getByLabel('오늘 진행 메모').inputValue(),'');
+  await restored.getByRole('button',{name:'취소',exact:true}).click();
   await compose();await panel.getByRole('radio',{name:'새로 만들기'}).check();
   await panel.getByLabel('AI에게 부탁할 일').fill('전체유형에서 새 루틴 만들기');
   await panel.getByRole('checkbox',{name:/외부 AI 처리/}).check();

@@ -142,7 +142,7 @@ export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meet
   }, [fragment, loaded, verified]);
   const close = () => setChatOpen(false);
 
-  return <section className="team-card catalog-panel live-meeting" aria-label="발표와 회차 대화">
+  return <section data-view-anchor="실시간" className="team-card catalog-panel live-meeting" aria-label="발표와 회차 대화">
     <h2 id="live-stage" tabIndex={-1}>발표와 회차 대화</h2>
     <p className="team-meta" role="status">{connection === 'connected' ? '실시간 연결됨'
       : connection === 'denied' ? '회차 접근 권한을 확인해 주세요.'
@@ -175,7 +175,7 @@ export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meet
           openFiles={openFiles} close={close} revision={revision} connected={connection === 'connected'}
           canWrite={meeting.status !== 'CANCELED'}/>
       </ChatDock>, document.querySelector('.team-main')!)}
-      <div className="view-panel" data-mobile-hidden={mobileView !== '피드백' || undefined}>
+      <div className="view-panel" data-view-anchor="피드백" data-mobile-hidden={mobileView !== '피드백' || undefined}>
         {state && <MeetingFeedbackPanel {...access} verified={available} canWrite={meeting.status !== 'CANCELED'}
           stage={state.stage} materials={materials} revision={revision} />}
         {!!state?.agenda.length && <section className="meeting-summary-block" aria-label="이어받은 안건">

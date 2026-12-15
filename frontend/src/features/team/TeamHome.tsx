@@ -242,14 +242,14 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         ['자료', ['자료', '팀 파일', '양식', ...(entitlement?.searchEnabled ? ['자료 검색'] : [])]],
         ['멤버', ['멤버', ...(leaderView ? ['초대', '검토'] : [])]],
         ['설정', ['알림 설정', ...(leaderView ? ['팀 설정', '이용 범위', '결제', ...(entitlement?.auditHistoryEnabled ? ['이력'] : [])] : [])]],
-      ])}
+      ], { shortcuts: true })}
       {status && <p className="team-message" role="status">{status}</p>}
       {action.error != null && !confirmation && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
+      <MeetingOverview views={views} key={team.role} data={result.data} accountId={accountId} active={teamVisible}
+        checkSession={checkSession} reloadTeam={reload} />
       <div className="view-panel" {...views.panel('업무·응원')}>
         <TeamBoard key={teamId + accountId} {...{teamId,accountId,members,memberLabel,checkSession}} active={teamVisible} />
       </div>
-      <MeetingOverview views={views} key={team.role} data={result.data} accountId={accountId} active={teamVisible}
-        checkSession={checkSession} reloadTeam={reload} />
       <div className="view-panel" {...views.panel('자료 검색')}>
         {entitlement?.searchEnabled ? <TeamHistory teamId={teamId} verified={teamVisible && !checking && !access.checking}
           checkSession={checkSession} /> : entitlement && <section className="team-card">

@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from 'react';
+import { ChoiceBar } from '../../shared/ui/ChoiceBar';
+import { useEffect, useCallback, useRef, useState } from 'react';
 import { readTeamJson, write } from '../../shared/api/http';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 import { RequestError } from '../../shared/ui/RequestError';
@@ -10,6 +11,14 @@ import './board.css';
 const labels = { TODO: '예정', DOING: '진행 중', DONE: '완료' };
 type Goal = { id: string | null; title: string; notes: string; state: keyof typeof labels;
   due: string | null; owner: string; version: number; achieved?: boolean };
+const states = (Object.keys(labels) as Goal['state'][]).map(id => ({ id, label: labels[id] }));
+
+function nextDay(day: string) {
+  const next = new Date(day + 'T00:00:00Z');
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+}
+
 type Board = { today: string; goals: Goal[];
   links: { id: string; name: string; accepted: boolean; incoming: boolean }[];
   cheers: { author: string | null; partner: string | null; target: string | null; phrase: string; day: string }[] };
@@ -24,7 +33,27 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
   const action = useTeamAction(checkSession);
   const [tab, select] = useState('업무');
   const [draft, edit] = useState<Goal | null>(null);
-  const [filter, filterBy] = useState('');
+  const [filter, filterBy] = useState<Goal['state'] | ''>('');
+  const [mine, setMine] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<string | null>(null);
+  const title = useRef<HTMLInputElement>(null);
+  const editing = draft !== null;
+  const focusEditor = useRef(false);
+  useEffect(() => {
+    if (action.busy || query.checking) return;
+    if (editing && focusEditor.current) {
+      focusEditor.current = false;
+      title.current?.focus({ preventScroll: true });
+      title.current?.scrollIntoView({ block: 'center' });
+    } else if (returnTo.current != null && list.current) {
+      const button = Array.from(list.current.querySelectorAll('button')).find(
+        node => node.dataset.goal === returnTo.current) ?? list.current.querySelector<HTMLButtonElement>('.team-primary');
+      button?.focus({ preventScroll: true });
+      button?.scrollIntoView({ block: 'center' });
+      returnTo.current = null;
+    }
+  }, [editing, action.busy, query.checking]);
   const [target, choose] = useState('');
   const [phrase, say] = useState('응원해요');
   const [partner, connect] = useState('');
@@ -45,6 +74,10 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
         body: payload });
       if (!signal.aborted) {
         pending.current = null;
+        if (draft) {
+          if (filter && draft.state !== filter) filterBy('');
+          if (mine && draft.owner !== me?.membershipId) setMine(false);
+        }
         edit(null);
         connect('');
         notify(message);
@@ -58,7 +91,17 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
   const { goals, links, cheers, today } = query.result.data;
   const done = goals.filter(g => g.state === 'DONE').length;
   const achieved = goals.filter(g => g.achieved);
-  const visible = goals.filter(g => !filter || (filter === 'mine' ? g.owner === me.membershipId : g.state === filter));
+  const assigned = goals.filter(g => g.owner === me.membershipId);
+  const scope = mine ? assigned : goals;
+  const visible = scope.filter(g => !filter || g.state === filter);
+  const tomorrow = nextDay(today);
+  function start(goal: Goal) {
+    focusEditor.current = true;
+    returnTo.current = goal.id ?? '';
+    notify('');
+    action.setError(null);
+    edit(goal);
+  }
   const others = members.filter(m => m !== me);
   const leader = me.role === 'LEADER';
   const tabs = ['업무','응원','이번 주',...(leader ? ['팀 연결'] : [])];
@@ -73,31 +116,57 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
         e.preventDefault();
         submit({ ...draft, action: 'goal', due: draft.due ?? '' }, draft.state === 'DONE' ? '목표 달성! 수고했어요.' : '업무를 저장했어요.');
       }}>
-        <label>업무 제목<input required maxLength={120} value={draft.title} onChange={e => edit({...draft,title:e.target.value})} /></label>
-        <div className="board-pair">
+        <h3>{draft.id ? '업무 수정' : '업무 추가'}</h3>
+        <label>업무 제목<input ref={title} required maxLength={120} value={draft.title} onChange={e => edit({...draft,title:e.target.value})} /></label>
+        <div className="board-fields">
           <label>담당자<select required value={members.some(m => m.membershipId === draft.owner) ? draft.owner : ''}
             onChange={e => edit({...draft,owner:e.target.value})}>
             <option value="" disabled>담당자 선택</option>
             {members.map(m => <option key={m.membershipId} value={m.membershipId}>{memberLabel(m)}</option>)}</select></label>
-          <label>진행 상태<select value={draft.state} onChange={e => edit({...draft,state:e.target.value as Goal['state']})}>
-            {Object.entries(labels).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          <div className="board-status">진행 상태
+            <ChoiceBar label="진행 상태" value={draft.state} options={states}
+              onChoose={state => edit({ ...draft, state })} />
+          </div>
         </div>
-        <label>기한<input type="date" value={draft.due ?? ''} onChange={e => edit({...draft,due:e.target.value})} /></label>
+        <div className="board-fields">
+          <label>기한 (선택)<input type="date" value={draft.due ?? ''} onChange={e => edit({...draft,due:e.target.value})} /></label>
+          <ChoiceBar label="기한 빠른 선택" value={draft.due ?? ''} options={[
+            { id: '', label: '기한 없음' }, { id: today, label: '오늘' }, { id: tomorrow, label: '내일' },
+          ]} onChoose={due => edit({ ...draft, due })} />
+        </div>
         <label>메모 · 마크다운 지원<textarea rows={3} maxLength={2000} value={draft.notes} onChange={e => edit({...draft,notes:e.target.value})} /></label>
         <div className="team-actions"><button className="team-primary" disabled={!draft.title.trim()}>업무 저장</button>
           <button type="button" className="team-secondary" onClick={() => { edit(null); action.setError(null); }}>취소</button></div>
-      </form> : <>
-        <div className="board-pair"><select aria-label="업무 필터" value={filter} onChange={e => filterBy(e.target.value)}>
-          <option value="">전체 {goals.length}건</option><option value="mine">내 담당</option>
-          {Object.entries(labels).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select>
-          <button className="team-primary" onClick={() => { notify(''); edit({ id:null,title:'',notes:'',due:'',state:'TODO',owner:me.membershipId,version:0 }); }}>업무 추가</button></div>
-        {!visible.length && <p>표시할 업무가 없어요.</p>}
-        {visible.map(g => <article key={g.id}><strong>{g.title}</strong>
-          <p className="team-meta">{labels[g.state]} · {name(g.owner)} {g.due && ' · ' + g.due}
-            {g.due && g.due < today && g.state !== 'DONE' && ' · 기한 지남'}</p>
+      </form> : <div className="board-list" ref={list}>
+        <div className="board-toolbar">
+          <ChoiceBar label="업무 상태 필터" value={filter} onChoose={filterBy} options={[
+            { id: '', label: '전체', count: scope.length },
+            ...states.map(state => ({ ...state, count: scope.filter(g => g.state === state.id).length })),
+          ]} />
+          <label className="today-check"><input type="checkbox" checked={mine}
+            onChange={e => setMine(e.target.checked)} />내 담당만 {assigned.length}</label>
+          <button className="team-primary" type="button" onClick={() => start({
+            id: null, title: '', notes: '', due: '', state: 'TODO', owner: me.membershipId, version: 0,
+          })}>업무 추가</button>
+        </div>
+        {!visible.length && <p role="status">{goals.length ? '조건에 맞는 업무가 없어요.' : '등록된 업무가 없어요.'}
+          {(filter || mine) && <button className="team-text-button" type="button"
+            onClick={() => { filterBy(''); setMine(false); }}>전체 업무 보기</button>}
+        </p>}
+        {visible.map(g => <article key={g.id} className="board-goal">
+          <div className="goal-heading"><span className="goal-state" data-state={g.state}>{labels[g.state]}</span>
+            <strong>{g.title}</strong></div>
+          <button className="team-text-button" type="button" data-goal={g.id} aria-label={g.title + ' 수정'}
+            onClick={() => start(g)}>수정</button>
+          <div className="goal-meta team-meta"><span>담당 {name(g.owner)}</span>
+            {g.due && <time dateTime={g.due} className={g.due < today && g.state !== 'DONE' ? 'team-error' : undefined}>
+              {g.due < today && g.state !== 'DONE' ? '기한 지남' : '기한'} · {g.due}
+              {g.due === today ? ' (오늘)' : g.due === tomorrow ? ' (내일)' : ''}
+            </time>}
+          </div>
           {g.notes && <RichText text={g.notes} />}
-          <button className="team-text-button" onClick={() => { notify(''); edit(g); }}>수정</button></article>)}
-      </>)}
+        </article>)}
+      </div>)}
       {tab === '응원' && <>
         <label>받는 사람 또는 팀<select value={target} onChange={e => choose(e.target.value)}>
           <option value="">대상 선택</option>

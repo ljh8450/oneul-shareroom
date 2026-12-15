@@ -1,8 +1,8 @@
 .today-date { display: block; margin-top: .45rem; color: var(--team-muted); }
-.today-columns { display: grid; grid-template-columns: minmax(12rem, .72fr) minmax(0, 1.55fr); gap: 1rem; align-items: start; }
+.today-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 1rem; align-items: start; }
 .today-schedule ul { list-style: none; padding: 0; margin: .8rem 0 0; }
-.today-schedule li { display: grid; justify-items: start; padding-block: .5rem; }
-.today-schedule li + li, .today-item + .today-item { border-top: 1px solid var(--team-line); }
+.today-schedule li { display: grid; grid-template-columns: minmax(0,1fr); padding-block: .85rem; }
+.today-schedule li + li, .today-item:not([hidden]) ~ .today-item { border-top: 1px solid var(--team-line); }
 .today-schedule .team-text-link { text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .today-schedule time, .today-source { color: var(--team-muted); font-size: .88rem; }
 .today-task { padding-block: 1rem; overflow-wrap: anywhere; scroll-margin-block: 1rem 6rem; }
@@ -11,9 +11,11 @@
 .today-task-heading, .today-source { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem .8rem; }
 .today-check { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; cursor: pointer; }
 .team-main .today-check input { width: 1.15rem; min-height: 0; height: 1.15rem; margin: 0; accent-color: var(--team-primary); }
-.today-memo { display: grid; justify-items: start; gap: .4rem; margin-top: .75rem; }
+.today-memo { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: .35rem .55rem; margin-top: .45rem; }
+.today-memo :is(label,p) { grid-column: 1 / -1; }
+.today-memo textarea:not(:has(~ button)) { grid-column: 1 / -1; }
 .today-memo label { font-size: .9rem; }
-.today-memo textarea { resize: vertical; min-height: 3.3rem; width: 100%; border: 1px solid #82978b; border-radius: .55rem; padding: .55rem .75rem; font: inherit; line-height: 1.45; color: inherit; background: white; }
+.today-memo textarea { min-width: 0; resize: vertical; min-height: 3.3rem; width: 100%; border: 1px solid #82978b; border-radius: .55rem; padding: .55rem .75rem; font: inherit; line-height: 1.45; color: inherit; background: white; }
 .today-conflict { margin-block: .75rem; padding: .65rem .85rem; border-inline-start: 3px solid #8a6332; background: #faf4e8; }
 .today-conflict strong { white-space: pre-wrap; }
 .today-task:focus-visible { outline: 2px solid var(--team-primary); outline-offset: 3px; }
@@ -139,4 +141,79 @@
   .planner-top:not([data-view="일정"],[data-view="할 일"],[data-view="내 준비"],[data-view="루틴"]) .planner-focus:not(:has(.focus-controls > :only-child)) { display:none; }
   .team-main .planner-day-sections { margin-top: 0; }
   .planner-day-sections .team-card { margin:0; }
+}
+
+.schedule-line { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.today-schedule .schedule-line time { color: var(--team-primary); font-variant-numeric: tabular-nums; font-size: .95rem; font-weight: 700; }
+.today-schedule .today-schedule-actions { justify-content: space-between; gap: 0 .25rem; }
+.today-schedule .today-schedule-actions:has(.planner-event-title) {
+  display: grid; grid-template-columns: minmax(0,1fr) auto;
+}
+.today-schedule-actions .item-reminder:has([aria-expanded=true]) { grid-column: 1 / -1; }
+.today-schedule .today-schedule-actions > :first-child { justify-content: flex-start; text-align: start; padding-inline: 0; font-size: 1rem; font-weight: 700; }
+.team-main .item-reminder > button { color: var(--team-muted); font-size: .85rem; padding-inline: .25rem; }
+.item-reminder:has([aria-expanded=true]) { flex-basis: 100%; min-width: 0; }
+.team-main :is(.today-schedule,.today-task) .planner-memo { margin: .15rem 0 .35rem; color: var(--team-muted); overflow-wrap: anywhere; font-size: .92rem; }
+.today-task > .today-task-heading, .planner-routine-row > .today-task-heading {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .55rem;
+}
+.today-task .today-check { white-space: nowrap; }
+.today-task:has(.today-check input:checked) h3 { color: var(--team-muted); font-weight: 550; }
+.team-main .today-task .team-actions { gap: .15rem; margin-top: .1rem; }
+.team-main .today-task .team-actions .team-text-button { padding-inline: .4rem; font-size: .88rem; }
+.today-task .team-actions .item-reminder { margin-left: auto; }
+.today-task .today-memo textarea { field-sizing: content; max-height: 10rem; }
+.today-task .today-memo button { padding-inline: .5rem; font-size: .9rem; }
+.today-tasks .choice-bar { margin-block: .55rem; }
+.personal-heading { font-size: .95rem; margin: .85rem 0 .35rem; }
+.preparation-links { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.preparation-links .team-text-button { padding-inline: .25rem; font-size: .86rem; white-space: normal; }
+.today-preparations .today-task { padding-bottom: 0; }
+.today-preparations .today-task > button.team-text-button { font-size: .88rem; padding-inline: .25rem; }
+@media (min-width: 951px) {
+  .today-columns { grid-template-rows: min-content 1fr; }
+  .today-tasks { grid-area: 1 / 2 / span 2; }
+  .today-preparations { grid-area: 2 / 1; }
+}
+.task-progress { width: 100%; height: .5rem; accent-color: var(--team-primary); }
+@media (min-width: 641px) and (max-width: 950px) {
+  .today-columns, .planner-day-sections { grid-template-columns: minmax(0,1fr); }
+}
+
+.team-main .routine-total {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem; margin: 1rem 0 0;
+  color: var(--team-primary); font-size: .9rem; font-weight: 650;
+}
+.planner-section .planner-routine-items { gap: 0; margin-top: .65rem; }
+.planner-routine-row[data-status=PENDING] .team-role { background: #fff2d5; color: #774302; }
+.planner-routine-row[data-status=SKIPPED] .team-role { background: #eef1f1; color: #405259; }
+.routine-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 0 .7rem; margin-top: .2rem; color: var(--team-muted); font-size: .9rem; }
+.routine-summary time { font-variant-numeric: tabular-nums; font-weight: 650; }
+.routine-summary .item-reminder { margin-left: auto; }
+.planner-routine-row p.planner-memo { margin-block: .3rem; font-size: .92rem; }
+.planner-routine-row .routine-actions { display: grid; grid-template-columns: auto auto auto 1fr; gap: .12rem; margin-top: .45rem; }
+.planner-routine-row .routine-actions button { padding-inline: .28rem; font-size: .85rem; min-width: 44px; white-space: normal; word-break: keep-all; }
+@media (max-width: 355px) {
+  .planner-routine-row .routine-actions button { font-size: .8rem; padding-inline: .12rem; }
+}
+.planner-routine-row .routine-actions button:last-child { margin-left: auto; grid-column: 4; }
+@media (max-width: 420px) {
+  .planner-section .planner-settings-grid { grid-template-columns: minmax(0,1fr); }
+  .planner-section .planner-field { display: grid; grid-template-columns: 5rem minmax(0,1fr); align-items: center; }
+  .planner-section .planner-field label { font-size: .88rem; }
+}
+
+@media (min-width: 641px) {
+  .planner-top { display: flex; flex-wrap: wrap; align-items: center; gap: .85rem 1rem; margin-bottom: .8rem; }
+  .planner-top .team-page-heading { margin: 0; }
+  .planner-top .planner-focus {
+    flex: 1 1 auto; padding: .75rem 1rem; margin: 0; background: var(--team-accent); color: var(--team-primary);
+  }
+  .planner-top .planner-focus time { font-weight: 750; }
+  .planner-top .today-live-stages { flex-basis: 100%; }
+  .planner-top .planner-date-nav { margin: 0; }
+}
+@media (min-width: 1100px) {
+  .planner-top .planner-focus { margin-left: auto; flex: 0 1 29rem; }
+  .planner-top .planner-date-nav { flex-basis: 100%; }
 }

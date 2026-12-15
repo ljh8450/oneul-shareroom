@@ -116,12 +116,14 @@ export async function exercisePreparationAddition({ page, signIn, expire, addres
 
   await write(leader, meetingApi + '/schedule', { startsAt: firstStart, callUrl: null, expectedVersion: 1 }, 200, { method: 'PUT' });
   await mobileLeader.goto(detail);
+  await button(mobileLeader, '준비').click();
   await button(mobileLeader, '준비 추가').click();
   title = field(mobileLeader, '준비 제목');
   await expectFocus(mobileLeader, title);
   await title.fill(assigned);
   await field(mobileLeader, '담당자').selectOption(memberId);
-  await field(mobileLeader, '기한').selectOption('FIXED');
+  assert.equal(await button(mobileLeader, '회차 시작까지').getAttribute('aria-pressed'), 'true');
+  await button(mobileLeader, '직접 지정').click();
   await field(mobileLeader, '준비 기한 (서울 기준)').fill(day + 'T18:00');
   assert.equal(await mobileLeader.evaluate(() => document.documentElement.scrollWidth), mobile.width);
   await mobileLeader.screenshot({ path: resolve(output, '38-add-preparation-mobile.png'), fullPage: true });
@@ -134,6 +136,7 @@ export async function exercisePreparationAddition({ page, signIn, expire, addres
   await button(mobileLeader, '다시 저장').click();
   await preparation(mobileLeader, assigned).waitFor();
   await mobileLeader.reload();
+  await button(mobileLeader, '준비').click();
   await preparation(mobileLeader, assigned).waitFor();
   assert.equal(await preparation(mobileLeader, assigned).count(), 1);
   assert.equal(mobileLeader.url(), detail);
@@ -141,6 +144,7 @@ export async function exercisePreparationAddition({ page, signIn, expire, addres
 
   async function capture(tab, label) {
     await tab.goto(detail);
+    if (tab.viewportSize().width <= 640) await button(tab, '준비').click();
     const item = preparation(tab, label);
     await item.waitFor();
     assert.equal(await button(tab, '준비 추가').count(), 0);

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ItemReminder } from './ConnectedPlanner';
 import { chooseDefault, createTemplate, getRoutine, getTemplates, prepareRoutine, updateRoutine } from './routineApi';
 import type { RoutineEntry, RoutineItem } from './routineApi';
@@ -141,6 +141,10 @@ export function RoutinePanel({ date, editable, accountId, checkSession, onChange
           </div>
         </form>}
       </>}
+      {data.day.entries.length > 0 && <p className="routine-total">
+        {data.day.entries.filter(entry => entry.status === 'DONE').length} / {data.day.entries.length} 완료
+        <span>남은 루틴 {data.day.entries.filter(entry => entry.status === 'PENDING').length}개</span>
+      </p>}
       {data.day.entries.length ? <ul className="team-rows planner-routine-items" aria-label="날짜별 루틴">
         {data.day.entries.map(entry => <RoutineRow key={entry.id} entry={entry} editable={editable} disabled={disabled} save={patch} />)}
       </ul> : <p>{data.day.templateId ? '이 날짜에 반복하는 항목이 없어요.' : '이 날짜에 준비된 루틴이 없어요.'}</p>}
@@ -155,6 +159,15 @@ function RoutineRow({ entry, editable, disabled, save }: {
   entry: RoutineEntry; editable: boolean; disabled: boolean;
   save: (entry: RoutineEntry, changes: RoutineChanges, onSaved?: (saved: RoutineEntry) => void) => void;
 }) {
+  const [editing, setEditing] = useState(false);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const revision = useRef(0);
+  function closeEditor() {
+    setEditing(false);
+    setQuantity(null);
+    setMemo(null);
+    requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }));
+  }
   const [quantity, setQuantity] = useState<DraftField | null>(null);
   const [memo, setMemo] = useState<DraftField | null>(null);
   const currentQuantity = quantity?.text ?? entry.quantity ?? '';
@@ -166,37 +179,55 @@ function RoutineRow({ entry, editable, disabled, save }: {
   const quantityConflict = changedQuantity && quantity.basis !== entry.quantity;
   const memoConflict = changedMemo && memo.basis !== entry.progressMemo;
   const conflict = quantityConflict || memoConflict;
-  return <li className="planner-routine-row" tabIndex={-1} ref={node => { if (node && location.hash.endsWith('-routine-' + entry.id)) node.focus(); }}>
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (location.hash.endsWith('-routine-' + entry.id)) row.current?.focus();
+  }, [entry.id]);
+  return <li className="planner-routine-row" tabIndex={-1} ref={row} data-status={entry.status}>
     <div className="today-task-heading"><strong>{entry.title}</strong>
       <span className="team-role">{entry.status === 'DONE' ? '완료' : entry.status === 'SKIPPED' ? '건너뜀' : '미완료'}</span>
     </div>
-    {entry.startsLocalTime && entry.status === 'PENDING' && <ItemReminder kind="ROUTINE_ENTRY" id={entry.id}/>}
+    <div className="routine-summary">
+      {entry.startsLocalTime && <time dateTime={entry.startsLocalTime}>{entry.startsLocalTime.slice(0, 5)}</time>}
+      {entry.quantity && <span>{entry.quantity}</span>}
+      {entry.startsLocalTime && entry.status === 'PENDING' && <ItemReminder kind="ROUTINE_ENTRY" id={entry.id} />}
+    </div>
+    {!editing && entry.progressMemo && <p className="planner-memo">{entry.progressMemo}</p>}
     {entry.recentMemo && <p className="team-meta planner-memo">이전 기록 · {entry.recentDate} · {entry.recentMemo}</p>}
-    {editable ? <>
-      <div className="team-actions">
+    {editable && <>
+      <div className="team-actions routine-actions">
         <button className="team-secondary" type="button" disabled={disabled} aria-label={entry.title + ' 완료 전환'}
           onClick={() => save(entry, { status: entry.status === 'DONE' ? 'PENDING' : 'DONE' })}>{entry.status === 'DONE' ? '완료 해제' : '완료'}</button>
         <button className="team-text-button" type="button" disabled={disabled} aria-label={entry.title + ' 건너뛰기 전환'}
           onClick={() => save(entry, { status: entry.status === 'SKIPPED' ? 'PENDING' : 'SKIPPED' })}>
-          {entry.status === 'SKIPPED' ? '다시 진행' : '오늘 건너뛰기'}</button>
+          {entry.status === 'SKIPPED' ? '다시 진행' : '건너뛰기'}</button>
+        {!editing && <button type="button" ref={editButton} className="team-text-button"
+          onClick={() => setEditing(true)}>기록 편집</button>}
         <button className="team-text-button" type="button" aria-label={entry.title + ' 위로 이동'} disabled={disabled || entry.position === 0}
           onClick={() => save(entry, { position: entry.position - 1 })}>위로</button>
       </div>
-      <form className="planner-form" onSubmit={event => {
+      {editing && <form className="planner-form" onSubmit={event => {
         event.preventDefault();
         if (disabled || conflict || (!changedQuantity && !changedMemo)) return;
+        const submitted = revision.current;
         save(entry, { ...(changedQuantity ? { quantity: nextQuantity } : {}), ...(changedMemo ? { progressMemo: nextMemo } : {}) }, saved => {
+          if (submitted === revision.current) {
+            closeEditor();
+            return;
+          }
           setQuantity(current => draftAfterSave(current, changedQuantity ? quantity : null, saved.quantity));
           setMemo(current => draftAfterSave(current, changedMemo ? memo : null, saved.progressMemo));
         });
       }}>
         <label htmlFor={entry.id + '-quantity'}>오늘 분량</label>
-        <input id={entry.id + '-quantity'} maxLength={160} value={currentQuantity} onChange={event => {
+        <input autoFocus id={entry.id + '-quantity'} maxLength={160} value={currentQuantity} onChange={event => {
+          revision.current++;
           const text = event.target.value;
           setQuantity(previous => ({ text, basis: previous ? previous.basis : entry.quantity }));
         }} />
         <label htmlFor={entry.id + '-progress'}>오늘 진행 메모</label>
         <textarea id={entry.id + '-progress'} rows={2} maxLength={1000} value={currentMemo} onChange={event => {
+          revision.current++;
           const text = event.target.value;
           setMemo(previous => ({ text, basis: previous ? previous.basis : entry.progressMemo }));
         }} />
@@ -215,9 +246,11 @@ function RoutineRow({ entry, editable, disabled, save }: {
             }}>내 입력으로 계속 편집</button>
           </div>
         </div>}
-        <div className="team-actions"><button className="team-secondary" disabled={disabled || conflict
-          || (!changedQuantity && !changedMemo)}>진행 저장</button></div>
-      </form>
-    </> : <p>분량 {entry.quantity ?? '미정'}{entry.progressMemo && <> · 진행 메모 {entry.progressMemo}</>}</p>}
+        <div className="team-actions">
+          <button className="team-primary" disabled={disabled || conflict || (!changedQuantity && !changedMemo)}>진행 저장</button>
+          <button type="button" className="team-secondary" disabled={disabled} onClick={closeEditor}>취소</button>
+        </div>
+      </form>}
+    </>}
   </li>;
 }
