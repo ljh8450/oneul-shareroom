@@ -18,6 +18,10 @@ class PerformanceTrackingTest {
         var response = new MockHttpServletResponse();
         tracking.doFilter(request,response,(req,res) -> {});
         assertThat(response.getHeader("X-Robots-Tag")).contains("noindex");
+        request.setRequestURI("/teams");
+        response = new MockHttpServletResponse();
+        tracking.doFilter(request,response,(req,res) -> {});
+        assertThat(response.getHeader("X-Robots-Tag")).contains("noindex");
         request.setRequestURI("/");
         request.addHeader("User-Agent","Chrome");
         request.addHeader("Sec-Fetch-Dest","document");
