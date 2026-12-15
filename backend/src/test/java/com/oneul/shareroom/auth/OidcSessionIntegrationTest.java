@@ -653,6 +653,7 @@ class OidcSessionIntegrationTest {
     @Test
     void excludesBlackMangoThroughRefreshAndSuccessfulSignup() throws Exception {
         var browser = new Browser();
+        browser.allowAnalytics();
         var entry = HttpRequest.newBuilder(app("/?utm_source=BlackMango&utm_campaign=open_beta"))
                 .header("Sec-Fetch-Dest","document").header("User-Agent","Chrome").build();
         String totals = """
@@ -698,6 +699,7 @@ class OidcSessionIntegrationTest {
         long before = jdbc.queryForObject(visits, Long.class);
         long converted = jdbc.queryForObject(signups, Long.class);
         for (Browser browser : List.of(first, second)) {
+            browser.allowAnalytics();
             var landed = browser.client.send(entry, HttpResponse.BodyHandlers.discarding());
             assertThat(landed.statusCode()).isEqualTo(200);
             assertThat(browser.client.send(HttpRequest.newBuilder(app("/?utm_source=google"))
@@ -3296,6 +3298,7 @@ class OidcSessionIntegrationTest {
         assertError(owner.postWithKey(tasks, key, null, both.toString()), 403, "CSRF_INVALID");
         assertError(owner.postWithKey(tasks, key, csrf, both.deepCopy().put("plannedDate", "2030-02-30").toString()),
                 400, "VALIDATION_FAILED");
+        owner.allowAnalytics();
         UUID analyticsOwner = accountId(owner);
         String activityCount = "SELECT count(*) FROM service_active_days WHERE account_id = ? AND activity_day = DATE '2030-06-12'";
         assertThat(jdbc.queryForObject(activityCount, Long.class, analyticsOwner)).isZero();
@@ -5773,6 +5776,13 @@ class OidcSessionIntegrationTest {
     }
 
     private final class Browser {
+        void allowAnalytics() {
+            var cookie = new java.net.HttpCookie("sr_analytics_v1", "yes");
+            cookie.setVersion(0);
+            cookie.setPath("/");
+            cookies.getCookieStore().add(app("/"), cookie);
+        }
+
         private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
         private final HttpClient client = HttpClient.newBuilder().cookieHandler(cookies).build();
 

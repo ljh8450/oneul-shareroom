@@ -2,6 +2,7 @@ package com.oneul.shareroom.support;
 
 import java.time.Clock;
 import jakarta.servlet.http.HttpSession;
+import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -30,6 +31,16 @@ public class ServicePerformance {
 
     public enum Channel { BLACKMANGO, GOOGLE, NAVER, BING, CHATGPT, GEMINI, PERPLEXITY, COPILOT, CLAUDE,
         GITHUB, SOCIAL, INVITE, ANDROID, GUIDE, OTHER, DIRECT }
+
+    public static boolean consented(HttpServletRequest request) {
+        if ("1".equals(request.getHeader("DNT")) || "1".equals(request.getHeader("Sec-GPC"))) return false;
+        var cookies = request.getCookies();
+        if (cookies == null) return false;
+        for (var cookie : cookies) {
+            if ("sr_analytics_v1".equals(cookie.getName())) return "yes".equals(cookie.getValue());
+        }
+        return false;
+    }
 
     private LocalDate today() {
         return LocalDate.ofInstant(clock.instant(), SEOUL);

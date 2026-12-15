@@ -1,0 +1,28 @@
+.analytics-settings {
+  font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer;
+  background: transparent; color: #155a49; border: 0; min-height: 44px; padding: 0;
+}
+html:has(.app-consent[open]) { overflow: hidden }
+dialog.app-consent {
+  box-sizing: border-box; width: min(440px, 94vw); max-height: 92dvh; margin: auto;
+  background: #fffef9; color: #183e34; border: 0; border-radius: 22px;
+  padding: clamp(18px, 5vw, 28px); font-size: 14px; line-height: 1.6; word-break: keep-all;
+  box-shadow: 0 20px 80px #09291f40;
+}
+.app-consent::backdrop { background: #0a291f78 }
+.app-consent .consent-close {
+  position: absolute; right: 6px; top: 6px; width: 44px; height: 44px;
+  color: #425e55; font-size: 24px; border: 0; background: transparent; cursor: pointer;
+}
+.app-consent strong { color: #36715d }
+.app-consent h2 { font-size: clamp(21px, 5vw, 25px); margin: 10px 0; letter-spacing: -.05em }
+.app-consent p { margin: 10px 0 }
+.app-consent ul { padding: 12px 12px 12px 28px; margin: 0; border-radius: 12px; background: #eef4ed }
+.consent-actions { display: flex; gap: 10px; margin: 18px 0 10px }
+.consent-actions button {
+  flex: 1; min-height: 46px; background: #edf6ee; color: #155a49; cursor: pointer;
+  border: 1px solid #82a79b; border-radius: 10px; font-size: 16px; font-weight: 650;
+}
+.consent-actions button:enabled:is(:hover,:focus-visible) { background: #155a49; color: white }
+.consent-actions button:disabled { background: transparent; cursor: default }
+.app-consent small { display: block; text-align: center; font-size: 13px }

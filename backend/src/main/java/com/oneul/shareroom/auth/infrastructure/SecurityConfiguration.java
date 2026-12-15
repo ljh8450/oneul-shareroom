@@ -116,7 +116,7 @@ class SecurityConfiguration {
                         session.setAttribute("skipLoginReturn", Boolean.TRUE);
                         if (authentication.getPrincipal() instanceof AccountOidcUser user) {
                             performance.finishVisit(session, user.getAccountId(), user.newRegistration()
-                                    && !"1".equals(request.getHeader("DNT")) && !"1".equals(request.getHeader("Sec-GPC")));
+                                    && ServicePerformance.consented(request));
                         }
                         request.setAttribute(GoogleOidcConfiguration.LOGIN_SUCCESS, true);
                         session.removeAttribute(org.springframework.security.web.WebAttributes.AUTHENTICATION_EXCEPTION);
