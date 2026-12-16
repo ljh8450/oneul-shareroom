@@ -26,6 +26,10 @@ class PerformanceTrackingTest {
         request.addHeader("User-Agent","Chrome");
         request.addHeader("Sec-Fetch-Dest","document");
         request.addHeader("Referer","https://chatgpt.com/c/private");
+        tracking.doFilter(request,response,(req,res) -> {});
+        verifyNoInteractions(service);
+        assertThat(response.getCookie("sr_visitor")).isNull();
+        request.setCookies(new jakarta.servlet.http.Cookie("sr_analytics_v1","yes"));
         request.getSession().setAttribute("skipLoginReturn", true);
         tracking.doFilter(request,response,(req,res) -> {});
         verifyNoInteractions(service);
@@ -41,6 +45,19 @@ class PerformanceTrackingTest {
         verifyNoMoreInteractions(service);
     }
 
+    @Test void withdrawalClearsLegacyVisitorAndBlocksMeasurement() throws Exception {
+        var service = mock(ServicePerformance.class);
+        var request = new MockHttpServletRequest("GET","/");
+        request.addHeader("User-Agent","Chrome");
+        request.addHeader("Sec-Fetch-Dest","document");
+        request.setCookies(new jakarta.servlet.http.Cookie("sr_analytics_v1","no"),
+                new jakarta.servlet.http.Cookie("sr_visitor",java.util.UUID.randomUUID().toString()));
+        var response = new MockHttpServletResponse();
+        new PerformanceTracking(service,Clock.systemUTC()).doFilter(request,response,(req,res) -> {});
+        assertThat(response.getCookie("sr_visitor").getMaxAge()).isZero();
+        verifyNoInteractions(service);
+    }
+
     @Test void excludedVisitNeverCreatesVisitorCookieAndDoesNotMaskNextSource() throws Exception {
         var service = mock(ServicePerformance.class);
         var clock = mock(Clock.class);
@@ -49,6 +66,7 @@ class PerformanceTrackingTest {
         req.addHeader("User-Agent","Chrome");
         req.addHeader("Sec-Fetch-Dest","document");
         var res = new MockHttpServletResponse();
+        req.setCookies(new jakarta.servlet.http.Cookie("sr_analytics_v1","yes"));
         req.setParameter("utm_source","google");
         req.addHeader("Referer","https://www.mangomarket.ai.kr/landing");
         filter.doFilter(req,res,(r,s) -> {});

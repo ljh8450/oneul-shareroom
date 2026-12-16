@@ -18,18 +18,29 @@ for (const asset of [
   await copyFile(resolve(root,asset), resolve(output,asset));
 }
 if (origin === deployed) await copyFile(resolve('ops/public-site/analytics.js'), resolve(output,'analytics.js'));
-const consent = `<details id="analytics" hidden>
-      <summary>공개 가이드 방문 분석 설정 (선택)</summary>
-      <p>가이드 개선을 위해 동의하면 Google Analytics에 공개 페이지 조회, 유입 분류와 플래너 시작 클릭을 보냅니다. Google이 기기·브라우저 정보를 처리하고 이 사이트에 분석 쿠키를 최대 30일간 저장합니다. 로그인한 앱에는 이 태그를 넣지 않습니다. <a href="https://policies.google.com/technologies/partner-sites?hl=ko" rel="noreferrer">Google의 데이터 사용 안내</a></p>
-      <button type="button" value="yes">허용</button> <button type="button" value="no">거부 또는 철회</button>
+const cookies = await readFile(resolve(root,'cookies.html'),'utf8');
+await writeFile(resolve(output,'cookies.html'), cookies.replace('href="about.html"', 'href="/"'));
+const settings = `<button id="analytics-settings" type="button" aria-haspopup="dialog" hidden>방문 분석 설정 · <span></span></button>
+`;
+const consent = `<dialog id="analytics" aria-labelledby="cookie-title" aria-describedby="cookie-purpose cookie-data">
+      <form method="dialog"><button aria-label="닫기">×</button></form>
+      <strong>공개 가이드 · 선택 사항</strong>
+      <h2 id="cookie-title">분석 쿠키를 허용할까요?</h2>
+      <p id="cookie-purpose">어떤 가이드가 플래너를 시작하는 데 도움이 되는지 알아보고, 설명을 개선하는 데 써요.</p>
+      <p id="cookie-data">허용하면 Google Analytics에 페이지 조회, 유입 경로 분류, 시작 버튼 클릭을 보내요. Google은 기기·브라우저 정보를 처리하고 분석 쿠키를 최대 30일간 저장해요.</p>
+      <a href="/cookies">쿠키 및 개인정보 안내</a>
+      <div class="choices">
+        <button type="button" value="yes">허용</button>
+        <button type="button" value="no">거절</button>
+      </div>
       <p role="status"></p>
-    </details>`;
+    </dialog>`;
 const pages = { about: '', daily: 'daily', study: 'study' };
 for (const [name,slug] of Object.entries(pages)) {
   let html = await readFile(resolve(root,name+'.html'),'utf8');
-  html = html.replaceAll(deployed, origin);
+  html = html.replaceAll(deployed, origin).replace('href="cookies.html"', 'href="/cookies"');
   if (origin === deployed) {
-    html = html.replace('</head>', '<script defer src="/analytics.js"></script>\n</head>')
+    html = html.replace('</footer>', settings + '</footer>').replace('</head>', '<script defer src="/analytics.js"></script>\n</head>')
       .replace('</main>',consent + '\n  </main>');
   }
   for (const [key,route] of Object.entries(pages)) {

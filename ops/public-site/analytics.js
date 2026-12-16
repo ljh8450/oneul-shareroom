@@ -10,6 +10,7 @@
   const disabled = 'ga-disable-' + id;
   const protectedMode = navigator.doNotTrack === '1' || navigator.globalPrivacyControl === true;
   const panel = document.querySelector('#analytics');
+  const settings = document.querySelector('#analytics-settings');
   const status = panel.querySelector('[role=status]');
   const start = document.querySelector('[data-start]');
   let loaded = false;
@@ -48,12 +49,13 @@
   }
   function apply() {
     const allowed = !protectedMode && choice === 'yes';
-    panel.hidden = false;
-    panel.open = !protectedMode && !choice;
+    settings.hidden = false;
+    settings.querySelector('span').textContent = allowed ? '허용됨' : '꺼짐';
+    panel.querySelector('[value=no]').textContent = allowed ? '허용 철회' : '거절';
     status.textContent = protectedMode ? '브라우저의 추적 방지 설정으로 꺼져 있어요.'
       : allowed ? '분석을 허용했어요. 언제든 철회할 수 있어요.'
-      : choice ? '분석을 허용하지 않았어요.' : '선택하지 않으면 꺼진 상태로 유지해요.';
-    for (const button of panel.querySelectorAll('button')) {
+      : choice ? '분석을 허용하지 않았어요.' : '거절해도 모든 기능을 쓸 수 있어요.';
+    for (const button of panel.querySelectorAll('.choices button')) {
       button.disabled = protectedMode || button.value === choice;
     }
     if (allowed) return enable();
@@ -63,18 +65,21 @@
       document.cookie = name + '=; Path=/; Max-Age=0; Secure; SameSite=Lax';
     }
   }
-  panel.addEventListener('click', event => {
+  settings.addEventListener('click', () => panel.showModal());
+  panel.querySelector('.choices').addEventListener('click', event => {
     if (protectedMode || event.target.tagName !== 'BUTTON') return;
     choice = event.target.value;
     try { localStorage.setItem(preference,choice); } catch { /* current page only */ }
     apply();
-    panel.open = true;
+    panel.close();
   });
   window.addEventListener('storage', event => {
     if (event.key === preference || event.key === null) {
+      panel.close();
       choice = event.newValue;
       apply();
     }
   });
   apply();
+  if (!protectedMode && !choice) panel.showModal();
 })();

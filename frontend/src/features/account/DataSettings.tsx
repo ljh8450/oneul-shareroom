@@ -1,3 +1,4 @@
+import { AnalyticsSettings } from './AnalyticsConsent';
 import { useRef, useState } from 'react';
 import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
 import { SeoulDate } from '../../shared/ui/SeoulDate';
@@ -62,6 +63,7 @@ export function DataSettings({ accountId, active, checkSession, accountDeleted }
 
   return <section className="team-card" aria-labelledby="data-settings-heading">
     <h2 id="data-settings-heading">내 데이터</h2>
+    <AnalyticsSettings />
     <p className="team-meta">개인 기록과 지금 열 수 있는 내 첨부를 ZIP 파일로 받아요. 요청 후 24시간 동안 다운로드할 수 있어요.</p>
     <div className="team-actions">
       <button className="team-primary" type="button" disabled={!canWrite} onClick={() => create('EXPORT')}>내보내기 요청</button>

@@ -1,3 +1,4 @@
+import { AnalyticsConsent, AnalyticsSettings } from './features/account/AnalyticsConsent';
 import { BrandLogo } from './BrandLogo';
 import { useCallback, useEffect, useState } from 'react';
 import googleLogo from './assets/google-g.png';
@@ -65,6 +66,7 @@ export function App() {
 
   return (
     <>
+      <AnalyticsConsent signedIn={Boolean(account)} />
       {isBusy && !checkingWorkspace && (
         <main className="session-loading" aria-label="계정 확인">
           <p className="loading" role="status">
@@ -110,6 +112,7 @@ export function App() {
                   <img src={googleLogo} alt="" width="18" height="18" />
                   <span>Google로 로그인</span>
                 </a>
+                <AnalyticsSettings />
                 <p>창을 닫아도 최대 30일 동안 로그인 상태가 유지돼요. 공용 기기에서는 사용 후 오른쪽 위 로그아웃을 눌러 주세요.</p>
                 {entry.kind !== 'invite' && entry.kind !== 'meeting' &&
                   <a href="https://oneul-shareroom-guide.dev-miniberry.workers.dev/" style={{ color: '#155a49', fontSize: 14 }}>서비스 소개와 이용 가이드</a>}

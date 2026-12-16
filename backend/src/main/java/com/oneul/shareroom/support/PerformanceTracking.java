@@ -53,9 +53,17 @@ class PerformanceTracking extends OncePerRequestFilter {
         }
         boolean entry = "GET".equals(req.getMethod()) && ENTRIES.contains(path)
                 && "document".equals(req.getHeader("Sec-Fetch-Dest"));
+        boolean consent = ServicePerformance.consented(req);
+        if (!consent && ("document".equals(req.getHeader("Sec-Fetch-Dest")) || path.equals("/cookies.html") || entry)) {
+            var session = req.getSession(false);
+            if (session != null) ServicePerformance.cancelVisit(session);
+            if (req.getCookies() != null && Arrays.stream(req.getCookies()).anyMatch(c -> "sr_visitor".equals(c.getName()))) {
+                setVisitorCookie(res, "", 0);
+            }
+        }
         String agent = req.getHeader("User-Agent");
         boolean eligible = entry && agent != null && !BOT.matcher(agent).find()
-                && !"1".equals(req.getHeader("DNT")) && !"1".equals(req.getHeader("Sec-GPC"))
+                && consent
                 && req.getParameter("login") == null;
         var source = entry ? channel(path, req.getParameter("utm_source"), req.getHeader("Referer"), req.getServerName()) : null;
         if (eligible && excluded(req, source)) eligible = false;
@@ -80,7 +88,7 @@ class PerformanceTracking extends OncePerRequestFilter {
             return;
         }
         String operation = req.getMethod() + " " + req.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
-        if (!WRITES.contains(operation) || ("POST".equals(req.getMethod()) && res.getStatus() != 201)) return;
+        if (!consent || !WRITES.contains(operation) || ("POST".equals(req.getMethod()) && res.getStatus() != 201)) return;
         var auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth != null && auth.getPrincipal() instanceof AccountOidcUser user) {
             performance.recordActivity(user.getAccountId());
@@ -120,14 +128,18 @@ class PerformanceTracking extends OncePerRequestFilter {
             }
         }
         var id = UUID.randomUUID();
-        var cookie = new Cookie("sr_visitor", id.toString());
+        setVisitorCookie(res, id.toString(), 30 * 86400);
+        return id;
+    }
+
+    private static void setVisitorCookie(HttpServletResponse res, String value, int seconds) {
+        var cookie = new Cookie("sr_visitor", value);
         cookie.setPath("/");
-        cookie.setMaxAge(30 * 86400);
+        cookie.setMaxAge(seconds);
         cookie.setHttpOnly(true);
         cookie.setSecure(true);
         cookie.setAttribute("SameSite", "Lax");
         res.addCookie(cookie);
-        return id;
     }
 
     static Channel channel(String path, String campaign, String referrer, String ownHost) {
