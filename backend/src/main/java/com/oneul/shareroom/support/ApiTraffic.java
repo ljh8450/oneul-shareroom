@@ -37,7 +37,11 @@ class ApiTraffic extends OncePerRequestFilter {
 
     ApiTraffic(Clock clock) { this(clock, null); }
 
+    // Measure HTTP traffic on wall time, independent of the business clock.
+    // A request may finish after the session or scheduling context that served it.
     @Autowired
+    ApiTraffic(JdbcTemplate db) { this(Clock.systemUTC(), db); }
+
     ApiTraffic(Clock clock, JdbcTemplate db) {
         this.db = db;
         this.clock = clock;

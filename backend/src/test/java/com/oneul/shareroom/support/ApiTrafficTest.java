@@ -40,6 +40,22 @@ class ApiTrafficTest {
     }
 
     @Test
+    void httpTrafficUsesWallTimeEvenWhenBusinessDatesAreSimulated() throws Exception {
+        var db = org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        var measured = new ApiTraffic(db);
+        var before = Instant.now();
+        measured.doFilter(new MockHttpServletRequest("GET", "/api/me"),
+                new MockHttpServletResponse(), (request,response) -> {});
+        measured.persist();
+        var start = org.mockito.ArgumentCaptor.forClass(java.sql.Timestamp.class);
+        org.mockito.Mockito.verify(db).update(org.mockito.ArgumentMatchers.contains("INSERT INTO api_traffic_totals"),
+                org.mockito.ArgumentMatchers.any(java.util.UUID.class),start.capture(),
+                org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.eq(0L),
+                org.mockito.ArgumentMatchers.eq(0L), org.mockito.ArgumentMatchers.anyLong());
+        assertThat(start.getValue().toInstant()).isBetween(before,Instant.now());
+    }
+
+    @Test
     void countsResponsesWithoutIdentifyingRequestsOrPollingItself() throws Exception {
         for (String url : new String[]{"/api/operator/overview", "/api/teams/123/events", "/actuator/health",
                 "/api/planner/personal", "/api/support/tickets", "/api/teams"}) {
