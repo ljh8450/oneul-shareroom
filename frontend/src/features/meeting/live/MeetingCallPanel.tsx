@@ -1,4 +1,5 @@
 import { hasAndroidScreen, observeAndroidScreen } from './androidScreen';
+import { teamApiPath } from '../../team/teamApi';
 import { ChatButton } from '../../chat/Chat';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { TeamMember } from '../../team/teamApi';
@@ -27,11 +28,13 @@ function Playback({ stream, label, sound = false, primary = false }: {
   </div>;
 }
 
-export function MeetingCallPanel({ teamId, meetingId, accountId, members, verified, checkSession, openChat }: {
-  openChat: () => void;
-  teamId: string; meetingId: string; accountId: string; members: TeamMember[]; verified: boolean;
-  checkSession: () => void;
-}) {
+export function MeetingCallPanel(props: {
+  accountId: string; verified: boolean; checkSession: () => void;
+} & ({ instant?: false; openChat: () => void; teamId: string; meetingId: string; members: TeamMember[] }
+    | { instant: true; room: string; title: string; peerName: (id: string) => string })) {
+  const { accountId, verified, checkSession } = props;
+  const room = props.instant ? props.room : teamApiPath(props.teamId) + '/meetings/' + encodeURIComponent(props.meetingId);
+  const title = props.instant ? props.title : '회차 통화';
   const session = useRef<MeetingCall | null>(null);
   const [view, setView] = useState(emptyCall);
   const [joining, setJoining] = useState(false);
@@ -47,7 +50,7 @@ export function MeetingCallPanel({ teamId, meetingId, accountId, members, verifi
     if (!window.isSecureContext || !window.RTCPeerConnection) {
       setNotice('HTTPS 주소에서 WebRTC를 지원하는 브라우저로 열어 주세요.'); return;
     }
-    const current = new MeetingCall(teamId, meetingId, accountId, state => {
+    const current = new MeetingCall(room, accountId, state => {
       if (session.current === current) { setView(state); setJoining(false); }
     }, (message, accessChanged) => {
       if (session.current === current) {
@@ -61,7 +64,7 @@ export function MeetingCallPanel({ teamId, meetingId, accountId, members, verifi
     void current.join();
   }
 
-  const names = (id: string) => members.find(m => m.membershipId === id)?.displayName ?? '팀 멤버';
+  const names = props.instant ? props.peerName : (id: string) => props.members.find(m => m.membershipId === id)?.displayName ?? '팀 멤버';
   const androidScreen = useSyncExternalStore(observeAndroidScreen, hasAndroidScreen);
   const captureAvailable = canShareScreen();
   const presenter = view.peers.find(peer => peer.screen);
@@ -71,23 +74,23 @@ export function MeetingCallPanel({ teamId, meetingId, accountId, members, verifi
     aria-pressed={!!view.local[source]} onClick={() => void session.current?.toggle(source)}>{view.local[source] ? on : off}</button>;
 
   const panel = useRef<HTMLElement>(null);
-  return <section ref={panel} className="meeting-summary-block meeting-call" data-call-active={view.joined || joining || undefined} aria-label="회차 통화">
+  return <section ref={panel} className="meeting-summary-block meeting-call" data-call-active={view.joined || joining || undefined} aria-label={title}>
     <div className="call-chat-heading">
-      <h3>회차 통화</h3>
-      <ChatButton label="통화 채팅 열기" open={() => {
-        openChat();
+      <h3>{title}</h3>
+      {!props.instant && <ChatButton label="통화 채팅 열기" open={() => {
+        props.openChat();
         if (matchMedia('(min-width:1024px)').matches) {
           requestAnimationFrame(() => panel.current?.scrollIntoView({ block:'center' }));
         }
-      }}/>
+      }}/> }
     </div>
     {!view.joined && !captureAvailable && <p className="team-meta">
       이 브라우저에서는 내 화면을 공유할 수 없어요. 통화에 입장하면 상대가 공유하는 화면을 볼 수 있어요.
-      {verified && <> <a className="team-text-link" href="#meeting-presentation">회차 자료 발표로 이동</a></>}
+      {!props.instant && verified && <> <a className="team-text-link" href="#meeting-presentation">회차 자료 발표로 이동</a></>}
     </p>}
     {!view.joined ? <>
       <p className="team-meta">{captureAvailable ? '입장 후 마이크, 카메라, 화면 공유를 각각 켤 수 있어요.' : '입장 후 마이크와 카메라를 각각 켤 수 있어요.'}</p>
-      <button type="button" className="team-primary" disabled={joining || !verified} onClick={enter}>{joining ? '입장 중…' : '통화 입장'}</button>
+      <button type="button" className="team-primary" disabled={joining || !verified} onClick={enter}>{joining ? '입장 중…' : props.instant ? title + ' 참여' : '통화 입장'}</button>
     </> : <>
       <div className="team-actions call-controls">
         {button('microphone', '마이크 켜기', '마이크 끄기')}
@@ -104,7 +107,7 @@ export function MeetingCallPanel({ teamId, meetingId, accountId, members, verifi
       {presenter && <p className="team-meta">{names(presenter.membershipId)}님이 화면을 공유하고 있어요.
         {sharing && <> <a className="team-text-link" href="#meeting-shared-screen">공유 화면 보기</a></>}
       </p>}
-      {verified && <p className="team-meta">
+      {!props.instant && verified && <p className="team-meta">
         {!captureAvailable && !presenter && '이 브라우저에서는 상대가 공유한 화면만 볼 수 있어요. '}
         팀에 올린 발표 자료는 <a className="team-text-link" href="#meeting-presentation">회차 자료 발표로 이동</a>에서 확인하세요.
       </p>}

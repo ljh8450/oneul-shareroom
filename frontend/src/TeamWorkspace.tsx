@@ -1,3 +1,4 @@
+import { MobileHelp } from './features/push/MobileHelp';
 import { BrandLogo } from './BrandLogo';
 import { MobileIcon } from './MobileIcon';
 import { FriendsPage } from './features/chat/FriendsPage';
@@ -145,6 +146,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             <span className="spinner" aria-hidden="true" />화면을 준비하고 있어요.
           </p>}
           <PlannerSession.Provider value={{ accountId: account.id, checkSession }}><div hidden={!active}>
+            {entry.kind === 'today' && <MobileHelp installOnly />}
             <FirstGuide account={account} active={active} kind={entry.kind} />
             {device.offer && entry.kind !== 'notifications' && <section className="team-card" aria-label="기기 알림">
               <p>이 기기에서 {account.displayName}님의 일정 알림을 받을까요?</p>

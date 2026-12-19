@@ -1,6 +1,5 @@
 import { useMobileViews } from '../../shared/ui/useMobileViews';
 import { ChatButton } from '../chat/Chat';
-import { MobileHelp } from '../push/MobileHelp';
 import { Welcome } from '../account/RoleHelp';
 import { AiPanel } from '../ai/AiPanel';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -235,7 +234,6 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
       views.select('실시간');
       requestAnimationFrame(() => document.querySelector('[data-call-active]')?.scrollIntoView({ block: 'center' }));
     }}>통화 중 · 통화로 돌아가기</button>}
-    {open && myMembership && <MobileHelp key={accountId} meeting />}
     {leader && open && <Welcome role="leader" teamId={teamId} />}
     {notice && <p className="team-message" role="status">{notice}</p>}
     <div className="meeting-home-grid" {...views.panel('일정','준비','시간 조율','공지')}>

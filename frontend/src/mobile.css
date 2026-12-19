@@ -400,17 +400,6 @@
   .planner-quick-entry .team-actions { margin-top: .1rem; }
   .planner-quick-entry .team-actions > button { flex: 1 1 auto; }
 
-  .meeting-guide:not(:has([aria-expanded=true])) {
-    border: none;
-    background: transparent;
-    padding: 0;
-    margin: -.55rem 0 .3rem;
-    box-shadow: none;
-  }
-  .meeting-guide > button:first-child { padding-inline: 0; font-size: .9rem; }
-  .meeting-guide > button:first-child::after { content: ''; width: .4rem; height: .4rem; margin: 0 0 .2rem .6rem;
-    border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
-  .meeting-guide > button[aria-expanded=true]::after { transform: rotate(225deg); margin-bottom: -.2rem; }
   .team-main h1[tabindex="-1"]:focus-visible { outline: none; text-decoration: underline; text-decoration-color: #90c8b0; text-underline-offset: .2em; }
   .team-main .mobile-review { word-break: keep-all; }
   .compose-next, .schedule-options { display: inline-flex; }
@@ -499,7 +488,7 @@
 
 @media (max-width:640px) {
   .team-site:has(.mobile-views:is([data-current="업무·응원"],[data-current="첨부"]:is([aria-label="회차 보기"]))) {
-    .team-header,.team-back,.meeting-guide {display:none}
+    .team-header,.team-back {display:none}
     .team-main {padding-top:6px;padding-bottom:calc(68px + env(safe-area-inset-bottom))}
     .team-page-heading {margin:0 0 4px;min-height:32px}
     .team-page-heading h1 {font-size:1rem;text-decoration:none}

@@ -1,3 +1,4 @@
+import { MobileHelp } from '../../push/MobileHelp';
 import { createPortal } from 'react-dom';
 import { ChatDock, ChatThread } from '../../chat/Chat';
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -153,6 +154,7 @@ export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meet
           <MeetingCallPanel key={[teamId, meetingId, access.accountId].join('/')} {...access} verified={available && !!state}
             openChat={() => setChatOpen(true)} />
         </Suspense>}
+        <MobileHelp meeting />
         {state && (meeting.status === 'UNSCHEDULED' || meeting.status === 'SCHEDULED') && <details className="meeting-summary-block">
           <summary>현장 참여 QR</summary>
           <p className="team-meta">휴대폰으로 스캔하고 팀 계정으로 로그인하면 이 회차의 발표와 대화를 열 수 있어요.</p>

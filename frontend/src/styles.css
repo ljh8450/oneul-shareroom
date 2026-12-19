@@ -328,3 +328,20 @@ button, a {
     padding: 1.85rem 1.6rem;
   }
 }
+
+.install-entry, .team-main .install-entry {
+  display:inline-flex; align-items:center; justify-content:center; gap:.5rem;
+  min-height:44px; border:1px solid #c3dacf; background:#f6fbf8; border-radius:12px;
+  font:inherit; font-weight:600; font-size:.9rem; color:#185b46; padding:.55rem 1rem;
+  cursor:pointer; margin-bottom:.65rem;
+}
+.install-entry::before { content:'↓'; font-size:1.2em; border-bottom:2px solid currentColor; line-height:1; }
+.device-help-dialog, .team-main .device-help-dialog {
+  border:0; border-radius:18px; width:min(92vw,28rem); margin:auto; padding:1.25rem;
+  max-height:80dvh; color:#243a32; background:white; line-height:1.65; text-align:left; overflow:auto;
+}
+.device-help-dialog:not([open]) { display:none; }
+.device-help-dialog::backdrop { background:#10291e66; }
+.device-help-dialog h2 { font-size:1.2rem; clear:both; }
+.device-help-dialog > button:first-child { float:right; background:white; border:0; color:#165743; min-height:44px; cursor:pointer; }
+.device-help-dialog summary { cursor:pointer; padding-block:.65rem; }
