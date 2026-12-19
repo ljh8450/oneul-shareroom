@@ -1,3 +1,4 @@
+import { QRCodeCanvas } from 'qrcode.react';
 import { TeamBoard } from './TeamBoard';
 import { ChatButton, ChatDock, Room } from '../chat/Chat';
 import { useMobileViews } from '../../shared/ui/useMobileViews';
@@ -27,8 +28,8 @@ type Confirmation =
   | { kind: 'transfer'; member: TeamMember; key: string };
 
 const confirmationCopy = {
-  replace: { title: '새 초대 링크를 만들까요?', description: '지금 링크는 취소되고 새 링크가 생겨요.', button: '새 링크 발급' },
-  revoke: { title: '초대 링크를 취소할까요?', description: '이 링크로 팀에 참여할 수 없게 돼요.', button: '초대 취소' },
+  replace: { title: '새 초대 링크를 만들까요?', description: '이전 QR 코드와 링크는 취소되고 새 초대가 생겨요.', button: '새 링크 발급' },
+  revoke: { title: '초대 링크를 취소할까요?', description: '이 QR 코드와 링크로 팀에 참여할 수 없게 돼요.', button: '초대 취소' },
   remove: { title: '팀에서 멤버를 제외할까요?', description: '이 멤버는 팀을 더 이상 열 수 없어요.', button: '멤버 제외' },
   leave: { title: '이 팀에서 탈퇴할까요?', description: '다시 참여하려면 팀장의 새 초대가 필요해요.', button: '팀 탈퇴' },
   transfer: { title: '팀장을 위임할까요?', description: '선택한 멤버가 팀장이 되고, 나는 일반 멤버로 남아요.', button: '팀장 위임 확정' },
@@ -339,10 +340,13 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         </section>
         {team.role === 'LEADER' && (
           <section className="team-card" {...views.panel('초대')} aria-labelledby="team-invites">
-            <h2 id="team-invites">초대 링크</h2>
-            <p>발급한 링크로 24시간 안에 한 명이 참여할 수 있어요.</p>
+            <h2 id="team-invites">QR 코드로 팀 초대</h2>
+            <p>QR 코드를 스캔하거나 링크를 열면 24시간 안에 한 명이 참여할 수 있어요.</p>
             {invite ? (
               <div className="team-invite-field">
+                <QRCodeCanvas value={invite.inviteUrl} size={256} marginSize={4} level="M"
+                  role="img" aria-label="팀 초대 QR 코드" style={{ maxWidth:'100%', height:'auto', margin:'0 auto', display:'block' }} />
+                <p className="team-meta">초대할 분에게만 코드를 보여 주세요. 휴대폰 카메라로 스캔하면 돼요.</p>
                 <label htmlFor="team-invite-link">공유할 초대 링크</label>
                 <div className="team-copy">
                   <input id="team-invite-link" ref={linkField} value={invite.inviteUrl} readOnly spellCheck={false} />
@@ -355,7 +359,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
             <div className="team-actions">
               <button className="team-primary" type="button" disabled={action.busy}
                 onClick={() => activeInvitationId ? ask({ kind: 'replace' }) : void issue()}>
-                {activeInvitationId ? '새 링크 발급' : '초대 링크 발급'}
+                {activeInvitationId ? '새 링크 발급 · QR 교체' : '초대 링크 발급 · QR 보기'}
               </button>
               {activeInvitationId && (
                 <button className="team-secondary" type="button" disabled={action.busy}
