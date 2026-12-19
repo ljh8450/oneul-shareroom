@@ -135,7 +135,7 @@ export function App() {
         </main>
       </div>}
       {account && (
-        <div hidden={!active && !checkingWorkspace}>
+        <div hidden={!active && !checkingWorkspace} inert={!active}>
           <WorkspaceRefresh.Provider value={{ workspaceRevision, checkingSession }}>
             <TeamWorkspace key={account.id} account={account} active={active} entry={entry} checkSession={checkSession}
               logoutFailed={state.kind === 'signed-in' && state.logoutFailed} signOut={() => void leaveAccount()}

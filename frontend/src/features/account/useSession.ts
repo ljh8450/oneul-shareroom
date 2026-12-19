@@ -101,7 +101,7 @@ export function useSession() {
         account = await read();
       }
       if (!account && signedIn.current && !controller.signal.aborted) {
-        setState({ kind: 'checking' });
+        setState(previous => ({ kind:'checking',account:'account' in previous ? previous.account : undefined }));
         await new Promise(resolve => window.setTimeout(resolve, 350));
         controller.signal.throwIfAborted();
         account = await read();

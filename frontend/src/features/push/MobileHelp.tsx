@@ -24,16 +24,16 @@ export function MobileHelp({ meeting = false, installOnly = false }: { meeting?:
   if ((!mobile && !installOnly) || (installOnly && (installed || (!mobile && install !== 'available')))) return null;
   const label = installOnly ? '앱 설치' : meeting ? '통화 도움말' : '기기 권한과 사용법';
   return <>
-    <button className={installOnly ? 'install-entry' : 'team-text-button'} ref={trigger} type="button" aria-haspopup="dialog"
+    <button className={installOnly ? 'install-entry' : 'team-text-button'} ref={trigger} type="button" aria-haspopup="dialog" aria-label={label}
       onClick={() => setExpanded(true)}>{label}</button>
     {expanded && <dialog ref={box} className="mobile-help device-help-dialog" aria-label="모바일 도움말"
       onClose={() => { setExpanded(false); trigger.current?.focus(); }}>
       <button type="button" className="team-text-button" onClick={() => box.current?.close()}>안내 닫기</button>
       <h2>{installOnly ? '홈 화면에 앱 설치' : mode + ' 사용법'}</h2>
       {installed ? <p>홈 화면 아이콘으로 오늘을 열고 팀에서 다음 회차와 준비를 확인하세요. 회차 알림을 누르면 해당 회차가 열려요.</p>
-        : apple ? <p>설치하지 않아도 회차를 볼 수 있어요. Safari에서 공유 → 홈 화면에 추가를 선택하고 ‘웹 앱으로 열기’가 보이면 켜세요. 홈 화면 아이콘으로 열고 팀에서 해당 회차를 선택하세요.</p>
+        : apple ? <p>Safari에서 공유 → 홈 화면에 추가를 선택하고 ‘웹 앱으로 열기’가 보이면 켜세요. 홈 화면의 ‘오늘, 공유함’ 아이콘을 누르면 오늘 화면이 열려요.</p>
         : <>
-          <p>다음에도 오늘을 바로 열려면 앱을 설치하세요. 설치하지 않아도 회차를 계속 볼 수 있어요.</p>
+          <p>다음에도 오늘을 바로 열려면 앱을 설치하세요. 설치하지 않아도 브라우저에서 계속 쓸 수 있어요.</p>
           {install === 'available' ? <button className="team-secondary" type="button" onClick={() => {
             setFailed(false);
             void installApp().catch(() => setFailed(true)).finally(() => box.current?.querySelector('button')?.focus());
