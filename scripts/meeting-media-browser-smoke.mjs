@@ -152,10 +152,19 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
   })));
   if (process.env.SHAREROOM_MEDIA_RELAY_ONLY === 'true') assert.deepEqual(candidates, [['relay', 'relay'], ['relay', 'relay']]);
   console.log('PASS #54 selected ICE routes ' + JSON.stringify(candidates));
+  await b.route('**/sources/MICROPHONE', route => route.fulfill({ status: 503 }), { times: 1 });
   await click(b, '마이크 끄기');
+  await flowing(b, 'microphone');
+  assert.equal(await b.evaluate(() => window.testMedia.tracks.find(t => t.kind === 'audio').enabled), false);
+  await b.waitForFunction(() => [...document.querySelectorAll('audio[data-meeting-audio]')].some(el => !el.paused && el.currentTime > 0));
   await panel(a).getByText(/마이크 꺼짐/).waitFor();
   await click(b, '마이크 켜기');
   await flowing(a, 'microphone');
+  await click(b, '마이크 끄기');
+  await flowing(b, 'microphone');
+  await click(b, '마이크 켜기');
+  await flowing(a, 'microphone');
+  console.log('PASS #180 inbound audio while muted and 503 recovery');
   console.log('PASS #54 silent entry, bidirectional WebRTC audio and mic control, session-bound media access');
 
   for (const [error, advice] of [['NotAllowedError', /권한을 허용/], ['NotFoundError', /장치를 찾을 수 없어요/]]) {

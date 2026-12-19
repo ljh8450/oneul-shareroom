@@ -53,6 +53,7 @@ export class MeetingCall {
   private android?: AndroidScreen;
   private chooseApp?: string;
   private joined = false;
+  private micSyncPending = false;
   private message = '';
 
   constructor(team: string, meeting: string, actor: string, private notify: (view: CallView) => void,
@@ -62,7 +63,7 @@ export class MeetingCall {
 
   private show() {
     if (this.abort.signal.aborted) return;
-    this.notify({ joined: this.joined, chooseApp: this.chooseApp, local: { ...this.local }, busy: [...this.busy], message: this.message,
+    this.notify({ joined: this.joined, chooseApp: this.chooseApp, local: { ...this.local, microphone: this.micEnabled() ? this.local.microphone : undefined }, busy: [...this.busy], message: this.message || (this.micSyncPending ? '마이크 표시를 다시 동기화하고 있어요.' : ''),
       peers: this.members.map(peer => {
         const link = this.links.get(peer.id);
         return { ...peer, streams: { ...link?.streams }, connection: link?.pc.connectionState ?? 'new' };
@@ -89,6 +90,7 @@ export class MeetingCall {
         const state = await this.session.sync(this.id, this.cursor);
         if (this.abort.signal.aborted) return;
         this.apply(state);
+        if (this.micSyncPending && !this.busy.has('microphone')) void this.syncMicrophone();
         this.schedule();
       } catch (error) { this.fail(error); }
     }, 900);
@@ -226,8 +228,35 @@ export class MeetingCall {
     }
   }
 
+  private micEnabled() {
+    return this.local.microphone?.getAudioTracks()[0]?.enabled === true;
+  }
+
+  // Silencing the sender must not tear down the receiver or change the audio route.
+  private async syncMicrophone() {
+    this.busy.add('microphone');
+    try {
+      await this.session.publish(this.id, 'microphone', this.micEnabled());
+      this.micSyncPending = false;
+    } catch (error) {
+      if (error instanceof TeamApiError && [401, 403, 404].includes(error.status)) this.fail(error);
+      else this.micSyncPending = true;
+    } finally {
+      this.busy.delete('microphone');
+      this.show();
+    }
+  }
+
   async toggle(source: Source) {
     if (!this.joined || this.busy.has(source) || this.abort.signal.aborted) return;
+    if (source === 'microphone' && this.local.microphone) {
+      const track = this.local.microphone.getAudioTracks()[0];
+      track.enabled = !track.enabled;
+      this.message = '';
+      this.show();
+      await this.syncMicrophone();
+      return;
+    }
     this.busy.add(source);
     if (!(source === 'screen' && this.android)) this.message = '';
     this.show();
@@ -247,12 +276,13 @@ export class MeetingCall {
         if (this.abort.signal.aborted) return;
         this.pending.add(acquired);
         const track = acquired.getTracks()[0];
-        await this.session.publish(this.id, source, true);
+        if (source !== 'microphone') await this.session.publish(this.id, source, true);
         if (this.abort.signal.aborted) return;
         this.local[source] = acquired;
         this.pending.delete(acquired);
         track.onended = () => { void this.deviceEnded(source, track); };
         await this.replace(source, track);
+        if (source === 'microphone') await this.syncMicrophone();
         if (track.readyState === 'ended') await this.deviceEnded(source, track);
       }
     } catch (error) {
@@ -280,6 +310,7 @@ export class MeetingCall {
     delete this.local[source];
     if (stream) for (const track of stream.getTracks()) { track.onended = null; track.stop(); }
     this.show();
+    if (source === 'microphone') { await this.syncMicrophone(); return; }
     try { await Promise.all([this.replace(source, null), this.session.publish(this.id, source, false)]); }
     catch (error) { this.fail(error); }
   }

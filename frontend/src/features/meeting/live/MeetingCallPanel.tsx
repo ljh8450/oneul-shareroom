@@ -96,10 +96,11 @@ export function MeetingCallPanel({ teamId, meetingId, accountId, members, verifi
           <a className="team-primary" href={view.chooseApp}>공유할 앱 선택</a>
           <button type="button" className="team-secondary" onClick={() => void session.current?.toggle('screen')}>공유 취소</button>
         </> : captureAvailable && button('screen', androidScreen ? '앱 화면 공유 시작' : '화면 공유 시작', '화면 공유 중지')}
-        <button type="button" className="team-text-button" onClick={() => session.current?.close('통화에서 나왔어요.')}>통화 나가기</button>
+        <button type="button" className="team-secondary call-leave" onClick={() => session.current?.close('통화에서 나왔어요.')}>통화 나가기</button>
       </div>
       {view.chooseApp && <p className="team-meta">시스템 선택기에서 ‘앱 하나 공유’를 선택하세요. 다른 앱에서는 화면 공유 알림에서 공유를 중지할 수 있어요.</p>}
-      <p className="team-meta">참가자 {view.peers.length + 1}명 · 내 카메라 {view.local.camera ? '켜짐' : '꺼짐'}</p>
+      <p className="team-meta">참가자 {view.peers.length + 1}명 · {view.local.microphone ? '내 음성 전송 중' : '내 음소거 · 상대 음성은 들려요'} · 내 카메라 {view.local.camera ? '켜짐' : '꺼짐'}</p>
+      <small>통화 나가기를 누르면 나만 퇴장하고 다른 참여자는 계속 통화할 수 있어요.</small>
       {presenter && <p className="team-meta">{names(presenter.membershipId)}님이 화면을 공유하고 있어요.
         {sharing && <> <a className="team-text-link" href="#meeting-shared-screen">공유 화면 보기</a></>}
       </p>}
