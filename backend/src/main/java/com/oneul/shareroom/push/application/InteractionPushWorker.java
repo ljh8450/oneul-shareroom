@@ -33,12 +33,18 @@ public class InteractionPushWorker {
     @Scheduled(fixedDelay=2000)
     public void poll() {
         try {
+            // Keep a short lease until each delivery is acknowledged. A stopped worker must
+            // not silently drop every remaining notification it had selected in this batch.
             var batch = db.query("""
-                    WITH claimed AS (
-                        UPDATE interaction_push q SET pending=false,attempts=attempts+1 WHERE (notice_id,subscription_id) IN
-                          (SELECT notice_id,subscription_id FROM interaction_push WHERE pending AND ready_at<=now()
-                           ORDER BY ready_at,notice_id,subscription_id LIMIT 12 FOR UPDATE SKIP LOCKED)
-                        RETURNING *)
+                    WITH eligible AS (
+                        SELECT p.notice_id,p.subscription_id FROM interaction_push p
+                    """ + ACTIVE + """
+                          AND p.pending AND p.ready_at<=now() AND p.attempts < 4
+                        ORDER BY p.ready_at,p.notice_id,p.subscription_id LIMIT 12 FOR UPDATE OF p SKIP LOCKED
+                    ), claimed AS (
+                        UPDATE interaction_push q SET ready_at=now()+interval '2 minutes',attempts=attempts+1
+                        FROM eligible e WHERE q.notice_id=e.notice_id AND q.subscription_id=e.subscription_id
+                        RETURNING q.*)
                     SELECT p.notice_id,p.event_id,p.subscription_id,i.happened_at + interval '1 day',
                            s.endpoint,s.p256dh,s.auth,p.attempts FROM claimed p
                     """ + ACTIVE, (r,n) -> new Delivery(r.getObject(1,UUID.class),r.getObject(2,UUID.class),
@@ -47,8 +53,8 @@ public class InteractionPushWorker {
             for (var item : batch) {
                 var result = sender.sendNotice(item.subscription(), "notice-" + item.notice(), item.expires(),
                         () -> Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS (SELECT 1 FROM interaction_push p "
-                                + ACTIVE + " AND p.notice_id=? AND p.event_id=? AND p.subscription_id=?)",
-                                Boolean.class,item.notice(),item.event(),item.device())));
+                                + ACTIVE + " AND p.notice_id=? AND p.event_id=? AND p.subscription_id=? AND p.pending AND p.attempts=? AND p.ready_at>now())",
+                                Boolean.class,item.notice(),item.event(),item.device(),item.attempts())));
                 switch (result.outcome()) {
                     case RETRY -> {
                         if (item.attempts() >= 4) break;
@@ -56,10 +62,13 @@ public class InteractionPushWorker {
                         var backoff = now.plusSeconds(5L << (item.attempts() - 1));
                         var provider = ReminderWorker.retryAfter(result.retryAfter(), now);
                         var retryAt = provider.isAfter(backoff) ? provider : backoff;
-                        if (retryAt.isBefore(item.expires())) db.update("""
-                                UPDATE interaction_push SET pending=true,ready_at=?
-                                WHERE notice_id=? AND event_id=? AND subscription_id=?
-                                """,java.sql.Timestamp.from(retryAt),item.notice(),item.event(),item.device());
+                        if (retryAt.isBefore(item.expires())) {
+                            db.update("""
+                                    UPDATE interaction_push SET ready_at=?
+                                    WHERE notice_id=? AND event_id=? AND subscription_id=? AND attempts=?
+                                    """,java.sql.Timestamp.from(retryAt),item.notice(),item.event(),item.device(),item.attempts());
+                            continue;
+                        }
                     }
                     case GONE -> db.update("""
                             UPDATE push_subscriptions s SET revoked_at=now(),updated_at=clock_timestamp()
@@ -69,6 +78,10 @@ public class InteractionPushWorker {
                     case REJECTED -> LoggerFactory.getLogger(getClass()).warn("Interaction push rejected");
                     default -> { }
                 }
+                db.update("""
+                        UPDATE interaction_push SET pending=false
+                        WHERE notice_id=? AND event_id=? AND subscription_id=? AND attempts=?
+                        """,item.notice(),item.event(),item.device(),item.attempts());
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();

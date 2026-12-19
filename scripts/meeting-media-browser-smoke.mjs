@@ -157,6 +157,8 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
   await api(a,teamPath+'/board','POST',cheer,409,randomUUID());
   assert.deepEqual((await interactions(b)).map(x=>x.kind),['CHEER','TEAM']);
   await b.goto(address+'/inbox');
+  await button(b,'응원 열기').waitFor();
+  await b.screenshot({path:resolve(output,'interaction-inbox.png')});
   await button(b,'응원 열기').click();
   await b.getByText(/이번 주 받은 응원 · 1/).waitFor();
   await new Promise(r=>setTimeout(r,3100));
@@ -210,6 +212,11 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
     assert.equal(await tab.evaluate(() => window.testMedia.tracks.length), 0);
   }
   const aLease = media + '/' + ids.get(a);
+  for (const tab of [a,b]) tab.on('response', response => {
+    const url = new URL(response.url());
+    if (url.pathname.startsWith(media) && response.status() >= 400)
+      console.log('Media response',response.request().method(),url.pathname.slice(media.length).replace(/[0-9a-f-]{36}/g,'{peer}'),response.status());
+  });
   await api(b, aLease + '/sync', 'POST', undefined, 404);
   await api(outsider, aLease + '/sources/CAMERA', 'PUT', { enabled: true }, 404);
   await Promise.all([click(a, '마이크 켜기'), click(b, '마이크 켜기')]);
@@ -229,6 +236,21 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
   assert.equal(await b.evaluate(() => window.testMedia.tracks.find(t => t.kind === 'audio').enabled), false);
   await b.waitForFunction(() => [...document.querySelectorAll('audio[data-meeting-audio]')].some(el => !el.paused && el.currentTime > 0));
   await panel(a).getByText(/마이크 꺼짐/).waitFor();
+  await panel(b).screenshot({path:resolve(output,'call-muted.png')});
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  const enabledRequest = b.waitForRequest(req => req.url().endsWith('/sources/MICROPHONE') && req.postDataJSON().enabled);
+  await b.route('**/sources/MICROPHONE', async route => { await hold; await route.continue(); }, { times:1 });
+  await click(b,'마이크 켜기');
+  await enabledRequest;
+  const silenced = b.waitForResponse(r => r.url().endsWith('/sources/MICROPHONE') && !r.request().postDataJSON().enabled && r.ok());
+  try {
+    await click(b,'마이크 끄기');
+    assert.equal(await b.evaluate(() => window.testMedia.tracks.find(t => t.kind === 'audio').enabled), false);
+  } finally { release(); }
+  await silenced;
+  await flowing(b,'microphone');
+  console.log('PASS #180 local mute while previous microphone update is pending');
   await click(b, '마이크 켜기');
   await flowing(a, 'microphone');
   await click(b, '마이크 끄기');
@@ -313,8 +335,24 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
   const presentation = panel(b).getByRole('link', { name: '회차 자료 발표로 이동' });
   await presentation.click();
   assert.equal(await b.evaluate(() => document.activeElement?.id), 'meeting-presentation');
+  // Simulate a server commit with a lost response on the first re-entry.
+  const joins = [];
+  const loseAdmission = async route => {
+    const reply = await route.fetch();
+    assert.equal(reply.status(),200);
+    joins.push([route.request().headers()['idempotency-key'], (await reply.json()).selfId]);
+    if (joins.length === 1) return route.fulfill({status:503,json:{}});
+    return route.fulfill({response:reply});
+  };
+  await b.route(address + media,loseAdmission);
   await click(b, '통화 입장');
   await panel(b).getByRole('button', { name: '통화 나가기' }).waitFor();
+  await b.unroute(address + media,loseAdmission);
+  assert.equal(joins.length,2);
+  assert.ok(joins[0][0] && joins[0][1]);
+  assert.deepEqual(joins[1],joins[0]);
+  await b.route('**/media-session/*/sync?after=*', route => route.fulfill({status:503,json:{}}), {times:1});
+  console.log('PASS #180 idempotent re-entry after lost admission response');
   assert.equal(await panel(b).getByRole('button', { name: '화면 공유 시작' }).count(), 0);
   await click(a, '화면 공유 시작');
   await flowing(b, 'screen');

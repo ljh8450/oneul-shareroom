@@ -584,7 +584,10 @@ class ReminderWorkerIntegrationTest {
             assertThat(device.endpoint()).endsWith(member.subscription().toString());
             java.util.function.BooleanSupplier allowed = call.getArgument(3);
             assertThat(allowed.getAsBoolean()).isTrue();
-            if (calls.incrementAndGet()==1) return new WebPushSender.Result(WebPushSender.Outcome.RETRY,"NETWORK_ERROR","120");
+            int attempt = calls.incrementAndGet();
+            if (attempt==1) throw new IllegalStateException("worker interrupted after claim");
+            if (attempt==2) return new WebPushSender.Result(WebPushSender.Outcome.RETRY,"NETWORK_ERROR","180");
+            if (attempt==3) post.run();  // a newer message arrives before old acknowledgement
             return new WebPushSender.Result(WebPushSender.Outcome.ACCEPTED,null,null);
         });
         var worker = new com.oneul.shareroom.push.application.InteractionPushWorker(jdbc,sender);
@@ -593,23 +596,27 @@ class ReminderWorkerIntegrationTest {
         worker.poll();
         worker.poll();
         assertThat(calls.get()).isOne();
+        Runnable expire = () -> jdbc.update("UPDATE interaction_push SET ready_at=now() WHERE subscription_id=?",member.subscription());
+        expire.run();
+        worker.poll();
         assertThat(jdbc.queryForObject("""
-                SELECT pending AND ready_at>now()+interval '1 minute'
+                SELECT pending AND ready_at>now()+interval '2 minutes'
                 FROM interaction_push WHERE subscription_id=?
                 """,Boolean.class,member.subscription())).isTrue();
-        jdbc.update("UPDATE interaction_push SET ready_at=now() WHERE subscription_id=?",member.subscription());
+        expire.run();
         worker.poll();
         worker.poll();
-        assertThat(calls.get()).isEqualTo(2);
+        worker.poll();
+        assertThat(calls.get()).isEqualTo(4);
         post.run();
         jdbc.update("UPDATE push_subscriptions SET revoked_at=now() WHERE id=?",member.subscription());
         worker.poll();
-        assertThat(calls.get()).isEqualTo(2);
+        assertThat(calls.get()).isEqualTo(4);
         jdbc.update("UPDATE push_subscriptions SET revoked_at=null WHERE id=?",member.subscription());
         post.run();
         jdbc.update("UPDATE friendships SET ended_at=now() WHERE id=?",friendship);
         worker.poll();
-        assertThat(calls.get()).isEqualTo(2);
+        assertThat(calls.get()).isEqualTo(4);
     }
 
     private Fixture fixture(Instant startsAt) {
