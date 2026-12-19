@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { withTimeout } from '../../shared/api/session';
 import { AudioCapture } from './AiCapture';
 import { createAiWriter, getJob, jobsPath, type Job } from './aiApi';
 import './fieldAssistant.css';
@@ -47,19 +48,21 @@ function Review({ field, accountId, close }: {field: Field; accountId: string; c
     if (busy || capturing || !consent) return;
     const request = new AbortController();
     controller.current = request;
-    const signal = AbortSignal.any([request.signal,AbortSignal.timeout(90000)]);
     review(false); setBusy(true); setMessage(''); setResult(''); setTranscript('');
     try {
-      let job = await send<Job>(jobsPath,'POST',signal,{
-        kind:audio ? 'PERSONAL_AUDIO' : 'PERSONAL_PLAN', fieldAssist:kind, externalConsent:true,
-        text:text.trim(), audio:audio || null,
+      const job = await withTimeout(request.signal, 90000, async signal => {
+        let response = await send<Job>(jobsPath,'POST',signal,{
+          kind:audio ? 'PERSONAL_AUDIO' : 'PERSONAL_PLAN', fieldAssist:kind, externalConsent:true,
+          text:text.trim(), audio:audio || null,
+        });
+        while (response.status === 'PENDING' || response.status === 'RUNNING') {
+          await new Promise(resolve => window.setTimeout(resolve,1200));
+          if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+          response = await getJob(response.id,signal);
+        }
+        return response;
       });
-      while (job.status === 'PENDING' || job.status === 'RUNNING') {
-        await new Promise(resolve => window.setTimeout(resolve,1200));
-        signal.throwIfAborted();
-        job = await getJob(job.id,signal);
-      }
-      signal.throwIfAborted();
+      if (request.signal.aborted) return;
       if (job.status !== 'REVIEW') {
         setMessage(job.errorCode === 'DAILY_API_LIMIT' ? '오늘의 AI 사용 한도에 도달했어요.' : '처리하지 못했어요. 원문을 확인하거나 직접 입력해 주세요.');
         return;
@@ -146,13 +149,29 @@ export function FieldAssistant({ accountId }: {accountId: string}) {
       if (!anchor || !field) return;
       const rect = field.getBoundingClientRect();
       anchor.hidden = !field.isConnected || !rect.width || rect.top > innerHeight || rect.bottom < 0;
-      anchor.style.top = (rect.top > 56 ? rect.top-46 : rect.bottom+4) + 'px';
+      const label = field.labels?.[0]?.getBoundingClientRect();
+      const top = label?.height && label.top <= rect.top && label.bottom >= rect.top - 32
+        ? label.top : rect.top;
+      const height = anchor.offsetHeight || 44;
+      const viewport = window.visualViewport;
+      const visibleTop = viewport?.offsetTop ?? 0;
+      const visibleBottom = visibleTop + (viewport?.height ?? innerHeight);
+      const above = top - height - 8;
+      const below = rect.bottom + 8;
+      const y = above >= visibleTop + 4 ? above : below;
+      anchor.hidden ||= rect.bottom < visibleTop || rect.top > visibleBottom || y + height > visibleBottom;
+      anchor.style.top = y + 'px';
       anchor.style.left = Math.max(4,Math.min(innerWidth-130,rect.right-128)) + 'px';
     }
     position();
+    const viewport = window.visualViewport;
+    viewport?.addEventListener('resize',position);
+    viewport?.addEventListener('scroll',position);
     window.addEventListener('scroll',position,true);
     window.addEventListener('resize',position);
     return () => {
+      viewport?.removeEventListener('resize',position);
+      viewport?.removeEventListener('scroll',position);
       window.removeEventListener('scroll',position,true);
       window.removeEventListener('resize',position);
     };

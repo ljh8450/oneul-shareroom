@@ -9,7 +9,9 @@ const out=resolve(process.argv[3]);
 const browser=await chromium.launch({channel:'chrome', args:['--use-fake-device-for-media-stream']});
 const origin='https://qa.invalid';
 const team={id:'11111111-1111-4111-8111-111111111111',role:'LEADER',name:'매주 한 권'};
-const members=[{membershipId:'22222222-2222-4222-8222-222222222222',accountId:'qa',role:'LEADER',displayName:'봄'}];
+const members=[{membershipId:'22222222-2222-4222-8222-222222222222',accountId:'qa',role:'LEADER',displayName:'봄'},
+ {membershipId:'44444444-4444-4444-8444-444444444444',accountId:'a',role:'MEMBER',displayName:'여름'},
+ {membershipId:'55555555-5555-4555-8555-555555555555',accountId:'b',role:'MEMBER',displayName:'가을'}];
 const teamPath='/teams/'+team.id;
 const meeting={id:'33333333-3333-4333-8333-333333333333',teamId:team.id,title:'함께 읽기',status:'UNSCHEDULED',version:1,startsAt:null,callUrl:null};
 const meetingPath=teamPath+'/meetings/'+meeting.id;
@@ -19,11 +21,12 @@ try {
   const tab=await browser.newPage({viewport:{width:apple?390:360,height:844},serviceWorkers:'block',
     userAgent:apple?'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1':
       'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/145.0.0.0 Mobile Safari/537.36'});
-  tab.setDefaultTimeout(6500);
+  tab.setDefaultTimeout(8500);
+  if(apple) await tab.addInitScript(()=>Object.defineProperty(AbortSignal,'any',{value:undefined}));
   await tab.context().grantPermissions(['microphone'],{origin});
   await tab.context().addCookies([{name:'sr_analytics_v1',value:'no',url:origin}]);
   tab.on('pageerror', e=>{ errors.push(e.message); console.error(e.stack); });
-  let signedIn=false, invite=null, fail=0, checks=0, writes=0, calls=0;
+  let signedIn=false, invite=null, fail=0, checks=0, writes=0, calls=0, aiFail=false, cheers=0;
   const button=name=>tab.getByRole('button',{name,exact:true});
   const shot=async name=>{
     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
@@ -54,9 +57,11 @@ try {
     if(p==='/api/ai/jobs'&&req.method()==='POST'){
       const data=req.postDataJSON();calls++;
       assert.ok(data.externalConsent);
+      if (aiFail) return json({code:'SERVER_ERROR'},503);
       return json({status:'REVIEW',result:{proposals:[],fieldSuggestion:data.fieldAssist==='datetime-local'?'2030-12-21T13:00':'책 읽기 모임',
         transcriptText:data.audio?'책을 읽자':undefined}},202);
     }
+    if(p.endsWith('/board') && req.method()==='POST') { cheers++; return route.fulfill({status:204}); }
     if(p.endsWith('/board'))return json({goals:[],links:[],cheers:[],today:'2026-12-19'});
     if(p.endsWith('/events')||p.includes('entitlement'))return json({},503);
     if (/materials|shared-tasks|availability|live-stages|templates/.test(p)) return json({items:[],viewer:'qa',nextCursor:null});
@@ -64,6 +69,7 @@ try {
   });
   try {
     await tab.goto(origin);
+    if (apple) await shot('install-entry');
     await button('앱 설치').click();
     const guide=tab.getByRole('dialog',{name:'모바일 도움말'});
     await guide.getByText(apple?/홈 화면에 추가/:/브라우저 메뉴/).waitFor();
@@ -84,6 +90,7 @@ try {
     console.log('PASS #184 install entry',apple?'iPhone':'Android');
     await tab.goto(origin+teamPath);
     await button('첫 회차 만들기').waitFor();
+    await shot('team-entry');
     for (const status of [503,401]) {
       const initial=checks;
       fail=status;
@@ -102,10 +109,40 @@ try {
     assert.equal(jsQR(new Uint8ClampedArray(pixels),256,256).data,invite.inviteUrl);
     await shot('invite-qr');
     console.log('PASS #185 QR pixel decode');
+    await tab.locator('button[data-view="업무·응원"]').first().click();
+    await button('응원').click();
+    const recipient=tab.getByRole('combobox',{name:/받는 사람 또는 팀/});
+    for(const member of members.slice(1)){
+      await recipient.selectOption(member.membershipId);
+      await button('응원 보내기').click();
+      await button('보냈어요 · 잠시만요').waitFor();
+    }
+    await recipient.selectOption(members[1].membershipId);
+    assert.equal(cheers,2);
+    assert.equal(await button('보냈어요 · 잠시만요').isDisabled(),true);
+    assert.equal(await tab.getByText('새 초대 링크를 만들었어요.').count(),0);
+    await shot('cheer-cooldown');
+    await button('응원 보내기').waitFor();
+    assert.equal(await button('응원 보내기').isEnabled(),true);
+    console.log('PASS #187 independent cooldown per recipient');
     await tab.locator('button[data-view="회차"]').first().click();
     await button('첫 회차 만들기').click();
     const title=tab.locator('input[data-ai-title]');
     await title.fill('같이 책 읽자');
+    if(apple) {
+      await button('받아쓰기 · AI').click();
+      const review=tab.getByRole('dialog',{name:'받아쓰기와 AI 입력'});
+      await review.getByRole('checkbox').check();
+      aiFail=true;
+      await button('문장 정리하기').click();
+      await review.getByRole('alert').waitFor();
+      await review.getByRole('button',{name:'닫기'}).click();
+      aiFail=false;
+      assert.equal(await title.inputValue(),'같이 책 읽자');
+      assert.equal(writes,0);
+      await title.focus();
+      console.log('PASS #186 provider failure preserved original');
+    }
     await button('받아쓰기 · AI').click();
     const dialog=tab.getByRole('dialog',{name:'받아쓰기와 AI 입력'});
     assert.ok(await button('문장 정리하기').isDisabled());
@@ -122,7 +159,7 @@ try {
     await button('문장 정리하기').click();
     if(apple)await button('받아쓴 원문 사용').waitFor();
     await button('입력칸에 넣기').waitFor();
-    await shot('review-ai');
+    await shot(apple?'review-audio':'review-ai');
     assert.equal(await title.inputValue(),'같이 책 읽자');
     await button('입력칸에 넣기').click();
     assert.equal(await title.inputValue(),'책 읽기 모임');
@@ -141,6 +178,17 @@ try {
     assert.equal(await start.inputValue(),'');
     assert.equal(await title.inputValue(),'책 읽기 모임');
     await shot('meeting-time');
+    const beforeReturn=checks;
+    fail=401;
+    await tab.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+    const cutoff=Date.now()+4500;
+    while(checks<beforeReturn+2&&Date.now()<cutoff) await new Promise(resolve=>setTimeout(resolve,60));
+    assert.ok(checks>=beforeReturn+2);
+    await title.waitFor();
+    assert.equal(await title.inputValue(),'책 읽기 모임');
+    assert.equal(tab.url(),origin+teamPath);
+    await shot('after-return');
+    console.log('PASS #181 cached page restoration preserves a meeting draft');
     console.log('PASS #182 #186 text, consent, speech, date-time, no auto save',calls);
     await tab.goto(origin+meetingPath+'#live-stage');
     await button('통화 도움말').click();
@@ -160,6 +208,11 @@ try {
     await button('값 제안받기').click();
     await button('입력칸에 넣기').click();
     assert.equal(await candidate.inputValue(),'2030-12-21T13:00');
+    await button('받아쓰기 · AI').waitFor();
+    const trigger = await button('받아쓰기 · AI').boundingBox();
+    const labelTop = await candidate.evaluate(input => input.labels[0].getBoundingClientRect().top);
+    assert.ok(trigger.y+trigger.height <= labelTop, 'the AI button must not cover the time zone label');
+    await shot('coordination');
     await candidate.focus();
     await button('받아쓰기 · AI').click();
     const beforeCancel=calls;
