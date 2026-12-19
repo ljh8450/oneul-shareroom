@@ -53,16 +53,18 @@ export class MeetingCall {
   private android?: AndroidScreen;
   private chooseApp?: string;
   private joined = false;
+  private micSyncPending = false;
+  private micPublishing = false;
   private message = '';
 
-  constructor(team: string, meeting: string, actor: string, private notify: (view: CallView) => void,
+  constructor(room: string, actor: string, private notify: (view: CallView) => void,
       private ended: (message: string, accessChanged: boolean) => void) {
-    this.session = new MeetingMediaSession(team, meeting, actor, this.abort.signal);
+    this.session = new MeetingMediaSession(room, actor, this.abort.signal);
   }
 
   private show() {
     if (this.abort.signal.aborted) return;
-    this.notify({ joined: this.joined, chooseApp: this.chooseApp, local: { ...this.local }, busy: [...this.busy], message: this.message,
+    this.notify({ joined: this.joined, chooseApp: this.chooseApp, local: { ...this.local, microphone: this.micEnabled() ? this.local.microphone : undefined }, busy: [...this.busy], message: this.message || (this.micSyncPending ? '마이크 표시를 다시 동기화하고 있어요.' : ''),
       peers: this.members.map(peer => {
         const link = this.links.get(peer.id);
         return { ...peer, streams: { ...link?.streams }, connection: link?.pc.connectionState ?? 'new' };
@@ -89,13 +91,14 @@ export class MeetingCall {
         const state = await this.session.sync(this.id, this.cursor);
         if (this.abort.signal.aborted) return;
         this.apply(state);
+        if (this.micSyncPending && !this.micPublishing) void this.syncMicrophone();
         this.schedule();
       } catch (error) { this.fail(error); }
     }, 900);
   }
 
   private apply(state: RoomState) {
-    if (!state.peers.some(p => p.id === this.id)) { this.close('회차 입장 시간이 만료됐어요. 다시 입장해 주세요.'); return; }
+    if (!state.peers.some(p => p.id === this.id)) { this.close('통화 입장 시간이 만료됐어요. 다시 입장해 주세요.'); return; }
     const self = state.peers.find(p => p.id === this.id);
     this.members = state.peers.filter(p => p.id !== this.id);
     for (const id of this.links.keys()) if (!this.members.some(p => p.id === id)) this.drop(id);
@@ -226,8 +229,40 @@ export class MeetingCall {
     }
   }
 
+  private micEnabled() {
+    return this.local.microphone?.getAudioTracks()[0]?.enabled === true;
+  }
+
+  // Silencing the sender must not tear down the receiver or change the audio route.
+  private async syncMicrophone() {
+    // Only serialize the network writes. A slow previous request must never block a local mute.
+    if (this.micPublishing || this.abort.signal.aborted) return;
+    this.micPublishing = true;
+    try {
+      do {
+        const enabled = this.micEnabled();
+        await this.session.publish(this.id, 'microphone', enabled);
+        this.micSyncPending = enabled !== this.micEnabled();
+      } while (this.micSyncPending && !this.abort.signal.aborted);
+    } catch (error) {
+      if (error instanceof TeamApiError && [401, 403, 404].includes(error.status)) this.fail(error);
+      else this.micSyncPending = true;
+    } finally {
+      this.micPublishing = false;
+      this.show();
+    }
+  }
+
   async toggle(source: Source) {
     if (!this.joined || this.busy.has(source) || this.abort.signal.aborted) return;
+    if (source === 'microphone' && this.local.microphone) {
+      const track = this.local.microphone.getAudioTracks()[0];
+      track.enabled = !track.enabled;
+      this.message = '';
+      this.show();
+      void this.syncMicrophone();
+      return;
+    }
     this.busy.add(source);
     if (!(source === 'screen' && this.android)) this.message = '';
     this.show();
@@ -247,12 +282,13 @@ export class MeetingCall {
         if (this.abort.signal.aborted) return;
         this.pending.add(acquired);
         const track = acquired.getTracks()[0];
-        await this.session.publish(this.id, source, true);
+        if (source !== 'microphone') await this.session.publish(this.id, source, true);
         if (this.abort.signal.aborted) return;
         this.local[source] = acquired;
         this.pending.delete(acquired);
         track.onended = () => { void this.deviceEnded(source, track); };
         await this.replace(source, track);
+        if (source === 'microphone') void this.syncMicrophone();
         if (track.readyState === 'ended') await this.deviceEnded(source, track);
       }
     } catch (error) {
@@ -280,6 +316,7 @@ export class MeetingCall {
     delete this.local[source];
     if (stream) for (const track of stream.getTracks()) { track.onended = null; track.stop(); }
     this.show();
+    if (source === 'microphone') { void this.syncMicrophone(); return; }
     try { await Promise.all([this.replace(source, null), this.session.publish(this.id, source, false)]); }
     catch (error) { this.fail(error); }
   }
@@ -287,7 +324,7 @@ export class MeetingCall {
   private disconnected = () => this.close(interrupted);
   private fail(error: unknown) {
     const accessChanged = error instanceof TeamApiError && [401, 403, 404].includes(error.status);
-    this.close(accessChanged ? '회차가 종료됐거나 접근 권한이 바뀌었어요. 회차와 로그인 상태를 확인해 주세요.' : interrupted, accessChanged);
+    this.close(accessChanged ? '통화가 종료됐거나 접근 권한이 바뀌었어요. 로그인과 참여 권한을 확인해 주세요.' : interrupted, accessChanged);
   }
 
   close(message = '', accessChanged = false) {

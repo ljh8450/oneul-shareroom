@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { withTimeout } from '../../shared/api/session';
 import { readTeamJson, TeamApiError } from '../../shared/api/http';
 import { useTeamQuery } from '../../shared/api/useTeamRequests';
 import { RequestError } from '../../shared/ui/RequestError';
@@ -50,8 +51,7 @@ export function OperatorOverview({ accountId, active, checkSession, permitted, m
 }) {
   const readOverview = useCallback(async (signal: AbortSignal) => {
     const requestedAt = Date.now();
-    const data = await readTeamJson<Overview>('/api/operator/overview',
-      AbortSignal.any([signal, AbortSignal.timeout(10_000)]));
+    const data = await withTimeout(signal, 10000, timeout => readTeamJson<Overview>('/api/operator/overview', timeout));
     if (data.viewerId !== accountId) throw new TeamApiError(401, 'AUTH_REQUIRED');
     return { data, requestedAt };
   }, [accountId]);

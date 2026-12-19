@@ -11,7 +11,49 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ApiTrafficTest {
     private final Instant now = Instant.parse("2026-12-14T06:00:00Z");
+    @org.junit.jupiter.api.Test
+    void lifetimeSurvivesRollingWindow() {
+        var source = new ApiTraffic(Clock.fixed(now, ZoneOffset.UTC));
+        source.record(now, 404, 12);
+        source.record(now.plusSeconds(7200), 500, 18);
+        var report = source.report(now.plusSeconds(7200));
+        assertThat(report.lifetime()).isEqualTo(new ApiTraffic.Minute(now, 2, 1, 1, 30));
+        assertThat(report.minutes().stream().mapToLong(ApiTraffic.Minute::requests).sum()).isOne();
+    }
+
     private final ApiTraffic traffic = new ApiTraffic(Clock.fixed(now, ZoneOffset.UTC));
+
+    @Test
+    void beginsAtFirstMeasuredRequestAndWritesOnlyChangedSnapshots() {
+        var db = org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        var source = new ApiTraffic(Clock.fixed(now, ZoneOffset.UTC),db);
+        source.persist();
+        org.mockito.Mockito.verifyNoInteractions(db);
+        source.record(now.plusSeconds(70),200,9);
+        source.persist();
+        source.persist();
+        org.mockito.Mockito.verify(db).update(org.mockito.ArgumentMatchers.contains("INSERT INTO api_traffic_totals"),
+                org.mockito.ArgumentMatchers.any(java.util.UUID.class),
+                org.mockito.ArgumentMatchers.eq(java.sql.Timestamp.from(now.plusSeconds(70))),
+                org.mockito.ArgumentMatchers.eq(1L),org.mockito.ArgumentMatchers.eq(0L),
+                org.mockito.ArgumentMatchers.eq(0L),org.mockito.ArgumentMatchers.eq(9L));
+    }
+
+    @Test
+    void httpTrafficUsesWallTimeEvenWhenBusinessDatesAreSimulated() throws Exception {
+        var db = org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        var measured = new ApiTraffic(db);
+        var before = Instant.now();
+        measured.doFilter(new MockHttpServletRequest("GET", "/api/me"),
+                new MockHttpServletResponse(), (request,response) -> {});
+        measured.persist();
+        var start = org.mockito.ArgumentCaptor.forClass(java.sql.Timestamp.class);
+        org.mockito.Mockito.verify(db).update(org.mockito.ArgumentMatchers.contains("INSERT INTO api_traffic_totals"),
+                org.mockito.ArgumentMatchers.any(java.util.UUID.class),start.capture(),
+                org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.eq(0L),
+                org.mockito.ArgumentMatchers.eq(0L), org.mockito.ArgumentMatchers.anyLong());
+        assertThat(start.getValue().toInstant()).isBetween(before,Instant.now());
+    }
 
     @Test
     void countsResponsesWithoutIdentifyingRequestsOrPollingItself() throws Exception {

@@ -1,6 +1,5 @@
 import { useMobileViews } from '../../shared/ui/useMobileViews';
 import { ChatButton } from '../chat/Chat';
-import { MobileHelp } from '../push/MobileHelp';
 import { Welcome } from '../account/RoleHelp';
 import { AiPanel } from '../ai/AiPanel';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -147,7 +146,7 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
   const open = isOpenMeeting(meeting);
   const canAddMaterial = open || (leader && meeting.status === 'COMPLETED');
   const myMembership = team.members.find(member => member.accountId === accountId);
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(location.hash === '#meeting-chat');
   const [scheduleEdit, setScheduleEdit] = useState<{ candidate: string | null } | null>(null);
   const [coordinationRevision, setCoordinationRevision] = useState(0);
   const [cancelVersion, setCancelVersion] = useState<number | null>(null);
@@ -235,7 +234,6 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
       views.select('실시간');
       requestAnimationFrame(() => document.querySelector('[data-call-active]')?.scrollIntoView({ block: 'center' }));
     }}>통화 중 · 통화로 돌아가기</button>}
-    {open && myMembership && <MobileHelp key={accountId} meeting />}
     {leader && open && <Welcome role="leader" teamId={teamId} />}
     {notice && <p className="team-message" role="status">{notice}</p>}
     <div className="meeting-home-grid" {...views.panel('일정','준비','시간 조율','공지')}>
@@ -464,7 +462,7 @@ function ScheduleEditor({ candidate, meeting, accountId, checkSession, onSaved, 
     void action.run(async signal => {
       try {
         const updated = await updateSchedule(meeting.teamId, meeting.id, accountId, {
-          startsAt: candidate && start === toInputTime(candidate) ? candidate
+          startsAt: start === 'NOW' ? 'NOW' : candidate && start === toInputTime(candidate) ? candidate
             : start === toInputTime(basis.startsAt) ? basis.startsAt : fromInputTime(start),
           callUrl: url.trim() || null, expectedVersion: basis.version,
         }, signal);

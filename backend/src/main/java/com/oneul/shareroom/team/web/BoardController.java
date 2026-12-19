@@ -114,6 +114,13 @@ class BoardController {
         String phrase = stringValue(body.path("phrase"));
         if (!Set.of("응원해요","고마워요","달성을 축하해요").contains(phrase)) throw new ApiFailure(VALIDATION_FAILED);
         var now = clock.instant();
+        // lockForMember already serializes board writes for the sending team.
+        if (Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM team_cheers WHERE author=? AND recipient=?
+                    AND target IS NOT DISTINCT FROM ? AND sent_at > ?)
+                """, Boolean.class, me, recipient, target, Timestamp.from(now.minusSeconds(3))))) {
+            throw new ApiFailure(VERSION_CONFLICT);
+        }
         changed(db.update("""
                 INSERT INTO team_cheers(id,sender,author,recipient,target,phrase,sent_at,sent_day)
                 VALUES (?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING

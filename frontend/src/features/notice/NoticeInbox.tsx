@@ -1,3 +1,4 @@
+import { Interactions } from './Interactions';
 import { useMobileViews } from '../../shared/ui/useMobileViews';
 import { MobileIcon } from '../../MobileIcon';
 import { teamLabels } from '../team/teamLabels';
@@ -47,6 +48,8 @@ export function NoticeInbox({ accountId, active, checkSession }: {
         <MobileIcon name="support" />문의하기
       </a>
     </div>
+    <Interactions {...{accountId, active, checkSession}} />
+    <h2>팀 공지와 일정</h2>
     <div className="notice-heading inbox-meta">
         {data && <p className="team-meta" role="status">읽지 않은 알림 {data.unreadCount}건</p>}
       <a className="team-text-link" href={notificationsPath}>알림 설정</a>
@@ -70,7 +73,7 @@ export function NoticeInbox({ accountId, active, checkSession }: {
           {item.publicationId ? '회의록 열기' : item.meetingId ? '회차 열기' : '팀 열기'}
         </button>
       </li>)}
-    </ul> : <p className="notice-empty"><MobileIcon name="inbox" />받은 알림이 없어요.</p>)}
+    </ul> : <p className="notice-empty"><MobileIcon name="inbox" />받은 공지와 일정 알림이 없어요.</p>)}
     <div className="team-actions">
       {data?.nextCursor && <button type="button" className="team-secondary" disabled={busy}
         onClick={() => void action.run(async signal => {

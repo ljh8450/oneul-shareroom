@@ -77,7 +77,7 @@ function writeTab(key: string, value: string | null) {
 
 export function captureInvite() {
   const url = new URL(window.location.href);
-  if (url.pathname === friendsPath && url.hash) {
+  if (url.pathname === friendsPath && url.hash && !/^#chat-[a-f0-9-]{36}$/i.test(url.hash)) {
     const values = new URLSearchParams(url.hash.slice(1)).getAll('invite');
     friendToken = values.length === 1 && tokenPattern.test(values[0]) ? values[0] : null;
     writeTab(friendKey, friendToken);

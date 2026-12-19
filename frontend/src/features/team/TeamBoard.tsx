@@ -31,7 +31,7 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
   const read = useCallback((signal: AbortSignal) => readTeamJson<Board>(path, signal), [path]);
   const query = useTeamQuery(read, active, checkSession, true);
   const action = useTeamAction(checkSession);
-  const [tab, select] = useState('업무');
+  const [tab, select] = useState(location.hash === '#cheers' ? '응원' : '업무');
   const [draft, edit] = useState<Goal | null>(null);
   const [filter, filterBy] = useState<Goal['state'] | ''>('');
   const [mine, setMine] = useState(false);
@@ -61,6 +61,17 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
   }, [editing, changingGoal, action.busy, query.checking]);
   const [target, choose] = useState('');
   const [phrase, say] = useState('응원해요');
+  const [cooldowns, setCooldowns] = useState<Record<string, number>>({});
+  useEffect(() => {
+    const expirations = Object.values(cooldowns);
+    if (!expirations.length) return;
+    const timer = window.setTimeout(() => {
+      const now = performance.now();
+      setCooldowns(previous => Object.fromEntries(Object.entries(previous).filter(([, until]) => until > now)));
+    }, Math.max(1, Math.ceil(Math.min(...expirations) - performance.now())));
+    return () => clearTimeout(timer);
+  }, [cooldowns]);
+  const cooling = !!cooldowns[target];
   const [partner, connect] = useState('');
   const [notice, notify] = useState('');
   const me = members.find(m => m.accountId === accountId);
@@ -79,6 +90,10 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
         body: payload });
       if (!signal.aborted) {
         pending.current = null;
+        if ('action' in body && (body.action === 'send' || body.action === 'cheer')) {
+          const until = performance.now() + 3000;
+          setCooldowns(previous => ({ ...previous, [target]: until }));
+        }
         if (draft) {
           if (filter && draft.state !== filter) filterBy('');
           if (mine && draft.owner !== me?.membershipId) setMine(false);
@@ -180,9 +195,9 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
         </select></label>
         <div className="board-tabs">{['응원해요','고마워요','달성을 축하해요'].map(p =>
           <button key={p} aria-pressed={phrase === p} onClick={() => say(p)}>{p}</button>)}</div>
-        <p className="team-meta">받는 팀 모두에게 보여요. 대상마다 하루 한 번 보낼 수 있어요.</p>
-        <button className="team-primary" disabled={!target} onClick={() => submit(target.startsWith('team/')
-          ? {action:'send',partner:target.slice(5),phrase} : {action:'cheer',target,phrase}, '응원을 보냈어요.')}>응원 보내기</button>
+        <p className="team-meta">받는 팀 모두에게 보여요. 같은 대상에게는 3초 뒤 다시 보낼 수 있어요.</p>
+        <button className="team-primary" disabled={!target || action.busy || cooling} onClick={() => submit(target.startsWith('team/')
+          ? {action:'send',partner:target.slice(5),phrase} : {action:'cheer',target,phrase}, '응원을 보냈어요.')}>{target && cooling ? '보냈어요 · 잠시만요' : '응원 보내기'}</button>
         <h3>이번 주 받은 응원 · {cheers.length}</h3>
         {cheers.map((c,i) => <article key={i}><strong>{c.phrase}</strong>
           <p>{c.partner ?? name(c.author)} → {c.target ? name(c.target) : '우리 팀'} · {c.day}</p></article>)}

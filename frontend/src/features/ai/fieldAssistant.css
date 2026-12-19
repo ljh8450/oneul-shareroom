@@ -1,0 +1,26 @@
+.field-assist-trigger, .team-main .field-assist-trigger {
+  position:fixed; z-index:60; min-height:42px; width:124px; border:1px solid #bbd7cd;
+  background:white; color:#165d49; box-shadow:0 3px 12px #17352a22; font-size:14px; font-weight:650;
+  border-radius:22px; cursor:pointer;
+}
+.field-assist-trigger[hidden] { display:none; }
+dialog.field-assist {
+  box-sizing:border-box; width:min(94vw,30rem); max-height:88dvh; padding:20px; border:0;
+  border-radius:18px; margin:auto; line-height:1.55; background:white; color:#213d33; overflow:auto;
+  overflow-wrap:anywhere; text-align:left;
+}
+.field-assist::backdrop { background:#122a2370; }
+.field-assist .assist-heading { display:flex; align-items:center; justify-content:space-between; }
+.field-assist h2 { font-size:1.15rem; margin:0; }
+.field-assist fieldset { padding:0; border:0; min-width:0; margin:12px 0; }
+.field-assist textarea, .field-assist input:not([type=checkbox]) {
+  box-sizing:border-box; display:block; width:100%; min-width:0; margin:5px 0 10px;
+  padding:10px; border:1px solid #b8cdc6; border-radius:10px; font:inherit; color:inherit; background:#fff;
+}
+.field-assist label { display:block; margin-top:12px; }
+.field-assist audio { width:100%; }
+.field-assist button { min-height:44px; padding:8px 12px; border:1px solid #d4ded8; border-radius:10px; cursor:pointer; }
+.field-assist .team-primary { background:#185846; color:white; }
+.field-assist button:disabled { opacity:.55; }
+.field-assist .assist-consent { display:block; font-size:14px; margin:14px 0; }
+.field-assist .assist-consent input { width:auto; }

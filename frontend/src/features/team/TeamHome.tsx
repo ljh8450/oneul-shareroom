@@ -1,3 +1,5 @@
+import { InstantCall } from '../meeting/live/InstantCall';
+import { QRCodeCanvas } from 'qrcode.react';
 import { TeamBoard } from './TeamBoard';
 import { ChatButton, ChatDock, Room } from '../chat/Chat';
 import { useMobileViews } from '../../shared/ui/useMobileViews';
@@ -27,8 +29,8 @@ type Confirmation =
   | { kind: 'transfer'; member: TeamMember; key: string };
 
 const confirmationCopy = {
-  replace: { title: '새 초대 링크를 만들까요?', description: '지금 링크는 취소되고 새 링크가 생겨요.', button: '새 링크 발급' },
-  revoke: { title: '초대 링크를 취소할까요?', description: '이 링크로 팀에 참여할 수 없게 돼요.', button: '초대 취소' },
+  replace: { title: '새 초대 링크를 만들까요?', description: '이전 QR 코드와 링크는 취소되고 새 초대가 생겨요.', button: '새 링크 발급' },
+  revoke: { title: '초대 링크를 취소할까요?', description: '이 QR 코드와 링크로 팀에 참여할 수 없게 돼요.', button: '초대 취소' },
   remove: { title: '팀에서 멤버를 제외할까요?', description: '이 멤버는 팀을 더 이상 열 수 없어요.', button: '멤버 제외' },
   leave: { title: '이 팀에서 탈퇴할까요?', description: '다시 참여하려면 팀장의 새 초대가 필요해요.', button: '팀 탈퇴' },
   transfer: { title: '팀장을 위임할까요?', description: '선택한 멤버가 팀장이 되고, 나는 일반 멤버로 남아요.', button: '팀장 위임 확정' },
@@ -73,7 +75,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   const { result, checking, loading, update, reload } = useTeamQuery(read, active, checkSession, true);
   const action = useTeamAction(checkSession);
   const [issued, setIssued] = useState<IssuedInvite | null>(null);
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(location.hash === '#team-chat');
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [status, setStatus] = useState('');
   const [nameDraft, setNameDraft] = useState<string | null>(null);
@@ -119,6 +121,18 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   useEffect(() => {
     if (activeId !== undefined) setIssued(previous => previous?.id === activeId ? previous : null);
   }, [activeId]);
+
+  useEffect(() => {
+    if (!issued) return;
+    const remaining = Date.parse(issued.expiresAt) - Date.now();
+    if (!Number.isFinite(remaining) || remaining > 2147483647) return;
+    const timeout = window.setTimeout(() => {
+      setIssued(null);
+      setStatus('초대 시간이 지났어요. 새 초대를 발급해 주세요.');
+      reload();
+    }, Math.max(0, remaining));
+    return () => window.clearTimeout(timeout);
+  }, [issued, reload]);
 
   function issue() {
     return action.run(async signal => {
@@ -205,7 +219,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   const leaderView = result.kind === 'ready' && result.data.team.role === 'LEADER';
   const [editingPosition, setEditingPosition] = useState('');
   const [position, setPosition] = useState('');
-  const views = useMobileViews(leaderView && location.hash === '#team-notices' ? '공지' : '회차', location.hash + leaderView);
+  const views = useMobileViews(location.hash === '#cheers' ? '업무·응원' : leaderView && location.hash === '#team-notices' ? '공지' : '회차', location.hash + leaderView);
   if (result.kind === 'loading') return <p role="status">팀을 불러오고 있어요.</p>;
   if (result.kind === 'error') {
     if (result.error instanceof TeamApiError && result.error.status === 404) return <TeamUnavailable />;
@@ -232,6 +246,8 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         </div>
         {self && <ChatButton label="팀 채팅" open={() => setChatOpen(true)}/>}
       </div>
+      {self && <InstantCall title="팀 바로 통화" room={'/api/teams/' + teamId} {...{accountId,checkSession}}
+        peerName={id => members.find(member => member.membershipId === id)?.displayName ?? '팀 멤버'} />}
       {self && chatOpen && teamVisible && <ChatDock label="팀 채팅" close={() => setChatOpen(false)}>
         <Room space="팀 채팅" title={team.name} audience={'팀원 ' + members.length + '명 · 모든 회차에 공통인 대화'}
           path={'/api/teams/' + teamId + '/chat'} {...{accountId,checkSession}} close={() => setChatOpen(false)} />
@@ -242,7 +258,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         ['자료', ['자료', '팀 파일', '양식', ...(entitlement?.searchEnabled ? ['자료 검색'] : [])]],
         ['멤버', ['멤버', ...(leaderView ? ['초대', '검토'] : [])]],
         ['설정', ['알림 설정', ...(leaderView ? ['팀 설정', '이용 범위', '결제', ...(entitlement?.auditHistoryEnabled ? ['이력'] : [])] : [])]],
-      ], { shortcuts: true })}
+      ], { shortcuts: true, onChange: () => setStatus('') })}
       {status && <p className="team-message" role="status">{status}</p>}
       {action.error != null && !confirmation && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
       <MeetingOverview views={views} key={team.role} data={result.data} accountId={accountId} active={teamVisible}
@@ -339,10 +355,13 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         </section>
         {team.role === 'LEADER' && (
           <section className="team-card" {...views.panel('초대')} aria-labelledby="team-invites">
-            <h2 id="team-invites">초대 링크</h2>
-            <p>발급한 링크로 24시간 안에 한 명이 참여할 수 있어요.</p>
+            <h2 id="team-invites">QR 코드로 팀 초대</h2>
+            <p>QR 코드를 스캔하거나 링크를 열면 24시간 안에 한 명이 참여할 수 있어요.</p>
             {invite ? (
               <div className="team-invite-field">
+                <QRCodeCanvas value={invite.inviteUrl} size={256} marginSize={4} level="M"
+                  role="img" aria-label="팀 초대 QR 코드" style={{ maxWidth:'100%', height:'auto', margin:'0 auto', display:'block' }} />
+                <p className="team-meta">초대할 분에게만 코드를 보여 주세요. 휴대폰 카메라로 스캔하면 돼요.</p>
                 <label htmlFor="team-invite-link">공유할 초대 링크</label>
                 <div className="team-copy">
                   <input id="team-invite-link" ref={linkField} value={invite.inviteUrl} readOnly spellCheck={false} />
@@ -355,7 +374,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
             <div className="team-actions">
               <button className="team-primary" type="button" disabled={action.busy}
                 onClick={() => activeInvitationId ? ask({ kind: 'replace' }) : void issue()}>
-                {activeInvitationId ? '새 링크 발급' : '초대 링크 발급'}
+                {activeInvitationId ? '새 링크 발급 · QR 교체' : '초대 링크 발급 · QR 보기'}
               </button>
               {activeInvitationId && (
                 <button className="team-secondary" type="button" disabled={action.busy}

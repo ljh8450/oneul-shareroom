@@ -25,7 +25,7 @@ class PerformanceController {
     ResponseEntity<ServicePerformance.Report> report(@AuthenticationPrincipal AccountOidcUser user,
             @RequestParam(defaultValue = "7") int days) {
         if (!scope.isMaster(user)) throw new ApiFailure(ApiFailure.Reason.FORBIDDEN);
-        if (days != 1 && days != 7 && days != 30) throw new ApiFailure(ApiFailure.Reason.VALIDATION_FAILED);
+        if (days != 0 && days != 1 && days != 7 && days != 30) throw new ApiFailure(ApiFailure.Reason.VALIDATION_FAILED);
         return ResponseEntity.ok().header("Cache-Control", ApiSecurityErrors.PRIVATE_NO_STORE)
                 .body(performance.report(user.getAccountId(), days));
     }

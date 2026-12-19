@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { endSession } from './session';
-import { readAccount } from '../../shared/api/session';
+import { readAccount, withTimeout } from '../../shared/api/session';
 import type { Account } from '../../shared/api/session';
 
 type SignedOutReason = 'signed-out' | 'expired' | 'login-failed' | 'account-deleted';
@@ -88,7 +88,24 @@ export function useSession() {
       }));
     }
     try {
-      const account = await readAccount(controller.signal);
+      const read = () => withTimeout(controller.signal, 20000, readAccount);
+      // A suspended request can fail while the device is restoring connectivity.
+      // Recheck once without caching credentials or restoring an unverified account.
+      let account: Account | null;
+      try {
+        account = await read();
+      } catch (error) {
+        if (!background || controller.signal.aborted || !signedIn.current) throw error;
+        await new Promise(resolve => window.setTimeout(resolve, 650));
+        if (controller.signal.aborted) return;
+        account = await read();
+      }
+      if (!account && signedIn.current && !controller.signal.aborted) {
+        setState(previous => ({ kind:'checking',account:'account' in previous ? previous.account : undefined }));
+        await new Promise(resolve => window.setTimeout(resolve, 350));
+        if (controller.signal.aborted) return;
+        account = await read();
+      }
       if (controller.signal.aborted) return;
       const loginFailed = consumeLoginError();
       const loginAttempt = consumeLoginAttempt();
@@ -128,7 +145,7 @@ export function useSession() {
       if (document.visibilityState === 'visible') void refresh({ background: true });
     }
     function onPageShow(event: PageTransitionEvent) {
-      if (event.persisted) void refresh();
+      if (event.persisted) void refresh({ background: true });
     }
     function onSessionChange(event: StorageEvent) {
       if (event.key === sessionChangeMarker) void refresh();
@@ -143,6 +160,13 @@ export function useSession() {
       window.removeEventListener('storage', onSessionChange);
     };
   }, [refresh]);
+
+  useEffect(() => {
+    if (state.kind !== 'unavailable') return;
+    const retry = () => { void refresh(); };
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [refresh, state.kind]);
 
   async function signOut(accountId: string, subscriptionId?: string) {
     if (endingSession.current) return false;

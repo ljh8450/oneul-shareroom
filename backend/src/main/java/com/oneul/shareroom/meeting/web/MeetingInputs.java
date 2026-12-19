@@ -34,7 +34,8 @@ final class MeetingInputs {
 
     private static MeetingWrite meetingFields(JsonNode body) {
         String title = requiredText(stringValue(body.path("title")), 120);
-        Instant startsAt = timestamp(body.path("startsAt"));
+        boolean now = startNow(body);
+        Instant startsAt = now ? null : timestamp(body.path("startsAt"));
         String callUrl = callUrl(body.path("callUrl"));
         JsonNode items = body.path("preparations");
         if (!items.isArray() || items.size() > 30) {
@@ -44,13 +45,17 @@ final class MeetingInputs {
         for (JsonNode item : items) {
             preparations.add(parsePreparation(item));
         }
-        return new MeetingWrite(title, startsAt, callUrl, List.copyOf(preparations));
+        return new MeetingWrite(title, startsAt, callUrl, List.copyOf(preparations), now);
+    }
+
+    private static boolean startNow(JsonNode body) {
+        return body.path("startsAt").isString() && "NOW".equals(body.path("startsAt").asString());
     }
 
     static ScheduleWrite parseSchedule(JsonNode body) {
         requireObjectSize(body, 3);
-        return new ScheduleWrite(timestamp(body.path("startsAt")), callUrl(body.path("callUrl")),
-                expectedVersion(body));
+        return new ScheduleWrite(startNow(body) ? null : timestamp(body.path("startsAt")), callUrl(body.path("callUrl")),
+                expectedVersion(body), startNow(body));
     }
 
     static int parseCancelVersion(JsonNode body) {

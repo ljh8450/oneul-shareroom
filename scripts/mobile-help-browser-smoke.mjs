@@ -5,14 +5,15 @@ import { resolve } from 'node:path';
 const button = (tab, name) => tab.getByRole('button', { name, exact: true });
 
 export async function checkMobileHelp(tab, mode, output, file) {
-  const guide = tab.getByRole('region', { name: '모바일 도움말' });
-  const toggle = button(tab, mode + ' 이용 안내');
+  const guide = tab.getByRole('dialog', { name: '모바일 도움말' });
+  const toggle = button(tab, '통화 도움말');
+  if (!await toggle.isVisible()) await button(tab, '실시간').first().click();
   await toggle.waitFor();
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await guide.isVisible(), false);
   await toggle.click();
-  await button(tab, '안내 닫고 회차 계속하기').waitFor();
+  await button(tab, '안내 닫기').waitFor();
   const original = tab.url();
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await guide.isVisible(), true);
   if (mode === 'Android 웹') await guide.getByText(/설치하지 않아도/).waitFor();
   else if (mode.endsWith('Safari')) await guide.getByText(/공유 → 홈 화면에 추가/).waitFor();
   else await guide.getByText(/회차 알림을 누르면/).waitFor();
@@ -24,9 +25,9 @@ export async function checkMobileHelp(tab, mode, output, file) {
   }
   assert.ok(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await tab.screenshot({ path: resolve(output, file + '.png') });
-  await button(tab, '안내 닫고 회차 계속하기').click();
+  await button(tab, '안내 닫기').click();
   assert.equal(tab.url(), original);
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await guide.isVisible(), false);
   await toggle.click();
   await guide.getByText('화면 공유와 자료 발표').click();
   await guide.getByRole('link', { name: '현재 발표로 이동' }).click();
@@ -36,10 +37,10 @@ export async function checkMobileHelp(tab, mode, output, file) {
   await tab.waitForURL(original);
   await tab.reload();
   await toggle.waitFor();
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await guide.isVisible(), false);
   await tab.getByRole('link', { name: '프로필 설정' }).click();
   if (await button(tab, '도움말').isVisible()) await button(tab, '도움말').click();
-  await toggle.click();
+  await button(tab, '기기 권한과 사용법').click();
   await button(tab, '안내 닫기').click();
   await tab.goBack();
   await tab.waitForURL(original);
@@ -55,7 +56,7 @@ export async function checkMobileHelp(tab, mode, output, file) {
         }));
       }, outcome);
       await button(guide, '앱 설치하기').press('Enter');
-      const current = outcome === 'accepted' ? button(tab, 'Android 설치 앱 이용 안내') : toggle;
+      const current = button(guide, '안내 닫기');
       await current.waitFor();
       assert.ok(await current.evaluate(el => document.activeElement === el));
       if (outcome === 'error') await guide.getByRole('alert').waitFor();

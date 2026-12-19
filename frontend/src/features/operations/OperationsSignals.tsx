@@ -4,7 +4,7 @@ export type Automation = {
   serviceWide: boolean; pending: number; overdue: number; sending: number; unknown: number; failed: number;
 };
 type Minute = { at: string; requests: number; clientErrors: number; serverErrors: number; totalMillis: number };
-export type Traffic = { startedAt: string; minutes: Minute[] };
+export type Traffic = { startedAt: string; minutes: Minute[]; lifetime?: Minute };
 
 const clock = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
 const stamp = (date: string) => clock.format(new Date(date));
@@ -70,7 +70,8 @@ export function AutomationSummary({ stats, permitted, open }: {
 
 export function TrafficChart({ report }: { report: Traffic }) {
   const [range, setRange] = useState(15);
-  const rows = report.minutes.slice(-range);
+  const all = range === 0;
+  const rows = all ? report.lifetime ? [report.lifetime] : [] : report.minutes.slice(-range);
   const total = (key: keyof Omit<Minute,'at'>) => rows.reduce((sum, r) => sum + r[key], 0);
   const requests = total('requests');
   const peak = Math.max(1,...rows.map(r => r.requests));
@@ -82,8 +83,8 @@ export function TrafficChart({ report }: { report: Traffic }) {
     <div className="ops-heading">
       <h3>API 트래픽</h3>
       <div className="ops-range" role="group" aria-label="집계 기간">
-        {[15,60].map(n => <button type="button" key={n} aria-pressed={range===n}
-          onClick={() => setRange(n)}>{n}분</button>)}
+        {[15,60,0].map(n => <button type="button" key={n} aria-pressed={range===n}
+          onClick={() => setRange(n)}>{n ? n+'분' : '전체 기간'}</button>)}
       </div>
     </div>
     <dl className="ops-totals">
@@ -91,6 +92,9 @@ export function TrafficChart({ report }: { report: Traffic }) {
         <dt>{label}</dt><dd>{value}<small>{unit}</small></dd>
       </div>)}
     </dl>
+    {all ? <p className="team-meta">{report.lifetime
+      ? '서울 기준 ' + new Date(report.lifetime.at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}) + '부터 누적했어요. 운영 API와 실시간 연결은 제외해요. 비정상 종료 시 마지막 저장 이후 약 10초의 요청이 빠질 수 있어요.'
+      : '누적 집계를 아직 불러올 수 없어요.'}</p> : <>
     {requests && rows.length ? <>
       <div className="ops-chart-labels"><span>분당 요청 · 최대 {number(peak)}건</span><span>하단 주황색은 5xx</span></div>
       <div className="ops-bars" aria-hidden="true">
@@ -109,5 +113,6 @@ export function TrafficChart({ report }: { report: Traffic }) {
           <td>{r.clientErrors}</td><td>{r.serverErrors}</td><td>{r.requests ? Math.round(r.totalMillis/r.requests) : '—'}</td></tr>)}</tbody>
       </table></div>
     </details>}
+    </>}
   </section>;
 }

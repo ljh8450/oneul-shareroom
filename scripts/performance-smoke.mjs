@@ -11,6 +11,7 @@ try {
   for (const width of [360,1280,320]) {
     const page = await browser.newPage({viewport:{width,height:900},serviceWorkers:'block'});
     page.setDefaultTimeout(7000);
+    await page.context().addCookies([{ name:'sr_analytics_v1',value:'no',url:'https://qa.invalid' }]);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     let master = true, fail = false;
@@ -21,13 +22,14 @@ try {
       const json = value => route.fulfill({json:value});
       if (path === '/api/me') return json({id:'qa', displayName:'운영 담당자', operator:true,master,
         timeZone:'Asia/Seoul',today:'2026-12-15'});
-      if (path === '/api/operator/overview') return json({viewerId:'qa',asOf:'2026-12-15T06:01:00Z'});
+      if (path === '/api/operator/overview') return json({viewerId:'qa',asOf:'2026-12-15T06:01:00Z',traffic:{
+          startedAt:'2026-12-15T06:00:00Z',minutes:[],lifetime:{at:'2026-12-01T00:00:00Z',requests:1250,totalMillis:5000,clientErrors:7,serverErrors:1}}});
       if (path === '/api/operator/performance') {
         if (fail) return route.fulfill({status:503,json:{code:'SERVER_ERROR'}});
-        const days = Number(url.searchParams.get('days'));
-        return json({viewerId:'qa',asOf:'2026-12-15T06:01:00Z',startedAt:'2026-10-21T09:01:00Z',
+        const days = Number(url.searchParams.get('days')) || 400;
+        return json({viewerId:'qa',asOf:'2026-12-15T06:01:00Z',startedAt:'2025-11-11T09:01:00Z',
           dau:18,wau:53,mau:149,repeatWeekly:22,lastFailure:null,
-          conversion:{startedAt:'2026-10-21T09:01:00Z',sessions:days===1?0:50,signups:days===1?0:12},
+          accountSignups:47,conversion:{startedAt:'2026-10-21T09:01:00Z',sessions:days===1?0:50,signups:days===1?0:12},
           retention:[{offsetDays:1,firstSignup:'2026-11-16',lastSignup:'2026-12-13',eligible:25,retained:7},
             {offsetDays:7,firstSignup:'2026-11-10',lastSignup:'2026-12-07',eligible:10,retained:0},
             {offsetDays:30,firstSignup:'2026-11-16',lastSignup:'2026-11-14',eligible:0,retained:0}],
@@ -49,6 +51,9 @@ try {
       await page.screenshot({path:resolve(out,key+'-'+width+'.png'),fullPage:true});
     };
     await page.goto('https://qa.invalid/operations');
+    await button('전체 기간').click();
+    await page.getByText('1,250건').waitFor();
+    await check('traffic-all');
     await button('서비스 성과').click();
     await page.getByText('유입 경로 · 앱 진입 294회').waitFor();
     assert.equal(await page.locator('.perf-funnel strong').innerText(),'24.0%');
@@ -62,6 +67,18 @@ try {
     await page.getByText('경로별 리텐션 계산 기준').click();
     await check('performance');
     await page.locator('.perf-acquisition').screenshot({path:resolve(out,'channels-'+width+'.png')});
+    await button('전체 기간').click();
+    await page.getByText(/서비스 시작부터 전체 가입 기록/).waitFor();
+    await check('lifetime');
+    const bars = page.locator('.perf-bars > div');
+    await page.getByText(/월별 하루 최대치/).waitFor();
+    assert.equal(await bars.count(),14);
+    assert.ok(await bars.first().evaluate(el => el.getBoundingClientRect().width >= 1),'visible chart bars');
+    await page.getByText('날짜별 수치 보기').click();
+    assert.equal(await page.locator('.perf-grid tbody tr').count(),400);
+    assert.equal(await page.locator('.perf-grid tbody tr').first().locator('td').first().textContent(),'2026-12-15');
+    assert.match(await page.locator('.perf-grid tbody tr').last().locator('td').first().textContent(),/^2025-/);
+    await page.getByText('날짜별 수치 보기').click();
     await button('오늘').click();
     await page.getByText('비로그인 진입 0회 → 신규 가입 0명').waitFor();
     assert.equal(await page.locator('.perf-funnel strong').innerText(),'—');

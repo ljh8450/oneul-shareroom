@@ -307,6 +307,22 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void aiFieldAssistanceRequiresConsentAndReturnsDraftsOnly() throws Exception {
+        var actor = signIn("field-helper","입력 도움");
+        String csrf = csrfToken(actor);
+        var input = json.createObjectNode().put("kind","PERSONAL_PLAN").put("fieldAssist","datetime-local")
+                .put("text","다음 모임 시각").put("externalConsent",false);
+        assertThat(actor.postWithKey("/api/ai/jobs",UUID.randomUUID().toString(),csrf,input.toString()).statusCode()).isEqualTo(403);
+        var result = aiReady(actor,aiStart(actor,csrf,input.put("externalConsent",true))).path("result");
+        assertThat(result.path("fieldSuggestion").asString()).isEqualTo("2030-12-21T13:00");
+        assertThat(result.path("proposals").size()).isZero();
+        var speech = aiReady(actor,aiStart(actor,csrf,input.put("kind","PERSONAL_AUDIO").put("fieldAssist","text")
+                .put("audio","data:audio/webm;base64,AQID"))).path("result");
+        assertThat(speech.path("transcriptText").asString()).isEqualTo("음성 원문 검증");
+        assertThat(speech.path("fieldSuggestion").asString()).isEqualTo("검토한 문장");
+    }
+
+    @Test
     void aiPersonalReviewReplaysSelectionPreservesDeadlineAndProtectsLaterEdits() throws Exception {
         var actor=signIn("ai-personal","초안 작성자");var outsider=signIn("ai-other","다른 계정");String csrf=csrfToken(actor);
         var input=json.createObjectNode().put("kind","PERSONAL_PLAN").put("text","전체유형").put("externalConsent",true);
@@ -6004,7 +6020,11 @@ class OidcSessionIntegrationTest {
                         .put("plannedDate",LocalDate.now(SEOUL).toString()).put("startsAt",Instant.now().plusSeconds(3600).toString()).putArray("needsConfirmation").add("DATE");
                 }
                 var clusters=result.putArray("clusters");
-                if (input.path("kind").asString().equals("PERSONAL_PLAN")) {
+                if (input.hasNonNull("fieldAssist")) {
+                    items.removeAll();
+                    result.put("fieldSuggestion",input.path("fieldAssist").asString().equals("datetime-local")
+                            ? "2030-12-21T13:00" : "검토한 문장");
+                } else if (input.path("kind").asString().equals("PERSONAL_PLAN")) {
                     var format = payload.path("response_format");
                     var contract = format.path("json_schema");
                     var resourceTypes = contract.path("schema").path("properties").path("items")

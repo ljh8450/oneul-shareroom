@@ -33,6 +33,7 @@ export function NotificationSettings({ device, active }: { device: ReturnType<ty
     {views.navigation('설정 보기', ['기기 알림', '앱 설치'])}
     <section {...views.panel('기기 알림')} className="team-card" aria-labelledby="device-notification-title" aria-busy={device.busy}>
       <h2 id="device-notification-title"><MobileIcon name="phone" />이 기기의 알림</h2>
+      <p className="team-meta">일정과 공지, 응원과 채팅 알림을 받아요. 잠금 화면에는 대화 내용이 표시되지 않아요.</p>
       <p role="status">{device.busy ? '기기 알림을 변경하고 있어요.' : deviceText[device.state]}</p>
       {device.error != null && <p className="team-message team-error" role="alert">
         기기 알림 설정을 완료하지 못했어요. 연결을 확인하고 다시 시도해 주세요.

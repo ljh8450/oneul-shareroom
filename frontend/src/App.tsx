@@ -1,3 +1,4 @@
+import { MobileHelp } from './features/push/MobileHelp';
 import { AnalyticsConsent, AnalyticsSettings } from './features/account/AnalyticsConsent';
 import { BrandLogo } from './BrandLogo';
 import { useCallback, useEffect, useState } from 'react';
@@ -112,6 +113,7 @@ export function App() {
                   <img src={googleLogo} alt="" width="18" height="18" />
                   <span>Google로 로그인</span>
                 </a>
+                <MobileHelp installOnly />
                 <AnalyticsSettings />
                 <p>창을 닫아도 최대 30일 동안 로그인 상태가 유지돼요. 공용 기기에서는 사용 후 오른쪽 위 로그아웃을 눌러 주세요.</p>
                 {entry.kind !== 'invite' && entry.kind !== 'meeting' &&
@@ -133,7 +135,7 @@ export function App() {
         </main>
       </div>}
       {account && (
-        <div hidden={!active && !checkingWorkspace}>
+        <div hidden={!active && !checkingWorkspace} inert={!active}>
           <WorkspaceRefresh.Provider value={{ workspaceRevision, checkingSession }}>
             <TeamWorkspace key={account.id} account={account} active={active} entry={entry} checkSession={checkSession}
               logoutFailed={state.kind === 'signed-in' && state.logoutFailed} signOut={() => void leaveAccount()}

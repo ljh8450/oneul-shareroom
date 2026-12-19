@@ -96,6 +96,7 @@ const externalPopups = new WeakSet();
 
 async function page(viewport) {
   const context = await browser.newContext({ viewport });
+  await context.addCookies([{ name: 'sr_analytics_v1', value: 'no', url: address }]);
   const tab = await context.newPage();
   tab.setDefaultTimeout(12_000);
   tab.on('pageerror', error => errors.push(error.message));
