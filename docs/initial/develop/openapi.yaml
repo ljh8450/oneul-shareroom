@@ -701,6 +701,52 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/interactions:
+    get:
+      tags: ["알림"]
+      operationId: listInteractions
+      summary: "내게 온 최근 30일간 응원과 채팅을 대화별로 묶어 조회"
+      responses:
+        "200":
+          description: "현재 접근 가능한 항목만 최신순으로 표시"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [viewer, items]
+                properties:
+                  viewer: {type: string, format: uuid}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, eventId, kind, scopeId, teamId, label, happenedAt, unread]
+                      properties:
+                        id: {type: string, format: uuid}
+                        eventId: {type: string, format: uuid}
+                        kind: {enum: [FRIEND, TEAM, MEETING, CHEER]}
+                        scopeId: {type: string, format: uuid}
+                        teamId: {type: [string, "null"], format: uuid}
+                        label: {type: string}
+                        happenedAt: {type: string, format: date-time}
+                        unread: {type: boolean}
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /api/interactions/{id}/read/{event}:
+    post:
+      tags: ["알림"]
+      operationId: readInteraction
+      summary: "현재 수신자의 최신 이벤트를 읽음 처리"
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: event, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204": {description: "읽음 처리 완료"}
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/teams/{teamId}/board:
     parameters:
       - $ref: "#/components/parameters/TeamId"
@@ -729,7 +775,7 @@ paths:
       tags: ["팀"]
       operationId: changeTeamBoard
       summary: "업무 저장, 응원 또는 팀 연결 변경"
-      description: "멤버는 업무를 저장하고 팀원을 응원한다. 팀 간 요청, 수락, 해제와 상대 팀 응원은 팀장 전용이다."
+      description: "같은 대상에게 응원을 보낸 뒤 3초 동안 새 응원은 409다. 같은 멱등 키 재요청은 기존 성공을 유지한다. 팀 간 요청, 수락, 해제와 상대 팀 응원은 팀장 전용이다."
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       security:
@@ -4832,11 +4878,11 @@ paths:
       tags: ["서비스 운영"]
       operationId: getServicePerformance
       summary: "마스터 전용 서울 날짜별 활성 계정과 유입 경로"
-      description: "활성 지표는 고정 1·7·30일 중복 제거 계정 수다. days는 날짜별 활동과 유입 합계에만 적용한다."
+      description: "활성 지표는 고정 1·7·30일 중복 제거 계정 수다. days=0은 전체 가입과 보관된 일별 집계, 누적 전환·리텐션을 표시한다. 방문자 식별자는 최근 30일만 중복 제거한다."
       parameters:
         - in: query
           name: days
-          schema: { type: integer, enum: [1, 7, 30], default: 7 }
+          schema: { type: integer, enum: [0, 1, 7, 30], default: 7 }
       responses:
         "200":
           description: "조회 시점과 통계 수집 시작, 단일 프로세스의 최종 누락 시각 및 기간별 집계"
@@ -4847,8 +4893,9 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [viewerId, asOf, startedAt, dau, wau, mau, repeatWeekly, days, sources, conversion, retention, channelStartedAt, acquisitions]
+                required: [viewerId, asOf, startedAt, dau, wau, mau, repeatWeekly, days, sources, conversion, retention, channelStartedAt, acquisitions, accountSignups]
                 properties:
+                  accountSignups: { type: integer, format: int64, minimum: 0 }
                   viewerId: { type: string, format: uuid }
                   asOf: { type: string, format: date-time }
                   startedAt: { type: string, format: date-time }
@@ -4953,9 +5000,19 @@ paths:
                       failed: { type: integer, format: int64, minimum: 0 }
                   traffic:
                     type: object
-                    description: "마스터 전용. 현재 서버 기동 후 완료된 동기 API 요청만 분당 집계한다. 운영 API와 이벤트 스트림을 제외하며 경로, 식별자, 본문은 저장하지 않는다."
-                    required: [startedAt, minutes]
+                    description: "마스터 전용. 현재 서버의 분별 집계와 수집 시작 이후 모든 서버의 누적 합계를 제공한다. 운영 API와 이벤트 스트림을 제외하며 경로, 식별자, 본문은 저장하지 않는다."
+                    required: [startedAt, minutes, lifetime]
                     properties:
+                      lifetime:
+                        description: "at은 가장 이른 집계 시작 시각이다."
+                        type: object
+                        required: [at, requests, clientErrors, serverErrors, totalMillis]
+                        properties:
+                          at: { type: string, format: date-time }
+                          requests: { type: integer, format: int64 }
+                          clientErrors: { type: integer, format: int64 }
+                          serverErrors: { type: integer, format: int64 }
+                          totalMillis: { type: integer, format: int64 }
                       startedAt: { type: string, format: date-time }
                       minutes:
                         type: array
@@ -5760,6 +5817,306 @@ paths:
       x-priority: "중"
       x-feature-ids: [BIZ-02]
       x-design-status: "구현 계약"
+  /api/teams/{teamId}/media-session:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      tags: ["음성과 참여"]
+      summary: "팀 통화 입장"
+      operationId: createMediaSessionTeam
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-01, CALL-02, CALL-03]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      responses:
+        "200":
+          description: "팀 통화 입장"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaSession" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/teams/{teamId}/media-session/{id}/sync:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: ["음성과 참여"]
+      summary: "참가 권한 재확인과 연결 정보 갱신"
+      operationId: syncMediaSessionTeam
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-01, CALL-02, CALL-03]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - { in: query, name: after, schema: { type: integer, format: int64, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: "참가 권한 재확인과 연결 정보 갱신"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaSession" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/teams/{teamId}/media-session/{id}/sources/{source}:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      - { in: path, name: source, required: true, schema: { type: string, enum: [MICROPHONE, CAMERA, SCREEN] } }
+    put:
+      tags: ["음성과 참여"]
+      summary: "본인 미디어 송출 변경"
+      operationId: setMediaSourceTeam
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-01, CALL-02, CALL-03]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MediaSourceWrite" }
+      responses:
+        "204":
+          description: "본인 미디어 송출 변경"
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/teams/{teamId}/media-session/{id}/native-screen:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: ["음성과 참여"]
+      summary: "본인 팀에서 Android 화면 발표를 점유하고 이번 공유의 갱신 권한 발급"
+      operationId: startNativeScreenTeam
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-02]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      responses:
+        "200":
+          description: "현재 화면 발표를 갱신하거나 중지할 수 있는 단일 발표 전용 값"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [grant]
+                properties:
+                  grant: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/teams/{teamId}/media-session/{id}/signals/{recipient}:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      - { in: path, name: recipient, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: ["음성과 참여"]
+      summary: "같은 팀 참가자에게 WebRTC 연결 정보 전달"
+      operationId: sendMediaDescriptionTeam
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-01, CALL-02, CALL-03]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MediaDescription" }
+      responses:
+        "204":
+          description: "같은 팀 참가자에게 WebRTC 연결 정보 전달"
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/teams/{teamId}/media-session/{id}:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: ["음성과 참여"]
+      summary: "본인 통화 종료"
+      operationId: leaveMediaSessionTeam
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-01, CALL-02, CALL-03]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      responses:
+        "204":
+          description: "본인 통화 종료"
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/friends/{friendshipId}/media-session:
+    parameters:
+      - {name: friendshipId, in: path, required: true, schema: {type: string, format: uuid}}
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      tags: ["음성과 참여"]
+      summary: "친구 통화 입장"
+      operationId: createMediaSessionFriend
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-01, CALL-02, CALL-03]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      responses:
+        "200":
+          description: "친구 통화 입장"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaSession" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/friends/{friendshipId}/media-session/{id}/sync:
+    parameters:
+      - {name: friendshipId, in: path, required: true, schema: {type: string, format: uuid}}
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: ["음성과 참여"]
+      summary: "참가 권한 재확인과 연결 정보 갱신"
+      operationId: syncMediaSessionFriend
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-01, CALL-02, CALL-03]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - { in: query, name: after, schema: { type: integer, format: int64, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: "참가 권한 재확인과 연결 정보 갱신"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaSession" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/friends/{friendshipId}/media-session/{id}/sources/{source}:
+    parameters:
+      - {name: friendshipId, in: path, required: true, schema: {type: string, format: uuid}}
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      - { in: path, name: source, required: true, schema: { type: string, enum: [MICROPHONE, CAMERA, SCREEN] } }
+    put:
+      tags: ["음성과 참여"]
+      summary: "본인 미디어 송출 변경"
+      operationId: setMediaSourceFriend
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-01, CALL-02, CALL-03]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MediaSourceWrite" }
+      responses:
+        "204":
+          description: "본인 미디어 송출 변경"
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/friends/{friendshipId}/media-session/{id}/native-screen:
+    parameters:
+      - {name: friendshipId, in: path, required: true, schema: {type: string, format: uuid}}
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: ["음성과 참여"]
+      summary: "본인 친구에서 Android 화면 발표를 점유하고 이번 공유의 갱신 권한 발급"
+      operationId: startNativeScreenFriend
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-02]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      responses:
+        "200":
+          description: "현재 화면 발표를 갱신하거나 중지할 수 있는 단일 발표 전용 값"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [grant]
+                properties:
+                  grant: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/friends/{friendshipId}/media-session/{id}/signals/{recipient}:
+    parameters:
+      - {name: friendshipId, in: path, required: true, schema: {type: string, format: uuid}}
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      - { in: path, name: recipient, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: ["음성과 참여"]
+      summary: "같은 친구 참가자에게 WebRTC 연결 정보 전달"
+      operationId: sendMediaDescriptionFriend
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-01, CALL-02, CALL-03]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MediaDescription" }
+      responses:
+        "204":
+          description: "같은 친구 참가자에게 WebRTC 연결 정보 전달"
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/friends/{friendshipId}/media-session/{id}:
+    parameters:
+      - {name: friendshipId, in: path, required: true, schema: {type: string, format: uuid}}
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: ["음성과 참여"]
+      summary: "본인 통화 종료"
+      operationId: leaveMediaSessionFriend
+      x-design-status: "구현 계약"
+      x-feature-ids: [CALL-01, CALL-02, CALL-03]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      responses:
+        "204":
+          description: "본인 통화 종료"
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/teams/{teamId}/meetings/{meetingId}/media-session:
     parameters:
       - $ref: "#/components/parameters/TeamId"
@@ -10842,6 +11199,7 @@ components:
       required: [kind, externalConsent]
       properties:
         externalConsent: {const: true}
+        fieldAssist: {enum: [text, title, date, time, datetime-local, number], description: "개인 입력 제안 전용. 플래너 변경을 생성하지 않는다."}
         previousDecisionId: {type: [string, "null"], format: uuid}
         targetId: {type: [string, "null"], format: uuid}
         targetResource: {enum: [TASK, EVENT, ROUTINE, REFLECTION, null]}
@@ -11019,6 +11377,7 @@ components:
       additionalProperties: false
       required: [draftId, blocks, transcript, clusters, proposals, sourceMaterialIds]
       properties:
+        fieldSuggestion: {type: string, maxLength: 12000}
         transcriptText: {type: string, maxLength: 12000}
         draftId:
           oneOf:
