@@ -42,6 +42,12 @@ try {
       const status=fail || (signedIn?200:401);fail=0;
       return json({id:'qa',displayName:'봄',today:'2026-12-19',timeZone:'Asia/Seoul'},status);
     }
+    if(p==='/api/notices')return json({items:[],unreadCount:0,nextCursor:null});
+    if(p==='/api/interactions')return json({viewer:'qa',items:['CHEER','TEAM'].map((kind,i)=>({
+      id:'notice'+i,eventId:'event'+i,kind,scopeId:team.id,teamId:team.id,label:team.name,
+      happenedAt:'2026-12-19T05:0'+(8-i)+':00Z',unread:true
+    }))});
+    if(p==='/api/interactions/notice0/read/event0')return route.fulfill({status:204});
     if(p==='/api/csrf')return json({headerName:'X-CSRF-TOKEN',token:'qa'});
     if(p==='/api/today')return json({date:'2026-12-19',timeZone:'Asia/Seoul',meetings:[],events:[],tasks:[],unplannedTasks:[],progress:{done:0,total:0}});
     if(p==='/api'+teamPath)return json({team,members,activeInvitationId:invite?.id??null});
@@ -220,10 +226,19 @@ try {
     assert.equal(await candidate.inputValue(),'2030-12-21T13:00');
     assert.equal(calls,beforeCancel);
     console.log('PASS #186 coordination suggestion and cancel');
+    await tab.goto(origin+'/inbox');
+    await tab.getByText('받은 공지와 일정 알림이 없어요.').waitFor();
+    await button('응원 열기').waitFor();
+    await button('팀 채팅 열기').waitFor();
+    assert.ok(await tab.locator('img.brand-logo').first().evaluate(image=>image.naturalWidth>0));
+    await shot('interaction-inbox');
+    await button('응원 열기').click();
+    await recipient.waitFor();
+    console.log('PASS #188 inbox links to the cheer panel');
     signedIn=false;
     await tab.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     await tab.getByRole('link',{name:'Google로 로그인'}).waitFor();
-    assert.equal(await tab.locator('input[data-ai-title]').count(),0);
+    assert.equal(await recipient.count(),0);
     console.log('PASS #181 actual expiration hides workspace');
   } catch(e) {
     await tab.screenshot({path:resolve(out,'check-failure.png')});
