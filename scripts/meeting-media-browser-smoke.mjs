@@ -121,7 +121,7 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
       await button(tab,'마이크 켜기').click();
     });
     await both(tab => flowing(tab,'microphone'));
-    await b.locator('.instant-room').screenshot({path:resolve(output,label+'.png')});
+    await b.locator('.instant-room').screenshot({path:resolve(output,label.replace(':','-')+'.png')});
     await both(tab => button(tab,'통화 나가기').click());
     await both(stopped);
   }
@@ -132,9 +132,53 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
   await api(a, '/api' + friend + '/media-session', 'POST', undefined, 404, randomUUID());
   await api(b,'/api'+friend+'/accept','POST',undefined,204);
   await instant(friend, '1:1 통화');
+  const interactions = async tab => (await get(tab,'/api/interactions')).items;
+  const chatKey = randomUUID();
+  for (let n=0;n<2;n++) await api(a,'/api'+friend+'/chat','POST',{body:'테스트 원문'},204,chatKey);
+  assert.equal((await interactions(a)).length,0);
+  const received = await interactions(b);
+  assert.equal(received.length,1);
+  assert.equal(received[0].kind,'FRIEND');
+  assert.ok(!JSON.stringify(received).includes('테스트 원문'));
+  const readPath = '/api/interactions/'+received[0].id+'/read/'+received[0].eventId;
+  await api(outsider,readPath,'POST',undefined,404);
+  await b.goto(address+'/inbox');
+  await button(b,'친구 채팅 열기').click();
+  await button(b,'1:1 통화').waitFor();
+  assert.equal((await interactions(b))[0].unread,false);
   await api(a,'/api'+friend+'?accepted=true','DELETE',undefined,204);
   await api(b, '/api' + friend + '/media-session', 'POST', undefined, 404, randomUUID());
+  assert.equal((await interactions(b)).length,0);
+  await api(a,teamPath+'/chat','POST',{body:'팀 채팅 원문'},204,randomUUID());
+  const target = (await get(b,teamPath)).members.find(m=>m.role==='MEMBER').membershipId;
+  const cheer = {action:'cheer',target,phrase:'응원해요'};
+  const cheerKey = randomUUID();
+  for (let n=0;n<2;n++) await api(a,teamPath+'/board','POST',cheer,204,cheerKey);
+  await api(a,teamPath+'/board','POST',cheer,409,randomUUID());
+  assert.deepEqual((await interactions(b)).map(x=>x.kind),['CHEER','TEAM']);
+  await b.goto(address+'/inbox');
+  await button(b,'응원 열기').click();
+  await b.getByText(/이번 주 받은 응원 · 1/).waitFor();
+  await new Promise(r=>setTimeout(r,3100));
+  await api(a,teamPath+'/board','POST',cheer,204,randomUUID());
+  assert.equal((await get(b,teamPath+'/board')).cheers.length,2);
+  assert.equal((await interactions(a)).length,0);
+  console.log('PASS #187 #188 retry, cooldown, inbox, deep links, recipient only');
   console.log('PASS #183 team and friend audio without schedule, outsider, pending and revoked access');
+  const scratch = await api(a,'/api/teams','POST',{name:'일정 검증'},201,randomUUID());
+  const meetings = '/api/teams/'+scratch.id+'/meetings';
+  const draft = {title:'지금 회차',startsAt:'NOW',callUrl:null,preparations:[]};
+  const started = await api(a,meetings,'POST',draft,201);
+  assert.equal(started.status,'SCHEDULED');
+  assert.ok(Math.abs(Date.now() - Date.parse(started.startsAt)) < 30000);
+  const deferred = await api(a,meetings+'/'+started.id+'/schedule','PUT',
+    {startsAt:null,callUrl:null,expectedVersion:started.version},200);
+  assert.equal(deferred.status,'UNSCHEDULED');
+  const confirmed = await api(a,meetings+'/'+started.id+'/schedule','PUT',
+    {startsAt:'NOW',callUrl:null,expectedVersion:deferred.version},200);
+  assert.equal(confirmed.id,started.id);
+  assert.equal(confirmed.status,'SCHEDULED');
+  console.log('PASS #182 NOW to unscheduled and back');
   const { id } = await api(a, teamPath + '/meetings', 'POST', { title: '통화 검증', startsAt: null, callUrl: null, preparations: [] }, 201);
   const room = teamPath + '/meetings/' + id;
   await api(a, room + '/materials', 'POST', { title: '통화 중 회차 자료', kind: 'REFERENCE',
@@ -313,6 +357,7 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
   const revokedLease = media + '/' + ids.get(b);
   await api(a, teamPath + '/members/' + membership.membershipId, 'DELETE', undefined, 204);
   await stopped(b);
+  assert.equal((await interactions(b)).length,0);
   await panel(a).getByText(/참가자 1명/).waitFor();
   await api(b, revokedLease + '/sync', 'POST', undefined, 404);
   await invite();
