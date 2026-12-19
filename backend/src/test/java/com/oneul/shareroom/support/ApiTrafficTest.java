@@ -11,6 +11,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ApiTrafficTest {
     private final Instant now = Instant.parse("2026-12-14T06:00:00Z");
+    @org.junit.jupiter.api.Test
+    void lifetimeSurvivesRollingWindow() {
+        var source = new ApiTraffic(Clock.fixed(now, ZoneOffset.UTC));
+        source.record(now, 404, 12);
+        source.record(now.plusSeconds(7200), 500, 18);
+        var report = source.report(now.plusSeconds(7200));
+        assertThat(report.lifetime()).isEqualTo(new ApiTraffic.Minute(now, 2, 1, 1, 30));
+        assertThat(report.minutes().stream().mapToLong(ApiTraffic.Minute::requests).sum()).isOne();
+    }
+
     private final ApiTraffic traffic = new ApiTraffic(Clock.fixed(now, ZoneOffset.UTC));
 
     @Test

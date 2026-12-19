@@ -28,6 +28,36 @@ class ServiceRolesIntegrationTest {
     @Autowired AiUsageController usage;
     @Autowired JdbcTemplate db;
     @Autowired PerformanceController performance;
+    @Autowired com.oneul.shareroom.support.ServicePerformance metrics;
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void lifetimeUsesCountsAfterPruningAndDoesNotExtendPersonalRetention() {
+        var master = principal(UUID.randomUUID(),"master@example.org",true,"https://accounts.google.com");
+        var member = principal(UUID.randomUUID(),"member@example.org",true,"https://accounts.google.com");
+        assertThatThrownBy(() -> performance.report(member,0)).isInstanceOf(ApiFailure.class);
+        var old = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).minusDays(30);
+        db.update("UPDATE service_measurement SET started_at=now()-interval '60 days',signup_started_at=now()-interval '60 days'");
+        db.update("INSERT INTO service_signup_days VALUES (?,30,10)",old);
+        db.update("INSERT INTO service_entries VALUES (?, 'GUIDE', 29)",old);
+        var id = UUID.randomUUID();
+        db.update("""
+                INSERT INTO accounts(id,oidc_issuer,oidc_subject,display_name,created_at)
+                VALUES (?,?,?,?::text,(?::date - 1)::timestamp AT TIME ZONE 'Asia/Seoul')
+                """,id,"fixture",id.toString(),"member",old);
+        db.update("INSERT INTO service_active_days VALUES (?,?)",old,id);
+        db.update("INSERT INTO service_channel_visitors VALUES (?, 'GOOGLE', 'pruned')",old);
+        metrics.prune();
+        metrics.prune();
+        var all = performance.report(master,0).getBody();
+        assertThat(all.accountSignups()).isPositive();
+        assertThat(all.days()).anyMatch(d -> d.date().equals(old) && d.active() >= 1 && d.entries()==29);
+        assertThat(all.conversion().signups()).isGreaterThanOrEqualTo(10);
+        assertThat(all.retention().getFirst().retained()).isPositive();
+        assertThat(performance.report(master,30).getBody().days()).noneMatch(d -> d.date().equals(old));
+        assertThat(db.queryForObject("SELECT count(*) FROM service_channel_visitors WHERE visitor_hash='pruned'", Long.class)).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM service_active_days WHERE account_id=?", Long.class,id)).isZero();
+    }
 
     @Test
     void performanceIsMasterOnlyAndCountsUniqueAccountsAcrossSeoulDays() {
