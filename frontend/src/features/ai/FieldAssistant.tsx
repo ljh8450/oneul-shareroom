@@ -1,0 +1,165 @@
+import { createPortal } from 'react-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AudioCapture } from './AiCapture';
+import { createAiWriter, getJob, jobsPath, type Job } from './aiApi';
+import './fieldAssistant.css';
+
+type Field = HTMLTextAreaElement | HTMLInputElement;
+
+function supported(node: EventTarget | null): node is Field {
+  if (!(node instanceof HTMLTextAreaElement || node instanceof HTMLInputElement)) return false;
+  return !node.readOnly && !node.matches(':disabled') && !node.closest('[data-no-ai], .field-assist, [inert]')
+    && ['text','textarea','search','date','time','datetime-local','number'].includes(node.type)
+    && !/password|one-time-code|cc-|token|secret/i.test(node.autocomplete + node.name + node.id);
+}
+
+// Use the native setter so controlled input handlers see the same events as manual edits.
+function apply(field: Field, value: string) {
+  const prototype = field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+  Object.getOwnPropertyDescriptor(prototype,'value')!.set!.call(field, value);
+  field.dispatchEvent(new Event('input',{ bubbles:true }));
+  field.dispatchEvent(new Event('change',{ bubbles:true }));
+}
+
+function Review({ field, accountId, close }: {field: Field; accountId: string; close: () => void}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const controller = useRef<AbortController | null>(null);
+  const send = useMemo(() => createAiWriter(accountId), [accountId]);
+  const [original] = useState(field.value);
+  const kind = field.hasAttribute('data-ai-title') ? 'title' : ['date','time','datetime-local','number'].includes(field.type) ? field.type : 'text';
+  const structured = !['text','title'].includes(kind);
+  const [text,setText] = useState(structured ? '' : original);
+  const [capturing,setCapturing] = useState(false);
+  const [audio,setAudio] = useState('');
+  const [consent,approve] = useState(false);
+  const [busy,setBusy] = useState(false);
+  const [message,setMessage] = useState('');
+  const [result,setResult] = useState('');
+  const [reviewing,review] = useState(false);
+  const [transcript,setTranscript] = useState('');
+  useEffect(() => {
+    const box = dialog.current!;
+    box.showModal();
+    return () => { controller.current?.abort(); box.close(); };
+  }, []);
+
+  async function generate() {
+    if (busy || capturing || !consent) return;
+    const request = new AbortController();
+    controller.current = request;
+    const signal = AbortSignal.any([request.signal,AbortSignal.timeout(90000)]);
+    review(false); setBusy(true); setMessage(''); setResult(''); setTranscript('');
+    try {
+      let job = await send<Job>(jobsPath,'POST',signal,{
+        kind:audio ? 'PERSONAL_AUDIO' : 'PERSONAL_PLAN', fieldAssist:kind, externalConsent:true,
+        text:text.trim(), audio:audio || null,
+      });
+      while (job.status === 'PENDING' || job.status === 'RUNNING') {
+        await new Promise(resolve => window.setTimeout(resolve,1200));
+        signal.throwIfAborted();
+        job = await getJob(job.id,signal);
+      }
+      signal.throwIfAborted();
+      if (job.status !== 'REVIEW') {
+        setMessage(job.errorCode === 'DAILY_API_LIMIT' ? '오늘의 AI 사용 한도에 도달했어요.' : '처리하지 못했어요. 원문을 확인하거나 직접 입력해 주세요.');
+        return;
+      }
+      const draft = job.result?.fieldSuggestion ?? '';
+      setTranscript(job.result?.transcriptText ?? '');
+      if (structured) {
+        const check = document.createElement('input');
+        check.type = kind;
+        check.value = draft;
+        if (!check.value) { review(true); setMessage('값을 확정하기 어려워요. 날짜와 시각 또는 숫자를 정확하게 말씀해 주세요.'); return; }
+      }
+      setResult(draft); review(!!draft || !!job.result?.transcriptText);
+    } catch {
+      if (!request.signal.aborted) setMessage('요청을 확인하지 못했어요. AI 초안 기록을 확인하거나 직접 입력해 주세요.');
+    } finally { if (!request.signal.aborted) setBusy(false); }
+  }
+
+  function confirm() {
+    if (!field.isConnected || !supported(field) || !field.getClientRects().length || field.value !== original) {
+      setMessage('입력칸이 바뀌었어요. 닫고 최신 내용을 확인해 주세요.'); return;
+    }
+    if (field.maxLength > 0 && result.length > field.maxLength) {
+      setMessage('이 입력은 ' + field.maxLength + '자까지 가능해요.'); return;
+    }
+    const check = field.cloneNode() as Field;
+    check.value = result;
+    if (!check.value || !check.checkValidity()) { setMessage('입력 형식과 범위를 확인해 주세요.'); return; }
+    apply(field,result);
+    close();
+  }
+
+  return <dialog ref={dialog} className="field-assist" aria-label="받아쓰기와 AI 입력" onCancel={close}>
+    <div className="assist-heading"><h2>받아쓰기와 AI 입력</h2>
+      <button type="button" className="team-text-button" onClick={close}>닫기</button></div>
+    <p>{structured ? '날짜와 시간은 서울 기준이에요. 예를 들어 “내일 오후 3시”라고 입력해 보세요.' : '직접 말하거나 아래 문장을 다듬어 보세요.'}</p>
+    {original && <p>기존 값 · {original}</p>}
+    <fieldset disabled={busy} hidden={reviewing}>
+      <label>정리할 원문<textarea rows={3} maxLength={12000} value={text} onChange={e => { setText(e.target.value); approve(false); }} /></label>
+      <AudioCapture meeting={false} onCapturing={setCapturing} check={async () => ''} onAudio={value => {setAudio(value);approve(false);}} />
+      {audio && <><audio src={audio} controls /><button type="button" onClick={() => {setAudio('');approve(false);}}>녹음 버리기</button></>}
+      <label className="assist-consent"><input type="checkbox" checked={consent} onChange={e => approve(e.target.checked)} />
+        원문과 내 목소리를 외부 AI로 처리하는 데 동의해요. 개인 AI 기록에 최대 30일 보관돼요. 다른 사람의 대화와 민감 정보는 제외해 주세요.</label>
+      <button type="button" className="team-primary" onClick={() => void generate()} disabled={capturing || !consent || (!audio && !text.trim())}>
+        {busy ? '처리 중…' : structured ? '값 제안받기' : '문장 정리하기'}</button>
+    </fieldset>
+    {reviewing && <button type="button" onClick={() => { review(false); setResult(''); setTranscript(''); }}>원문 다시 편집</button>}
+    {busy && <p role="status">창을 닫아도 이미 요청한 작업은 AI 기록에서 확인할 수 있어요.</p>}
+    {message && <p role="alert">{message}</p>}
+    {transcript && <><p>받아쓰기 · {transcript}</p>
+      {!structured && <button type="button" className="team-secondary" onClick={() => setResult(transcript)}>받아쓴 원문 사용</button>}</>}
+    {reviewing && !busy && <>
+      <label>반영할 값
+        {structured ? <input type={kind} value={result} onChange={e => setResult(e.target.value)} /> :
+          <textarea rows={3} value={result} onChange={e => setResult(e.target.value)} />}
+      </label>
+      <button type="button" className="team-primary" disabled={!result.trim()} onClick={confirm}>입력칸에 넣기</button>
+    </>}
+  </dialog>;
+}
+
+export function FieldAssistant({ accountId }: {accountId: string}) {
+  const [field,setField] = useState<Field | null>(null);
+  const [open,show] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    function select(event: Event) {
+      const node = event.target;
+      if (open || node === button.current) return;
+      if (supported(node)) setField(node);
+      else if (node instanceof Element && !node.closest('.field-assist')) setField(null);
+    }
+    document.addEventListener('focusin',select);
+    document.addEventListener('pointerdown',select);
+    return () => {
+      document.removeEventListener('focusin',select);
+      document.removeEventListener('pointerdown',select);
+    };
+  }, [open]);
+  useEffect(() => {
+    if (!field || open) return;
+    function position() {
+      const anchor = button.current;
+      if (!anchor || !field) return;
+      const rect = field.getBoundingClientRect();
+      anchor.hidden = !field.isConnected || !rect.width || rect.top > innerHeight || rect.bottom < 0;
+      anchor.style.top = (rect.top > 56 ? rect.top-46 : rect.bottom+4) + 'px';
+      anchor.style.left = Math.max(4,Math.min(innerWidth-130,rect.right-128)) + 'px';
+    }
+    position();
+    window.addEventListener('scroll',position,true);
+    window.addEventListener('resize',position);
+    return () => {
+      window.removeEventListener('scroll',position,true);
+      window.removeEventListener('resize',position);
+    };
+  }, [field,open]);
+  if (!field) return null;
+  return createPortal(open ? <Review field={field} accountId={accountId} close={() => {
+    show(false); setField(null); requestAnimationFrame(() => field.focus());
+  }} /> : <button type="button" ref={button} aria-haspopup="dialog" className="field-assist-trigger"
+    onClick={() => show(true)}>받아쓰기 · AI</button>,field.closest('dialog') ?? document.body);
+}

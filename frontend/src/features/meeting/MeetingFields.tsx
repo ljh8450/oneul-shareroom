@@ -65,7 +65,7 @@ export function ScheduleFields({ start, url, onChange, focusStart = false }: {
     <label>시작 시각 (서울 기준)
       <input ref={startInput} type="datetime-local" value={start === 'NOW' ? '' : start} onChange={event => onChange(event.target.value, url)} />
     </label>
-    <label>외부 회의 링크 <small aria-hidden="true">(선택)</small>
+    <label><span>외부 회의 링크 <small aria-hidden="true">(선택)</small></span>
       <input type="url" value={url} onChange={event => onChange(start, event.target.value)} placeholder="https://" />
     </label>
   </div>;
@@ -82,7 +82,7 @@ export function PreparationFields({ draft, members, titleRef, onChange }: {
   const id = useId();
   const missing = missingAssignee(draft, members);
   return <>
-    <label>준비 제목 <small aria-hidden="true">(필수)</small>
+    <label><span>준비 제목 <small aria-hidden="true">(필수)</small></span>
       <input ref={titleRef} required value={draft.title} onChange={event => onChange({ title: event.target.value })} />
     </label>
     <div className="meeting-field">
@@ -102,7 +102,7 @@ export function PreparationFields({ draft, members, titleRef, onChange }: {
       <small className="team-meta">{draft.dueKind === 'MEETING_START'
         ? '회차 시간이 바뀌면 기한도 함께 바뀌어요.' : '회차 시간이 바뀌어도 지정한 기한을 유지해요.'}</small>
     </div>
-    {draft.dueKind === 'FIXED' && <label>준비 기한 (서울 기준) <small aria-hidden="true">(필수)</small>
+    {draft.dueKind === 'FIXED' && <label><span>준비 기한 (서울 기준) <small aria-hidden="true">(필수)</small></span>
       <input required type="datetime-local" value={draft.due} onChange={event => onChange({ due: event.target.value })} />
     </label>}
   </>;
@@ -130,8 +130,8 @@ export function MeetingFields({ draft, onChange, members, titleLabel, openSchedu
 
   return <div className="meeting-fields">
     <div className="view-panel next-title" data-mobile-hidden={mobileStep && mobileStep !== '다음 회차' || undefined}>
-      <label>{titleLabel} <small aria-hidden="true">(필수)</small>
-        <input ref={title} required value={draft.title} onChange={event => onChange({ ...draft, title: event.target.value })} />
+      <label><span>{titleLabel} <small aria-hidden="true">(필수)</small></span>
+        <input ref={title} data-ai-title required value={draft.title} onChange={event => onChange({ ...draft, title: event.target.value })} />
       </label>
       {openSchedule && <button type="button" className="team-secondary schedule-options" onClick={openSchedule}>
         {draft.start === 'NOW' ? '지금 시작' : draft.start ? draft.start.replace('T', ' ') : draft.url ? '링크 수정' : '시각·링크 설정'}

@@ -108,6 +108,13 @@ public class AiJobs {
                         "recordingEpoch",
                         "sketchTarget"))
             if (request.hasNonNull(field)) original.set(field, request.get(field));
+        if (request.hasNonNull("fieldAssist")) {
+            String field = AiValues.required(request,"fieldAssist",20);
+            if (team != null || !Set.of("PERSONAL_PLAN","PERSONAL_AUDIO").contains(kind.name())
+                    || !Set.of("text","title","date","time","datetime-local","number").contains(field)
+                    || request.hasNonNull("targetId")) throw new ApiFailure(VALIDATION_FAILED);
+            original.put("fieldAssist",field);
+        }
         String sketch = AiValues.field(original, "sketchTarget", 20);
         if (sketch != null
                 && (kind != AiJobRequest.Kind.INK_OR_SKETCH
@@ -392,6 +399,15 @@ public class AiJobs {
             }
         }
         var clusters = result.putArray("clusters");
+        if (job.input.hasNonNull("fieldAssist")) {
+            result.putArray("sourceMaterialIds");
+            // These jobs only produce a draft for the active field. No planner mutation is proposed.
+            String value = AiValues.field(response,"fieldSuggestion",12000);
+            if (value == null || value.isBlank()) {
+                if (transcript == null) throw new ApiFailure(VALIDATION_FAILED);
+            } else result.put("fieldSuggestion",value);
+            return result;
+        }
         var feedback = AiValues.ids(job.input, "feedbackIds", 100);
         for (var group : response.path("clusters")) {
             var ids = AiValues.ids(group, "feedbackIds", 50);

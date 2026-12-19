@@ -1,3 +1,4 @@
+import { FieldAssistant } from './features/ai/FieldAssistant';
 import { MobileHelp } from './features/push/MobileHelp';
 import { BrandLogo } from './BrandLogo';
 import { MobileIcon } from './MobileIcon';
@@ -107,6 +108,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
 
   return (
     <div className="team-site" onClick={followWorkspaceLink}>
+      {active && <FieldAssistant key={location.pathname} accountId={account.id} />}
       <header className="team-header">
         <div className="team-header-inner">
           <a className="team-brand" href="/" onClick={() => {
@@ -149,7 +151,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {entry.kind === 'today' && <MobileHelp installOnly />}
             <FirstGuide account={account} active={active} kind={entry.kind} />
             {device.offer && entry.kind !== 'notifications' && <section className="team-card" aria-label="기기 알림">
-              <p>이 기기에서 {account.displayName}님의 일정 알림을 받을까요?</p>
+              <p>이 기기에서 {account.displayName}님의 일정과 응원·채팅 알림을 받을까요?</p>
               <div className="team-actions">
                 <button className="team-primary" disabled={device.busy} onClick={device.enable}>알림 받기</button>
                 <button className="team-secondary" disabled={device.busy} onClick={device.dismiss}>나중에</button>

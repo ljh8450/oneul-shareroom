@@ -222,7 +222,8 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
         <span>{kinds[e.kind]}{e.createdAt && <small><SeoulDate value={e.createdAt}/></small>}</span>{names[e.status]}</button>)}
     </div>}
     {job && (page==='review' || page==='source') && <section aria-label="초안 검토"><h3>{kinds[job.kind]} · {names[job.status]}</h3>
-      {page==='review' && job.status==='REVIEW' && <p className="team-meta">적용할 제안만 체크하세요. 내용을 고친 뒤 적용하거나 나중에 되돌릴 수 있어요.</p>}
+      {page==='review' && job.result?.fieldSuggestion && <p>입력 제안 · {job.result.fieldSuggestion}</p>}
+      {page==='review' && job.status==='REVIEW' && !job.result?.fieldSuggestion && <p className="team-meta">적용할 제안만 체크하세요. 내용을 고친 뒤 적용하거나 나중에 되돌릴 수 있어요.</p>}
       {job.input && !job.input.deleted && <button className="team-text-button" onClick={()=>setPage(page==='source'?'review':'source')}>
         {page==='source'?'결과로 돌아가기':'사용한 원본 보기'}</button>}
       {page==='source' && job.input && !job.input.deleted ? <div className="ai-source"><p>{job.input.text}</p>

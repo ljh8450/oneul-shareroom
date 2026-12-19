@@ -27,7 +27,7 @@ public record AiPipeline(DraftGenerator generator, AudioTranscriber transcriber)
                 throw new IllegalStateException("EMPTY_TRANSCRIPT");
         }
         ObjectNode context = tools.jackson.databind.node.JsonNodeFactory.instance.objectNode();
-        for (String field : List.of("text", "area", "target", "minutesVersion", "date", "sketchTarget", "image"))
+        for (String field : List.of("text", "area", "target", "minutesVersion", "date", "sketchTarget", "image", "fieldAssist"))
             if (original.hasNonNull(field)) context.set(field, original.get(field).deepCopy());
         if (text != null) context.put("transcript", text);
         var result = generator.generate(kind, context, sources, meter);
