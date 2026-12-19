@@ -1,3 +1,4 @@
+import { InstantCall } from '../meeting/live/InstantCall';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { readTeamJson, TeamApiError, write } from '../../shared/api/http';
@@ -205,7 +206,10 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
       </button>
     </div>
-    <div className="chat-audience">{audience}</div>
+    <div className="chat-audience">{audience}
+      {space === '친구 채팅' && !closed && <InstantCall title="1:1 통화" room={path.slice(0, -5)}
+        peerName={() => title} {...{accountId,checkSession}} />}
+    </div>
     <div className="chat-stream">
       <ul className="chat-feed" ref={feed} aria-label="대화 내역" aria-live="polite" aria-relevant="additions"
         onScroll={event => {

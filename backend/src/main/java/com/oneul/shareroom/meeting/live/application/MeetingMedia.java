@@ -23,7 +23,11 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.*;
 @Service
 @EnableScheduling
 public class MeetingMedia {
-    public record Access(UUID team, UUID meeting, UUID account, String session) {}
+    public record Access(UUID team, UUID meeting, UUID friendship, UUID account, String session) {
+        String roomKey() {
+            return meeting != null ? "meeting/" + meeting : friendship != null ? "friend/" + friendship : "team/" + team;
+        }
+    }
     record Grant(UUID membership, Timestamp joined, String sessionKey) {}
     public record Peer(UUID id, UUID membershipId, boolean microphone, boolean camera, boolean screen) {}
     public record Signal(long sequence, UUID sender, String type, String sdp) {}
@@ -41,6 +45,27 @@ public class MeetingMedia {
 
     // Serialize room admission, publication and SDP sequence allocation across app instances.
     private Grant lockRoom(Access a) {
+        if (a.friendship() != null) {
+            return jdbc.query("""
+                    SELECT f.accepted_at, s.primary_id FROM friendships f
+                    JOIN spring_session s ON s.session_id = ? AND s.principal_name = ?
+                        AND NOT s.push_logout_started AND s.expiry_time > EXTRACT(EPOCH FROM clock_timestamp()) * 1000
+                    WHERE f.id = ? AND ? IN (f.sender, f.recipient) AND f.accepted_at IS NOT NULL AND f.ended_at IS NULL
+                    FOR UPDATE OF f FOR SHARE OF s
+                    """, (rs, n) -> new Grant(null, rs.getTimestamp(1), rs.getString(2)),
+                    a.session(), a.account().toString(), a.friendship(), a.account()).stream()
+                    .findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+        }
+        if (a.meeting() == null) {
+            return jdbc.query("""
+                    SELECT m.id, m.joined_at, s.primary_id FROM teams t
+                    JOIN memberships m ON m.team_id = t.id AND m.account_id = ? AND m.revoked_at IS NULL
+                    JOIN spring_session s ON s.session_id = ? AND s.principal_name = m.account_id::text
+                        AND NOT s.push_logout_started AND s.expiry_time > EXTRACT(EPOCH FROM clock_timestamp()) * 1000
+                    WHERE t.id = ? FOR UPDATE OF t FOR SHARE OF m, s
+                    """, (rs, n) -> new Grant(rs.getObject(1, UUID.class), rs.getTimestamp(2), rs.getString(3)),
+                    a.account(), a.session(), a.team()).stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+        }
         return jdbc.query("""
                 SELECT m.id, m.joined_at, s.primary_id FROM meetings r
                 JOIN memberships m ON m.team_id = r.team_id AND m.account_id = ? AND m.revoked_at IS NULL
@@ -56,38 +81,40 @@ public class MeetingMedia {
     public State join(Access a, UUID key) {
         var grant = lockRoom(a);
         var existing = jdbc.queryForList("""
-                SELECT id FROM active_meeting_media_peers WHERE meeting_id = ? AND session_primary_id = ? AND join_key = ?
-                """, UUID.class, a.meeting(), grant.sessionKey(), key);
+                SELECT id FROM active_meeting_media_peers WHERE room_key = ? AND session_primary_id = ? AND join_key = ?
+                """, UUID.class, a.roomKey(), grant.sessionKey(), key);
         if (!existing.isEmpty()) return state(a, existing.getFirst(), 0);
         // Re-admission from the same login replaces a lost connection even when its DELETE never arrived.
-        jdbc.update("DELETE FROM meeting_media_peers WHERE meeting_id = ? AND session_primary_id = ?", a.meeting(), grant.sessionKey());
+        jdbc.update("DELETE FROM meeting_media_peers WHERE room_key = ? AND session_primary_id = ?", a.roomKey(), grant.sessionKey());
         UUID id = UUID.randomUUID();
         jdbc.update("""
-                INSERT INTO meeting_media_peers (id, join_key, meeting_id, membership_id, joined_at, session_primary_id, expires_at)
-                VALUES (?, ?, ?, ?, ?, ?, clock_timestamp() + interval '20 seconds')
-                """, id, key, a.meeting(), grant.membership(), grant.joined(), grant.sessionKey());
+                INSERT INTO meeting_media_peers (id, join_key, meeting_id, team_room, friendship_id, friend_account,
+                    membership_id, joined_at, session_primary_id, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, clock_timestamp() + interval '20 seconds')
+                """, id, key, a.meeting(), a.meeting() == null ? a.team() : null, a.friendship(),
+                a.friendship() != null ? a.account() : null, grant.membership(), grant.joined(), grant.sessionKey());
         return state(a, id, 0);
     }
 
     private void own(Access a, UUID id) {
         if (!Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS (SELECT 1 FROM active_meeting_media_peers
-                    WHERE id = ? AND meeting_id = ? AND account_id = ? AND session_id = ?)
-                """, Boolean.class, id, a.meeting(), a.account(), a.session()))) throw new ApiFailure(NOT_FOUND);
+                    WHERE id = ? AND room_key = ? AND account_id = ? AND session_id = ?)
+                """, Boolean.class, id, a.roomKey(), a.account(), a.session()))) throw new ApiFailure(NOT_FOUND);
     }
 
     private State state(Access a, UUID id, long after) {
         var peers = jdbc.query("""
-                SELECT id, membership_id, microphone, camera, screen FROM active_meeting_media_peers
-                WHERE meeting_id = ? ORDER BY id
+                SELECT id, coalesce(membership_id, friend_account), microphone, camera, screen FROM active_meeting_media_peers
+                WHERE room_key = ? ORDER BY id
                 """, (rs, n) -> new Peer(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                rs.getBoolean(3), rs.getBoolean(4), rs.getBoolean(5)), a.meeting());
+                rs.getBoolean(3), rs.getBoolean(4), rs.getBoolean(5)), a.roomKey());
         var signals = jdbc.query("""
                 SELECT s.sequence, s.sender, s.kind, s.sdp FROM meeting_media_signals s
-                JOIN active_meeting_media_peers p ON p.id = s.sender AND p.meeting_id = ?
+                JOIN active_meeting_media_peers p ON p.id = s.sender AND p.room_key = ?
                 WHERE s.recipient = ? AND s.sequence > ? ORDER BY s.sequence
                 """, (rs, n) -> new Signal(rs.getLong(1), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4)),
-                a.meeting(), id, after);
+                a.roomKey(), id, after);
         return new State(id, peers, signals, ice.forPeer(id));
     }
 
@@ -107,12 +134,12 @@ public class MeetingMedia {
         if (source == Source.SCREEN && enabled) {
             // An abandoned or revoked screen lease must not block the next presenter.
             jdbc.update("""
-                    UPDATE meeting_media_peers p SET screen = FALSE WHERE meeting_id = ? AND screen
+                    UPDATE meeting_media_peers p SET screen = FALSE WHERE room_key = ? AND screen
                     AND NOT EXISTS (SELECT 1 FROM active_meeting_media_peers live WHERE live.id = p.id)
-                    """, a.meeting());
+                    """, a.roomKey());
             if (Boolean.TRUE.equals(jdbc.queryForObject("""
-                    SELECT EXISTS (SELECT 1 FROM meeting_media_peers WHERE meeting_id = ? AND screen AND id <> ?)
-                    """, Boolean.class, a.meeting(), id))) throw new ApiFailure(SCREEN_IN_USE);
+                    SELECT EXISTS (SELECT 1 FROM meeting_media_peers WHERE room_key = ? AND screen AND id <> ?)
+                    """, Boolean.class, a.roomKey(), id))) throw new ApiFailure(SCREEN_IN_USE);
         }
         String column = source.name().toLowerCase(Locale.ROOT);
         if (source == Source.SCREEN) jdbc.update("DELETE FROM native_screen_grants WHERE peer_id = ?", id);
@@ -143,17 +170,17 @@ public class MeetingMedia {
         if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) throw new ApiFailure(AUTH_REQUIRED);
         byte[] digest = hash(token);
         var room = jdbc.query("""
-                SELECT r.team_id, live.meeting_id, live.account_id, live.session_id
+                SELECT live.team_id, live.meeting_id, live.friendship_id, live.account_id, live.session_id
                 FROM native_screen_grants g JOIN active_meeting_media_peers live ON live.id = g.peer_id
-                JOIN meetings r ON r.id = live.meeting_id WHERE g.grant_hash = ? AND live.screen
+                WHERE g.grant_hash = ? AND live.screen
                 """, (rs, n) -> new Access(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                rs.getObject(3, UUID.class), rs.getString(4)), digest).stream().findFirst()
+                rs.getObject(3, UUID.class), rs.getObject(4, UUID.class), rs.getString(5)), digest).stream().findFirst()
                 .orElseThrow(() -> new ApiFailure(NOT_FOUND));
         lockRoom(room);
         var id = jdbc.query("""
                 SELECT live.id FROM native_screen_grants g JOIN active_meeting_media_peers live ON live.id = g.peer_id
-                WHERE g.grant_hash = ? AND live.screen AND live.meeting_id = ? AND live.session_id = ?
-                """, (rs, n) -> rs.getObject(1, UUID.class), digest, room.meeting(), room.session())
+                WHERE g.grant_hash = ? AND live.screen AND live.room_key = ? AND live.session_id = ?
+                """, (rs, n) -> rs.getObject(1, UUID.class), digest, room.roomKey(), room.session())
                 .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
         if (stop) {
             jdbc.update("DELETE FROM native_screen_grants WHERE peer_id = ?", id);
@@ -161,8 +188,8 @@ public class MeetingMedia {
             return List.of();
         }
         jdbc.update("UPDATE meeting_media_peers SET expires_at = clock_timestamp() + interval '20 seconds' WHERE id = ?", id);
-        return jdbc.queryForList("SELECT id FROM active_meeting_media_peers WHERE meeting_id = ? AND id <> ?",
-                UUID.class, room.meeting(), id);
+        return jdbc.queryForList("SELECT id FROM active_meeting_media_peers WHERE room_key = ? AND id <> ?",
+                UUID.class, room.roomKey(), id);
     }
 
     @Transactional
@@ -175,10 +202,10 @@ public class MeetingMedia {
         own(a, id);
         int saved = jdbc.update("""
                 INSERT INTO meeting_media_signals (sender, recipient, kind, sdp)
-                SELECT ?, id, ?, ? FROM active_meeting_media_peers WHERE id = ? AND meeting_id = ?
+                SELECT ?, id, ?, ? FROM active_meeting_media_peers WHERE id = ? AND room_key = ?
                 ON CONFLICT (sender, recipient) DO UPDATE SET sdp = EXCLUDED.sdp
                 WHERE meeting_media_signals.sdp = EXCLUDED.sdp
-                """, id, type, sdp, recipient, a.meeting());
+                """, id, type, sdp, recipient, a.roomKey());
         if (saved == 0) throw new ApiFailure(NOT_FOUND);
     }
 
@@ -186,11 +213,9 @@ public class MeetingMedia {
     public void leave(Access a, UUID id) {
         jdbc.update("""
                 DELETE FROM meeting_media_peers WHERE id IN (
-                    SELECT p.id FROM meeting_media_peers p JOIN meetings r ON r.id = p.meeting_id
-                    JOIN memberships m ON m.id = p.membership_id JOIN spring_session s ON s.primary_id = p.session_primary_id
-                    WHERE p.id = ? AND r.id = ? AND r.team_id = ? AND m.account_id = ? AND s.session_id = ?
-                    FOR UPDATE OF r)
-                """, id, a.meeting(), a.team(), a.account(), a.session());
+                    SELECT id FROM active_meeting_media_peers
+                    WHERE id = ? AND room_key = ? AND team_id IS NOT DISTINCT FROM ? AND account_id = ? AND session_id = ?)
+                """, id, a.roomKey(), a.team(), a.account(), a.session());
     }
 
     @Scheduled(fixedDelay = 30000)

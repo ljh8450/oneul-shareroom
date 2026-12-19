@@ -1,6 +1,5 @@
 import { readAccount, readCsrfToken, sessionRequest } from '../../../shared/api/session';
 import { TeamApiError } from '../../../shared/api/http';
-import { teamApiPath } from '../../team/teamApi';
 
 export type Source = 'microphone' | 'camera' | 'screen';
 export type Participant = { id: string; membershipId: string } & Record<Source, boolean>;
@@ -12,8 +11,8 @@ export class MeetingMediaSession {
   private readonly joinKey = crypto.randomUUID();
   private token: string | null = null;
 
-  constructor(team: string, meeting: string, private actor: string, private signal: AbortSignal) {
-    this.path = teamApiPath(team) + '/meetings/' + encodeURIComponent(meeting) + '/media-session';
+  constructor(room: string, private actor: string, private signal: AbortSignal) {
+    this.path = room + '/media-session';
   }
 
   async join(): Promise<RoomState> {

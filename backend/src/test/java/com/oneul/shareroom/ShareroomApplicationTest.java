@@ -76,7 +76,7 @@ class ShareroomApplicationTest {
                 ORDER BY installed_rank
                 """, String.class);
 
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44");
         assertThat(jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()
                 """, String.class)).contains("accounts", "spring_session", "spring_session_attributes",
@@ -135,7 +135,7 @@ class ShareroomApplicationTest {
                 SELECT version FROM upgrade_v16.flyway_schema_history
                 WHERE success AND version IS NOT NULL AND installed_rank > (SELECT installed_rank FROM upgrade_v16.flyway_schema_history WHERE version = '16')
                 ORDER BY installed_rank
-                """, String.class)).containsExactly("17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42");
+                """, String.class)).containsExactly("17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44");
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM information_schema.tables WHERE table_schema = 'upgrade_v16'
                   AND table_name = 'native_screen_grants'

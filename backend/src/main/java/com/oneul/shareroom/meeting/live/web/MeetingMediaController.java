@@ -15,18 +15,21 @@ import static com.oneul.shareroom.api.ApiRequest.*;
 import static com.oneul.shareroom.meeting.web.TeamCatalogController.privateResponse;
 
 @RestController
-@RequestMapping("/api/teams/{teamId}/meetings/{meetingId}/media-session")
+@RequestMapping({"/api/teams/{teamId}/meetings/{meetingId}/media-session",
+        "/api/teams/{teamId}/media-session", "/api/friends/{friendshipId}/media-session"})
 class MeetingMediaController {
     private final MeetingMedia media;
 
     MeetingMediaController(MeetingMedia media) { this.media = media; }
 
     @ModelAttribute(value = "room", binding = false)
-    MeetingMedia.Access access(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String teamId,
-            @PathVariable String meetingId, HttpServletRequest request) {
+    MeetingMedia.Access access(@AuthenticationPrincipal AccountOidcUser user, @PathVariable(required=false) String teamId,
+            @PathVariable(required=false) String meetingId, @PathVariable(required=false) String friendshipId, HttpServletRequest request) {
         var session = request.getSession(false);
         if (session == null) throw new ApiFailure(AUTH_REQUIRED);
-        return new MeetingMedia.Access(parseUuid(teamId), parseUuid(meetingId), accountId(user), session.getId());
+        return new MeetingMedia.Access(teamId == null ? null : parseUuid(teamId),
+                meetingId == null ? null : parseUuid(meetingId), friendshipId == null ? null : parseUuid(friendshipId),
+                accountId(user), session.getId());
     }
 
     @PostMapping

@@ -56,9 +56,9 @@ export class MeetingCall {
   private micSyncPending = false;
   private message = '';
 
-  constructor(team: string, meeting: string, actor: string, private notify: (view: CallView) => void,
+  constructor(room: string, actor: string, private notify: (view: CallView) => void,
       private ended: (message: string, accessChanged: boolean) => void) {
-    this.session = new MeetingMediaSession(team, meeting, actor, this.abort.signal);
+    this.session = new MeetingMediaSession(room, actor, this.abort.signal);
   }
 
   private show() {
@@ -97,7 +97,7 @@ export class MeetingCall {
   }
 
   private apply(state: RoomState) {
-    if (!state.peers.some(p => p.id === this.id)) { this.close('회차 입장 시간이 만료됐어요. 다시 입장해 주세요.'); return; }
+    if (!state.peers.some(p => p.id === this.id)) { this.close('통화 입장 시간이 만료됐어요. 다시 입장해 주세요.'); return; }
     const self = state.peers.find(p => p.id === this.id);
     this.members = state.peers.filter(p => p.id !== this.id);
     for (const id of this.links.keys()) if (!this.members.some(p => p.id === id)) this.drop(id);
@@ -318,7 +318,7 @@ export class MeetingCall {
   private disconnected = () => this.close(interrupted);
   private fail(error: unknown) {
     const accessChanged = error instanceof TeamApiError && [401, 403, 404].includes(error.status);
-    this.close(accessChanged ? '회차가 종료됐거나 접근 권한이 바뀌었어요. 회차와 로그인 상태를 확인해 주세요.' : interrupted, accessChanged);
+    this.close(accessChanged ? '통화가 종료됐거나 접근 권한이 바뀌었어요. 로그인과 참여 권한을 확인해 주세요.' : interrupted, accessChanged);
   }
 
   close(message = '', accessChanged = false) {

@@ -1,3 +1,4 @@
+import { InstantCall } from '../meeting/live/InstantCall';
 import { QRCodeCanvas } from 'qrcode.react';
 import { TeamBoard } from './TeamBoard';
 import { ChatButton, ChatDock, Room } from '../chat/Chat';
@@ -233,6 +234,8 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         </div>
         {self && <ChatButton label="팀 채팅" open={() => setChatOpen(true)}/>}
       </div>
+      {self && <InstantCall title="팀 바로 통화" room={'/api/teams/' + teamId} {...{accountId,checkSession}}
+        peerName={id => members.find(member => member.membershipId === id)?.displayName ?? '팀 멤버'} />}
       {self && chatOpen && teamVisible && <ChatDock label="팀 채팅" close={() => setChatOpen(false)}>
         <Room space="팀 채팅" title={team.name} audience={'팀원 ' + members.length + '명 · 모든 회차에 공통인 대화'}
           path={'/api/teams/' + teamId + '/chat'} {...{accountId,checkSession}} close={() => setChatOpen(false)} />

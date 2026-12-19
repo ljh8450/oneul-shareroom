@@ -108,6 +108,33 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
     await api(b, '/api/invitations/accept', 'POST', { token: new URLSearchParams(new URL(inviteUrl).hash.slice(1)).get('token') }, 200);
   }
   await invite();
+  const get = async (tab, path) => (await tab.request.get(address + path)).json();
+  const both = fn => Promise.all([a, b].map(fn));
+  const button = (tab, name) => tab.getByRole('button', {name, exact:true});
+  async function instant(path, label) {
+    await api(outsider, '/api' + path + '/media-session', 'POST', undefined, 404, randomUUID());
+    await both(async tab => {
+      await tab.goto(address + (path.startsWith('/friends/') ? '/friends' : path));
+      if (path.startsWith('/friends/')) await tab.locator('.friend-contact').first().click();
+      await button(tab,label).click();
+      await button(tab,label + ' 참여').click();
+      await button(tab,'마이크 켜기').click();
+    });
+    await both(tab => flowing(tab,'microphone'));
+    await b.locator('.instant-room').screenshot({path:resolve(output,label+'.png')});
+    await both(tab => button(tab,'통화 나가기').click());
+    await both(stopped);
+  }
+  await instant(teamPath.slice(4), '팀 바로 통화');
+  assert.equal((await get(a,teamPath+'/meetings')).current,null);
+  await api(a,'/api/friends','POST',{accountId:(await get(b,'/api/me')).id},204);
+  const friend = '/friends/' + (await get(b,'/api/friends')).items[0].id;
+  await api(a, '/api' + friend + '/media-session', 'POST', undefined, 404, randomUUID());
+  await api(b,'/api'+friend+'/accept','POST',undefined,204);
+  await instant(friend, '1:1 통화');
+  await api(a,'/api'+friend+'?accepted=true','DELETE',undefined,204);
+  await api(b, '/api' + friend + '/media-session', 'POST', undefined, 404, randomUUID());
+  console.log('PASS #183 team and friend audio without schedule, outsider, pending and revoked access');
   const { id } = await api(a, teamPath + '/meetings', 'POST', { title: '통화 검증', startsAt: null, callUrl: null, preparations: [] }, 201);
   const room = teamPath + '/meetings/' + id;
   await api(a, room + '/materials', 'POST', { title: '통화 중 회차 자료', kind: 'REFERENCE',
