@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { withTimeout } from '../../shared/api/session';
 import { readTeamJson, TeamApiError } from '../../shared/api/http';
 import { useTeamQuery } from '../../shared/api/useTeamRequests';
 import { RequestError } from '../../shared/ui/RequestError';
@@ -51,12 +52,26 @@ function ChannelPerformance({ data, all }: { data: Report; all: boolean }) {
     </table>}
     <p className="team-meta">같은 브라우저는 경로별로 한 번씩 세요. 가입 전환율은 신규 가입 수를 비로그인 진입 세션 수로 나눈 값이에요. 가입은 30분 동안 처음 들어온 경로에 반영해요.</p>
     <details><summary>경로별 리텐션 계산 기준</summary>
-      <p className="team-meta">{all ? '집계 시작부터 어제까지' : '어제까지 4주간'} 가입 후 해당 날짜를 맞은 계정 중 그날 활동한 비율이에요. 아래 숫자는 활동 인원과 대상 인원이에요. 가입 경로를 수집하기 전의 계정과 탈퇴한 계정은 제외해요.</p>
+      <p className="team-meta">{all ? '집계 시작부터 어제까지' : '어제까지 4주간'} 가입 후 해당 날짜를 맞은 계정 중 그날 활동한 비율이에요. 아래 숫자는 활동 인원과 대상 인원이에요. 가입 경로가 기록된 계정만 반영해요. {all ? '집계가 끝난 후 탈퇴한 계정은 이전 합계에 포함돼요.' : '탈퇴한 계정은 제외해요.'}</p>
       {data.acquisitions[0]?.retention.map(r => <p key={r.offsetDays} className="team-meta">
         D{r.offsetDays} · {r.firstSignup > r.lastSignup ? '관찰 중' : r.firstSignup + ' ~ ' + r.lastSignup + ' 가입자'}
       </p>)}
     </details>
   </section>;
+}
+
+function activityChart(days: Report['days']) {
+  // Bound the number of bars on a phone without adding together distinct daily users.
+  const precision = days.length > 1826 ? 4 : days.length > 45 ? 7 : 10;
+  const peaks = new Map<string, number>();
+  for (const day of days) {
+    const date = day.date.slice(0, precision);
+    peaks.set(date, Math.max(day.active, peaks.get(date) ?? 0));
+  }
+  return {
+    bars: Array.from(peaks, ([date, active]) => ({date, active})),
+    caption: precision === 4 ? '연도별 하루 최대치' : precision === 7 ? '월별 하루 최대치' : '일별 활성 계정',
+  };
 }
 
 export function PerformancePanel({ accountId, active, checkSession }: {
@@ -72,15 +87,16 @@ function PerformanceData({ accountId, active, checkSession, range, setRange }: {
   accountId: string; active: boolean; checkSession: () => void; range: number; setRange: (n: number) => void;
 }) {
   const read = useCallback(async (signal: AbortSignal) => {
-    const data = await readTeamJson<Report>('/api/operator/performance?days=' + range,
-      AbortSignal.any([signal, AbortSignal.timeout(10000)]));
+    const data = await withTimeout(signal, 10000, timeout => readTeamJson<Report>('/api/operator/performance?days=' + range, timeout));
     if (data.viewerId !== accountId) throw new TeamApiError(401, 'AUTH_REQUIRED');
     return data;
   }, [accountId, range]);
   const query = useTeamQuery(read, active, checkSession);
   const data = active && !query.loading && query.result.kind === 'ready' ? query.result.data : null;
   const total = data?.sources.reduce((sum, row) => sum + row.entries, 0) ?? 0;
-  const peak = Math.max(1, ...data?.days.map(day => day.active) ?? []);
+  const { bars, caption } = activityChart(data?.days ?? []);
+  const peak = Math.max(1, ...bars.map(bar => bar.active));
+  const showDate = (date: string) => range === 0 ? date : date.slice(5);
   return <>
     <div className="ops-heading"><h2>서비스 성과</h2>
       <button type="button" className="team-secondary" onClick={query.reload} disabled={query.checking || !active}>새로고침</button>
@@ -108,13 +124,13 @@ function PerformanceData({ accountId, active, checkSession, range, setRange }: {
       </div>
       <section className="perf-retention" aria-labelledby="retention-title">
         <h3 id="retention-title">가입 후 리텐션</h3>
-        <p className="team-meta">{range === 0 ? '수집 시작부터 어제까지' : '어제까지 최근 4주 동안'} 가입 후 1·7·30일째를 맞은 계정 중, 해당 날짜에 위 활동을 한 비율이에요. 탈퇴 계정은 제외해요.</p>
+        <p className="team-meta">{range === 0 ? '수집 시작부터 어제까지' : '어제까지 최근 4주 동안'} 가입 후 1·7·30일째를 맞은 계정 중, 해당 날짜에 위 활동을 한 비율이에요. {range === 0 ? '익명 집계가 끝난 후 탈퇴한 계정은 이전 합계에 포함돼요.' : '탈퇴 계정은 제외해요.'}</p>
         <table>
           <thead><tr><th>시점</th><th>가입일 범위</th><th>활동 / 대상</th><th>리텐션</th></tr></thead>
           <tbody>{data.retention.map(row => {
             const pending = row.firstSignup > row.lastSignup;
-            const dates = row.firstSignup === row.lastSignup ? row.firstSignup.slice(5)
-              : row.firstSignup.slice(5) + ' ~ ' + row.lastSignup.slice(5);
+            const dates = row.firstSignup === row.lastSignup ? showDate(row.firstSignup)
+              : showDate(row.firstSignup) + ' ~ ' + showDate(row.lastSignup);
             return <tr key={row.offsetDays}>
               <th scope="row">D{row.offsetDays}</th>
               <td>{pending ? '—' : dates}</td>
@@ -140,15 +156,15 @@ function PerformanceData({ accountId, active, checkSession, range, setRange }: {
       <div className="perf-grid">
         <section className="team-card"><h3>활성 계정 추이</h3>
           {data.days.some(day => day.active > 0) ? <>
-            <p className="team-meta">하루 최대 {count(peak)}명</p>
-            <div className="perf-bars" aria-hidden="true">{data.days.map(day =>
+            <p className="team-meta">{caption} · 최대 {count(peak)}명</p>
+            <div className="perf-bars" aria-hidden="true">{bars.map(day =>
               <div key={day.date} title={day.date + ' · ' + day.active + '명'} style={{ height: day.active / peak * 100 + '%' }}/>)}</div>
             <div className="ops-chart-labels"><span>{data.days[0]?.date}</span>{data.days.length > 1 && <span>{data.days.at(-1)?.date}</span>}</div>
           </> : <p className="team-meta">이 기간에 기록된 활동이 없어요.</p>}
           <details><summary>날짜별 수치 보기</summary>
             <table><thead><tr><th>날짜</th><th>활성 계정</th><th>앱 진입</th></tr></thead>
               <tbody>{[...data.days].reverse().map(day => <tr key={day.date}>
-                <td>{day.date.slice(5)}</td><td>{count(day.active)}명</td><td>{count(day.entries)}회</td>
+                <td>{showDate(day.date)}</td><td>{count(day.active)}명</td><td>{count(day.entries)}회</td>
               </tr>)}</tbody></table>
           </details>
         </section>

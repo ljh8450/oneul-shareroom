@@ -93,7 +93,7 @@ export function TrafficChart({ report }: { report: Traffic }) {
       </div>)}
     </dl>
     {all ? <p className="team-meta">{report.lifetime
-      ? new Date(report.lifetime.at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}) + ' 서울부터 누적했어요. 운영 API와 실시간 연결은 제외해요. 비정상 종료 시 마지막 저장 이후 약 10초의 요청이 빠질 수 있어요.'
+      ? '서울 기준 ' + new Date(report.lifetime.at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}) + '부터 누적했어요. 운영 API와 실시간 연결은 제외해요. 비정상 종료 시 마지막 저장 이후 약 10초의 요청이 빠질 수 있어요.'
       : '누적 집계를 아직 불러올 수 없어요.'}</p> : <>
     {requests && rows.length ? <>
       <div className="ops-chart-labels"><span>분당 요청 · 최대 {number(peak)}건</span><span>하단 주황색은 5xx</span></div>

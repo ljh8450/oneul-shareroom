@@ -24,6 +24,22 @@ class ApiTrafficTest {
     private final ApiTraffic traffic = new ApiTraffic(Clock.fixed(now, ZoneOffset.UTC));
 
     @Test
+    void beginsAtFirstMeasuredRequestAndWritesOnlyChangedSnapshots() {
+        var db = org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        var source = new ApiTraffic(Clock.fixed(now, ZoneOffset.UTC),db);
+        source.persist();
+        org.mockito.Mockito.verifyNoInteractions(db);
+        source.record(now.plusSeconds(70),200,9);
+        source.persist();
+        source.persist();
+        org.mockito.Mockito.verify(db).update(org.mockito.ArgumentMatchers.contains("INSERT INTO api_traffic_totals"),
+                org.mockito.ArgumentMatchers.any(java.util.UUID.class),
+                org.mockito.ArgumentMatchers.eq(java.sql.Timestamp.from(now.plusSeconds(70))),
+                org.mockito.ArgumentMatchers.eq(1L),org.mockito.ArgumentMatchers.eq(0L),
+                org.mockito.ArgumentMatchers.eq(0L),org.mockito.ArgumentMatchers.eq(9L));
+    }
+
+    @Test
     void countsResponsesWithoutIdentifyingRequestsOrPollingItself() throws Exception {
         for (String url : new String[]{"/api/operator/overview", "/api/teams/123/events", "/actuator/health",
                 "/api/planner/personal", "/api/support/tickets", "/api/teams"}) {

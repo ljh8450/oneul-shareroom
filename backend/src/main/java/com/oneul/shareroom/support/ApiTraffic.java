@@ -28,12 +28,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
 class ApiTraffic extends OncePerRequestFilter {
     private static final int MINUTES = 60;
     private final Clock clock;
-    private final Instant startedAt;
     private final Minute[] slots = new Minute[MINUTES];
 
     private final UUID instance = UUID.randomUUID();
     private final JdbcTemplate db;
-    private Minute totals;
+    private Minute totals; // Starts at the first measured request.
     private volatile long flushed;
 
     ApiTraffic(Clock clock) { this(clock, null); }
@@ -42,8 +41,6 @@ class ApiTraffic extends OncePerRequestFilter {
     ApiTraffic(Clock clock, JdbcTemplate db) {
         this.db = db;
         this.clock = clock;
-        startedAt = clock.instant();
-        totals = new Minute(startedAt,0,0,0,0);
     }
 
     @Override
@@ -73,7 +70,8 @@ class ApiTraffic extends OncePerRequestFilter {
     }
 
     synchronized void record(Instant at, int status, long elapsed) {
-        totals = new Minute(startedAt,totals.requests()+1,
+        if (totals == null) totals = new Minute(at,0,0,0,0);
+        totals = new Minute(totals.at(),totals.requests()+1,
                 totals.clientErrors() + (status >= 400 && status < 500 ? 1 : 0),
                 totals.serverErrors() + (status >= 500 ? 1 : 0), totals.totalMillis()+elapsed);
         Instant minute = at.truncatedTo(ChronoUnit.MINUTES);
@@ -93,30 +91,34 @@ class ApiTraffic extends OncePerRequestFilter {
     @Scheduled(fixedDelay = 10000)
     void persist() {
         var row = snapshot();
-        if (db == null || row.requests() == flushed) return;
+        if (db == null || row == null || row.requests() == flushed) return;
         db.update("""
                 INSERT INTO api_traffic_totals VALUES (?,?,?,?,?,?)
                 ON CONFLICT(instance) DO UPDATE SET requests=excluded.requests,client_errors=excluded.client_errors,
                     server_errors=excluded.server_errors,total_millis=excluded.total_millis
                 WHERE api_traffic_totals.requests < excluded.requests
-                """, instance,java.sql.Timestamp.from(startedAt),row.requests(),row.clientErrors(),row.serverErrors(),row.totalMillis());
+                """, instance,java.sql.Timestamp.from(row.at()),row.requests(),row.clientErrors(),row.serverErrors(),row.totalMillis());
         flushed = row.requests();
     }
 
-    private Minute lifetime() {
-        var local = snapshot();
+    private Minute lifetime(Minute local) {
         if (db == null) return local;
         return db.queryForObject("""
                 SELECT min(started_at),sum(requests),sum(client_errors),sum(server_errors),sum(total_millis)
                 FROM api_traffic_totals WHERE instance <> ?
-                """, (r,n) -> new Minute(r.getTimestamp(1) == null ? startedAt : r.getTimestamp(1).toInstant(),
+                """, (r,n) -> new Minute(r.getTimestamp(1) == null || local.at().isBefore(r.getTimestamp(1).toInstant())
+                        ? local.at() : r.getTimestamp(1).toInstant(),
                 r.getLong(2)+local.requests(),r.getLong(3)+local.clientErrors(),
                 r.getLong(4)+local.serverErrors(),r.getLong(5)+local.totalMillis()), instance);
     }
 
-    Report report(Instant now) { return new Report(startedAt, recent(now), lifetime()); }
+    Report report(Instant now) {
+        var local = snapshot();
+        if (local == null) local = new Minute(now,0,0,0,0);
+        return new Report(local.at(), recent(now,local.at()), lifetime(local));
+    }
 
-    private synchronized List<Minute> recent(Instant now) {
+    private synchronized List<Minute> recent(Instant now, Instant startedAt) {
         Instant end = now.truncatedTo(ChronoUnit.MINUTES);
         var rows = new ArrayList<Minute>(MINUTES);
         for (int offset = MINUTES - 1; offset >= 0; offset--) {
