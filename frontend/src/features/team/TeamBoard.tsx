@@ -61,6 +61,12 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
   }, [editing, changingGoal, action.busy, query.checking]);
   const [target, choose] = useState('');
   const [phrase, say] = useState('응원해요');
+  const [lastCheer, setLastCheer] = useState('');
+  useEffect(() => {
+    if (!lastCheer) return;
+    const timer = window.setTimeout(() => setLastCheer(''), 3000);
+    return () => clearTimeout(timer);
+  }, [lastCheer]);
   const [partner, connect] = useState('');
   const [notice, notify] = useState('');
   const me = members.find(m => m.accountId === accountId);
@@ -79,6 +85,7 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
         body: payload });
       if (!signal.aborted) {
         pending.current = null;
+        if ('action' in body && (body.action === 'send' || body.action === 'cheer')) setLastCheer(target);
         if (draft) {
           if (filter && draft.state !== filter) filterBy('');
           if (mine && draft.owner !== me?.membershipId) setMine(false);
@@ -180,9 +187,9 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
         </select></label>
         <div className="board-tabs">{['응원해요','고마워요','달성을 축하해요'].map(p =>
           <button key={p} aria-pressed={phrase === p} onClick={() => say(p)}>{p}</button>)}</div>
-        <p className="team-meta">받는 팀 모두에게 보여요. 대상마다 하루 한 번 보낼 수 있어요.</p>
-        <button className="team-primary" disabled={!target} onClick={() => submit(target.startsWith('team/')
-          ? {action:'send',partner:target.slice(5),phrase} : {action:'cheer',target,phrase}, '응원을 보냈어요.')}>응원 보내기</button>
+        <p className="team-meta">받는 팀 모두에게 보여요. 같은 대상에게는 3초 뒤 다시 보낼 수 있어요.</p>
+        <button className="team-primary" disabled={!target || action.busy || lastCheer === target} onClick={() => submit(target.startsWith('team/')
+          ? {action:'send',partner:target.slice(5),phrase} : {action:'cheer',target,phrase}, '응원을 보냈어요.')}>{target && lastCheer === target ? '보냈어요 · 잠시만요' : '응원 보내기'}</button>
         <h3>이번 주 받은 응원 · {cheers.length}</h3>
         {cheers.map((c,i) => <article key={i}><strong>{c.phrase}</strong>
           <p>{c.partner ?? name(c.author)} → {c.target ? name(c.target) : '우리 팀'} · {c.day}</p></article>)}
