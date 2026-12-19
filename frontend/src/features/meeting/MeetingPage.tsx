@@ -146,7 +146,7 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
   const open = isOpenMeeting(meeting);
   const canAddMaterial = open || (leader && meeting.status === 'COMPLETED');
   const myMembership = team.members.find(member => member.accountId === accountId);
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(location.hash === '#meeting-chat');
   const [scheduleEdit, setScheduleEdit] = useState<{ candidate: string | null } | null>(null);
   const [coordinationRevision, setCoordinationRevision] = useState(0);
   const [cancelVersion, setCancelVersion] = useState<number | null>(null);

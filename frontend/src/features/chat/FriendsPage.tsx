@@ -89,7 +89,7 @@ export function FriendsPage({ accountId, checkSession }: Props) {
   const [note, setNote] = useState('');
   const [confirm, setConfirm] = useState(false);
   function closeInvite() { clearFriendInvite(); add(false); }
-  const [selected, select] = useState('');
+  const [selected, select] = useState(() => /^#chat-([a-f0-9-]{36})$/i.exec(location.hash)?.[1] ?? '');
   const [removing, remove] = useState('');
   const [notice, notify] = useState('');
   const [tick, refresh] = useState(0);

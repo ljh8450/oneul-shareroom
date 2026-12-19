@@ -564,6 +564,54 @@ class ReminderWorkerIntegrationTest {
                 .isEqualTo(jdbc.queryForObject("SELECT id FROM minutes_publications WHERE draft_id=? AND draft_version=3",UUID.class,draft));
     }
 
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void interactionPushCoalescesUnreadMessagesAndRechecksRecipientAndDevice() throws Exception {
+        var author = fixture(NOW.plusSeconds(120));
+        var member = fixture(NOW.plusSeconds(120));
+        var friendship = UUID.randomUUID();
+        jdbc.update("INSERT INTO friendships(id,sender,recipient,created_at,accepted_at) VALUES (?,?,?,now(),now())",friendship,author.account(),member.account());
+        Runnable post = () -> jdbc.update("""
+                INSERT INTO friend_chat_messages(id,friendship_id,author_id,body,created_at)
+                VALUES (?,?,?,'private',now())
+                """,UUID.randomUUID(),friendship,author.account());
+        var sender = org.mockito.Mockito.mock(WebPushSender.class);
+        var calls = new AtomicInteger();
+        org.mockito.Mockito.when(sender.sendNotice(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.startsWith("notice-"),org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(java.util.function.BooleanSupplier.class))).thenAnswer(call -> {
+            WebPushSender.Subscription device = call.getArgument(0);
+            assertThat(device.endpoint()).endsWith(member.subscription().toString());
+            java.util.function.BooleanSupplier allowed = call.getArgument(3);
+            assertThat(allowed.getAsBoolean()).isTrue();
+            if (calls.incrementAndGet()==1) return new WebPushSender.Result(WebPushSender.Outcome.RETRY,"NETWORK_ERROR","120");
+            return new WebPushSender.Result(WebPushSender.Outcome.ACCEPTED,null,null);
+        });
+        var worker = new com.oneul.shareroom.push.application.InteractionPushWorker(jdbc,sender);
+        post.run();
+        post.run();
+        worker.poll();
+        worker.poll();
+        assertThat(calls.get()).isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT pending AND ready_at>now()+interval '1 minute'
+                FROM interaction_push WHERE subscription_id=?
+                """,Boolean.class,member.subscription())).isTrue();
+        jdbc.update("UPDATE interaction_push SET ready_at=now() WHERE subscription_id=?",member.subscription());
+        worker.poll();
+        worker.poll();
+        assertThat(calls.get()).isEqualTo(2);
+        post.run();
+        jdbc.update("UPDATE push_subscriptions SET revoked_at=now() WHERE id=?",member.subscription());
+        worker.poll();
+        assertThat(calls.get()).isEqualTo(2);
+        jdbc.update("UPDATE push_subscriptions SET revoked_at=null WHERE id=?",member.subscription());
+        post.run();
+        jdbc.update("UPDATE friendships SET ended_at=now() WHERE id=?",friendship);
+        worker.poll();
+        assertThat(calls.get()).isEqualTo(2);
+    }
+
     private Fixture fixture(Instant startsAt) {
         UUID account = UUID.randomUUID();
         UUID subscription = UUID.randomUUID();

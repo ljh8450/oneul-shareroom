@@ -31,7 +31,7 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
   const read = useCallback((signal: AbortSignal) => readTeamJson<Board>(path, signal), [path]);
   const query = useTeamQuery(read, active, checkSession, true);
   const action = useTeamAction(checkSession);
-  const [tab, select] = useState('업무');
+  const [tab, select] = useState(location.hash === '#cheers' ? '응원' : '업무');
   const [draft, edit] = useState<Goal | null>(null);
   const [filter, filterBy] = useState<Goal['state'] | ''>('');
   const [mine, setMine] = useState(false);

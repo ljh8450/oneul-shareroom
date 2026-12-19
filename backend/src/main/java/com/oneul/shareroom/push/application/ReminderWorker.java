@@ -85,7 +85,7 @@ public class ReminderWorker {
         }
     }
 
-    private static Instant retryAfter(String header, Instant now) {
+    static Instant retryAfter(String header, Instant now) {
         if (header == null) {
             return now;
         }

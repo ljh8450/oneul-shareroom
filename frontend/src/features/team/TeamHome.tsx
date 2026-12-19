@@ -75,7 +75,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   const { result, checking, loading, update, reload } = useTeamQuery(read, active, checkSession, true);
   const action = useTeamAction(checkSession);
   const [issued, setIssued] = useState<IssuedInvite | null>(null);
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(location.hash === '#team-chat');
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [status, setStatus] = useState('');
   const [nameDraft, setNameDraft] = useState<string | null>(null);
@@ -121,6 +121,18 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   useEffect(() => {
     if (activeId !== undefined) setIssued(previous => previous?.id === activeId ? previous : null);
   }, [activeId]);
+
+  useEffect(() => {
+    if (!issued) return;
+    const remaining = Date.parse(issued.expiresAt) - Date.now();
+    if (!Number.isFinite(remaining) || remaining > 2147483647) return;
+    const timeout = window.setTimeout(() => {
+      setIssued(null);
+      setStatus('초대 시간이 지났어요. 새 초대를 발급해 주세요.');
+      reload();
+    }, Math.max(0, remaining));
+    return () => window.clearTimeout(timeout);
+  }, [issued, reload]);
 
   function issue() {
     return action.run(async signal => {
@@ -207,7 +219,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   const leaderView = result.kind === 'ready' && result.data.team.role === 'LEADER';
   const [editingPosition, setEditingPosition] = useState('');
   const [position, setPosition] = useState('');
-  const views = useMobileViews(leaderView && location.hash === '#team-notices' ? '공지' : '회차', location.hash + leaderView);
+  const views = useMobileViews(location.hash === '#cheers' ? '업무·응원' : leaderView && location.hash === '#team-notices' ? '공지' : '회차', location.hash + leaderView);
   if (result.kind === 'loading') return <p role="status">팀을 불러오고 있어요.</p>;
   if (result.kind === 'error') {
     if (result.error instanceof TeamApiError && result.error.status === 404) return <TeamUnavailable />;
