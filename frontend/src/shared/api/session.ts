@@ -10,6 +10,21 @@ export type Account = {
   incidentOperator?: boolean;
 };
 
+// Also works on mobile browsers without AbortSignal.any. Always detach the
+// parent listener, including after successful requests in a long-running call.
+export async function withTimeout<T>(parent: AbortSignal, ms: number, run: (signal: AbortSignal) => Promise<T>) {
+  if (parent.aborted) throw new DOMException('Cancelled', 'AbortError');
+  const child = new AbortController();
+  const cancel = () => child.abort();
+  parent.addEventListener('abort', cancel, { once:true });
+  const timer = window.setTimeout(cancel, ms);
+  try { return await run(child.signal); }
+  finally {
+    window.clearTimeout(timer);
+    parent.removeEventListener('abort', cancel);
+  }
+}
+
 export function sessionRequest(path: string, signal: AbortSignal, options?: RequestInit) {
   return fetch(path, { credentials: 'same-origin', cache: 'no-store', ...options, signal });
 }

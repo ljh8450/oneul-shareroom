@@ -54,6 +54,7 @@ export class MeetingCall {
   private chooseApp?: string;
   private joined = false;
   private micSyncPending = false;
+  private micPublishing = false;
   private message = '';
 
   constructor(room: string, actor: string, private notify: (view: CallView) => void,
@@ -90,7 +91,7 @@ export class MeetingCall {
         const state = await this.session.sync(this.id, this.cursor);
         if (this.abort.signal.aborted) return;
         this.apply(state);
-        if (this.micSyncPending && !this.busy.has('microphone')) void this.syncMicrophone();
+        if (this.micSyncPending && !this.micPublishing) void this.syncMicrophone();
         this.schedule();
       } catch (error) { this.fail(error); }
     }, 900);
@@ -234,15 +235,20 @@ export class MeetingCall {
 
   // Silencing the sender must not tear down the receiver or change the audio route.
   private async syncMicrophone() {
-    this.busy.add('microphone');
+    // Only serialize the network writes. A slow previous request must never block a local mute.
+    if (this.micPublishing || this.abort.signal.aborted) return;
+    this.micPublishing = true;
     try {
-      await this.session.publish(this.id, 'microphone', this.micEnabled());
-      this.micSyncPending = false;
+      do {
+        const enabled = this.micEnabled();
+        await this.session.publish(this.id, 'microphone', enabled);
+        this.micSyncPending = enabled !== this.micEnabled();
+      } while (this.micSyncPending && !this.abort.signal.aborted);
     } catch (error) {
       if (error instanceof TeamApiError && [401, 403, 404].includes(error.status)) this.fail(error);
       else this.micSyncPending = true;
     } finally {
-      this.busy.delete('microphone');
+      this.micPublishing = false;
       this.show();
     }
   }
@@ -254,7 +260,7 @@ export class MeetingCall {
       track.enabled = !track.enabled;
       this.message = '';
       this.show();
-      await this.syncMicrophone();
+      void this.syncMicrophone();
       return;
     }
     this.busy.add(source);
@@ -282,7 +288,7 @@ export class MeetingCall {
         this.pending.delete(acquired);
         track.onended = () => { void this.deviceEnded(source, track); };
         await this.replace(source, track);
-        if (source === 'microphone') await this.syncMicrophone();
+        if (source === 'microphone') void this.syncMicrophone();
         if (track.readyState === 'ended') await this.deviceEnded(source, track);
       }
     } catch (error) {
@@ -310,7 +316,7 @@ export class MeetingCall {
     delete this.local[source];
     if (stream) for (const track of stream.getTracks()) { track.onended = null; track.stop(); }
     this.show();
-    if (source === 'microphone') { await this.syncMicrophone(); return; }
+    if (source === 'microphone') { void this.syncMicrophone(); return; }
     try { await Promise.all([this.replace(source, null), this.session.publish(this.id, source, false)]); }
     catch (error) { this.fail(error); }
   }

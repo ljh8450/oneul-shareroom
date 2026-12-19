@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { endSession } from './session';
-import { readAccount } from '../../shared/api/session';
+import { readAccount, withTimeout } from '../../shared/api/session';
 import type { Account } from '../../shared/api/session';
 
 type SignedOutReason = 'signed-out' | 'expired' | 'login-failed' | 'account-deleted';
@@ -88,7 +88,7 @@ export function useSession() {
       }));
     }
     try {
-      const read = () => readAccount(AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]));
+      const read = () => withTimeout(controller.signal, 20000, readAccount);
       // A suspended request can fail while the device is restoring connectivity.
       // Recheck once without caching credentials or restoring an unverified account.
       let account: Account | null;
@@ -97,13 +97,13 @@ export function useSession() {
       } catch (error) {
         if (!background || controller.signal.aborted || !signedIn.current) throw error;
         await new Promise(resolve => window.setTimeout(resolve, 650));
-        controller.signal.throwIfAborted();
+        if (controller.signal.aborted) return;
         account = await read();
       }
       if (!account && signedIn.current && !controller.signal.aborted) {
         setState(previous => ({ kind:'checking',account:'account' in previous ? previous.account : undefined }));
         await new Promise(resolve => window.setTimeout(resolve, 350));
-        controller.signal.throwIfAborted();
+        if (controller.signal.aborted) return;
         account = await read();
       }
       if (controller.signal.aborted) return;

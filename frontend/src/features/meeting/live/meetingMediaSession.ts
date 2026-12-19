@@ -1,4 +1,4 @@
-import { readAccount, readCsrfToken, sessionRequest } from '../../../shared/api/session';
+import { readAccount, readCsrfToken, sessionRequest, withTimeout } from '../../../shared/api/session';
 import { TeamApiError } from '../../../shared/api/http';
 
 export type Source = 'microphone' | 'camera' | 'screen';
@@ -16,14 +16,27 @@ export class MeetingMediaSession {
   }
 
   async join(): Promise<RoomState> {
-    const [token, account] = await Promise.all([readCsrfToken(this.signal), readAccount(this.signal)]);
+    const [token, account] = await withTimeout(this.signal, 10000,
+      signal => Promise.all([readCsrfToken(signal), readAccount(signal)]));
     if (!token || account?.id !== this.actor) throw new TeamApiError(401, 'AUTH_REQUIRED');
     this.token = token;
-    return (await this.request('', 'POST')).json();
+    return this.roomState('');
   }
 
   async sync(id: string, after: number): Promise<RoomState> {
-    return (await this.request('/' + id + '/sync?after=' + after, 'POST')).json();
+    return this.roomState('/' + id + '/sync?after=' + after);
+  }
+
+  private async roomState(path: string): Promise<RoomState> {
+    // A lost admission response can be replayed with the same join key. The
+    // two attempts fit in the 20s room lease. Authorization failures end it.
+    const load = () => this.request<RoomState>(path, 'POST');
+    try { return await load(); }
+    catch (error) {
+      if (this.signal.aborted || (error instanceof TeamApiError && error.status < 500)) throw error;
+      await new Promise(resolve => window.setTimeout(resolve, 250));
+      return load();
+    }
   }
 
   sendDescription(id: string, peer: string, description: RTCSessionDescriptionInit) {
@@ -31,8 +44,8 @@ export class MeetingMediaSession {
   }
 
   async startNativeScreen(id: string): Promise<string> {
-    const response = await this.request('/' + id + '/native-screen', 'POST');
-    return (await response.json()).grant;
+    const response = await this.request<{ grant: string }>('/' + id + '/native-screen', 'POST');
+    return response.grant;
   }
 
   publish(id: string, source: Source, enabled: boolean) {
@@ -44,15 +57,16 @@ export class MeetingMediaSession {
       keepalive: true, headers: { 'X-CSRF-TOKEN': this.token } }).catch(() => {});
   }
 
-  private async request(path: string, method: string, body?: object) {
+  private async request<T = void>(path: string, method: string, body?: object): Promise<T> {
     const headers = new Headers({ 'X-CSRF-TOKEN': this.token! });
     if (!path) headers.set('Idempotency-Key', this.joinKey);
     if (body) headers.set('Content-Type', 'application/json');
-    const response = await sessionRequest(this.path + path, AbortSignal.any([this.signal, AbortSignal.timeout(8000)]), {
-      method, headers,
-      body: body && JSON.stringify(body),
+    return withTimeout(this.signal, 8000, async signal => {
+      const response = await sessionRequest(this.path + path, signal, {
+        method, headers, body: body && JSON.stringify(body),
+      });
+      if (!response.ok) throw new TeamApiError(response.status, (await response.json().catch(() => null))?.code ?? '');
+      return response.status === 204 ? undefined : response.json();
     });
-    if (!response.ok) throw new TeamApiError(response.status, (await response.json().catch(() => null))?.code ?? '');
-    return response;
   }
 }
