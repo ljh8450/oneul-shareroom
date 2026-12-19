@@ -7796,9 +7796,11 @@ components:
           maxLength: 120
           description: "앞뒤 공백을 제외한 제목"
         startsAt:
-          type: [string, "null"]
-          format: date-time
-          description: "UTC 또는 오프셋을 포함한 시각"
+          description: "서버 저장 시각 NOW, 미정 null 또는 오프셋이 포함된 예약 시각"
+          oneOf:
+            - type: [string, "null"]
+              format: date-time
+            - const: NOW
         callUrl:
           type: [string, "null"]
           format: uri
@@ -7824,9 +7826,11 @@ components:
       required: [startsAt, callUrl, expectedVersion]
       properties:
         startsAt:
-          type: [string, "null"]
-          format: date-time
-          description: "UTC 또는 오프셋을 포함한 시각"
+          description: "서버 저장 시각 NOW, 미정 null 또는 오프셋이 포함된 예약 시각"
+          oneOf:
+            - type: [string, "null"]
+              format: date-time
+            - const: NOW
         callUrl:
           type: [string, "null"]
           format: uri
@@ -7993,9 +7997,11 @@ components:
           maxLength: 120
           description: "앞뒤 공백을 제외한 제목"
         startsAt:
-          type: [string, "null"]
-          format: date-time
-          description: "UTC 또는 오프셋을 포함한 시각"
+          description: "서버 저장 시각 NOW, 미정 null 또는 오프셋이 포함된 예약 시각"
+          oneOf:
+            - type: [string, "null"]
+              format: date-time
+            - const: NOW
         callUrl:
           type: [string, "null"]
           format: uri

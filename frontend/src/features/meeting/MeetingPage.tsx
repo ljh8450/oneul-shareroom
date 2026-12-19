@@ -464,7 +464,7 @@ function ScheduleEditor({ candidate, meeting, accountId, checkSession, onSaved, 
     void action.run(async signal => {
       try {
         const updated = await updateSchedule(meeting.teamId, meeting.id, accountId, {
-          startsAt: candidate && start === toInputTime(candidate) ? candidate
+          startsAt: start === 'NOW' ? 'NOW' : candidate && start === toInputTime(candidate) ? candidate
             : start === toInputTime(basis.startsAt) ? basis.startsAt : fromInputTime(start),
           callUrl: url.trim() || null, expectedVersion: basis.version,
         }, signal);

@@ -65,6 +65,7 @@ public class MeetingService {
         teams.lockForLeader(teamId, actor);
         Instant now = now();
         requireFutureStart(request.startsAt(), now);
+        request = request.resolveStart(now);
         requireActiveAssignees(teamId, request.preparations());
 
         UUID id = UUID.randomUUID();
@@ -80,7 +81,8 @@ public class MeetingService {
         if (!Objects.equals(meeting.startsAt(), request.startsAt())) {
             requireFutureStart(request.startsAt(), now);
         }
-        return saveSchedule(meeting, request.startsAt(), request.callUrl(), openStatus(request.startsAt()), now);
+        Instant start = request.startNow() ? now : request.startsAt();
+        return saveSchedule(meeting, start, request.callUrl(), openStatus(start), now);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -159,6 +161,7 @@ public class MeetingService {
         Instant now = now();
         MeetingWrite next = request.nextMeeting();
         requireFutureStart(next.startsAt(), now);
+        next = next.resolveStart(now);
         requireActiveAssignees(teamId, next.preparations());
         materials.requirePublic(teamId, request.materialIds());
 

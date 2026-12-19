@@ -371,6 +371,11 @@
     position: static;
   }
 }
+.meeting-fields .team-secondary[aria-pressed="true"] {
+  border-color: #196348;
+  background: #e6f5ec;
+  color: #124c39;
+}
 .meeting-call { container: call / inline-size; }
 .meeting-call .call-controls {
   display:grid;
@@ -392,6 +397,13 @@
   }
   .call-controls > :last-child:nth-child(odd) { grid-column:1/-1; }
 }
+.team-main .call-controls .call-leave {
+  color: #fff;
+  background: #b52a32;
+  border-color: #b52a32;
+  font-weight: 700;
+}
+.team-main .call-controls .call-leave:hover { background: #932129; }
 .call-screen video, .call-tile video {
   display: block;
   width: 100%;
