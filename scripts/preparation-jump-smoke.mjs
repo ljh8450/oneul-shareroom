@@ -8,6 +8,7 @@ const dist = resolve('frontend/dist');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  await page.context().addCookies([{ name: 'sr_analytics_v1', value: 'no', url: 'https://qa.invalid' }]);
   page.setDefaultTimeout(5000);
   const date = '2026-12-13';
   const at = date + 'T00:00:00Z';
@@ -58,7 +59,9 @@ try {
   assert.equal(await page.locator('.today-schedule li').last().getByRole('button').count(),0);
   const labels = await two.evaluate(el => el.getAttribute('aria-describedby').split(' ').map(id => document.getElementById(id).textContent));
   assert.deepEqual(labels.slice(0,2), ['독서팀', '주간 회의']);
-  assert.match(labels[2], /9:00.*서울/);
+  assert.equal(labels[2], '09:00');
+  assert.match(await two.evaluate(el => document.getElementById(el.getAttribute('aria-describedby')
+    .split(' ')[2]).querySelector('time').getAttribute('aria-label')), /09:00.*서울/);
   const heights = await page.locator('.today-schedule li').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().height));
   console.log('Meeting row heights', heights);
   assert.equal(heights[1], heights[2]);
@@ -73,15 +76,18 @@ try {
   assert.equal(await focus(), 'task-a');
   assert.equal(await page.locator('#task-a textarea').inputValue(),'작성 중');
   await page.screenshot({path:resolve(process.argv[3],'focus.png')});
+  await button('일정').click();
   await button('내 목록에 담은 준비 1건').click();
   assert.equal(await focus(), 'task-b');
   entries.splice(1, 1);
   tasks[4].source = null;
   tasks[4].memo = '보존한 메모';
   await page.reload();
+  await button('내 준비').click();
   await page.locator('#task-a').waitFor();
   assert.equal(await page.locator('#task-a textarea').inputValue(),'보존한 메모');
   assert.equal(await page.locator('#task-a a').count(),0);
+  await button('일정').click();
   assert.equal(await two.count(),0);
   console.log('PASS matching, focus, draft, missing source');
 } finally { await browser.close(); }

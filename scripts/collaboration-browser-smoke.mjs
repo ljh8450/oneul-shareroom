@@ -143,10 +143,41 @@ export async function exerciseCollaboration({ page, signIn, address, output }) {
   await shot(member,'week');
   await button(member,'응원').click();
   await shot(member,'cheers');
+  const sent = region(leader, '팀 업무와 응원');
+  await button(sent, '응원').click();
+  assert.deepEqual(await tasks.getByRole('group', { name: '응원 문구' }).getByRole('button').allTextContents(),
+    ['응원해요', '달성을 축하해요']);
+  const receivedRow = tasks.locator('.cheer-row');
+  assert.equal(await receivedRow.locator('time').getAttribute('datetime'), (await get(member, board)).cheers[0].sentAt);
+  assert.equal(await sent.locator('.cheer-row').getByRole('button').count(), 0);
+  for (const liked of [true, false]) {
+    await receivedRow.getByRole('button', { pressed: !liked }).click();
+    await receivedRow.getByRole('button', { pressed: liked }).waitFor();
+    const cheer = (await get(member, board)).cheers[0];
+    assert.equal(cheer.reacted, liked);
+    assert.equal(cheer.reactionCount, Number(liked));
+    await button(sent, '새로고침').click();
+    await sent.getByRole('img', { name: '하트 ' + Number(liked) + '개', exact: true }).waitFor();
+    if (liked) {
+      await shot(member, 'cheer-liked-mobile');
+      await shot(leader, 'cheer-total-desktop');
+    }
+  }
+  console.log('PASS cheer time, two phrases, mobile reaction toggle and desktop sender count');
   const pair = [leader, member];
   const both = fn => Promise.all(pair.map(fn));
   const input = tab => field(tab,'채팅 메시지');
   const conversation = tab => tab.locator('.chat-feed');
+  const visibleRead = () => member.waitForResponse(response =>
+    response.url().startsWith(address + '/api/interactions/read-chat/') && response.request().method() === 'POST');
+  const assertRead = async (ack, kind) => {
+    const response = await ack;
+    assert.equal(response.status(), 204);
+    const event = response.url().split('/').at(-1);
+    const item = (await get(member, '/api/interactions')).items.find(i => i.eventId === event);
+    assert.equal(item?.kind, kind);
+    assert.equal(item.unread, false);
+  };
   await both(tab => tab.getByRole('link',{name:'친구 채팅',exact:true}).click());
   await button(member,'친구 추가').click();
   const issued = member.waitForResponse(r => r.url().endsWith('/api/friends/invitations'));
@@ -160,10 +191,16 @@ export async function exerciseCollaboration({ page, signIn, address, output }) {
   await button(leader,'요청 보내기').click();
   await leader.getByText('응답 대기 중').waitFor();
   assert.equal(await leader.locator('.friend-contact').count(),0);
-  await button(member,'새로고침').click();
+  await member.goto(address+'/inbox');
+  await button(member,'친구 요청 확인').click();
+  await member.locator('.friend-requests [role=group]:focus').waitFor();
+  await shot(member, 'friend-request');
   await button(member,'수락').click();
   await member.locator('.friend-contact').waitFor();
-  await button(leader,'새로고침').click();
+  await leader.goto(address+'/inbox');
+  await button(leader,'친구와 대화하기').click();
+  await conversation(leader).getByText('첫 메시지를 남겨 보세요.').waitFor();
+  console.log('PASS received friend request and accepted friendship open the corresponding request and chat');
   await leader.locator('.friend-manage').click();
   await field(leader,'나만 보는 메모 (선택)').fill('저녁 스터디');
   await button(leader,'메모 저장').click();
@@ -176,8 +213,10 @@ export async function exerciseCollaboration({ page, signIn, address, output }) {
   await input(leader).press('Shift+Enter');
   await input(leader).pressSequentially('hello');
   assert.equal(await input(leader).inputValue(),'친구에게만\nhello');
+  const friendRead = visibleRead();
   await input(leader).press('Enter');
   await conversation(member).getByText(/친구에게만/).waitFor();
+  await assertRead(friendRead, 'FRIEND');
   await input(member).fill('둘만 보는 답장');
   await button(member,'채팅 보내기').click();
   await conversation(leader).getByText('둘만 보는 답장').waitFor();
@@ -193,6 +232,7 @@ export async function exerciseCollaboration({ page, signIn, address, output }) {
   await button(leader,'팀 채팅').click();
   assert.equal(await input(leader).inputValue(),'평소 팀 대화');
   // Drop a successful reply after the server writes the message. Retrying must not duplicate it.
+  const teamRead = visibleRead();
   let dropped = false;
   await leader.route(address+teamApi+'/chat',async route=>{
     if(route.request().method()!=='POST'||dropped) return route.continue();
@@ -210,6 +250,7 @@ export async function exerciseCollaboration({ page, signIn, address, output }) {
   assert.ok(dropped);
   await leader.unroute(address+teamApi+'/chat');
   await conversation(member).getByText('평소 팀 대화').waitFor();
+  await assertRead(teamRead, 'TEAM');
   await input(member).fill('팀에서 답장');
   await button(member,'채팅 보내기').click();
   await conversation(leader).getByText('팀에서 답장').waitFor();
@@ -222,12 +263,15 @@ export async function exerciseCollaboration({ page, signIn, address, output }) {
   await both(tab => button(tab,'통화 채팅').click());
   await both(tab => conversation(tab).getByText('첫 메시지를 남겨 보세요.').waitFor());
   await leader.getByText('실시간 연결됨',{exact:true}).waitFor();
+  const meetingRead = visibleRead();
   await leader.getByLabel('채팅 메시지').fill('**실시간 QA**\n\n- [x] 검증\n\n|열|\n|---|\n|값|\n\n<script>bad()</script>');
   await button(leader,'채팅 보내기').click();
   const feed = member.locator('.chat-feed');
   await feed.locator('strong').getByText('실시간 QA',{exact:true}).or(feed.locator('strong').filter({hasText:'실시간 QA'})).first().waitFor();
   assert.equal(await feed.locator('table').count(),1);
   assert.equal(await feed.locator('script').count(),0);
+  await assertRead(meetingRead, 'MEETING');
+  console.log('PASS visible incoming friend, team and meeting messages clear their own unread notification');
   await shot(member,'chat');
   await button(feed,'원문 보기').click();
   assert.match(await feed.innerText(),/\*\*실시간 QA/);

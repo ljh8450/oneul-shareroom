@@ -92,6 +92,12 @@ export async function exerciseNotices({ page, signIn, address, output }) {
 
   const inboxLink = member.getByRole('link', { name: '알림함', exact: true });
   await inboxLink.click();
+  // The source chat and both team notices contribute to the shared unread total.
+  await status(member, '읽지 않은 알림 3건').waitFor();
+  await member.screenshot({ path: resolve(output, '49-combined-inbox-mobile.png') });
+  await button(member, '통화 채팅 열기').click();
+  await member.waitForURL(detail + '#meeting-chat');
+  await member.goto(address + '/inbox');
   await status(member, '읽지 않은 알림 2건').waitFor();
   const overflow = await member.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   assert.equal(overflow, false);

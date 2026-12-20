@@ -168,9 +168,21 @@ public class Notices {
     public Inbox inbox(UUID actor, Page page) {
         var rows = jdbc.query(INBOX + "AND r.sequence < ? ORDER BY r.sequence DESC LIMIT ?", this::readInbox,
                 actor, page.before(), page.limit() + 1);
-        long unread = jdbc.queryForObject("SELECT count(*) " + ACTIVE_RECIPIENT + "AND r.read_at IS NULL",
+        return new Inbox(rows.stream().limit(page.limit()).map(Sequenced::item).toList(), unreadNotices(actor), page.next(rows));
+    }
+
+    private long unreadNotices(UUID actor) {
+        return jdbc.queryForObject("SELECT count(*) " + ACTIVE_RECIPIENT + "AND r.read_at IS NULL", Long.class, actor);
+    }
+
+    public record UnreadCount(UUID viewer, long notices, long interactions) {}
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public UnreadCount unreadCount(UUID actor) {
+        long interactions = jdbc.queryForObject(
+                "SELECT count(*) FROM current_interactions WHERE account_id=? AND read_at IS NULL",
                 Long.class, actor);
-        return new Inbox(rows.stream().limit(page.limit()).map(Sequenced::item).toList(), unread, page.next(rows));
+        return new UnreadCount(actor, unreadNotices(actor), interactions);
     }
 
     @Transactional

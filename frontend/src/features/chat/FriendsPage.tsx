@@ -1,11 +1,12 @@
 import { QRCodeSVG } from 'qrcode.react';
-import { clearFriendInvite, friendInvite } from '../../teamEntry';
+import { clearFriendInvite, friendFragment, friendInvite } from '../../teamEntry';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { TeamApiError, teamErrorMessage, write } from '../../shared/api/http';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 import { PageHeading } from '../../shared/ui/PageHeading';
 import { RequestError } from '../../shared/ui/RequestError';
+import { refreshInbox } from '../notice/InboxBadge';
 import { ChatDock, readForViewer, Room } from './Chat';
 
 type Friend = { id: string; displayName: string; note: string | null; status: 'FRIEND' | 'RECEIVED' | 'SENT' };
@@ -89,7 +90,11 @@ export function FriendsPage({ accountId, checkSession }: Props) {
   const [note, setNote] = useState('');
   const [confirm, setConfirm] = useState(false);
   function closeInvite() { clearFriendInvite(); add(false); }
-  const [selected, select] = useState(() => /^#chat-([a-f0-9-]{36})$/i.exec(location.hash)?.[1] ?? '');
+  const link = friendFragment.exec(location.hash.toLowerCase());
+  const [selected, select] = useState(link?.[1] === 'chat' ? link[2] : '');
+  const requested = link?.[1] === 'request' ? link[2] : '';
+  const linkedRequest = useRef<HTMLDivElement>(null);
+  const opened = useRef('');
   const [removing, remove] = useState('');
   const [notice, notify] = useState('');
   const [tick, refresh] = useState(0);
@@ -112,6 +117,16 @@ export function FriendsPage({ accountId, checkSession }: Props) {
   useEffect(() => {
     if (selected && !active && query.result.kind === 'ready') { select(''); notify('친구 목록이 변경됐어요.'); }
   }, [selected, active, query.result.kind]);
+  useEffect(() => {
+    if (!requested || opened.current === requested || query.result.kind !== 'ready' || query.checking || failure) return;
+    opened.current = requested;
+    if (linkedRequest.current) {
+      linkedRequest.current.focus({ preventScroll: true });
+      linkedRequest.current.scrollIntoView({ block: 'center' });
+    } else {
+      notify('이미 처리됐거나 취소된 친구 요청이에요.');
+    }
+  }, [requested, query.result.kind, query.checking, failure]);
 
   function change(person: Friend, accept: boolean) {
     const endpoint = '/api/friends/' + person.id + (accept ? '/accept' : '?accepted=' + (person.status === 'FRIEND'));
@@ -119,6 +134,7 @@ export function FriendsPage({ accountId, checkSession }: Props) {
       try {
         await write(endpoint, accountId, signal, {method:accept ? 'POST' : 'DELETE'});
         if (signal.aborted) return;
+        refreshInbox();
         remove('');
         if (person.id === selected) select('');
         notify(accept ? '친구가 됐어요. 이름을 눌러 대화하세요.' :
@@ -145,7 +161,9 @@ export function FriendsPage({ accountId, checkSession }: Props) {
         {query.result.kind === 'loading' && <p role="status">친구를 불러오는 중이에요.</p>}
         {requests.length > 0 && <div className="friend-requests">
           <h3>친구 요청</h3>
-          {requests.map(p => <div key={p.id}>
+          {requests.map(p => <div key={p.id} role="group" aria-label={p.displayName + ' 친구 요청'}
+            ref={requested === p.id && p.status === 'RECEIVED' ? linkedRequest : undefined}
+            tabIndex={requested === p.id && p.status === 'RECEIVED' ? -1 : undefined}>
             <strong>{p.displayName}</strong>
             <div className="friend-actions">
               {p.status === 'RECEIVED' ? <>
@@ -156,7 +174,7 @@ export function FriendsPage({ accountId, checkSession }: Props) {
             </div>
           </div>)}
         </div>}
-        {!contacts.length && query.result.kind === 'ready' &&
+        {!people.length && query.result.kind === 'ready' &&
           <p>친구 추가에서 링크나 QR 코드로 친구를 초대하세요.</p>}
         {contacts.map(p => <div className="friend-row" key={p.id}>
           <button type="button" className="friend-contact" aria-pressed={active?.id === p.id}

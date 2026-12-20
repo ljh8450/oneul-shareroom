@@ -518,6 +518,39 @@ class ReminderWorkerIntegrationTest {
         worker.poll();
         assertThat(job(f).status()).isEqualTo("CANCELED");
         assertThat(calls).hasValue(1);
+
+        transactions.executeWithoutResult(status ->
+                locks.setPreference(team, f.meeting(), f.membership(), f.account(), true, NOW));
+        worker(request -> {
+            calls.incrementAndGet();
+            return new WebPushSender.Response(201, null);
+        }).poll();
+        assertThat(job(f).error()).isEqualTo("ROLE_NOTICE_ACCEPTED");
+        assertThat(job(f).attempts()).isZero();
+        assertThat(calls).hasValue(1);
+    }
+
+    @Test
+    void lateBasicReminderWaitsForTheRoleNoticeAndRecoversAfterFailure() {
+        var f = fixture(NOW.plusSeconds(600));
+        UUID team = jdbc.queryForObject("SELECT team_id FROM meetings WHERE id=?", UUID.class, f.meeting());
+        jdbc.update("INSERT INTO team_notice_policies(team_id,scope,role_since) VALUES(?,'ALL',nextval('team_notice_generation'))", team);
+        jdbc.update("INSERT INTO team_notice_choices(membership_id,role_since) VALUES(?,nextval('team_notice_generation'))", f.membership());
+        transactions.executeWithoutResult(status ->
+                locks.setPreference(team, f.meeting(), f.membership(), f.account(), false, NOW));
+        assertThat(automation.publishNext()).isTrue();
+        UUID attempt = noticeJobs.claim().orElseThrow();
+        transactions.executeWithoutResult(status ->
+                locks.setPreference(team, f.meeting(), f.membership(), f.account(), true, NOW));
+        var basic = worker(request -> new WebPushSender.Response(201, null));
+        basic.poll();
+        assertThat(job(f).status()).isEqualTo("PENDING");
+        assertThat(job(f).attempts()).isZero();
+        noticeJobs.finish(attempt, NoticePushJobs.Status.FAILED, "REJECTED");
+        when(clock.instant()).thenReturn(NOW.plusSeconds(3));
+        basic.poll();
+        assertThat(job(f).status()).isEqualTo("ACCEPTED");
+        assertThat(job(f).attempts()).isOne();
     }
 
     @Test

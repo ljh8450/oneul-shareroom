@@ -8,6 +8,7 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   for (const [width, height, count, live] of [[320, 640, 8, true], [360, 740, 8, true], [390, 844, 8, true], [320, 640, 8], [360, 740, 8], [390, 844, 0], [390, 844, 8], [1366, 900, 8]]) {
     const page = await browser.newPage({ hasTouch: width <= 390, viewport: { width, height }, serviceWorkers: 'block' });
+    await page.context().addCookies([{ name: 'sr_analytics_v1', value: 'no', url: 'https://qa.invalid' }]);
     page.setDefaultTimeout(3500);
     const date = '2026-12-13';
     const meetings = Array.from({length: count}, (_, i) => ({ id: 'm'+i, teamId: 't'+i, title: '주간 회의', startsAt: date+'T0'+i+':00:00Z' }));
@@ -171,7 +172,7 @@ try {
     await checkSave('retry');
     assert.equal(await input.inputValue(), '책 읽기');
     await button('저장').click();
-    await page.locator('dialog').waitFor({state:'hidden'});
+    await page.locator('dialog.planner-editor').waitFor({state:'hidden'});
     assert.equal(attempts.length, 2);
     assert.ok(attempts[0][0]);
     assert.deepEqual(attempts[0], attempts[1]);

@@ -1,17 +1,47 @@
-.calendar-day .day-count, .mobile-icon, .team-initial, .focus-dial, .task-progress { display: none; }
+.calendar-day .day-count, .mobile-icon { display: none; }
+
+.team-initial {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.45rem;
+  height: 2.45rem;
+  font-weight: 750;
+  color: #12604e;
+  background: #dff4e9;
+  border-radius: .85rem;
+}
+li:nth-child(3n+2) .team-initial { background: #e7edff; color: #43538e; }
+li:nth-child(3n) .team-initial { background: #fff0d4; color: #80541b; }
+.team-initial .mobile-icon { display: block; width: 1.25rem; height: 1.25rem; margin: 0; }
+.team-account > div:has(.install-entry) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 .7rem;
+}
+.team-account .install-entry {
+  margin: 0; padding: .25rem .45rem; border: none; background: none; font-size: .85rem; gap: .3rem;
+}
+
+@media (min-width: 641px) {
+  .team-brand .brand-logo { height: 2rem; }
+  .team-header-inner { min-height: 4.25rem; padding-block: .5rem; }
+  .team-account h2 { font-size: .92rem; color: var(--team-muted); }
+  .team-account-actions { font-size: .9rem; }
+  .workspace-nav a { gap: .65rem; padding-inline: .75rem; font-size: .94rem; }
+  .workspace-nav .mobile-icon, .planner-top .mobile-icon, .today-task-heading .mobile-icon,
+  .team-list-heading .mobile-icon {
+    display: inline-block;
+    flex: none;
+    width: 1.2rem;
+    height: 1.2rem;
+  }
+  .team-main .team-secondary:enabled:hover { background: #eff8f4; border-color: #78a899; }
+  .team-main .team-primary:enabled:hover { background: #094e40; }
+  .team-list-heading .mobile-icon { margin-right: .35rem; }
+  .team-card { border-radius: 1.1rem; box-shadow: 0 3px 12px #12473506; }
+}
 
 @media (max-width: 640px) {
-  .team-site {
-    --team-ink: #152f2b;
-    --team-primary: #096653;
-    --team-muted: #526963;
-    --team-line: #dce7e2;
-    --team-accent: #def4ea;
-    --team-surface: #fff;
-    background: #f3f7f5;
-    letter-spacing: -.025em;
-  }
-
+  .team-site { letter-spacing: -.025em; }
   .mobile-icon {
     display: inline-block;
     flex: none;
@@ -89,19 +119,6 @@
     border: 0;
     gap: .55rem;
   }
-  .team-initial {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 2.45rem;
-    height: 2.45rem;
-    font-weight: 750;
-    color: #12604e;
-    background: #dff4e9;
-    border-radius: .85rem;
-  }
-  li:nth-child(3n+2) .team-initial { background: #e7edff; color: #43538e; }
-  li:nth-child(3n) .team-initial { background: #fff0d4; color: #80541b; }
   .team-role { font-size: .79rem; }
   .notification-settings .team-page-heading { margin-bottom: 0; }
   .notification-settings h2 .mobile-icon, .notice-empty .mobile-icon {
@@ -265,7 +282,7 @@
     top: 0;
     z-index: 3;
     container-type: inline-size;
-    background: #f5f5f0;
+    background: var(--workspace-bg);
     padding-block: .4rem;
     border-radius: .85rem;
   }
@@ -311,8 +328,8 @@
     position: sticky;
     top: 0;
     z-index: 3;
-    background: #f3f7f5;
-    box-shadow: 0 4px 0 #f3f7f5;
+    background: var(--workspace-bg);
+    box-shadow: 0 4px 0 var(--workspace-bg);
   }
   html:has(.mobile-views[data-shortcuts]) { scroll-padding-top: 7rem; }
 }
@@ -446,9 +463,18 @@
 
 }
 @media (max-width: 340px) {
+  .workspace-layout { width: calc(100% - 1rem); }
   .planner-top .planner-date-nav label { flex-basis: 5.5rem; }
   .planner-top .planner-date-nav input { font-size: .79rem; }
   .meeting-finalization-grid .finalize-actions .team-primary { padding-inline: .55rem; min-width: 0; }
+}
+@media (max-width: 640px) and (max-height: 690px) {
+  .team-header-inner:has(.install-entry) { padding-block: 0; }
+  .team-main:has(.planner-top) { padding-top: .35rem; }
+  .planner-top { gap: .35rem; margin-bottom: .4rem; }
+  .planner-top .planner-focus { padding-block: .25rem; }
+  .mobile-views[aria-label="오늘 보기"] { margin-bottom: .45rem; }
+  .today-columns .meeting-preview { margin-top: .45rem; padding-block: .55rem; }
 }
 
 .account-identifier summary { min-height: 44px; padding-block: .6rem; cursor: pointer; }
@@ -478,7 +504,7 @@
   .meeting-overview .meeting-hero-preparations { padding-top: .55rem; margin-top: .65rem; }
   .meeting-overview .meeting-hero-preparations > p:last-child { margin-bottom: 0; }
 }
-@media (max-width: 340px) {
+@media (max-width: 319px) {
   .planner-top .team-page-heading { grid-column: 1 / -1; }
   .planner-top .team-page-heading > div { display: flex; align-items: baseline; }
   .planner-top .planner-date-nav { grid-area: 2 / 1 / auto / -1; }
@@ -498,7 +524,7 @@
     .board > .team-actions {justify-content:space-between;min-height:34px}
     .board-tabs {gap:2px;padding:2px}
     .board-tabs button {font-size:.8rem}
-    .board article {padding:6px 0}
+    .board article:not(.cheer-row) {padding:6px 0}
     .board :is(p,h3) {margin:3px 0;font-size:.88rem}
     .board textarea {min-height:5rem;}
     .board:has(form) > .team-actions {display:none}

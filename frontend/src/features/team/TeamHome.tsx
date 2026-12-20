@@ -8,7 +8,7 @@ import { changePosition, changeTeamName, getTeam, issueInvite, revokeInvite, rev
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import type { IssuedInvite, TeamMember } from './teamApi';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
-import { navigateTo } from '../../teamEntry';
+import { cheersFragment, navigateTo } from '../../teamEntry';
 import { MeetingOverview } from '../meeting/MeetingOverview';
 import { AttachmentPanel } from '../meeting/AttachmentPanel';
 import { TeamHistory } from '../meeting/TeamHistory';
@@ -219,7 +219,9 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   const leaderView = result.kind === 'ready' && result.data.team.role === 'LEADER';
   const [editingPosition, setEditingPosition] = useState('');
   const [position, setPosition] = useState('');
-  const views = useMobileViews(location.hash === '#cheers' ? '업무·응원' : leaderView && location.hash === '#team-notices' ? '공지' : '회차', location.hash + leaderView);
+  const initialView = location.hash === '#team-reminders' ? '알림 설정'
+    : cheersFragment.test(location.hash) ? '업무·응원' : leaderView && location.hash === '#team-notices' ? '공지' : '회차';
+  const views = useMobileViews(initialView, location.hash + leaderView);
   if (result.kind === 'loading') return <p role="status">팀을 불러오고 있어요.</p>;
   if (result.kind === 'error') {
     if (result.error instanceof TeamApiError && result.error.status === 404) return <TeamUnavailable />;

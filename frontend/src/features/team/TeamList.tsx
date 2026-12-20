@@ -86,7 +86,7 @@ export function TeamList({ accountId, active, checkSession }: {
             {result.data.items.map(team => (
               <li key={team.id}>
                 <a className="team-row team-row-link" href={teamPath(team.id)}>
-                  <span className="team-initial" aria-hidden="true">{Array.from(team.name.trim())[0]}</span><strong>{team.name}</strong>
+                  <span className="team-initial" aria-hidden="true">{team.name.match(/[\p{L}\p{N}]/u)?.[0] ?? <MobileIcon name="team" />}</span><strong>{team.name}</strong>
                   <span className="team-role">{team.role === 'LEADER' ? '팀장' : '멤버'}</span>
                   <span className="team-row-arrow" aria-hidden="true">›</span>
                 </a>

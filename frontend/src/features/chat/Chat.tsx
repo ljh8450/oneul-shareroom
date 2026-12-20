@@ -5,6 +5,7 @@ import { readTeamJson, TeamApiError, write } from '../../shared/api/http';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 import { useCatalog, type CatalogPage } from '../../shared/api/useCatalog';
 import { RequestError } from '../../shared/ui/RequestError';
+import { refreshInbox } from '../notice/InboxBadge';
 import { RichText } from '../RichText';
 import { NoticeBubble } from './NoticeBubble';
 import { ChatExtras, ChatFileCard, type SharedFile } from './ChatFiles';
@@ -100,6 +101,45 @@ export function Room({ space, title, audience, accountId, path, close, checkSess
   return <ChatThread key={accountId + path} {...{ space, title, audience, close, checkSession, read, path, accountId }} />;
 }
 
+// Opening a room or fetching history alone does not mean a message was seen.
+function useSeenMessage(event: string | undefined, accountId: string, checkSession: () => void) {
+  const message = useRef<HTMLDivElement>(null);
+  const acknowledged = useRef('');
+  useEffect(() => {
+    const node = message.current;
+    if (!node || !event || acknowledged.current === event || !window.IntersectionObserver) return;
+    const controller = new AbortController();
+    let visible = false;
+    let sent = false;
+    const read = () => {
+      if (!visible || sent || document.hidden || controller.signal.aborted) return;
+      sent = true;
+      void write('/api/interactions/read-chat/' + encodeURIComponent(event), accountId, controller.signal, { method: 'POST' })
+        .then(() => {
+          if (controller.signal.aborted) return;
+          acknowledged.current = event;
+          refreshInbox();
+        }).catch(error => {
+          if (!controller.signal.aborted && error instanceof TeamApiError && error.status === 401) checkSession();
+          // Leave the alert unread on failure. Reopening the room can retry it.
+        });
+    };
+    const threshold = Math.min(.5, 24 / Math.max(1, node.offsetHeight));
+    const observer = new IntersectionObserver(entries => {
+      visible = entries[entries.length - 1].intersectionRatio >= threshold;
+      read();
+    }, { threshold });
+    observer.observe(node);
+    document.addEventListener('visibilitychange', read);
+    return () => {
+      controller.abort();
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [accountId, checkSession, event]);
+  return message;
+}
+
 export function ChatThread({ space, title, audience, read, path, accountId, checkSession, close,
   revision, readOnly, paused, tools, noticeAction, notice }: ThreadProps) {
   const [tick, refresh] = useState(0);
@@ -116,6 +156,8 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
   const follow = useRef(true);
   const previous = useRef<{ latest?: string; first?: string; height: number }>({ height: 0 });
   const items = catalog.data?.items ?? [];
+  const incoming = paused || minimized ? undefined : items.find(item => !item.mine)?.id;
+  const visibleMessage = useSeenMessage(incoming, accountId, checkSession);
   const latest = items[0]?.id;
   const first = items.at(-1)?.id;
   const closed = catalog.error instanceof TeamApiError && [401,403,404].includes(catalog.error.status);
@@ -236,7 +278,7 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
           return <li key={item.id} className={'chat-line' + (item.mine ? ' mine' : '')}>
             {newDay && <span className="chat-date">{day.format(date)}</span>}
             {!item.mine && <strong className="chat-author">{item.name}</strong>}
-            <div className="chat-message">
+            <div className="chat-message" ref={incoming === item.id ? visibleMessage : undefined}>
               {noticeAction
                 ? <NoticeBubble text={item.body} disabled={noticeAction.disabled} select={() => noticeAction.select(item.id)}>{content}</NoticeBubble>
                 : <div className="chat-bubble">{content}</div>}

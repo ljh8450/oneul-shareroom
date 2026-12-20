@@ -265,7 +265,10 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
           }} />}
         <div className="view-panel" {...views.panel('일정')}>
           <MeetingReminder meeting={meeting} accountId={accountId} enabled={detail.reminderEnabled}
-            device={device} verified={verified} checkSession={checkSession} recheck={recheck}
+            device={device} verified={verified} checkSession={checkSession} recheck={async (error, signal) => {
+              if (hasErrorStatus(error, 409)) await refresh(signal).catch(() => {});
+              else await recheck(error, signal);
+            }}
             onSaved={reminderEnabled => updateDetail(previous => ({ ...previous, reminderEnabled }))} />
         </div>
         <div className="view-panel" {...views.panel('공지')}>

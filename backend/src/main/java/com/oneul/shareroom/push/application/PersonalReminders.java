@@ -22,6 +22,7 @@ public class PersonalReminders {
 
     public record Reminder(
             UUID id,
+            String title,
             String targetType,
             UUID targetId,
             Instant remindAt,
@@ -49,12 +50,16 @@ public class PersonalReminders {
     }
 
     public List<Reminder> list(UUID owner) {
+        var now = Timestamp.from(clock.instant());
         return jdbc.query(
                 TARGET
-                        + " WHERE t.owner_id=? AND r.id IS NOT NULL ORDER BY remind_at,r.id LIMIT"
-                        + " 100",
+                        + """
+                        WHERE t.owner_id=? AND r.id IS NOT NULL
+                        ORDER BY CASE WHEN r.enabled AND t.anchor-r.lead>=? THEN t.anchor-r.lead END ASC NULLS LAST,
+                                 r.enabled DESC, remind_at DESC, r.id LIMIT 100
+                        """,
                 (rs, n) -> reminder(rs),
-                owner);
+                owner, now);
     }
 
     public Target target(UUID owner, Kind kind, UUID id) {
@@ -101,6 +106,7 @@ public class PersonalReminders {
                                         : "EXPIRED";
         return new Reminder(
                 id,
+                r.getString("title"),
                 r.getString("target_type"),
                 r.getObject("target_id", UUID.class),
                 enabled ? due : null,

@@ -4,7 +4,8 @@ import { readTeamJson, write } from '../../shared/api/http';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 import { RequestError } from '../../shared/ui/RequestError';
 import { teamApiPath, type TeamMember } from './teamApi';
-import { teamPath } from '../../teamEntry';
+import { cheersFragment, teamPath } from '../../teamEntry';
+import { CheerPanel, type Cheer } from './CheerPanel';
 import { RichText } from '../RichText';
 import './board.css';
 
@@ -21,18 +22,49 @@ function nextDay(day: string) {
 
 type Board = { today: string; goals: Goal[];
   links: { id: string; name: string; accepted: boolean; incoming: boolean }[];
-  cheers: { author: string | null; partner: string | null; target: string | null; phrase: string; day: string }[] };
+  cheers: Cheer[]; sentCheers?: Cheer[]; linkedCheer?: Cheer | null };
 
 export function TeamBoard({ teamId, accountId, members, active, checkSession, memberLabel }: {
   teamId: string; accountId: string; members: TeamMember[]; active: boolean;
   checkSession: () => void; memberLabel: (m: TeamMember) => string;
 }) {
   const path = teamApiPath(teamId) + '/board';
-  const read = useCallback((signal: AbortSignal) => readTeamJson<Board>(path, signal), [path]);
+  const match = cheersFragment.exec(location.hash);
+  const link = match?.[0];
+  const cheerId = match?.[1]?.toLowerCase();
+  const readPath = cheerId ? path + '?cheerId=' + cheerId : path;
+  const read = useCallback((signal: AbortSignal) => readTeamJson<Board>(readPath, signal), [readPath]);
   const query = useTeamQuery(read, active, checkSession, true);
   const action = useTeamAction(checkSession);
-  const [tab, select] = useState(location.hash === '#cheers' ? '응원' : '업무');
+  const [tab, select] = useState(link ? '응원' : '업무');
+  const board = useRef<HTMLElement>(null);
+  const opened = useRef<string | undefined>(undefined);
+  const congratulate = useRef(false);
+  useEffect(() => {
+    if (!active || tab !== '응원' || !board.current || query.checking) return;
+    if (congratulate.current) {
+      congratulate.current = false;
+      const compose = board.current.querySelector<HTMLElement>('.cheer-compose');
+      compose?.focus({ preventScroll: true });
+      compose?.scrollIntoView({ block: 'center' });
+      return;
+    }
+    if (!link || opened.current === link) return;
+    const item = board.current.querySelector<HTMLElement>('[data-linked-cheer]');
+    const target = item ?? board.current;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: item ? 'center' : 'start' });
+    opened.current = link;
+  }, [link, active, tab, query.checking]);
   const [draft, edit] = useState<Goal | null>(null);
+  const refreshFailed = query.result.kind === 'ready' && !!query.result.refreshFailure;
+  const refresh = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (refreshFailed && active && tab === '응원') {
+      refresh.current?.focus({ preventScroll: true });
+      refresh.current?.scrollIntoView({ block: 'center' });
+    }
+  }, [refreshFailed, active, tab]);
   const [filter, filterBy] = useState<Goal['state'] | ''>('');
   const [mine, setMine] = useState(false);
   const list = useRef<HTMLDivElement>(null);
@@ -71,7 +103,6 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
     }, Math.max(1, Math.ceil(Math.min(...expirations) - performance.now())));
     return () => clearTimeout(timer);
   }, [cooldowns]);
-  const cooling = !!cooldowns[target];
   const [partner, connect] = useState('');
   const [notice, notify] = useState('');
   const me = members.find(m => m.accountId === accountId);
@@ -108,7 +139,7 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
   if (!active || !me) return null;
   if (query.result.kind !== 'ready') return <section className="team-card">{query.result.kind === 'error'
     ? <><RequestError error={query.result.error} /><button onClick={query.reload}>다시 시도</button></> : '업무를 불러오는 중…'}</section>;
-  const { goals, links, cheers, today } = query.result.data;
+  const { goals, links, cheers, today, sentCheers, linkedCheer } = query.result.data;
   const done = goals.filter(g => g.state === 'DONE').length;
   const achieved = goals.filter(g => g.achieved);
   const assigned = goals.filter(g => g.owner === me.membershipId);
@@ -125,13 +156,15 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
   const others = members.filter(m => m !== me);
   const leader = me.role === 'LEADER';
   const tabs = ['업무','응원','이번 주',...(leader ? ['팀 연결'] : [])];
-  return <section className="team-card board" aria-label="팀 업무와 응원">
+  return <section ref={board} tabIndex={-1} className="team-card board" aria-label="팀 업무와 응원">
     <div className="team-actions"><h2>팀 업무와 응원</h2>
-      <button className="team-text-button" disabled={action.busy} onClick={query.reload}>새로고침</button></div>
+      <button ref={refresh} className="team-text-button" disabled={action.busy || query.checking}
+        onClick={() => { action.setError(null); query.reload(); }}>새로고침</button></div>
+    {tab === '응원' && refreshFailed && <p className="team-error" role="alert">응원 목록을 업데이트하지 못했어요. 새로고침을 눌러 다시 확인해 주세요.</p>}
     <fieldset className="meeting-plain meeting-fields" disabled={action.busy || query.checking || !!query.result.refreshFailure}>
       {!draft && <div className="board-tabs">{tabs.map(t => <button key={t} aria-pressed={tab === t}
         onClick={() => { select(t); notify(''); action.setError(null); }}>{t}</button>)}</div>}
-      {notice && <p role="status">{notice}</p>}
+      {notice && tab !== '응원' && <p role="status">{notice}</p>}
       {tab === '업무' && (draft ? <form className="meeting-fields" onSubmit={e => {
         e.preventDefault();
         submit({ ...draft, action: 'goal', due: draft.due ?? '' }, draft.state === 'DONE' ? '목표 달성! 수고했어요.' : '업무를 저장했어요.');
@@ -187,28 +220,33 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
           {g.notes && <RichText text={g.notes} />}
         </article>)}
       </div>)}
-      {tab === '응원' && <>
-        <label>받는 사람 또는 팀<select value={target} onChange={e => choose(e.target.value)}>
-          <option value="">대상 선택</option>
-          {others.map(m => <option key={m.membershipId} value={m.membershipId}>{memberLabel(m)}</option>)}
-          {leader && links.filter(l => l.accepted).map(l => <option key={l.id} value={'team/'+l.id}>팀 · {l.name}</option>)}
-        </select></label>
-        <div className="board-tabs">{['응원해요','고마워요','달성을 축하해요'].map(p =>
-          <button key={p} aria-pressed={phrase === p} onClick={() => say(p)}>{p}</button>)}</div>
-        <p className="team-meta">받는 팀 모두에게 보여요. 같은 대상에게는 3초 뒤 다시 보낼 수 있어요.</p>
-        <button className="team-primary" disabled={!target || action.busy || cooling} onClick={() => submit(target.startsWith('team/')
-          ? {action:'send',partner:target.slice(5),phrase} : {action:'cheer',target,phrase}, '응원을 보냈어요.')}>{target && cooling ? '보냈어요 · 잠시만요' : '응원 보내기'}</button>
-        <h3>이번 주 받은 응원 · {cheers.length}</h3>
-        {cheers.map((c,i) => <article key={i}><strong>{c.phrase}</strong>
-          <p>{c.partner ?? name(c.author)} → {c.target ? name(c.target) : '우리 팀'} · {c.day}</p></article>)}
-      </>}
-      {tab === '이번 주' && <div className="board-week"><h3>이번 주 달성 {achieved.length}건 · 받은 응원 {cheers.length}건</h3>
+      {tab === '응원' && <CheerPanel {...{ today, cheers, sentCheers, linkedCheer, cheerId, name, target,
+        phrase, say, notice, submit }} me={me.membershipId} until={cooldowns[target]}
+        busy={action.busy || query.checking || refreshFailed} error={action.error}
+        clear={() => { notify(''); action.setError(null); }} choose={choose}
+        recipients={[
+          ...others.map(m => ({ id: m.membershipId, label: memberLabel(m) })),
+          ...links.filter(l => leader && l.accepted).map(l => ({ id: 'team/'+l.id, label: '팀 · ' + l.name })),
+        ]} />}
+      {tab === '이번 주' && <div className="board-week"><h3>이번 주 달성 {achieved.length}건 · 팀이 받은 응원 {cheers.length}건</h3>
         <p>월요일부터 오늘까지 · 서울 기준</p>
         <progress aria-label="전체 달성률" value={done} max={goals.length || 1} />
-        <p>{done && done === goals.length ? '모든 목표를 달성했어요! ' : ''}전체 {goals.length}건 중 {done}건 완료</p>
-        {achieved.map(g => <p key={g.id}>✓ {g.title} · {name(g.owner)}</p>)}</div>}
+        <p>{!goals.length ? '아직 등록된 업무가 없어요.' : done === goals.length
+          ? '업무 ' + done + '건을 모두 마쳤어요!' : '전체 ' + goals.length + '건 중 ' + done + '건 완료'}</p>
+        {achieved.map(g => <div className="week-achievement" key={g.id}>
+          <span>✓ {g.title} · {name(g.owner)}</span>
+          {others.some(m => m.membershipId === g.owner) && <button className="team-text-button"
+            type="button" aria-label={name(g.owner) + ' · ' + g.title + ' 축하하기'} onClick={() => {
+              congratulate.current = true;
+              choose(g.owner);
+              say('달성을 축하해요');
+              notify('');
+              action.setError(null);
+              select('응원');
+            }}>축하하기</button>}
+        </div>)}</div>}
       {leader && tab === '팀 연결' && <>
-        <p>상대 팀장에게 우리 팀 주소를 보내세요. 연결을 수락하면 팀 이름과 응원 문구만 공유해요.</p>
+        <p>상대 팀장에게 우리 팀 주소를 보내세요. 연결을 수락하면 팀 이름과 응원 문구, 보낸 시각, 하트 수를 공유해요. 개인 이름은 보이지 않아요.</p>
         <button className="team-secondary" type="button" onClick={async () => {
           try { await navigator.clipboard.writeText(location.origin + teamPath(teamId)); notify('팀 주소를 복사했어요.'); }
           catch { notify('브라우저 주소창에서 이 팀의 주소를 복사해 주세요.'); }
@@ -231,7 +269,7 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
             {l.accepted ? '연결 해제' : l.incoming ? '거절' : '요청 취소'}</button></div></article>)}
       </>}
     </fieldset>
-    <RequestError error={action.error || query.result.refreshFailure?.error} />
+    {tab !== '응원' && <RequestError error={action.error || query.result.refreshFailure?.error} />}
     {draft && action.error != null && <p>다른 사람이 먼저 수정했다면 메모를 복사한 뒤 취소하고 새로고침해 주세요.</p>}
   </section>;
 }

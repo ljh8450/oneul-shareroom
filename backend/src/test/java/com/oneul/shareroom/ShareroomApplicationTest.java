@@ -76,11 +76,11 @@ class ShareroomApplicationTest {
                 ORDER BY installed_rank
                 """, String.class);
 
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48");
         assertThat(jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()
                 """, String.class)).contains("accounts", "spring_session", "spring_session_attributes",
-                "team_goals", "cheer_links", "team_cheers", "teams", "memberships", "invitations", "write_requests", "meetings", "preparations",
+                "team_goals", "cheer_links", "team_cheers", "team_cheer_reactions", "teams", "memberships", "invitations", "write_requests", "meetings", "preparations",
                 "materials", "meeting_materials", "personal_tasks", "push_subscriptions", "reminder_preferences",
                 "reminder_jobs", "team_audit_events", "personal_events", "routine_templates", "routine_days", "routine_entries",
                 "reflections", "reflection_moves", "personal_task_shares", "meeting_availability",
@@ -123,7 +123,7 @@ class ShareroomApplicationTest {
         var production = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").target("33").load();
         assertThat(production.migrate().migrationsExecuted).isOne();
         var liveUpgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").load();
-        assertThat(liveUpgrade.migrate().migrationsExecuted).isEqualTo(13);
+        assertThat(liveUpgrade.migrate().migrationsExecuted).isEqualTo(15);
         assertThat(jdbc.queryForObject("SELECT guide_pending FROM upgrade_v16.accounts WHERE id = ?",
                 Boolean.class, account)).isFalse();
         assertThat(liveUpgrade.migrate().migrationsExecuted).isZero();
@@ -135,7 +135,7 @@ class ShareroomApplicationTest {
                 SELECT version FROM upgrade_v16.flyway_schema_history
                 WHERE success AND version IS NOT NULL AND installed_rank > (SELECT installed_rank FROM upgrade_v16.flyway_schema_history WHERE version = '16')
                 ORDER BY installed_rank
-                """, String.class)).containsExactly("17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46");
+                """, String.class)).containsExactly("17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48");
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM information_schema.tables WHERE table_schema = 'upgrade_v16'
                   AND table_name = 'native_screen_grants'
@@ -499,6 +499,32 @@ class ShareroomApplicationTest {
                 otherSubscription)).isInstanceOf(DataIntegrityViolationException.class);
         assertThat(jdbc.update(insertJob, UUID.randomUUID(), preference, meeting, account, subscription)).isEqualTo(1);
         assertThatThrownBy(() -> jdbc.update(insertJob, UUID.randomUUID(), preference, meeting, account, subscription))
+                .isInstanceOf(DuplicateKeyException.class);
+    }
+
+    @Test
+    void enforcesOneReactionPerReceivingTeamMember() {
+        UUID sender = UUID.randomUUID(), recipient = UUID.randomUUID(), cheer = UUID.randomUUID();
+        UUID author = UUID.randomUUID(), member = UUID.randomUUID();
+        UUID authorAccount = insertAccount("https://issuer.example", "cheer-constraint-author");
+        UUID memberAccount = insertAccount("https://issuer.example", "cheer-constraint-member");
+        jdbc.update("INSERT INTO teams (id, name) VALUES (?, '보낸 팀'), (?, '받은 팀')", sender, recipient);
+        jdbc.update("""
+                INSERT INTO memberships (id, team_id, account_id, role, joined_at)
+                VALUES (?, ?, ?, 'LEADER', CURRENT_TIMESTAMP), (?, ?, ?, 'LEADER', CURRENT_TIMESTAMP)
+                """, author, sender, authorAccount, member, recipient, memberAccount);
+        jdbc.update("""
+                INSERT INTO team_cheers (id, sender, author, recipient, phrase, sent_at, sent_day)
+                VALUES (?, ?, ?, ?, '응원해요', CURRENT_TIMESTAMP, CURRENT_DATE)
+                """, cheer, sender, author, recipient);
+
+        String insert = "INSERT INTO team_cheer_reactions (cheer_id, recipient, membership_id) VALUES (?, ?, ?)";
+        assertThatThrownBy(() -> jdbc.update(insert, cheer, sender, author))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update(insert, cheer, recipient, author))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.update(insert, cheer, recipient, member)).isOne();
+        assertThatThrownBy(() -> jdbc.update(insert, cheer, recipient, member))
                 .isInstanceOf(DuplicateKeyException.class);
     }
 

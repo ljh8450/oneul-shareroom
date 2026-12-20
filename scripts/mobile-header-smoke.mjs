@@ -9,6 +9,7 @@ try {
   for (const width of [390, 320, 768, 1366]) {
     const height = 844, count = 8;
     const page = await browser.newPage({ viewport: { width, height }, serviceWorkers: 'block' });
+    await page.context().addCookies([{ name: 'sr_analytics_v1', value: 'no', url: 'https://qa.invalid' }]);
     page.setDefaultTimeout(3500);
     const date = '2026-12-13';
     const meetings = Array.from({length: count}, (_, i) => ({ id: 'm'+i, teamId: 't'+i, title: '주간 회의', startsAt: date+'T0'+i+':00:00Z' }));

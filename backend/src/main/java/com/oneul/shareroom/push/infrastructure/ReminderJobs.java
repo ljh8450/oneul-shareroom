@@ -49,8 +49,31 @@ public class ReminderJobs {
                 .stream().findFirst().map(id -> new Claim(id, token));
     }
 
+    @Transactional
     public Optional<Delivery> beginAttempt(Claim claim) {
-        Timestamp now = Timestamp.from(clock.instant());
+        Instant attemptAt = clock.instant();
+        Timestamp now = Timestamp.from(attemptAt);
+        // The role notice can win the race if the member enables or re-enables the
+        // basic reminder after the ten-minute mark. Arbitrate per device and revision.
+        String roleStatus = jdbc.queryForList("""
+                SELECT a.status FROM reminder_jobs j
+                JOIN meetings m ON m.id = j.meeting_id
+                JOIN reminder_preferences pref ON pref.id = j.preference_id
+                JOIN team_notice_publications n ON n.kind = 'ROLE' AND n.source_id = j.meeting_id
+                    AND n.generation = j.schedule_revision AND n.membership_id = pref.membership_id
+                JOIN notice_recipients r ON r.dispatch_id = n.dispatch_id AND r.membership_id = n.membership_id
+                JOIN notice_delivery_attempts a ON a.recipient_id = r.id AND a.subscription_id = j.subscription_id
+                WHERE j.id = ? AND j.claim_token = ? AND j.status = 'SENDING' AND m.starts_at > ?
+                FOR UPDATE OF a
+                """, String.class, claim.id(), claim.token(), now).stream().findFirst().orElse("");
+        if ("SENDING".equals(roleStatus)) {
+            finish(claim, Status.PENDING, "ROLE_NOTICE_IN_FLIGHT", attemptAt.plusSeconds(2), attemptAt);
+            return Optional.empty();
+        }
+        if ("ACCEPTED".equals(roleStatus) || "UNKNOWN".equals(roleStatus)) {
+            finish(claim, Status.CANCELED, "ROLE_NOTICE_" + roleStatus, null, attemptAt);
+            return Optional.empty();
+        }
         var delivery = jdbc.query("""
                 UPDATE reminder_jobs j SET attempt_count = attempt_count + 1
                 FROM reminder_preferences p

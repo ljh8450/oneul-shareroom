@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { createContext, useCallback, useEffect, useState } from 'react';
 import { activePushWorker, canRegisterWorker } from '../../pwa';
 import { readTeamJson, TeamApiError, write } from '../../shared/api/http';
 import { readAccount, sessionRequest } from '../../shared/api/session';
@@ -45,10 +45,13 @@ const android = nativeAndroid();
 export { android as androidApp };
 export const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const appleNeedsInstall = appleMobile && !window.matchMedia('(display-mode: standalone)').matches
+  && (navigator as Navigator & { standalone?: boolean }).standalone !== true;
 const subscriptions = '/api/push/subscriptions';
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 type DeviceReceipt = { accountId: string; id: string; digest: string; epoch?: string; native?: boolean };
 export type DeviceKind = 'checking' | 'unsupported' | 'denied' | 'off' | 'registered' | 'unavailable';
+export const DeviceState = createContext<DeviceKind>('checking');
 let memoryReceipt: DeviceReceipt | null = null;
 let memoryOnly = false;
 
@@ -86,7 +89,8 @@ function sameReceipt(receipt: DeviceReceipt) {
 }
 
 function canPush() {
-  return canRegisterWorker() && 'PushManager' in window && 'Notification' in window;
+  return !appleNeedsInstall && canRegisterWorker() && 'PushManager' in window
+    && typeof window.Notification?.requestPermission === 'function';
 }
 
 function withDeviceLock<T>(work: () => Promise<T>) {
@@ -316,7 +320,10 @@ export function useDevicePush(accountId: string, active: boolean, checkSession: 
     let mounted = true;
     let status: PermissionStatus | undefined;
     const changed = () => { if (mounted) setPermissionRevision(value => value + 1); };
-    const resume = () => { if (document.visibilityState === 'visible' && pendingAccount() === accountId) changed(); };
+    // The iOS Settings app may change a grant without a Permissions API event.
+    const resume = () => {
+      if (document.visibilityState === 'visible' && (appleMobile || pendingAccount() === accountId)) changed();
+    };
     void navigator.permissions?.query({ name: 'notifications' }).then(result => {
       if (mounted) { status = result; status.addEventListener('change', changed); }
     }).catch(() => {});
@@ -348,6 +355,7 @@ export function useDevicePush(accountId: string, active: boolean, checkSession: 
       if (Notification.permission === 'default') await Notification.requestPermission();
       signal.throwIfAborted();
       if (Notification.permission !== 'granted') {
+        if (Notification.permission === 'denied') clearPendingPush(accountId);
         update(() => Notification.permission === 'denied' ? 'denied' : 'off');
         return;
       }

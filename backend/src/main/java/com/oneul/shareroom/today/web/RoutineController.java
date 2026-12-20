@@ -60,15 +60,36 @@ class RoutineController {
         if (!items.isArray() || items.isEmpty() || items.size() > 40) throw new ApiFailure(VALIDATION_FAILED);
         var parsed = new ArrayList<Routines.Item>();
         for (var item : items) {
-            requireObjectSize(item, 5);
+            requireObjectSize(item, item.has("remindAtStart") ? 6 : 5);
             if (!item.path("id").isNull()) throw new ApiFailure(VALIDATION_FAILED);
-            String time = nullableText(item.path("startsLocalTime"), 5);
-            if (time != null && !time.matches("(?:[01][0-9]|2[0-3]):[0-5][0-9]")) throw new ApiFailure(VALIDATION_FAILED);
+            String time = startTime(item);
             parsed.add(new Routines.Item(null, requiredText(stringValue(item.path("title")), 120),
-                    enumValue(Routines.Repeat.class, item.path("repeat")), time, quantity(item.path("quantity"))));
+                    enumValue(Routines.Repeat.class, item.path("repeat")), time, quantity(item.path("quantity")),
+                    item.has("remindAtStart") ? reminder(item, time) : null));
         }
         var created = routines.create(accountId(user), parseUuid(key), requiredText(stringValue(body.path("title")), 120), parsed);
         return response(created.created() ? CREATED : OK).body(created.template());
+    }
+
+    @PutMapping("/routine-templates/{templateId}/items/{itemId}/reminder")
+    ResponseEntity<Routines.Template> reminder(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String templateId, @PathVariable String itemId, @RequestBody JsonNode body) {
+        requireObjectSize(body, 3);
+        String time = startTime(body);
+        return response(OK).body(routines.setReminder(accountId(user), parseUuid(templateId), parseUuid(itemId),
+                expectedVersion(body), time, reminder(body, time)));
+    }
+
+    private static String startTime(JsonNode item) {
+        String time = nullableText(item.path("startsLocalTime"), 5);
+        if (time != null && !time.matches("(?:[01][0-9]|2[0-3]):[0-5][0-9]")) throw new ApiFailure(VALIDATION_FAILED);
+        return time;
+    }
+
+    private static boolean reminder(JsonNode item, String time) {
+        var enabled = item.path("remindAtStart");
+        if (!enabled.isBoolean() || (enabled.asBoolean() && time == null)) throw new ApiFailure(VALIDATION_FAILED);
+        return enabled.asBoolean();
     }
 
     @PutMapping("/routine-default")

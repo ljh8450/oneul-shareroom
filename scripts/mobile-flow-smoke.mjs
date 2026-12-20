@@ -25,6 +25,7 @@ const data={
 try{
 for(const width of [390,320,360,430]){
  const p=await browser.newPage({viewport:{width,height:width===320?640:844},hasTouch:true,serviceWorkers:'block'});
+ await p.context().addCookies([{ name: 'sr_analytics_v1', value: 'no', url: 'https://qa.invalid' }]);
  p.setDefaultTimeout(3000);
  const errors=[];
  p.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});

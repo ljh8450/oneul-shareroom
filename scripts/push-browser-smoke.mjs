@@ -156,7 +156,9 @@ export async function exercisePush({ page, signIn, expire, address, oidc, output
   const manifestSession = await leader.context().newCDPSession(leader);
   const manifest = await manifestSession.send('Page.getAppManifest');
   assert.equal(JSON.parse(manifest.data).display, 'standalone');
-  assert.equal(JSON.parse(manifest.data).icons.length, 2);
+  const icons = JSON.parse(manifest.data).icons;
+  assert.ok(icons.some(icon => icon.sizes === '192x192'));
+  assert.ok(icons.some(icon => icon.sizes === '512x512' && icon.purpose === 'maskable'));
   await manifestSession.detach();
   await leader.evaluate(() => {
     const event = new Event('beforeinstallprompt', { cancelable: true });

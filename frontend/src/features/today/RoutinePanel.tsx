@@ -1,8 +1,8 @@
 import { ChoiceBar } from '../../shared/ui/ChoiceBar';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ItemReminder } from './ConnectedPlanner';
-import { chooseDefault, createTemplate, getRoutine, getTemplates, prepareRoutine, updateRoutine } from './routineApi';
-import type { RoutineEntry, RoutineItem } from './routineApi';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { ItemReminder, PersonalDeviceHint } from './ConnectedPlanner';
+import { chooseDefault, createTemplate, getRoutine, getTemplates, prepareRoutine, updateRoutine, updateRoutineReminder } from './routineApi';
+import type { RoutineEntry, RoutineItem, RoutineTemplate } from './routineApi';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 
@@ -77,6 +77,21 @@ export function RoutinePanel({ date, editable, accountId, checkSession, onChange
     });
   }
 
+  function saveReminder(template: RoutineTemplate, item: RoutineItem) {
+    setNotice('');
+    void action.run(async signal => {
+      try {
+        await updateRoutineReminder(accountId, template, item, signal);
+        if (signal.aborted) return;
+        setNotice(item.title + (item.remindAtStart ? ' · 시작 알림을 저장했어요.' : ' · 시작 알림을 껐어요.'));
+        query.reload();
+      } catch (error) {
+        if (!signal.aborted && error instanceof TeamApiError && [404, 409].includes(error.status)) query.reload();
+        throw error;
+      }
+    });
+  }
+
   return <section className="team-card planner-section" aria-labelledby="routine-heading">
     <div className="today-task-heading">
       <h2 id="routine-heading">반복 루틴</h2>
@@ -137,6 +152,16 @@ export function RoutinePanel({ date, editable, accountId, checkSession, onChange
             }}><option value="" disabled>오늘 루틴 선택</option>{data.templates.map(template =>
               <option value={template.id} key={template.id}>{template.title}</option>)}</select></div>
         </div>
+        {data.templates.filter(t => t.isDefault || t.id === data.day.templateId).map(template =>
+          <details key={template.id} className="routine-alarms" onChange={() => setNotice('')}>
+            <summary>{template.isDefault ? '기본' : '오늘'} 루틴 시작 알림 · {template.items.filter(i => i.remindAtStart).length}개</summary>
+            <p className="team-meta">{template.title} · {template.isDefault
+              ? '앱을 열지 않아도 반복일마다 시작 알림을 예약해요.'
+              : '오늘과 이 루틴을 다시 선택한 날에 적용돼요.'} 저장하면 오늘 남은 해당 항목의 알림도 바뀌어요.</p>
+            <PersonalDeviceHint />
+            {template.items.map(item => <RoutineReminderEditor key={item.id + ':' + item.startsLocalTime + ':' + !!item.remindAtStart}
+              item={item} disabled={disabled} save={updated => saveReminder(template, updated)} />)}
+          </details>)}
         <div className="team-actions">
           <button className="team-secondary" disabled={disabled} type="button" onClick={() => setCreating(!creating)}>
             {creating ? '작성 닫기' : '루틴 만들기'}
@@ -163,9 +188,15 @@ export function RoutinePanel({ date, editable, accountId, checkSession, onChange
               <label>기본 분량<input maxLength={160} value={item.quantity ?? ''} onChange={event => setItems(previous =>
                 previous.map((current, position) => position === index ? { ...current, quantity: event.target.value } : current))} /></label>
             </div>
+            <RoutineAlarmInputs item={item} onChange={updated => setItems(previous =>
+              previous.map((current, position) => position === index ? updated : current))} />
             {items.length > 1 && <button className="team-text-button team-danger-text" type="button"
               onClick={() => setItems(previous => previous.filter((_, position) => position !== index))}>항목 삭제</button>}
           </fieldset>)}
+          {items.some(item => item.remindAtStart) && <>
+            <small>저장한 뒤 기본 루틴으로 선택하면 반복일에 맞춰 시작 알림을 받아요.</small>
+            <PersonalDeviceHint link={false} />
+          </>}
           <div className="team-actions">
             <button className="team-secondary" type="button" disabled={items.length >= 40 || disabled}
               onClick={() => setItems(previous => [...previous, blank])}>루틴 항목 추가</button>
@@ -178,6 +209,36 @@ export function RoutinePanel({ date, editable, accountId, checkSession, onChange
       ? '다른 화면에서 루틴이 바뀌었어요. 최신 항목을 확인해 주세요.' : teamErrorMessage(action.error)}</p>}
     {notice && <p role="status">{notice}</p>}
   </section>;
+}
+
+function RoutineAlarmInputs({ item, onChange }: { item: RoutineItem; onChange: (item: RoutineItem) => void }) {
+  const timeId = useId();
+  return <div className="routine-alarm-inputs" data-field-assist-group>
+    <div className="alarm-time-heading"><label htmlFor={timeId}>시작 시각 (서울)</label><span data-field-assist-slot /></div>
+    <input id={timeId} type="time" value={item.startsLocalTime ?? ''} placeholder="09:00"
+      pattern="([01][0-9]|2[0-3]):[0-5][0-9]" onChange={e => onChange({ ...item,
+        startsLocalTime: e.target.value || null, remindAtStart: !!e.target.value && !!item.remindAtStart })}/>
+    <label className="today-check"><input type="checkbox" disabled={!item.startsLocalTime}
+      checked={!!item.remindAtStart} onChange={e => onChange({ ...item, remindAtStart: e.target.checked })}/>
+      시작할 때 알림</label>
+  </div>;
+}
+
+function RoutineReminderEditor({ item, disabled, save }: {
+  item: RoutineItem; disabled: boolean; save: (item: RoutineItem) => void;
+}) {
+  const [draft, setDraft] = useState(item);
+  const changed = draft.startsLocalTime !== item.startsLocalTime || !!draft.remindAtStart !== !!item.remindAtStart;
+  return <form className="planner-form" aria-label={item.title + ' 시작 알림'} onSubmit={event => {
+    event.preventDefault();
+    if (!disabled && changed) save(draft);
+  }}>
+    <fieldset className="planner-fields" disabled={disabled}>
+      <legend>{item.title} · {item.repeat === 'DAILY' ? '매일' : '평일'}</legend>
+      <RoutineAlarmInputs item={draft} onChange={setDraft} />
+      {changed && <button className="team-secondary" type="submit">시각과 알림 저장</button>}
+    </fieldset>
+  </form>;
 }
 
 function RoutineRow({ entry, editable, disabled, save, filter }: {
@@ -216,7 +277,8 @@ function RoutineRow({ entry, editable, disabled, save, filter }: {
     <div className="routine-summary">
       {entry.startsLocalTime && <time dateTime={entry.startsLocalTime}>{entry.startsLocalTime.slice(0, 5)}</time>}
       {entry.quantity && <span>{entry.quantity}</span>}
-      {entry.startsLocalTime && entry.status === 'PENDING' && <ItemReminder kind="ROUTINE_ENTRY" id={entry.id} />}
+      {editable && entry.startsLocalTime && entry.status === 'PENDING' &&
+        <ItemReminder key={entry.version} kind="ROUTINE_ENTRY" id={entry.id} />}
     </div>
     {!editing && entry.progressMemo && <p className="planner-memo">{entry.progressMemo}</p>}
     {entry.recentMemo && (editing || entry.recentMemo !== entry.progressMemo) && <p className="team-meta planner-memo">이전 기록 · {entry.recentDate} · {entry.recentMemo}</p>}

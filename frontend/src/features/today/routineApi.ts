@@ -3,6 +3,7 @@ import type { PersonalTask } from './todayApi';
 
 export type RoutineItem = {
   id: string | null; title: string; repeat: 'DAILY' | 'WEEKDAYS'; startsLocalTime: string | null; quantity: string | null;
+  remindAtStart?: boolean;
 };
 export type RoutineTemplate = { id: string; title: string; items: RoutineItem[]; version: number; isDefault: boolean };
 export type RoutineEntry = {
@@ -29,6 +30,10 @@ export const getReflection = (date: string, signal: AbortSignal) => readTeamJson
 export const getWeek = (date: string, signal: AbortSignal) => readTeamJson<Week>(planner + '/weeks/' + date, signal);
 export const createTemplate = (owner: string, title: string, items: RoutineItem[], key: string, signal: AbortSignal) =>
   save<RoutineTemplate>('/routine-templates', 'POST', { title, items }, owner, signal, key);
+export const updateRoutineReminder = (owner: string, template: RoutineTemplate, item: RoutineItem, signal: AbortSignal) =>
+  save<RoutineTemplate>('/routine-templates/' + template.id + '/items/' + item.id + '/reminder', 'PUT', {
+    startsLocalTime: item.startsLocalTime, remindAtStart: !!item.remindAtStart, expectedVersion: template.version,
+  }, owner, signal);
 export const chooseDefault = (owner: string, templateId: string | null, signal: AbortSignal) =>
   save('/routine-default', 'PUT', { templateId }, owner, signal);
 export const prepareRoutine = (owner: string, date: string, templateId: string | null, signal: AbortSignal) =>
