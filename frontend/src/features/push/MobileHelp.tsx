@@ -31,7 +31,8 @@ export function MobileHelp({ meeting = false, installOnly = false }: { meeting?:
       <button type="button" className="team-text-button" onClick={() => box.current?.close()}>안내 닫기</button>
       <h2>{installOnly ? '홈 화면에 앱 설치' : mode + ' 사용법'}</h2>
       {installed ? <p>홈 화면 아이콘으로 오늘을 열고 팀에서 다음 회차와 준비를 확인하세요. 회차 알림을 누르면 해당 회차가 열려요.</p>
-        : apple ? <p>Safari에서 공유 → 홈 화면에 추가를 선택하고 ‘웹 앱으로 열기’가 보이면 켜세요. 홈 화면의 ‘오늘, 공유함’ 아이콘을 누르면 오늘 화면이 열려요.</p>
+        : apple ? <><p>Safari에서 공유 → 홈 화면에 추가를 선택하고 ‘웹 앱으로 열기’가 보이면 켜세요. 추가를 누른 뒤 홈 화면의 ‘오늘, 공유함’ 아이콘으로 다시 여세요.</p>
+          <p>iOS·iPadOS 16.4 이상에서는 홈 화면 앱의 알림 설정에서 이 기기 알림을 켤 수 있어요.</p></>
         : <>
           <p>다음에도 오늘을 바로 열려면 앱을 설치하세요. 설치하지 않아도 브라우저에서 계속 쓸 수 있어요.</p>
           {install === 'available' ? <button className="team-secondary" type="button" onClick={() => {

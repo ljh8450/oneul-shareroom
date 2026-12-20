@@ -47,6 +47,24 @@ class InteractionController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping("/read-chat/{event}")
+    ResponseEntity<Void> readChat(@AuthenticationPrincipal AccountOidcUser user, @PathVariable UUID event) {
+        // The rendered message may have been superseded while the chat was open.
+        // Match the event on the row being updated, not just on the visibility view.
+        db.update("""
+                WITH seen AS (
+                    UPDATE interaction_inbox i SET read_at=clock_timestamp()
+                    FROM current_interactions c
+                    WHERE c.id=i.id AND i.account_id=? AND i.event_id=? AND i.read_at IS NULL
+                      AND i.kind IN ('FRIEND','TEAM','MEETING')
+                    RETURNING i.id,i.event_id
+                )
+                UPDATE interaction_push p SET pending=false
+                FROM seen s WHERE p.notice_id=s.id AND p.event_id=s.event_id AND p.pending
+                """, user.getAccountId(), event);
+        return ResponseEntity.noContent().build();
+    }
+
     @Scheduled(cron="0 11 * * * *")
     void clean() {
         db.update("DELETE FROM interaction_inbox WHERE happened_at <= now() - interval '30 days'");

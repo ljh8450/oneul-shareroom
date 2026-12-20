@@ -139,6 +139,8 @@ export function FieldAssistant({ accountId }: {accountId: string}) {
   const [field,setField] = useState<Field | null>(null);
   const [open,show] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  const dialog = field?.closest('dialog');
+  const slot = (field?.closest('[data-field-assist-group]') ?? dialog)?.querySelector('[data-field-assist-slot]');
   useEffect(() => {
     function select(event: Event) {
       const node = event.target;
@@ -154,7 +156,7 @@ export function FieldAssistant({ accountId }: {accountId: string}) {
     };
   }, [open]);
   useEffect(() => {
-    if (!field || open) return;
+    if (!field || open || slot) return;
     function position() {
       const anchor = button.current;
       if (!anchor || !field) return;
@@ -186,10 +188,14 @@ export function FieldAssistant({ accountId }: {accountId: string}) {
       window.removeEventListener('scroll',position,true);
       window.removeEventListener('resize',position);
     };
-  }, [field,open]);
+  }, [field,open,slot]);
   if (!field) return null;
-  return createPortal(open ? <Review field={field} accountId={accountId} close={() => {
+  if (open) return createPortal(<Review field={field} accountId={accountId} close={() => {
     show(false); setField(null); requestAnimationFrame(() => field.focus());
-  }} /> : <button type="button" ref={button} aria-haspopup="dialog" className="field-assist-trigger"
-    onClick={() => show(true)}>받아쓰기 · AI</button>,field.closest('dialog') ?? document.body);
+  }} />, dialog ?? document.body);
+  // WebKit can focus the containing dialog on mouse down and remove the trigger before its click.
+  return createPortal(<button type="button" ref={button} aria-haspopup="dialog" className="field-assist-trigger"
+    onMouseDown={slot ? event => event.preventDefault() : undefined}
+    aria-description={slot ? field.labels?.[0]?.textContent ?? undefined : undefined}
+    onClick={() => show(true)}>받아쓰기 · AI</button>, slot ?? dialog ?? document.body);
 }

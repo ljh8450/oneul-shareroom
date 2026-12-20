@@ -19,3 +19,47 @@
 .meeting-reminder p {
   margin-block: 0.55rem;
 }
+
+.device-settings, .alert-sources { display: grid; gap: 1rem; min-width: 0; align-items: start; }
+.notification-settings > *, .device-settings .team-card { margin: 0; min-width: 0; }
+.notification-settings .team-card h2 { display: flex; align-items: center; }
+.notification-settings .team-card p { font-size: .93rem; }
+.notification-settings .team-card .push-status {
+  padding: .8rem 1rem; margin-block: .85rem; border-radius: .85rem;
+  background: #eef5f3; color: #234f46; font-weight: 650;
+}
+.notification-settings .push-status[data-state=registered] { color: #09553e; background: #ddf6e9; }
+.notification-settings .push-status:is([data-state=denied],[data-state=unavailable]) { color: #794213; background: #fff2d9; }
+.notification-settings .team-actions:empty { display: none; }
+.notification-settings .device-status .team-meta, .push-test p { font-size: .86rem; }
+.push-test, .apple-install { margin-block: .9rem; font-size: .92rem; }
+.apple-install { line-height: 1.6; word-break: keep-all; overflow-wrap: anywhere; }
+.apple-install ol { margin-block: .5rem; padding-left: 1.4rem; }
+.apple-install li { padding: .15rem; }
+.apple-install summary { padding: .65rem 0; color: var(--team-primary); font-weight: 650; cursor: pointer; }
+.alert-link {
+  display: flex; gap: .65rem; justify-content: space-between; align-items: center;
+  min-height: 46px; padding: .75rem .3rem; font-size: .93rem; border-top: 1px solid var(--team-line);
+  color: var(--team-ink); text-decoration: none; overflow-wrap: anywhere;
+}
+.alert-link:hover { background: #eff9f4; }
+.alert-link > span:last-child { color: var(--team-primary); font-weight: 650; flex: none; }
+.alert-link > span[aria-hidden] { font-size: 1.35rem; }
+.alert-link small { display: block; margin-top: .25rem; color: var(--team-muted); font-size: .82rem; }
+.alert-sources .team-text-link { display: inline-flex; align-items: center; min-height: 44px; }
+@media (min-width: 1040px) {
+  .notification-settings {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    grid-template-rows: auto auto 1fr; align-items: start;
+  }
+  .notification-settings > .team-page-heading { grid-column: 1 / -1; margin: 0; }
+  .device-settings { display: contents; }
+  .alert-sources { grid-column: 2; grid-row: 2 / span 2; }
+}
+@media (min-width: 641px) {
+  .notification-settings:has(.device-status .apple-install) > [aria-labelledby="app-install-title"] { display: none; }
+}
+@media (max-width: 640px) {
+  .notification-settings .device-settings[data-mobile-hidden] { display: none; }
+  .alert-sources, .device-settings { gap: .75rem; }
+}

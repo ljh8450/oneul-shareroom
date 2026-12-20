@@ -59,6 +59,11 @@ class NoticeController {
         return respond(HttpStatus.OK, settings.setMine(teamId, accountId(user), body));
     }
 
+    @GetMapping("/api/inbox/unread-count")
+    ResponseEntity<Notices.UnreadCount> unreadCount(@AuthenticationPrincipal AccountOidcUser user) {
+        return respond(HttpStatus.OK, notices.unreadCount(accountId(user)));
+    }
+
     @GetMapping("/api/notices")
     ResponseEntity<Notices.Inbox> inbox(@AuthenticationPrincipal AccountOidcUser user,
             @RequestParam(required = false) String cursor, @RequestParam(defaultValue = "30") String limit) {

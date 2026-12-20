@@ -7,6 +7,8 @@
 .board :is(label,select,input,textarea) {min-width:0;max-width:100%}
 .board-week {background:#eff9f4;color:#164c41;padding:16px;border-radius:16px}
 .board-week progress {width:100%;accent-color:#146360}
+.week-achievement { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .5rem; border-top: 1px solid #cfe4db; padding-block: .45rem; }
+.week-achievement button { white-space: nowrap; }
 .board summary {cursor:pointer;padding:10px 0}
 
 .board-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); align-items: end; gap: .65rem 1rem; }

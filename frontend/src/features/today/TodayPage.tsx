@@ -14,14 +14,14 @@ import { WeeklyStats } from './WeeklyStats';
 import { ReflectionPanel } from './ReflectionPanel';
 import { RoutinePanel } from './RoutinePanel';
 import { TaskShareDialog } from './TaskShareDialog';
-import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
+import { teamErrorMessage } from '../../shared/api/http';
 import { meetingPath, navigateTo } from '../../teamEntry';
-import { getPersonalTask, updatePersonalTask } from './todayApi';
+import { ManualTask } from './ManualTask';
 import type { PersonalTask, PlannerItem, PlannerKind } from './todayApi';
 import { ItemReminder } from './ConnectedPlanner';
 import { useTodayPage } from './useTodayPage';
 import { TodayTask } from './TodayTask';
-import { useTeamAction } from '../../shared/api/useTeamRequests';
+import { MeetingPreview, preparationLabel, preparationTarget } from './MeetingPreview';
 
 const weekday = new Intl.DateTimeFormat('ko-KR', { weekday: 'short', timeZone: 'Asia/Seoul' });
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {
@@ -41,52 +41,21 @@ function shiftDate(date: string, days: number) {
   return value.toISOString().slice(0, 10);
 }
 
-function ManualTask({ task, day, accountId, checkSession, onUpdate, edit, share, reload }: {
-  task: PersonalTask; day: string; accountId: string; checkSession: () => void; onUpdate: (task: PersonalTask) => void;
-  edit: () => void; share: () => void; reload: () => void;
-}) {
-  const action = useTeamAction(checkSession);
-  const id = 'task-' + task.id;
-  return <article className="today-task" id={id} aria-labelledby={id + '-title'} tabIndex={-1}>
-    <div className="today-task-heading">
-      <h3 id={id + '-title'}>{task.title}</h3>
-      <label className="today-check"><input type="checkbox" checked={!!task.completedAt} disabled={action.busy}
-        onChange={event => {
-          const isCompleted = event.target.checked;
-          void action.run(async signal => {
-            try {
-              const saved = await updatePersonalTask(task.id, accountId, { isCompleted, expectedVersion: task.version }, signal);
-              if (!signal.aborted) onUpdate(saved);
-            } catch (error) {
-              if (!signal.aborted && error instanceof TeamApiError && error.code === 'VERSION_CONFLICT') {
-                try {
-                  const latest = await getPersonalTask(task.id, signal);
-                  if (!signal.aborted) onUpdate(latest);
-                } catch (readError) {
-                  if (!signal.aborted && readError instanceof TeamApiError && readError.status === 404) reload();
-                  throw readError;
-                }
-                throw new TeamApiError(409, 'PLANNER_VERSION_CONFLICT');
-              }
-              if (!signal.aborted && error instanceof TeamApiError && error.status === 404) reload();
-              throw error;
-            }
-          });
-        }} />완료</label>
-    </div>
-    {(task.plannedDate !== day || task.dueAt) && <div className="today-source">
-      {task.plannedDate !== day && <span>{task.plannedDate
-        ? <>할 날짜 <time dateTime={task.plannedDate}>{task.plannedDate}</time></> : '할 날짜 미정'}</span>}
-      {task.dueAt && <span>기한 <DayTime value={task.dueAt} date={day} /></span>}
-    </div>}
-    {task.memo && <p className="planner-memo">{task.memo}</p>}
-    <div className="team-actions">
-      <button className="team-text-button" type="button" aria-label={task.title + ' 편집'} onClick={edit}>편집</button>
-      <button className="team-text-button" type="button" aria-label={task.title + ' 공유'} onClick={share}>회차에 공유</button>
-      {task.dueAt && !task.completedAt && <ItemReminder kind="TASK" id={task.id}/>}
-    </div>
-    {action.error != null && <p className="team-error" role="alert">{teamErrorMessage(action.error)}</p>}
-  </article>;
+type TaskFilter = {
+  date: string | null; taskId: string | null; value: string;
+  undo?: { id: string; version: number };
+};
+
+type SavedNotice = {
+  message: string;
+  event?: { date: string; id: string };
+  task?: { date: string | null; id: string };
+};
+
+function focusTask(id: string) {
+  const target = document.getElementById('task-' + id);
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: 'center' });
 }
 
 export function TodayPage({ accountId, accountToday, active, checkSession, taskId, date }: {
@@ -109,7 +78,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     }
   }, [accountId, date, taskId, visible]);
   const [editor, setEditor] = useState<{ kind: PlannerKind; item: PlannerItem | null } | null>(null);
-  const [notice, setNotice] = useState<{ message: string; event?: { date: string; id: string } } | null>(null);
+  const [notice, setNotice] = useState<SavedNotice | null>(null);
   const eventId = date && location.hash.startsWith('#date-' + date + '-event-')
     ? location.hash.slice(('#date-' + date + '-event-').length) : null;
   const [sharingTaskId, setSharingTaskId] = useState<string | null>(null);
@@ -117,7 +86,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   useEffect(() => { if (taskId || eventId || location.hash.includes('-routine-')) setCalendarOpen(false); }, [taskId, eventId, date]);
   const linkedTask = taskId && data && [...data.tasks, ...data.unplannedTasks, ...data.extra].find(task => task.id === taskId);
   const views = useMobileViews(linkedTask ? linkedTask.capturedDate ? '내 준비' : '할 일'
-    : location.hash.includes('-routine-') ? '루틴' : '일정', taskId || eventId || (location.hash.includes('-routine-') ? location.hash : ''));
+    : location.hash.includes('-routine-') ? '루틴' : '일정', taskId || eventId || location.hash.includes('-routine-') ? location.hash : '');
   const heading = useRef<HTMLHeadingElement>(null);
   const targetEvent = useRef<HTMLButtonElement>(null);
   const lastEvent = useRef<string | null>(null);
@@ -133,14 +102,15 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       lastEvent.current = eventId;
       targetEvent.current.focus({ preventScroll: true });
       targetEvent.current.scrollIntoView({ block: 'center' });
-    } else if (taskId && focused.current !== taskId) {
-      (document.getElementById('task-' + taskId) ?? heading.current)?.focus();
+    } else if (taskId && focused.current !== location.hash) {
+      if (linkedTask) focusTask(taskId);
+      else heading.current?.focus();
     } else if (restoreFocus.current) {
       heading.current?.focus();
     }
-    focused.current = taskId;
+    focused.current = taskId ? location.hash : null;
     restoreFocus.current = false;
-  }, [taskId, visible, eventId, data?.events]);
+  }, [taskId, linkedTask, visible, eventId, data?.events]);
 
   function refreshReflection() {
     setReflectionRevision(current => current + 1);
@@ -200,8 +170,19 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   }, [visible, data?.date]);
 
   function manualRow(task: PersonalTask, hidden = false) {
-    return <div className="today-item" key={task.id} hidden={hidden}>
-      <ManualTask task={task} day={data?.date ?? accountToday} accountId={accountId} checkSession={checkSession} onUpdate={replaceTask}
+    const undo = hidden && taskFilter.undo?.id === task.id && taskFilter.undo.version === task.version;
+    return <div className="today-item" key={task.id} hidden={hidden && !undo}>
+      <ManualTask task={task} day={data?.date ?? accountToday} accountId={accountId} checkSession={checkSession}
+        undo={undo} onUpdate={(updated, changed) => {
+          replaceTask(updated);
+          if (filter === 'all') return;
+          // A conflict may move the latest version out of this filter. Keep its explanation visible.
+          setTaskFilter(current => {
+            if (current.date !== date || current.taskId !== taskId || current.value !== filter) return current;
+            if (!changed) return { date, taskId, value: 'all' };
+            return { ...current, undo: { id: updated.id, version: updated.version } };
+          });
+        }}
         edit={() => setEditor({ kind: 'task', item: task })} share={() => setSharingTaskId(task.id)} reload={query.reload} />
     </div>;
   }
@@ -214,19 +195,22 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     onClick={() => setEditor({ kind: 'task', item: null })}><MobileIcon name="plus" />할 일 추가</button>;
   const addEvent = <button className="team-secondary planner-add-event" type="button" onClick={() => setEditor({ kind: 'event', item: null })}><MobileIcon name="plus" />개인 약속 추가</button>;
   const manualTasks = data?.tasks.filter(task => !task.capturedDate) ?? [];
-  const [taskFilter, setTaskFilter] = useState({ date, taskId, value: 'all' });
+  const [taskFilter, setTaskFilter] = useState<TaskFilter>({ date, taskId, value: 'all' });
   const filter = taskFilter.value;
   if (taskFilter.date !== date || taskFilter.taskId !== taskId) {
     setTaskFilter({ date, taskId, value: 'all' });
   }
   const unplanned = data?.unplannedTasks.length ?? 0;
   const hasUnplanned = !!(unplanned || data?.unplannedNextCursor);
-  const completed = manualTasks.filter(task => task.completedAt).length;
+  const remaining = manualTasks.filter(task => !task.completedAt);
+  const completed = manualTasks.length - remaining.length;
   const matches = (task: PersonalTask) => filter === 'all' || !!task.completedAt === (filter === 'done');
   const capturedTasks = data?.tasks.filter(task => !!task.capturedDate) ?? [];
 
   const preparations = new Map<string, PersonalTask[]>();
   const meetingKey = (teamId: string, meetingId: string) => JSON.stringify([teamId, meetingId]);
+  const preparationsFor = (meeting: { teamId: string; id: string }) =>
+    preparations.get(meetingKey(meeting.teamId, meeting.id));
   for (const task of capturedTasks) {
     const source = task.source;
     if (!source || source.meetingStatus === 'CANCELED' || !data?.labels.has(source.teamId)) continue;
@@ -247,13 +231,23 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     </button>;
   }
 
-  function jumpToTask(id: string) {
-    views.select('내 준비');
-    requestAnimationFrame(() => {
-      const target = document.getElementById('task-' + id);
-      target?.focus({ preventScroll: true });
-      target?.scrollIntoView({ block: 'center' });
-    });
+  function jumpToTask(id: string, view = '내 준비') {
+    views.select(view);
+    requestAnimationFrame(() => focusTask(id));
+  }
+
+  function showSavedTask() {
+    const target = notice?.task;
+    if (!target || !data) return;
+    setCalendarOpen(false);
+    setNotice(null);
+    setTaskFilter({ date, taskId, value: 'all' });
+    if ((target.date === null || target.date === data.date) &&
+        [...data.tasks, ...data.unplannedTasks, ...data.extra].some(task => task.id === target.id)) {
+      jumpToTask(target.id, '할 일');
+    } else {
+      navigateTo('/today#' + (target.date ? 'date-' + target.date + '-' : '') + 'task-' + target.id);
+    }
   }
 
   return <>
@@ -298,8 +292,12 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       }}>오늘 다시 불러오기</button>
       {date && <button className="team-secondary" type="button" onClick={() => chooseDay(null)}>오늘 보기</button>}
     </section>}
-    {active && notice && <p className="team-message" role="status">
+    {active && notice && <p className="team-message planner-notice" role="status">
       {notice.message}
+      {notice.task && <>
+        {notice.task.date !== data?.date && <span>{notice.task.date ?? '날짜 미정'}</span>}
+        <button type="button" disabled={!visible} className="team-text-button" onClick={showSavedTask}>저장한 할 일 보기</button>
+      </>}
       {notice.event && <> <time className="saved-event-date" dateTime={notice.event.date}>{notice.event.date} · 서울 기준</time>{' '}
         <button type="button" className="team-text-button" onClick={() => {
           const target = notice.event;
@@ -313,23 +311,25 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       <p role="status" className="team-message">이 날짜에 해당 약속이 없어요. 현재 목록을 확인해 주세요.</p>}
     {data && <div hidden={!visible} data-mobile-hidden={calendarOpen && visible || undefined}>
       {taskId && ![...data.tasks, ...data.extra, ...data.unplannedTasks].some(task => task.id === taskId) &&
-        <p role="alert" className="team-message">이 준비를 열 수 없어요.</p>}
+        <p role="alert" className="team-message">이 할 일이나 준비를 열 수 없어요.</p>}
       {views.navigation('오늘 보기', ['일정', '할 일', '내 준비', '루틴', '회고', '통계', 'AI 초안', '내 파일'], {
         onChange: () => setCalendarOpen(false), shortcuts: true,
       })}
       <div className="today-columns" {...views.panel('일정', '할 일', '내 준비')}>
         <section {...views.panel('일정')} className="team-card today-schedule" aria-label={date ? '선택한 날짜 일정' : '오늘 일정'}>
           <div className="today-task-heading">
-            <h2 id="planner-schedule-heading" tabIndex={-1}>{date ? '일정' : '오늘 일정'}</h2>
+            <h2 id="planner-schedule-heading" tabIndex={-1}><MobileIcon name="today" />{date ? '일정' : '오늘 일정'}</h2>
             {addEvent}
           </div>
           {!query.checking && data.meetings.some(item => !data.labels.has(item.teamId)) &&
             <button type="button" className="team-text-button" onClick={query.reload}>팀 이름 다시 확인</button>}
+          {!query.checking && data.meetings.length > 0 && <MeetingPreview
+            meetings={schedule.flatMap(entry => entry.type === 'meeting' ? [entry.item] : [])}
+            first={schedule[0].item} day={data.date} labels={data.labels} preparationsFor={preparationsFor} jump={jumpToTask} />}
           {schedule.length ? <ul>
             {schedule.map(entry => {
-              const matching = entry.type === 'meeting'
-                ? preparations.get(meetingKey(entry.item.teamId, entry.item.id)) : undefined;
-              return <li key={entry.type + entry.item.id}>
+              const matching = entry.type === 'meeting' ? preparationsFor(entry.item) : undefined;
+              return <li key={entry.type + entry.item.id} data-kind={entry.type}>
                 <div className="schedule-line">
                   <span id={'schedule-time-' + entry.type + entry.item.id}>
                     <DayTime value={entry.item.startsAt} date={data.date} />
@@ -343,21 +343,29 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
                   {entry.type === 'meeting' ? <a className="team-text-link" id={'meeting-title-' + entry.item.id} aria-describedby={'source-meeting' + entry.item.id} href={meetingPath(entry.item.teamId, entry.item.id)}>{entry.item.title}</a>
                     : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'} ref={eventId === entry.item.id ? targetEvent : null}
                       onClick={() => setEditor({ kind: 'event', item: entry.item })}>{entry.item.title}</button>}
-                  {matching && <button type="button" className="team-text-button" disabled={query.checking}
+                  {matching && <button type="button" className="team-text-button preparation-jump" disabled={query.checking}
                     aria-describedby={['source-meeting', 'meeting-title-', 'schedule-time-meeting'].map(prefix => prefix + entry.item.id).join(' ')}
-                    onClick={() => jumpToTask(matching[0].id)}>
-                    내 목록에 담은 준비 {matching.length}건
+                    onClick={() => jumpToTask(preparationTarget(matching))}>
+                    {matching.some(task => task.completedAt) ? preparationLabel(matching) : '내 목록에 담은 준비 ' + matching.length + '건'}
+                    <MobileIcon name="right" />
                   </button>}
-                  {entry.type === 'event' && <ItemReminder kind="PERSONAL_EVENT" id={entry.item.id} />}
+                  {entry.type === 'event' && <ItemReminder key={entry.item.version} kind="PERSONAL_EVENT" id={entry.item.id} />}
                 </div>
                 {entry.type === 'event' && entry.item.memo && <p className="planner-memo">{entry.item.memo}</p>}
               </li>;
             })}
-          </ul> : <p>{date ? '예정된 일정이 없어요.' : '오늘 예정된 일정이 없어요.'}</p>}
+          </ul> : <>
+            <p>{date ? '예정된 일정이 없어요.' : '오늘 예정된 일정이 없어요.'}</p>
+            {remaining.length > 0 && <button type="button" className="team-text-button empty-shortcut"
+              onClick={() => {
+                setTaskFilter({ date, taskId, value: 'open' });
+                jumpToTask(remaining[0].id, '할 일');
+              }}>남은 개인 할 일 {remaining.length}건 보기<MobileIcon name="right" /></button>}
+          </>}
         </section>
         <section className="team-card today-tasks" aria-label="할 일" {...views.panel('할 일')}>
           <div className="today-task-heading">
-            <h2>할 일</h2>
+            <h2><MobileIcon name="checkList" />할 일</h2>
             {hasUnplanned && <button type="button" className="team-text-button jump-unplanned" onClick={() => {
               setTaskFilter({ date, taskId, value: 'all' });
               requestAnimationFrame(() => {
@@ -377,7 +385,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
           {(manualTasks.length > 1 || filter !== 'all') && <ChoiceBar label="이 날짜의 개인 할 일" value={filter}
             onChoose={value => setTaskFilter({ date, taskId, value })} options={[
               { id: 'all', label: '전체', count: manualTasks.length },
-              { id: 'open', label: '남은 일', count: manualTasks.length - completed },
+              { id: 'open', label: '남은 일', count: remaining.length },
               { id: 'done', label: '완료', count: completed },
             ]} />}
           {manualTasks.map(task => manualRow(task, !matches(task)))}
@@ -395,15 +403,18 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
           {data.extra.filter(task => !task.capturedDate).map(task => manualRow(task, !matches(task)))}
         </section>
         <section className="team-card today-preparations" aria-label="내 준비" {...views.panel('내 준비')}>
-          <h2>내 준비</h2>
-          {!capturedTasks.length && <p>{date ? '이 날짜에 담긴 준비가 없어요.' : '오늘 목록에 담긴 준비가 없어요.'}</p>}
+          <h2><MobileIcon name="team" />내 준비</h2>
+          {!capturedTasks.length && <>
+            <p>{date ? '이 날짜에 담긴 준비가 없어요.' : '오늘 목록에 담긴 준비가 없어요.'}</p>
+            {!date && <a className="team-text-link empty-shortcut" href="/teams">팀에서 회차 준비 찾기<MobileIcon name="right" /></a>}
+          </>}
           {[...capturedTasks, ...data.extra.filter(task => task.capturedDate)].map((task, index) => <div className="today-item" key={task.id}>
             {index === capturedTasks.length && <h2 className="today-selected">지난 완료</h2>}
             <TodayTask task={task} day={data.date} teamLabel={!query.checking && task.source ? data.labels.get(task.source.teamId) : undefined} accountId={accountId} checkSession={checkSession}
               onUpdate={replaceTask} trackEditing={trackEditing} reload={query.reload} share={() => setSharingTaskId(task.id)} />
             <div className="preparation-links">
               {index < capturedTasks.length && nextPreparation(task)}
-              {task.dueAt && !task.completedAt && <ItemReminder kind="TASK" id={task.id} />}
+              {task.dueAt && !task.completedAt && <ItemReminder key={task.dueAt} kind="TASK" id={task.id} />}
             </div>
           </div>)}
         </section>
@@ -443,7 +454,11 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         setCalendarOpen(false);
         setEditor(null);
         const day = saved && 'startsAt' in saved ? seoulDay.format(new Date(saved.startsAt)) : null;
-        setNotice({ message, event: saved && day && day !== data.date ? { date: day, id: saved.id } : undefined });
+        const task = saved && 'plannedDate' in saved ? saved : null;
+        setNotice({ message,
+          task: task ? { id: task.id, date: plannedOn(task, data.date) ? data.date :
+            task.plannedDate ?? (task.dueAt ? seoulDay.format(new Date(task.dueAt)) : null) } : undefined,
+          event: saved && day && day !== data.date ? { date: day, id: saved.id } : undefined });
         restoreFocus.current = true;
         query.reload();
       }} />}

@@ -1,5 +1,7 @@
 package com.oneul.shareroom.team.web;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
@@ -23,6 +25,7 @@ import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 @RequestMapping("/api/teams/{teamId}/board")
 class BoardController {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    private static final Duration CHEER_HISTORY = Duration.ofDays(30);
     private final JdbcTemplate db;
     private final TeamService teams;
     private final WriteRequests writes;
@@ -37,10 +40,13 @@ class BoardController {
 
     @GetMapping
     @Transactional
-    public ResponseEntity<?> board(@PathVariable String teamId, @AuthenticationPrincipal AccountOidcUser user) {
+    public ResponseEntity<?> board(@PathVariable String teamId, @AuthenticationPrincipal AccountOidcUser user,
+            @RequestParam(required = false) String cheerId) {
         UUID team = parseUuid(teamId);
         UUID me = teams.lockForMember(team, accountId(user));
-        LocalDate today = clock.instant().atZone(SEOUL).toLocalDate();
+        UUID linkedId = optionalUuid(cheerId);
+        Instant now = clock.instant();
+        LocalDate today = now.atZone(SEOUL).toLocalDate();
         Timestamp start = Timestamp.from(today.with(DayOfWeek.MONDAY).atStartOfDay(SEOUL).toInstant());
         var goals = db.queryForList("""
                 SELECT id,title,notes,owner_id AS owner,due_date::text AS due,state,version,
@@ -54,15 +60,57 @@ class BoardController {
                   (SELECT 1 FROM memberships WHERE id=? AND role='LEADER'))
                 ORDER BY t.name
                 """, team,team,team,team,me);
-        var cheers = db.queryForList("""
-                SELECT CASE WHEN sender=recipient THEN author END AS author,
-                       CASE WHEN sender<>recipient THEN t.name END AS partner,
-                       target,phrase,sent_day::text AS day
-                FROM team_cheers JOIN teams t ON t.id=sender
-                WHERE recipient=? AND sent_at>=? ORDER BY sent_at DESC
-                """,team,start);
+        var cheers = receivedCheers(me, start, null);
+        var linked = linkedId == null ? null :
+                receivedCheers(me, Timestamp.from(now.minus(CHEER_HISTORY)), linkedId).stream().findFirst().orElse(null);
         return ResponseEntity.ok().header("Cache-Control",PRIVATE_NO_STORE).body(
-                Map.of("goals",goals,"links",links,"cheers",cheers,"today",today.toString()));
+                new Board(goals, links, cheers, sentCheers(me, start), linked, today));
+    }
+
+    private record Board(List<Map<String, Object>> goals, List<Map<String, Object>> links, List<Cheer> cheers,
+                         List<Cheer> sentCheers, Cheer linkedCheer, LocalDate today) {}
+
+    private record Cheer(UUID id, UUID author, String partner, UUID target, String phrase, LocalDate day,
+                         Instant sentAt, long reactionCount, boolean reacted, boolean canReact) {}
+
+    private List<Cheer> receivedCheers(UUID me, Timestamp since, UUID linkedId) {
+        // The weekly board is team-wide. Older notification links are personal to this membership.
+        return db.query("""
+                SELECT c.id, CASE WHEN c.sender=c.recipient THEN c.author END AS author,
+                       CASE WHEN c.sender<>c.recipient THEN t.name END AS partner,
+                       c.target, c.phrase, c.sent_day, c.sent_at,
+                       (SELECT count(*) FROM team_cheer_reactions r WHERE r.cheer_id=c.id) AS reaction_count,
+                       EXISTS (SELECT 1 FROM team_cheer_reactions r
+                               WHERE r.cheer_id=c.id AND r.membership_id=viewer.id) AS reacted,
+                       sender.account_id<>viewer.account_id AS can_react
+                FROM memberships viewer JOIN team_cheers c ON c.recipient=viewer.team_id
+                JOIN memberships sender ON sender.id=c.author JOIN teams t ON t.id=c.sender
+                WHERE viewer.id=? AND ((?::uuid IS NULL AND c.sent_at>=?) OR
+                      (c.id=? AND c.sent_at>? AND c.sent_at>=viewer.joined_at
+                       AND (c.target IS NULL OR c.target=viewer.id) AND sender.account_id<>viewer.account_id))
+                ORDER BY c.sent_at DESC,c.id DESC
+                """, BoardController::readCheer, me, linkedId, since, linkedId, since);
+    }
+
+    private List<Cheer> sentCheers(UUID me, Timestamp start) {
+        return db.query("""
+                SELECT c.id, NULL::uuid AS author, t.name AS partner, c.target, c.phrase, c.sent_day, c.sent_at,
+                       (SELECT count(*) FROM team_cheer_reactions r WHERE r.cheer_id=c.id) AS reaction_count,
+                       false AS reacted, false AS can_react
+                FROM team_cheers c JOIN memberships sender ON sender.id=c.author
+                JOIN teams t ON t.id=c.recipient
+                JOIN cheer_links l ON l.accepted AND ((l.sender=c.sender AND l.recipient=c.recipient)
+                                                  OR (l.sender=c.recipient AND l.recipient=c.sender))
+                WHERE c.author=? AND sender.role='LEADER' AND c.sender<>c.recipient AND c.sent_at>=?
+                ORDER BY c.sent_at DESC,c.id DESC
+                """, BoardController::readCheer, me, start);
+    }
+
+    private static Cheer readCheer(ResultSet rs, int row) throws SQLException {
+        return new Cheer(rs.getObject("id", UUID.class), rs.getObject("author", UUID.class), rs.getString("partner"),
+                rs.getObject("target", UUID.class), rs.getString("phrase"), rs.getObject("sent_day", LocalDate.class),
+                rs.getTimestamp("sent_at").toInstant(), rs.getLong("reaction_count"),
+                rs.getBoolean("reacted"), rs.getBoolean("can_react"));
     }
 
     @PostMapping
@@ -82,6 +130,8 @@ class BoardController {
             UUID target = member(team,body,"target");
             if (me.equals(target)) throw new ApiFailure(VALIDATION_FAILED);
             cheer(id,team,me,team,target,body);
+        } else if (action.equals("react")) {
+            react(team, me, actor, body);
         } else {
             teams.lockForLeader(team,actor);
             UUID other = parseUuid(stringValue(body.path("partner")));
@@ -110,9 +160,30 @@ class BoardController {
         return ResponseEntity.noContent().build();
     }
 
+    private void react(UUID team, UUID me, UUID actor, JsonNode body) {
+        requireObjectSize(body, 3);
+        UUID cheerId = parseUuid(stringValue(body.path("cheerId")));
+        var reacted = body.path("reacted");
+        if (!reacted.isBoolean()) throw new ApiFailure(VALIDATION_FAILED);
+        var authors = db.queryForList("""
+                SELECT sender.account_id FROM team_cheers c JOIN memberships sender ON sender.id=c.author
+                WHERE c.id=? AND c.recipient=? AND c.sent_at>?
+                """, UUID.class, cheerId, team, Timestamp.from(clock.instant().minus(CHEER_HISTORY)));
+        if (authors.isEmpty()) throw new ApiFailure(NOT_FOUND);
+        if (authors.getFirst().equals(actor)) throw new ApiFailure(FORBIDDEN);
+        if (reacted.asBoolean()) {
+            db.update("""
+                    INSERT INTO team_cheer_reactions(cheer_id, recipient, membership_id) VALUES(?,?,?)
+                    ON CONFLICT DO NOTHING
+                    """, cheerId, team, me);
+        } else {
+            db.update("DELETE FROM team_cheer_reactions WHERE cheer_id=? AND membership_id=?", cheerId, me);
+        }
+    }
+
     private void cheer(UUID id, UUID team, UUID me, UUID recipient, UUID target, JsonNode body) {
         String phrase = stringValue(body.path("phrase"));
-        if (!Set.of("응원해요","고마워요","달성을 축하해요").contains(phrase)) throw new ApiFailure(VALIDATION_FAILED);
+        if (!Set.of("응원해요","달성을 축하해요").contains(phrase)) throw new ApiFailure(VALIDATION_FAILED);
         var now = clock.instant();
         // lockForMember already serializes board writes for the sending team.
         if (Boolean.TRUE.equals(db.queryForObject("""

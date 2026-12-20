@@ -6,7 +6,7 @@ import { FriendsPage } from './features/chat/FriendsPage';
 import { friendsPath } from './teamEntry';
 import { lazy, Suspense, type MouseEvent } from 'react';
 import type { Account } from './shared/api/session';
-import { useDevicePush } from './features/push/devicePush';
+import { DeviceState, useDevicePush } from './features/push/devicePush';
 import { TeamHome, TeamUnavailable } from './features/team/TeamHome';
 import { TeamList } from './features/team/TeamList';
 import { MeetingPage } from './features/meeting/MeetingPage';
@@ -14,6 +14,7 @@ import { PlannerSession, ReminderDestination } from './features/today/ConnectedP
 
 import { NotificationSettings } from './features/push/NotificationSettings';
 import { NoticeInbox } from './features/notice/NoticeInbox';
+import { InboxBadge } from './features/notice/InboxBadge';
 import { ProfileSettings } from './features/account/ProfileSettings';
 import { FirstGuide } from './features/account/FirstGuide';
 import { SupportPage } from './features/support/SupportPage';
@@ -120,6 +121,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
           <div className="team-account" inert={!active} aria-hidden={!active}>
             <div>
               <h2>{account.displayName}님, 안녕하세요.</h2>
+              {entry.kind === 'today' && <MobileHelp installOnly />}
               {entry.kind !== 'today' &&
                 <time dateTime={account.today} title="오늘 · 서울 기준">{seoulDate.format(new Date(account.today))}</time>}
             </div>
@@ -139,7 +141,10 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
           <a href={friendsPath} aria-label="친구 채팅" aria-current={entry.kind === 'friends' ? 'page' : undefined}>
             <MobileIcon name="chat" /><span>친구<span className="chat-nav-long"> 채팅</span></span>
           </a>
-          <a href={inboxPath} aria-current={entry.kind === 'inbox' ? 'page' : undefined}><MobileIcon name="bell" />알림함</a>
+          <a href={inboxPath} aria-label="알림함" aria-describedby="inbox-unread"
+            aria-current={entry.kind === 'inbox' ? 'page' : undefined}><MobileIcon name="bell" />알림함
+            <InboxBadge accountId={account.id} active={active} opened={entry.kind === 'inbox'} checkSession={checkSession} />
+          </a>
           <a href={notificationsPath} aria-current={entry.kind === 'notifications' ? 'page' : undefined}><MobileIcon name="settings" />알림 설정</a>
           {(account.operator || account.aiUsage || account.incidentOperator) && <a href={operationsPath} aria-current={entry.kind === 'operations' ? 'page' : undefined}><MobileIcon name="operations" />운영</a>}
         </nav>
@@ -147,11 +152,11 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
           {!active && <p className="loading" role="status">
             <span className="spinner" aria-hidden="true" />화면을 준비하고 있어요.
           </p>}
+          <DeviceState.Provider value={device.state}>
           <PlannerSession.Provider value={{ accountId: account.id, checkSession }}><div hidden={!active}>
-            {entry.kind === 'today' && <MobileHelp installOnly />}
             <FirstGuide account={account} active={active} kind={entry.kind} />
             {device.offer && entry.kind !== 'notifications' && <section className="team-card" aria-label="기기 알림">
-              <p>이 기기에서 {account.displayName}님의 일정과 응원·채팅 알림을 받을까요?</p>
+              <p>이 기기에서 {account.displayName}님의 일정과 모임, 친구 요청, 응원·채팅 알림을 받을까요?</p>
               <div className="team-actions">
                 <button className="team-primary" disabled={device.busy} onClick={device.enable}>알림 받기</button>
                 <button className="team-secondary" disabled={device.busy} onClick={device.dismiss}>나중에</button>
@@ -166,7 +171,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {entry.kind === 'meeting' && <MeetingPage key={entry.id + ':' + entry.meetingId + ':' + entry.finalize}
               teamId={entry.id} meetingId={entry.meetingId} finalize={entry.finalize} accountId={account.id}
               device={device.state} active={active} checkSession={checkSession} />}
-            {entry.kind === 'notifications' && <NotificationSettings device={device} active={active} />}
+            {entry.kind === 'notifications' && <NotificationSettings device={device} active={active} checkSession={checkSession} />}
             {entry.kind === 'inbox' && <NoticeInbox accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'friends' && active && <FriendsPage accountId={account.id} checkSession={checkSession} />}
             {entry.kind === 'support' && <SupportPage accountId={account.id} active={active} checkSession={checkSession} />}
@@ -181,6 +186,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
               taskId={entry.taskId} date={entry.date} /></Suspense>}
             {entry.kind === 'not-found' && <TeamUnavailable />}
           </div></PlannerSession.Provider>
+          </DeviceState.Provider>
         </main>
       </div>
     </div>

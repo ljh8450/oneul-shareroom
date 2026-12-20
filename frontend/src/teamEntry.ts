@@ -23,18 +23,21 @@ const routeId = '([\\da-f]{8}-(?:[\\da-f]{4}-){3}[\\da-f]{12})';
 const teamRoute = new RegExp('^/teams/' + routeId + '$', 'i');
 const meetingRoute = new RegExp('^/teams/' + routeId + '/meetings/' + routeId + '(/finalize)?$', 'i');
 export const minutesFragment = new RegExp('^#minutes-' + routeId + '$', 'i');
+export const cheersFragment = new RegExp('^#cheers(?:-' + routeId + ')?$', 'i');
+export const friendFragment = new RegExp('^#(chat|request)-' + routeId + '$', 'i');
 const todayTask = new RegExp('^#task-' + routeId + '$', 'i');
-const todayDate = new RegExp('^#date-((?!0000)\\d{4}-\\d{2}-\\d{2})(?:-(event|routine)-' + routeId + ')?$', 'i');
+const todayDate = new RegExp('^#date-((?!0000)\\d{4}-\\d{2}-\\d{2})(?:-(event|routine|task)-' + routeId + ')?$', 'i');
 const personalRoute = new RegExp('^/personal-reminders/' + routeId + '$', 'i');
 const todayReturn = (path: string) => path === '/today' || (path.startsWith('/today#')
   && (todayTask.test(path.slice(6)) || todayDate.test(path.slice(6))));
 const teamReturn = (path: string) => {
   const [pathname, hash] = path.split('#');
   return path === '/teams' || path === invitePath || path === notificationsPath || path === profilePath || path === inboxPath
-    || path === supportPath || path === operationsPath || path === friendsPath
-    || personalRoute.test(path) || todayReturn(path) || (teamRoute.test(pathname) && (!hash || hash === 'team-notices'))
+    || path === supportPath || path === operationsPath || (pathname === friendsPath && (!hash || friendFragment.test('#' + hash)))
+    || personalRoute.test(path) || todayReturn(path) || (teamRoute.test(pathname)
+      && (!hash || hash === 'team-notices' || hash === 'team-reminders' || hash === 'team-chat' || cheersFragment.test('#' + hash)))
     || (meetingRoute.test(pathname) && (!hash || minutesFragment.test('#' + hash)
-      || (hash === 'live-stage' && !pathname.endsWith('/finalize'))));
+      || ((hash === 'live-stage' || hash === 'meeting-chat') && !pathname.endsWith('/finalize'))));
 };
 const tokenPattern = /^[A-Za-z0-9_-]{32,256}$/;
 let pageInvite: string | null = null;
@@ -77,7 +80,11 @@ function writeTab(key: string, value: string | null) {
 
 export function captureInvite() {
   const url = new URL(window.location.href);
-  if (url.pathname === friendsPath && url.hash && !/^#chat-[a-f0-9-]{36}$/i.test(url.hash)) {
+  if (url.pathname === friendsPath && friendFragment.test(url.hash)) {
+    clearFriendInvite();
+    return;
+  }
+  if (url.pathname === friendsPath && url.hash) {
     const values = new URLSearchParams(url.hash.slice(1)).getAll('invite');
     friendToken = values.length === 1 && tokenPattern.test(values[0]) ? values[0] : null;
     writeTab(friendKey, friendToken);
@@ -142,8 +149,9 @@ export function readTeamEntry() {
   if (path === friendsPath) return { kind: 'friends' } as const;
   if (path === '/' || path === '/today') {
     const hash = window.location.hash;
-    return { kind: 'today', taskId: todayTask.exec(hash)?.[1].toLowerCase() ?? null,
-      date: todayDate.exec(hash)?.[1] ?? null } as const;
+    const day = todayDate.exec(hash);
+    const taskId = day?.[2]?.toLowerCase() === 'task' ? day[3] : todayTask.exec(hash)?.[1];
+    return { kind: 'today', taskId: taskId?.toLowerCase() ?? null, date: day?.[1] ?? null } as const;
   }
   if (path === invitePath) {
     const saved = pageInvite ?? readTab(inviteKey);

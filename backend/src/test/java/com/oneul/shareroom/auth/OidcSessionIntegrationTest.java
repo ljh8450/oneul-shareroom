@@ -539,6 +539,103 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void friendRequestAndAcceptanceFollowTheRelationshipAndUnreadCount() throws Exception {
+        var sender = signIn("notify-friend-from", "민지");
+        var recipient = signIn("notify-friend-to", "다온");
+        var other = signIn("notify-friend-other", "가람");
+        String a = csrfToken(sender), b = csrfToken(recipient), c = csrfToken(other);
+        var from = registerPush(sender, a, pushBody("https://push.example.test/friends-from"));
+        var to = registerPush(recipient, b, pushBody("https://push.example.test/friends-to"));
+        String path = "/api/friends";
+        String request = json.writeValueAsString(Map.of("accountId", accountId(recipient)));
+        assertThat(sender.write(path, "POST", a, request).statusCode()).isEqualTo(204);
+        assertError(sender.write(path, "POST", a, request), 409, "VERSION_CONFLICT");
+        var items = json.readTree(recipient.get("/api/interactions").body()).path("items");
+        assertThat(items.size()).isOne();
+        var alert = items.get(0);
+        assertThat(alert.path("kind").asString()).isEqualTo("FRIEND_REQUEST");
+        assertThat(alert.path("label").asString()).isEqualTo("민지");
+        String id = alert.path("scopeId").asString();
+        String friend = path + "/" + id;
+        String read = "/api/interactions/" + alert.path("id").asString() + "/read/" + alert.path("eventId").asString();
+        assertThat(unreadInteractions(sender)).isZero();
+        assertThat(unreadInteractions(recipient)).isOne();
+        assertThat(unreadInteractions(other)).isZero();
+        assertThat(jdbc.queryForList("SELECT subscription_id FROM interaction_push WHERE event_id=? AND pending",
+                UUID.class, UUID.fromString(id))).containsExactly(to);
+        assertError(other.write(read, "POST", c, null), 404, "NOT_FOUND");
+        assertThat(recipient.write(read, "POST", b, null).statusCode()).isEqualTo(204);
+        assertThat(unreadInteractions(recipient)).isZero();
+        assertThat(recipient.write(friend + "/accept", "POST", b, null).statusCode()).isEqualTo(204);
+        assertError(recipient.write(read, "POST", b, null), 404, "NOT_FOUND");
+        assertThat(unreadInteractions(recipient)).isZero();
+        assertThat(unreadInteractions(sender)).isOne();
+        assertThat(sender.get("/api/interactions").body()).contains("FRIEND_ACCEPTED", "다온").doesNotContain("FRIEND_REQUEST");
+        assertThat(jdbc.queryForList("SELECT subscription_id FROM interaction_push WHERE event_id=? AND pending",
+                UUID.class, UUID.fromString(id))).containsExactly(from);
+        assertThat(recipient.write(friend + "?accepted=true", "DELETE", b, null).statusCode()).isEqualTo(204);
+        assertThat(unreadInteractions(sender)).isZero();
+        assertThat(jdbc.queryForList("SELECT 1 FROM interaction_push WHERE event_id=?", UUID.fromString(id))).isEmpty();
+        for (boolean cancel : List.of(true, false)) {
+            assertThat(sender.write(path, "POST", a, request).statusCode()).isEqualTo(204);
+            String next = json.readTree(recipient.get(path).body()).path("items").get(0).path("id").asString();
+            assertThat(unreadInteractions(recipient)).isOne();
+            var actor = cancel ? sender : recipient;
+            assertThat(actor.write(path + "/" + next + "?accepted=false", "DELETE", cancel ? a : b, null).statusCode()).isEqualTo(204);
+            assertThat(unreadInteractions(recipient)).isZero();
+            assertThat(unreadInteractions(sender)).isZero();
+            assertThat(jdbc.queryForList("SELECT 1 FROM interaction_push WHERE event_id=?", UUID.fromString(next))).isEmpty();
+        }
+    }
+
+    @Test
+    void chatReadOnlyAcknowledgesTheVisibleRecipientsLatestMessage() throws Exception {
+        var sender = signIn("chat-read-from", "한솔");
+        var recipient = signIn("chat-read-to", "예림");
+        var outsider = signIn("chat-read-unrelated", "한별");
+        var a = csrfToken(sender);
+        var b = csrfToken(recipient);
+        var c = csrfToken(outsider);
+        var device = registerPush(recipient, b, pushBody("https://push.example.test/read-chat"));
+        String path = "/api/friends";
+        String request = json.writeValueAsString(Map.of("accountId", accountId(recipient)));
+        assertThat(sender.write(path, "POST", a, request).statusCode()).isEqualTo(204);
+        String id = json.readTree(recipient.get(path).body()).path("items").get(0).path("id").asString();
+        String friend = path + "/" + id;
+        String read = "/api/interactions/read-chat/";
+        assertThat(recipient.write(read + id, "POST", b, null).statusCode()).isEqualTo(204);
+        assertThat(unreadInteractions(recipient)).isOne(); // The request is not a chat message.
+        assertThat(recipient.write(friend + "/accept", "POST", b, null).statusCode()).isEqualTo(204);
+        String chat = friend + "/chat";
+        String message = "{\"body\":\"대화\"}";
+        assertThat(sender.postWithKey(chat, UUID.randomUUID().toString(), a, message).statusCode()).isEqualTo(204);
+        String first = json.readTree(recipient.get(chat).body()).path("items").get(0).path("id").asString();
+        assertThat(sender.postWithKey(chat, UUID.randomUUID().toString(), a, message).statusCode()).isEqualTo(204);
+        String latest = json.readTree(recipient.get(chat).body()).path("items").get(0).path("id").asString();
+        assertError(recipient.write(read + latest, "POST", null, null), 403, "CSRF_INVALID");
+        assertThat(recipient.write(read + first, "POST", b, null).statusCode()).isEqualTo(204);
+        assertThat(outsider.write(read + latest, "POST", c, null).statusCode()).isEqualTo(204);
+        assertThat(unreadInteractions(recipient)).isOne();
+        String pending = "SELECT pending FROM interaction_push WHERE subscription_id=? AND event_id=?";
+        assertThat(jdbc.queryForObject(pending, Boolean.class, device, UUID.fromString(latest))).isTrue();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThat(recipient.write(read + latest, "POST", b, null).statusCode()).isEqualTo(204);
+        }
+        assertThat(unreadInteractions(recipient)).isZero();
+        assertThat(jdbc.queryForObject(pending, Boolean.class, device, UUID.fromString(latest))).isFalse();
+        assertThat(unreadInteractions(sender)).isOne(); // The separate acceptance notification is unchanged.
+    }
+
+    private int unreadInteractions(Browser actor) throws Exception {
+        var response = actor.get("/api/inbox/unread-count");
+        assertPrivateNoStore(response);
+        var totals = json.readTree(response.body());
+        assertThat(totals.path("viewer").asString()).isEqualTo(accountId(actor).toString());
+        assertThat(totals.path("notices").asInt()).isZero();
+        return totals.path("interactions").asInt();
+    }
+
+    @Test
     void friendInvitesExpireAreSingleUseAndKeepNotesPrivate() throws Exception {
         var a = signIn("invite-sender", "한결");
         var b = signIn("invite-guest", "가을");
@@ -613,6 +710,12 @@ class OidcSessionIntegrationTest {
         assertThat(a.postWithKey(call, key, ca, "{\"body\":\"통화 중 대화\"}").statusCode()).isEqualTo(201);
         assertThat(b.get(teamRoom).body()).contains("평소 팀 대화").doesNotContain("친구만 보는 내용", "통화 중 대화");
         assertThat(b.get(call).body()).contains("통화 중 대화").doesNotContain("평소 팀 대화", "친구만 보는 내용");
+        for (String chat : List.of(teamRoom, call)) {
+            String event = json.readTree(b.get(chat).body()).path("items").get(0).path("id").asString();
+            assertThat(b.write("/api/interactions/read-chat/" + event, "POST", cb, null).statusCode()).isEqualTo(204);
+            assertThat(jdbc.queryForObject("SELECT read_at IS NOT NULL FROM current_interactions WHERE account_id=? AND event_id=?",
+                    Boolean.class, accountId(b), UUID.fromString(event))).isTrue();
+        }
         assertThat(a.get(direct).body()).contains("친구만 보는 내용").doesNotContain("평소 팀 대화", "통화 중 대화");
         assertThat(json.readTree(a.get(another + "/chat").body()).path("items").size()).isZero();
         assertError(b.get(another + "/chat"), 404, "NOT_FOUND");
@@ -645,6 +748,171 @@ class OidcSessionIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM friend_chat_messages WHERE friendship_id = ?",
                 Integer.class, pathId(next))).isZero();
         assertThat(a.get(teamRoom).body()).contains("평소 팀 대화");
+    }
+
+    @Test
+    void cheerReactionsArePersonalIdempotentAndDoNotResendNotifications() throws Exception {
+        var author = signIn("cheer-author", "팀장");
+        var target = signIn("cheer-target", "응원 받은 멤버");
+        var peer = signIn("cheer-peer", "다른 멤버");
+        String a = csrfToken(author), t = csrfToken(target), p = csrfToken(peer);
+        String team = createTeamPath(author, a), board = team + "/board";
+        assertThat(target.acceptInvitation(issue(author, team + "/invitations", a).token(), t).statusCode()).isEqualTo(200);
+        assertThat(peer.acceptInvitation(issue(author, team + "/invitations", a).token(), p).statusCode()).isEqualTo(200);
+        String targetId = ownMembershipId(target, team);
+        String peerId = ownMembershipId(peer, team);
+        var subscription = registerPush(target, t, pushBody("https://push.example.test/cheer-target"));
+        changeBoard(author, board, a, """
+                {"action":"cheer","target":"%s","phrase":"응원해요"}
+                """.formatted(targetId));
+        var cheer = readBoard(target, board).path("cheers").get(0);
+        String id = cheer.path("id").asString();
+        assertThat(cheer.path("target").asString()).isEqualTo(targetId);
+        assertThat(cheer.path("author").asString()).isEqualTo(ownMembershipId(author, team));
+        assertThat(cheer.path("canReact").asBoolean()).isTrue();
+        assertThat(cheer.path("reacted").asBoolean()).isFalse();
+        assertThat(cheer.path("reactionCount").asInt()).isZero();
+        assertThat(readBoard(target, board + "?cheerId=" + id).path("linkedCheer")).isEqualTo(cheer);
+        assertThat(readBoard(peer, board + "?cheerId=" + id).path("linkedCheer").isNull()).isTrue();
+        assertThat(jdbc.update("UPDATE interaction_push SET pending=false WHERE subscription_id=? AND event_id=?",
+                subscription, UUID.fromString(id))).isOne();
+
+        String key = UUID.randomUUID().toString(), on = reaction(id, true), off = reaction(id, false);
+        assertError(author.postWithKey(board, key, a, on), 403, "FORBIDDEN");
+        assertError(target.postWithKey(board, key, null, on), 403, "CSRF_INVALID");
+        assertError(target.postWithKey(board, key, t, reaction("invalid", true)), 400, "VALIDATION_FAILED");
+        assertError(target.postWithKey(board, key, t, """
+                {"action":"react","cheerId":"%s","reacted":"true"}
+                """.formatted(id)), 400, "VALIDATION_FAILED");
+        assertError(target.postWithKey(board, key, t, """
+                {"action":"react","cheerId":"%s","reacted":true,"membershipId":"%s"}
+                """.formatted(id, peerId)), 400, "VALIDATION_FAILED");
+        // Reusing the rejected key with valid input must succeed. A successful key is bound to its payload.
+        assertThat(target.postWithKey(board, key, t, on).statusCode()).isEqualTo(204);
+        assertError(target.postWithKey(board, key, t, off), 409, "IDEMPOTENCY_KEY_REUSED");
+        changeBoard(target, board, t, on);
+        var otherView = readBoard(peer, board).path("cheers").get(0);
+        assertThat(otherView.path("reactionCount").asInt()).isOne();
+        assertThat(otherView.path("reacted").asBoolean()).isFalse();
+        changeBoard(peer, board, p, on);
+        var authorView = readBoard(author, board).path("cheers").get(0);
+        assertThat(authorView.path("reactionCount").asInt()).isEqualTo(2);
+        assertThat(authorView.path("canReact").asBoolean()).isFalse();
+        assertThat(authorView.toString()).doesNotContain(peerId, accountId(peer).toString());
+        assertThat(readBoard(target, board).path("cheers").get(0).path("reacted").asBoolean()).isTrue();
+        changeBoard(target, board, t, off);
+        changeBoard(target, board, t, off);
+        assertThat(target.postWithKey(board, key, t, on).statusCode()).isEqualTo(204);
+        var afterReplay = readBoard(target, board).path("cheers").get(0);
+        assertThat(afterReplay.path("reactionCount").asInt()).isOne();
+        assertThat(afterReplay.path("reacted").asBoolean()).isFalse();
+        assertThat(readBoard(peer, board).path("cheers").get(0).path("reacted").asBoolean()).isTrue();
+        assertThat(jdbc.queryForList("SELECT event_id FROM interaction_inbox WHERE scope_id=?",
+                UUID.class, pathId(team))).containsExactly(UUID.fromString(id));
+        assertThat(jdbc.queryForList("SELECT pending FROM interaction_push WHERE subscription_id=?",
+                Boolean.class, subscription)).containsExactly(false);
+        jdbc.update("UPDATE memberships SET revoked_at=now() WHERE id=?", UUID.fromString(peerId));
+        assertError(peer.postWithKey(board, UUID.randomUUID().toString(), p, off), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void cheerLinksKeepLegacyMessagesAndSeoulTimeUntilTheThirtyDayCutoff() throws Exception {
+        var author = signIn("cheer-history-author", "팀장");
+        var target = signIn("cheer-history-target", "멤버");
+        String a = csrfToken(author), t = csrfToken(target);
+        String team = createTeamPath(author, a), board = team + "/board";
+        assertThat(target.acceptInvitation(issue(author, team + "/invitations", a).token(), t).statusCode()).isEqualTo(200);
+        String body = """
+                {"action":"cheer","target":"%s","phrase":"%s"}
+                """;
+        String member = ownMembershipId(target, team);
+        assertError(author.postWithKey(board, UUID.randomUUID().toString(), a, body.formatted(member, "고마워요")),
+                400, "VALIDATION_FAILED");
+        assertError(target.get(board + "?cheerId=invalid"), 400, "VALIDATION_FAILED");
+        var day = LocalDate.now(SEOUL).plusDays(1);
+        var sent = day.atTime(0, 1, 2).atZone(SEOUL).toInstant();
+        when(clock.instant()).thenReturn(sent);
+        changeBoard(author, board, a, body.formatted(member, "달성을 축하해요"));
+        var cheer = readBoard(target, board).path("cheers").get(0);
+        assertThat(cheer.path("phrase").asString()).isEqualTo("달성을 축하해요");
+        assertThat(cheer.path("day").asString()).isEqualTo(day.toString());
+        assertThat(Instant.parse(cheer.path("sentAt").asString())).isEqualTo(sent);
+        String id = cheer.path("id").asString(), link = board + "?cheerId=" + id;
+        jdbc.update("UPDATE team_cheers SET phrase='고마워요' WHERE id=?", UUID.fromString(id));
+        var expires = sent.plus(Duration.ofDays(30));
+        when(clock.instant()).thenReturn(expires.minusSeconds(1));
+        var history = readBoard(target, link);
+        assertThat(history.path("cheers").size()).isZero();
+        assertThat(history.path("linkedCheer").path("phrase").asString()).isEqualTo("고마워요");
+        changeBoard(target, board, t, reaction(id, true));
+        assertThat(readBoard(target, link).path("linkedCheer").path("reacted").asBoolean()).isTrue();
+        when(clock.instant()).thenReturn(expires);
+        assertThat(readBoard(target, link).path("linkedCheer").isNull()).isTrue();
+        assertError(target.postWithKey(board, UUID.randomUUID().toString(), t, reaction(id, false)), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void cheerSentToPartnerRevealsOnlyCountsToTheSendingLeaderWhileLinked() throws Exception {
+        var sender = signIn("cheer-partner-sender", "보낸 팀장");
+        var receiver = signIn("cheer-partner-receiver", "받은 팀장");
+        var colleague = signIn("cheer-partner-peer", "보낸 팀원");
+        String s = csrfToken(sender), r = csrfToken(receiver), c = csrfToken(colleague);
+        String from = createTeamPath(sender, s), to = createTeamPath(receiver, r);
+        String out = from + "/board", in = to + "/board";
+        assertThat(receiver.write(to, "PATCH", r, "{\"name\":\"수신 팀\"}").statusCode()).isEqualTo(200);
+        assertThat(colleague.acceptInvitation(issue(sender, from + "/invitations", s).token(), c).statusCode()).isEqualTo(200);
+        assertThat(sender.acceptInvitation(issue(receiver, to + "/invitations", r).token(), s).statusCode()).isEqualTo(200);
+        changeBoard(sender, out, s, "{\"action\":\"request\",\"partner\":\"%s\"}".formatted(pathId(to)));
+        changeBoard(receiver, in, r, "{\"action\":\"accept\",\"partner\":\"%s\"}".formatted(pathId(from)));
+        changeBoard(sender, out, s, """
+                {"action":"send","partner":"%s","phrase":"응원해요"}
+                """.formatted(pathId(to)));
+        var received = readBoard(receiver, in).path("cheers").get(0);
+        assertThat(received.path("partner").asString()).isEqualTo("초대 검증 팀");
+        assertThat(received.path("author").isNull()).isTrue();
+        String id = received.path("id").asString(), on = reaction(id, true);
+        assertThat(readBoard(receiver, in + "?cheerId=" + id).path("linkedCheer")).isEqualTo(received);
+        assertThat(readBoard(sender, in).path("cheers").get(0).path("canReact").asBoolean()).isFalse();
+        assertError(sender.postWithKey(in, UUID.randomUUID().toString(), s, on), 403, "FORBIDDEN");
+        assertError(colleague.postWithKey(in, UUID.randomUUID().toString(), c, on), 404, "NOT_FOUND");
+        assertError(colleague.postWithKey(out, UUID.randomUUID().toString(), c, on), 404, "NOT_FOUND");
+        changeBoard(receiver, in, r, on);
+        var sent = readBoard(sender, out).path("sentCheers").get(0);
+        assertThat(sent.path("id").asString()).isEqualTo(id);
+        assertThat(sent.path("partner").asString()).isEqualTo("수신 팀");
+        assertThat(sent.path("reactionCount").asInt()).isOne();
+        assertThat(sent.path("canReact").asBoolean()).isFalse();
+        assertThat(sent.path("author").isNull()).isTrue();
+        assertThat(sent.path("target").isNull()).isTrue();
+        assertThat(sent.toString()).doesNotContain(ownMembershipId(receiver, to), accountId(receiver).toString());
+        assertThat(readBoard(colleague, out).path("sentCheers").size()).isZero();
+
+        String transfer = from + "/leadership/transfer";
+        assertThat(sender.postWithKey(transfer, UUID.randomUUID().toString(), s,
+                transferWrite(ownMembershipId(colleague, from))).statusCode()).isEqualTo(200);
+        assertThat(readBoard(sender, out).path("sentCheers").size()).isZero();
+        assertThat(readBoard(colleague, out).path("sentCheers").size()).isZero();
+        assertThat(colleague.postWithKey(transfer, UUID.randomUUID().toString(), c,
+                transferWrite(ownMembershipId(sender, from))).statusCode()).isEqualTo(200);
+        assertThat(readBoard(sender, out).path("sentCheers").size()).isOne();
+        changeBoard(receiver, in, r, "{\"action\":\"unlink\",\"partner\":\"%s\"}".formatted(pathId(from)));
+        assertThat(readBoard(sender, out).path("sentCheers").size()).isZero();
+    }
+
+    private String reaction(String id, boolean reacted) {
+        return "{\"action\":\"react\",\"cheerId\":\"%s\",\"reacted\":%s}".formatted(id, reacted);
+    }
+
+    private JsonNode readBoard(Browser browser, String path) throws Exception {
+        var response = browser.get(path);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        assertPrivateNoStore(response);
+        return json.readTree(response.body());
+    }
+
+    private void changeBoard(Browser browser, String path, String csrf, String body) throws Exception {
+        var response = browser.postWithKey(path, UUID.randomUUID().toString(), csrf, body);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(204);
     }
 
     @Test
@@ -3442,6 +3710,95 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void routineStartRemindersPrepareWithoutOpeningTheAppAndRespectDailyExceptions(
+            @Autowired com.oneul.shareroom.today.application.Routines routines,
+            @Autowired com.oneul.shareroom.push.infrastructure.PersonalPushJobs jobs) throws Exception {
+        var owner = signIn("routine-reminders", "루틴 알림");
+        var other = signIn("not-my-routine", "다른 계정");
+        UUID id = accountId(owner);
+        String csrf = csrfToken(owner);
+        String templates = "/api/planner/routine-templates";
+        String defaults = "/api/planner/routine-default";
+        String days = "/api/planner/days/";
+        when(clock.instant()).thenReturn(Instant.parse("2030-06-14T00:00:00Z"));
+        var items = (ObjectNode) json.readTree("""
+                {"title":"매일","items":[
+                  {"id":null,"title":"영어","repeat":"DAILY","startsLocalTime":"09:30","quantity":null,"remindAtStart":true},
+                  {"id":null,"title":"평일 운동","repeat":"WEEKDAYS","startsLocalTime":"11:00","quantity":null,"remindAtStart":true},
+                  {"id":null,"title":"지나간 시각","repeat":"DAILY","startsLocalTime":"00:00","quantity":null,"remindAtStart":true},
+                  {"id":null,"title":"알림 없음","repeat":"DAILY","startsLocalTime":"14:00","quantity":null}]}
+                """);
+        var base = postPlanner(owner, csrf, templates, items);
+        String useBase = json.createObjectNode().set("templateId", base.get("id")).toString();
+        var noTime = items.deepCopy();
+        ((ObjectNode) noTime.path("items").get(0)).putNull("startsLocalTime");
+        assertError(owner.postWithKey(templates, UUID.randomUUID().toString(), csrf, noTime.toString()), 400, "VALIDATION_FAILED");
+        assertThat(owner.write(defaults, "PUT", csrf, useBase).statusCode()).isEqualTo(200);
+        String friday = days + "2030-06-14/routine";
+        routines.prepareReminderDays();
+        assertThat(json.readTree(owner.get(friday).body()).path("entries")).isEmpty();
+        var device = registerPush(owner, csrf, pushBody("https://push.example.test/routine-start"));
+        routines.prepareReminderDays();
+        routines.prepareReminderDays();
+        String scheduled = "SELECT remind_at FROM personal_reminder_schedule WHERE owner_id=? AND enabled ORDER BY remind_at";
+        assertThat(jdbc.queryForList(scheduled, Timestamp.class, id))
+                .containsExactly(Timestamp.from(Instant.parse("2030-06-14T00:30:00Z")), Timestamp.from(Instant.parse("2030-06-14T02:00:00Z")));
+        var day = json.readTree(owner.get(friday).body());
+        var entry = day.get("entries").get(0).get("id").asString();
+        when(clock.instant()).thenReturn(Instant.parse("2030-06-14T00:31:00Z"));
+        var job = jobs.due().stream().filter(j -> j.subscription().equals(device)).findFirst().orElseThrow();
+        var claim = jobs.claim(job);
+        assertThat(claim).isNotNull();
+        assertThat(owner.write(friday + "-entries/" + entry, "PATCH", csrf, "{\"status\":\"DONE\",\"expectedVersion\":1}")
+                .statusCode()).isEqualTo(200);
+        assertThat(jobs.authorize(job, claim)).isFalse();
+        routines.prepareReminderDays();
+        assertThat(jdbc.queryForList(scheduled, Timestamp.class, id)).hasSize(1);
+
+        // Saturday starts at 15:00 UTC. A delayed batch must still deliver the midnight item.
+        when(clock.instant()).thenReturn(Instant.parse("2030-06-14T15:02:20Z"));
+        routines.prepareReminderDays();
+        routines.prepareReminderDays();
+        assertThat(jobs.due().stream().filter(j -> j.subscription().equals(device))
+                .map(j -> j.due().toInstant())).containsExactly(Instant.parse("2030-06-14T15:00:00Z"));
+        String saturday = days + "2030-06-15/routine";
+        var weekend = json.readTree(owner.get(saturday).body());
+        assertThat(weekend.path("entries")).hasSize(3);
+        assertThat(jdbc.queryForList(scheduled, Timestamp.class, id)).containsExactly(
+                Timestamp.from(Instant.parse("2030-06-14T02:00:00Z")), Timestamp.from(Instant.parse("2030-06-14T15:00:00Z")),
+                Timestamp.from(Instant.parse("2030-06-15T00:30:00Z")));
+        String route = templates + "/" + base.path("id").asString() + "/items/" + base.path("items").get(0).path("id").asString() + "/reminder";
+        var nextAlert = json.readTree(owner.get("/api/planner/reminders").body()).path("items").get(0);
+        assertThat(nextAlert.path("title").asString()).isEqualTo("영어");
+        assertThat(nextAlert.path("remindAt").asString()).isEqualTo("2030-06-15T00:30:00Z");
+        assertError(other.get("/api/planner/reminders/" + nextAlert.path("id").asString()), 404, "NOT_FOUND");
+        String change = "{\"expectedVersion\":1,\"startsLocalTime\":\"10:15\",\"remindAtStart\":true}";
+        assertError(other.write(route, "PUT", csrfToken(other), change), 404, "NOT_FOUND");
+        assertThat(owner.write(route, "PUT", csrf, change).statusCode()).isEqualTo(200);
+        assertError(owner.write(route, "PUT", csrf, change), 409, "VERSION_CONFLICT");
+        assertThat(jdbc.queryForList(scheduled, Timestamp.class, id)).last().isEqualTo(Timestamp.from(Instant.parse("2030-06-15T01:15:00Z")));
+        String off = "{\"expectedVersion\":2,\"startsLocalTime\":\"10:15\",\"remindAtStart\":false}";
+        assertThat(owner.write(route, "PUT", csrf, off).statusCode()).isEqualTo(200);
+        routines.prepareReminderDays();
+        assertThat(jdbc.queryForList(scheduled, Timestamp.class, id)).hasSize(2);
+
+        when(clock.instant()).thenReturn(Instant.parse("2030-06-16T01:00:00Z"));
+        var alternate = postPlanner(owner, csrf, templates, (ObjectNode) json.readTree("""
+                {"title":"주말만","items":[{"id":null,"title":"산책","repeat":"DAILY","startsLocalTime":null,"quantity":null}]}
+                """));
+        String useAlternate = json.createObjectNode().set("templateId", alternate.get("id")).toString();
+        String sunday = days + "2030-06-16/routine";
+        assertThat(owner.write(sunday, "PUT", csrf, useAlternate).statusCode()).isEqualTo(200);
+        routines.prepareReminderDays();
+        assertThat(json.readTree(owner.get(sunday).body()).path("templateId")).isEqualTo(alternate.path("id"));
+        when(clock.instant()).thenReturn(Instant.parse("2030-06-17T01:00:00Z"));
+        routines.prepareReminderDays();
+        assertThat(jdbc.queryForList(scheduled, Timestamp.class, id)).hasSize(3)
+                .last().isEqualTo(Timestamp.from(Instant.parse("2030-06-17T02:00:00Z")));
+        assertThat(owner.write(defaults, "PUT", csrf, "{\"templateId\":null}").statusCode()).isEqualTo(200);
+    }
+
+    @Test
     void keepsEachRoutineDayAndTemplateIndependentAcrossSessions() throws Exception {
         var owner = signIn("routine-owner", "루틴 계정");
         var second = signIn("routine-owner", "루틴 계정");
@@ -3801,12 +4158,18 @@ class OidcSessionIntegrationTest {
         assertThat(json.readTree(leader.get("/api/notices").body()).path("items")).isEmpty();
         assertThat(json.readTree(removed.get("/api/notices").body()).path("items")).isEmpty();
         var firstInbox = selected.get("/api/notices");
+        var counts = selected.get("/api/inbox/unread-count");
+        assertPrivateNoStore(counts);
+        assertThat(json.readTree(counts.body()).path("viewer").asString()).isEqualTo(accountId(selected).toString());
+        assertThat(json.readTree(counts.body()).path("notices").asInt()).isOne();
+        assertThat(json.readTree(removed.get("/api/inbox/unread-count").body()).path("notices").asInt()).isZero();
         assertPrivateNoStore(firstInbox);
         var inbox = json.readTree(firstInbox.body());
         assertThat(inbox.path("unreadCount").asInt()).isEqualTo(1);
         String readPath = "/api/notices/" + inbox.path("items").get(0).path("id").asString() + "/read";
         assertError(removed.write(readPath, "PUT", removedCsrf, null), 404, "NOT_FOUND");
         var read = selected.write(readPath, "PUT", selectedCsrf, null);
+        assertThat(json.readTree(selected.get("/api/inbox/unread-count").body()).path("notices").asInt()).isZero();
         assertThat(read.statusCode()).isEqualTo(200);
         var firstReadAt = json.readTree(read.body()).path("readAt").asString();
 

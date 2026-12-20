@@ -4,6 +4,7 @@ import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { deletePlannerItem, getPlannerItem, savePlannerItem } from './todayApi';
 import type { PlannerItem, PlannerKind, PlanFields } from './todayApi';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
+import { PersonalDeviceHint, setPersonalReminder } from './ConnectedPlanner';
 
 type Draft = { title: string; date: string; due: string; start: string; end: string; memo: string };
 
@@ -29,6 +30,8 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
   const [draft, setDraft] = useState(() => initialDraft(item, date));
   const [latest, setLatest] = useState<PlannerItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [lead, setLead] = useState('');
+  const [retry, setRetry] = useState<{ saved: PlannerItem; at: string | null } | null>(null);
   const pending = useRef<{ request: string; key: string } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const titleField = useRef<HTMLInputElement>(null);
@@ -39,10 +42,13 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
   const startsAt = asTime(draft.start, event?.startsAt ?? null);
   const endsAt = asTime(draft.end, event?.endsAt ?? null);
   const invalidTimes = kind === 'event' && !!startsAt && !!endsAt && Date.parse(endsAt) <= Date.parse(startsAt);
+  const anchor = kind === 'event' ? startsAt : !task?.completedAt ? asTime(draft.due, task?.dueAt ?? null) : null;
+  const reminderAt = anchor && lead && lead !== 'off' ? Date.parse(anchor) - Number(lead) * 60000 : null;
+  const tooLate = reminderAt !== null && !(reminderAt > Date.now());
   const title = draft.title.trim();
   const longTitle = [...title].length > 120;
   const longMemo = [...draft.memo].length > 1000;
-  const valid = title && !longTitle && !longMemo
+  const valid = title && !longTitle && !longMemo && !tooLate
     && (kind === 'task' || (startsAt && !invalidTimes));
 
   useEffect(() => {
@@ -83,6 +89,7 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
   const planned = draft.date || date;
 
   function change(field: keyof Draft, value: string) {
+    if (field === 'due' && !value) setLead('');
     setDraft(previous => ({ ...previous, [field]: value }));
     action.setError(null);
   }
@@ -97,10 +104,27 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
       }
     }
     setBaseline(latest);
+    setLead('');
     setDraft(next);
     setLatest(null);
     action.setError(null);
     requestAnimationFrame(() => titleField.current?.focus());
+  }
+
+  async function saveReminder(saved: PlannerItem, at: string | null, signal: AbortSignal) {
+    try {
+      await setPersonalReminder(kind === 'task' ? 'TASK' : 'PERSONAL_EVENT', saved.id, at, accountId, signal);
+      if (!signal.aborted) onSaved(at ? label + '과 알림을 저장했어요.' : label + '을 저장하고 알림을 껐어요.', saved);
+    } catch (error) {
+      // The item has already been committed. Retry only the reminder, never the creation.
+      if (!signal.aborted) setRetry({ saved, at });
+      throw error;
+    }
+  }
+
+  function finishWithoutReminder() {
+    if (retry) onSaved(label + '을 저장했어요. 항목의 알림 설정에서 예약 상태를 확인해 주세요.', retry.saved);
+    else close();
   }
 
   function submit() {
@@ -117,7 +141,9 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
         let saved: PlannerItem | undefined;
         if (deleting && baseline) await deletePlannerItem(kind, accountId, baseline, signal);
         else saved = await savePlannerItem(kind, accountId, fields, baseline, key, signal);
-        if (!signal.aborted) onSaved(deleting ? `${label}을 삭제했어요.` : `${label}을 저장했어요.`, saved);
+        if (signal.aborted) return;
+        if (saved && lead && anchor) return saveReminder(saved, reminderAt === null ? null : new Date(reminderAt).toISOString(), signal);
+        onSaved(deleting ? `${label}을 삭제했어요.` : `${label}을 저장했어요.`, saved);
       } catch (error) {
         if (signal.aborted) return;
         if (baseline && error instanceof TeamApiError && error.code === 'VERSION_CONFLICT') {
@@ -131,9 +157,19 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
   }
 
   return <dialog ref={dialog} className="team-dialog planner-editor planner-quick-entry" aria-labelledby="planner-editor-heading"
-    onCancel={event => { event.preventDefault(); if (!action.busy) close(); }}>
-    <h2 id="planner-editor-heading">{deleting ? `${label} 삭제` : `${label} ${baseline ? '편집' : '추가'}`}</h2>
-    <form className="planner-form" onSubmit={event => { event.preventDefault(); submit(); }}>
+    onCancel={event => { event.preventDefault(); if (!action.busy) finishWithoutReminder(); }}>
+    <div className="planner-editor-heading">
+      <h2 id="planner-editor-heading">{deleting ? `${label} 삭제` : `${label} ${baseline ? '편집' : '추가'}`}</h2>
+      <div data-field-assist-slot />
+    </div>
+    {retry ? <div className="planner-form">
+      <p role="alert">{label}을 저장했지만 알림 변경을 확인하지 못했어요. {action.error != null && teamErrorMessage(action.error)}</p>
+      <div className="team-actions">
+        <button type="button" className="team-primary" disabled={action.busy}
+          onClick={() => void action.run(signal => saveReminder(retry.saved, retry.at, signal))}>알림만 다시 시도</button>
+        <button type="button" className="team-secondary" disabled={action.busy} onClick={finishWithoutReminder}>목록으로</button>
+      </div>
+    </div> : <form className="planner-form" onSubmit={event => { event.preventDefault(); submit(); }}>
       {deleting ? <p>‘{baseline?.title}’을 목록에서 삭제할까요?</p> :
         <fieldset disabled={action.busy || !!latest} className="planner-fields">
           <label>{label} 제목<input ref={titleField} autoFocus required value={draft.title}
@@ -156,7 +192,9 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
                 value={draft.due} onChange={event => change('due', event.target.value)} /></label>
               {shortcuts('due', [['기한 없음', ''], [draft.date ? '당일 18시' : '선택일 18시', planned + 'T18:00'],
                 ['23:59', planned + 'T23:59']])}
-              <small className="team-meta">할 날짜는 일을 할 날, 기한은 끝내야 하는 시각이에요. 서울 기준이에요.</small>
+              <small className="team-meta">{task?.dueAt && !draft.due
+                ? '기한을 지우면 이 할 일의 알림도 꺼져요.'
+                : '서울 기준으로 기한을 정하면 알림도 받을 수 있어요.'}</small>
               {draft.due && draft.date && draft.due.slice(0, 10) < draft.date &&
                 <small className="team-error" role="status">기한이 할 날짜보다 빨라요.</small>}
             </> : <>
@@ -168,6 +206,21 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
                 : <small className="team-meta">서울 기준 · {startsAt && endsAt ? '약속 시간 ' + Math.round((Date.parse(endsAt) - Date.parse(startsAt)) / 60000) + '분' : '시작 시각만 정해도 돼요.'}</small>}
             </>}
           </div>
+          {anchor && <div className="date-block">
+            <label className="planner-reminder-quick">개인 알림<select value={lead} onChange={e => setLead(e.target.value)}>
+              <option value="">{baseline ? '현재 설정 유지' : '알림 없음'}</option>
+              <option value="0">{kind === 'event' ? '시작' : '기한'} 시각</option>
+              <option value="10">10분 전</option>
+              <option value="30">30분 전</option>
+              <option value="60">1시간 전</option>
+              {baseline && <option value="off">알림 끄기</option>}
+            </select></label>
+            {tooLate ? <small role="alert" className="team-error">알림 시각이 지났어요. 지금보다 늦게 설정해 주세요.</small>
+              : reminderAt !== null && <>
+                <small>알림 예약 · <SeoulDate value={new Date(reminderAt).toISOString()} /></small>
+                <PersonalDeviceHint link={false} />
+              </>}
+          </div>}
           <div className="planner-memo-field">
             <label htmlFor="planner-memo">메모 (선택)</label>
             <textarea id="planner-memo" rows={2} value={draft.memo} aria-invalid={longMemo || undefined}
@@ -198,6 +251,6 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
         {baseline && !deleting && !latest && <button type="button" className="team-text-button team-danger-text"
           disabled={action.busy} onClick={() => { setDeleting(true); action.setError(null); }}>삭제</button>}
       </div>
-    </form>
+    </form>}
   </dialog>;
 }

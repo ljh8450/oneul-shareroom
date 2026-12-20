@@ -8,6 +8,7 @@ const dist = resolve('frontend/dist');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  await page.context().addCookies([{ name: 'sr_analytics_v1', value: 'no', url: 'https://qa.invalid' }]);
   page.setDefaultTimeout(5000);
   const date = '2026-12-13';
   const at = date + 'T00:00:00Z';
@@ -81,7 +82,7 @@ try {
   user = 'other';
   teams = ['새 팀'];
   await page.reload();
-  await page.getByText('받은 알림이 없어요.').waitFor();
+  await page.getByText('받은 공지와 일정 알림이 없어요.').waitFor();
   assert.doesNotMatch(await page.locator('body').innerText(), /문학팀|독서팀|수학팀/);
   console.log('PASS team context, pagination, rename, duplicates, outage, 403/404 and account change');
 } finally {

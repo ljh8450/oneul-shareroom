@@ -131,11 +131,11 @@ try {
     for(const member of members.slice(1)){
       await recipient.selectOption(member.membershipId);
       await button('응원 보내기').click();
-      await button('보냈어요 · 잠시만요').waitFor();
+      await tab.getByRole('button', {name:/보냈어요 · [123]초 뒤 다시 보내기/}).waitFor();
     }
     await recipient.selectOption(members[1].membershipId);
     assert.equal(cheers,2);
-    assert.equal(await button('보냈어요 · 잠시만요').isDisabled(),true);
+    assert.equal(await tab.getByRole('button', {name:/보냈어요 · [123]초 뒤 다시 보내기/}).isDisabled(),true);
     assert.equal(await tab.getByText('새 초대 링크를 만들었어요.').count(),0);
     await shot('cheer-cooldown');
     await button('응원 보내기').waitFor();

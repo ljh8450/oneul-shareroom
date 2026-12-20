@@ -8,6 +8,7 @@ const dist = resolve('frontend/dist');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  await page.context().addCookies([{ name: 'sr_analytics_v1', value: 'no', url: 'https://qa.invalid' }]);
   page.setDefaultTimeout(5000);
   const date = '2026-12-13', tomorrow = '2026-12-14';
   const id = '00000000-0000-4000-8000-000000000011';
@@ -92,7 +93,7 @@ try {
   await page.getByLabel('개인 약속 제목',{exact:true}).fill('같은 날');
   await page.locator('input[type=datetime-local]').first().fill('2026-12-14T00:01');
   await btn('저장').click();
-  await page.locator('dialog').waitFor({state:'hidden'});
+  await page.locator('dialog.planner-editor').waitFor({state:'hidden'});
   await page.locator('.today-columns').waitFor();
   assert.equal(await jump.count(),0);
   await buttons.nth(1).click();

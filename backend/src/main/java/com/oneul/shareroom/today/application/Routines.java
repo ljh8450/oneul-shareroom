@@ -5,10 +5,13 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -68,10 +71,43 @@ public class Routines {
             throw new ApiFailure(VALIDATION_FAILED);
         }
         var stored = items.stream().map(item -> new Item(UUID.randomUUID(), item.title(), item.repeat(),
-                item.startsLocalTime(), item.quantity())).toList();
+                item.startsLocalTime(), item.quantity(), item.remindAtStart())).toList();
         jdbc.update("INSERT INTO routine_templates (id, owner_id, title, items) VALUES (?, ?, ?, CAST(? AS jsonb))",
                 id, owner, title, json.writeValueAsString(stored));
         return new Created(new Template(id, title, stored, 1, false), true);
+    }
+
+    @Transactional
+    public Template setReminder(UUID owner, UUID templateId, UUID itemId, int version, String time, boolean enabled) {
+        lockOwner(jdbc, owner);
+        var template = template(owner, templateId);
+        if (template.version() != version) throw new ApiFailure(VERSION_CONFLICT);
+        var items = new ArrayList<>(template.items());
+        var prior = items.stream().filter(i -> i.id().equals(itemId)).findFirst()
+                .orElseThrow(() -> new ApiFailure(NOT_FOUND));
+        var updated = new Item(itemId, prior.title(), prior.repeat(), time, prior.quantity(), enabled);
+        items.set(items.indexOf(prior), updated);
+        jdbc.update("UPDATE routine_templates SET items = ?::jsonb, version = version + 1 WHERE owner_id = ? AND id = ?",
+                json.writeValueAsString(items), owner, templateId);
+
+        // Only an explicit change to this item's schedule replaces today's reminder.
+        // Other items, completed/skipped entries and the active day selection stay intact.
+        var now = clock.instant().atZone(SEOUL);
+        var entries = jdbc.queryForList("""
+                UPDATE routine_entries SET starts_local_time = ?::time, version = version + 1
+                WHERE owner_id = ? AND routine_date = ? AND template_id = ? AND routine_item_id = ?
+                  AND status = 'PENDING' RETURNING id
+                """, UUID.class, time, owner, now.toLocalDate(), templateId, itemId);
+        for (var id : entries) {
+            if (enabled && LocalTime.parse(time).isAfter(now.toLocalTime())) {
+                jdbc.update(START_REMINDER + " ON CONFLICT (owner_id,target_type,target_id) DO UPDATE SET enabled=true,lead=EXCLUDED.lead",
+                        owner, id);
+            } else {
+                jdbc.update("DELETE FROM personal_reminders WHERE owner_id=? AND target_type='ROUTINE_ENTRY' AND target_id=?",
+                        owner, id);
+            }
+        }
+        return new Template(templateId, template.title(), items, version + 1, template.isDefault());
     }
 
     @Transactional
@@ -94,6 +130,39 @@ public class Routines {
         return day(owner, date, selection(owner, date));
     }
 
+    private static final String START_REMINDER = """
+            INSERT INTO personal_reminders(owner_id,target_type,target_id,enabled,lead)
+            VALUES(?,'ROUTINE_ENTRY',?,true,interval '0 seconds')
+            """;
+
+    // The web app may never open on a given day. Prepare only opted-in defaults with an active
+    // device, serializing with manual changes and never replacing an existing choice for today.
+    @Transactional
+    public void prepareReminderDays() {
+        var now = clock.instant().atZone(SEOUL);
+        LocalDate today = now.toLocalDate();
+        var owners = jdbc.queryForList("""
+                SELECT a.id FROM accounts a
+                JOIN routine_defaults d ON d.owner_id=a.id
+                JOIN routine_templates t ON (t.owner_id,t.id)=(d.owner_id,d.template_id)
+                WHERE a.deleted_at IS NULL AND t.items @> '[{"remindAtStart":true}]'::jsonb
+                  AND NOT EXISTS (SELECT 1 FROM routine_days day WHERE day.owner_id=a.id AND day.routine_date=?)
+                  AND EXISTS (SELECT 1 FROM push_subscriptions s WHERE s.account_id=a.id AND s.revoked_at IS NULL)
+                ORDER BY a.id LIMIT 32 FOR NO KEY UPDATE OF a SKIP LOCKED
+                """, UUID.class, today);
+        // PersonalPushJobs accepts reminders less than an hour late. A later batch or a
+        // restart must not discard midnight reminders by wrapping the cutoff to yesterday.
+        LocalTime earliest = now.getHour() == 0 ? LocalTime.MIDNIGHT : now.toLocalTime().minusHours(1).plusNanos(1);
+        for (UUID owner : owners) {
+            if (selection(owner, today) != null) continue;
+            var defaults = jdbc.queryForList("""
+                    SELECT t.id FROM routine_defaults d JOIN routine_templates t ON d.template_id=t.id
+                    WHERE d.owner_id=? AND t.items @> '[{"remindAtStart":true}]'::jsonb
+                    """, UUID.class, owner);
+            if (!defaults.isEmpty()) prepareDay(owner, today, defaults.getFirst(), earliest);
+        }
+    }
+
     @Transactional
     public Day prepare(UUID owner, LocalDate date, UUID requested) {
         requireToday(date);
@@ -103,6 +172,11 @@ public class Routines {
         UUID chosen = requested == null ? jdbc.queryForList("SELECT template_id FROM routine_defaults WHERE owner_id = ?",
                 UUID.class, owner).stream().findFirst().orElse(null) : requested;
         if (chosen == null) return day(owner, date, null);
+        prepareDay(owner, date, chosen, clock.instant().atZone(SEOUL).toLocalTime());
+        return day(owner, date, chosen);
+    }
+
+    private void prepareDay(UUID owner, LocalDate date, UUID chosen, LocalTime earliest) {
         var template = template(owner, chosen);
         int created = jdbc.update("""
                 INSERT INTO routine_snapshots (owner_id, routine_date, template_id) VALUES (?, ?, ?)
@@ -111,20 +185,28 @@ public class Routines {
         if (created == 1) {
             var weekday = date.getDayOfWeek().getValue() <= DayOfWeek.FRIDAY.getValue();
             int position = 0;
+            var entries = new ArrayList<Object[]>();
+            var reminders = new ArrayList<Object[]>();
             for (var item : template.items()) {
                 if (item.repeat() == Repeat.DAILY || weekday) {
-                    jdbc.update("""
-                            INSERT INTO routine_entries (id, owner_id, routine_date, template_id, routine_item_id, title, position, quantity, starts_local_time)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::time)
-                            """, UUID.randomUUID(), owner, date, chosen, item.id(), item.title(), position++, item.quantity(), item.startsLocalTime());
+                    UUID id = UUID.randomUUID();
+                    entries.add(new Object[] { id, owner, date, chosen, item.id(), item.title(), position++,
+                            item.quantity(), item.startsLocalTime() });
+                    if (Boolean.TRUE.equals(item.remindAtStart()) && !LocalTime.parse(item.startsLocalTime()).isBefore(earliest)) {
+                        reminders.add(new Object[] { owner, id });
+                    }
                 }
             }
+            if (!entries.isEmpty()) jdbc.batchUpdate("""
+                    INSERT INTO routine_entries (id, owner_id, routine_date, template_id, routine_item_id, title, position, quantity, starts_local_time)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::time)
+                    """, entries);
+            if (!reminders.isEmpty()) jdbc.batchUpdate(START_REMINDER, reminders);
         }
         jdbc.update("""
                 INSERT INTO routine_days (owner_id, routine_date, template_id) VALUES (?, ?, ?)
                 ON CONFLICT (owner_id, routine_date) DO UPDATE SET template_id = EXCLUDED.template_id
                 """, owner, date, chosen);
-        return day(owner, date, chosen);
     }
 
     @Transactional
@@ -199,7 +281,12 @@ public class Routines {
 
     public enum Repeat { DAILY, WEEKDAYS }
     public enum Status { PENDING, DONE, SKIPPED }
-    public record Item(UUID id, String title, Repeat repeat, String startsLocalTime, String quantity) {}
+    public record Item(UUID id, String title, Repeat repeat, String startsLocalTime, String quantity,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Boolean remindAtStart) {
+        public Item(UUID id, String title, Repeat repeat, String startsLocalTime, String quantity) {
+            this(id, title, repeat, startsLocalTime, quantity, null);
+        }
+    }
     public record Template(UUID id, String title, List<Item> items, int version, boolean isDefault) {}
     public record TemplateList(List<Template> items) {}
     public record Created(Template template, boolean created) {}

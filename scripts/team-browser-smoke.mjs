@@ -15,7 +15,7 @@ const dist = fileURLToPath(new URL('../frontend/dist', import.meta.url));
 const output = resolve(process.env.SHAREROOM_BROWSER_OUTPUT ?? 'build/team-browser');
 const contentTypes = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png',
-  '.webmanifest': 'application/manifest+json',
+  '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
 };
 const createKeys = [];
 const teamCreateStatuses = [];

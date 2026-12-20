@@ -417,6 +417,9 @@
 .friend-requests { padding:10px; border-radius:10px; background:#f4f7f5; margin-bottom:8px; overflow-wrap:anywhere; }
 .friend-requests h3 { margin:0 0 6px; font-size:14px; }
 .friend-requests > div { padding:8px 0; }
+.friend-requests > div[tabindex="-1"] {
+  background:#e4f6ee; border:1px solid #519980; border-radius:10px; padding:10px; scroll-margin-block:5rem;
+}
 .friend-actions { display:grid; margin-top:10px; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; }
 .friend-actions > span { align-self:center; font-size:13px; text-align:center; }
 .team-main .friend-actions button { min-height:44px; padding-inline:4px; font-size:14px; width:100%; }

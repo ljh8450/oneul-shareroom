@@ -4,6 +4,21 @@
   border-radius:22px; cursor:pointer;
 }
 .field-assist-trigger[hidden] { display:none; }
+
+/* Keep the focused field's action above the scrollable form, even with a short keyboard viewport. */
+.planner-quick-entry[open] { display: flex; flex-direction: column; overflow: hidden; }
+.planner-editor-heading {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: .35rem; min-height: 44px; flex: none;
+}
+.planner-editor-heading .field-assist-trigger {
+  position: static; min-height: 44px; width: auto; padding-inline: .75rem; box-shadow: none;
+}
+.planner-quick-entry > .planner-form {
+  overflow-y: auto; margin-inline: -.5rem; padding-inline: .5rem;
+}
+.planner-quick-entry[open] > .planner-form > .team-actions { bottom: 0; }
+
 dialog.field-assist {
   box-sizing:border-box; width:min(94vw,30rem); max-height:88dvh; padding:20px; border:0;
   border-radius:18px; margin:auto; line-height:1.55; background:white; color:#213d33; overflow:auto;
