@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { withTimeout } from '../../shared/api/session';
 import { AudioCapture } from './AiCapture';
 import { createAiWriter, getJob, jobsPath, type Job } from './aiApi';
+import { assistKind, formatHint, isTemporal, validTemporal } from './fieldValue';
 import './fieldAssistant.css';
 
 type Field = HTMLTextAreaElement | HTMLInputElement;
@@ -27,8 +28,9 @@ function Review({ field, accountId, close }: {field: Field; accountId: string; c
   const controller = useRef<AbortController | null>(null);
   const send = useMemo(() => createAiWriter(accountId), [accountId]);
   const [original] = useState(field.value);
-  const kind = field.hasAttribute('data-ai-title') ? 'title' : ['date','time','datetime-local','number'].includes(field.type) ? field.type : 'text';
+  const [kind] = useState(() => assistKind(field));
   const structured = !['text','title'].includes(kind);
+  const hint = isTemporal(kind) && field.type !== kind ? formatHint(kind) : undefined;
   const [text,setText] = useState(structured ? '' : original);
   const [capturing,setCapturing] = useState(false);
   const [audio,setAudio] = useState('');
@@ -43,6 +45,16 @@ function Review({ field, accountId, close }: {field: Field; accountId: string; c
     box.showModal();
     return () => { controller.current?.abort(); box.close(); };
   }, []);
+
+  function accepts(value: string, stage: 'preview' | 'apply') {
+    if (!value) return false;
+    if (isTemporal(kind) && !validTemporal(kind, value,
+      field.getAttribute('min') ?? '', field.getAttribute('max') ?? '')) return false;
+    const check = field.cloneNode() as Field;
+    check.value = value;
+    // A numeric draft may still need editing to fit the original field's step or range.
+    return !!check.value && (stage === 'preview' || check.checkValidity());
+  }
 
   async function generate() {
     if (busy || capturing || !consent) return;
@@ -69,11 +81,10 @@ function Review({ field, accountId, close }: {field: Field; accountId: string; c
       }
       const draft = job.result?.fieldSuggestion ?? '';
       setTranscript(job.result?.transcriptText ?? '');
-      if (structured) {
-        const check = document.createElement('input');
-        check.type = kind;
-        check.value = draft;
-        if (!check.value) { review(true); setMessage('값을 확정하기 어려워요. 날짜와 시각 또는 숫자를 정확하게 말씀해 주세요.'); return; }
+      if (structured && !accepts(draft, 'preview')) {
+        review(true);
+        setMessage('입력 형식과 범위에 맞는 값을 제안하지 못했어요. 직접 입력하거나 원문을 수정해 주세요.');
+        return;
       }
       setResult(draft); review(!!draft || !!job.result?.transcriptText);
     } catch {
@@ -82,15 +93,13 @@ function Review({ field, accountId, close }: {field: Field; accountId: string; c
   }
 
   function confirm() {
-    if (!field.isConnected || !supported(field) || !field.getClientRects().length || field.value !== original) {
+    if (!field.isConnected || !supported(field) || assistKind(field) !== kind || !field.getClientRects().length || field.value !== original) {
       setMessage('입력칸이 바뀌었어요. 닫고 최신 내용을 확인해 주세요.'); return;
     }
     if (field.maxLength > 0 && result.length > field.maxLength) {
       setMessage('이 입력은 ' + field.maxLength + '자까지 가능해요.'); return;
     }
-    const check = field.cloneNode() as Field;
-    check.value = result;
-    if (!check.value || !check.checkValidity()) { setMessage('입력 형식과 범위를 확인해 주세요.'); return; }
+    if (!accepts(result, 'apply')) { setMessage('입력 형식과 범위를 확인해 주세요.'); return; }
     apply(field,result);
     close();
   }
@@ -109,16 +118,18 @@ function Review({ field, accountId, close }: {field: Field; accountId: string; c
       <button type="button" className="team-primary" onClick={() => void generate()} disabled={capturing || !consent || (!audio && !text.trim())}>
         {busy ? '처리 중…' : structured ? '값 제안받기' : '문장 정리하기'}</button>
     </fieldset>
-    {reviewing && <button type="button" onClick={() => { review(false); setResult(''); setTranscript(''); }}>원문 다시 편집</button>}
+    {reviewing && <button type="button" onClick={() => { review(false); setResult(''); setTranscript(''); setMessage(''); }}>원문 다시 편집</button>}
     {busy && <p role="status">창을 닫아도 이미 요청한 작업은 AI 기록에서 확인할 수 있어요.</p>}
     {message && <p role="alert">{message}</p>}
     {transcript && <><p>받아쓰기 · {transcript}</p>
       {!structured && <button type="button" className="team-secondary" onClick={() => setResult(transcript)}>받아쓴 원문 사용</button>}</>}
     {reviewing && !busy && <>
       <label>반영할 값
-        {structured ? <input type={kind} value={result} onChange={e => setResult(e.target.value)} /> :
+        {structured ? <input type={kind} placeholder={hint} value={result}
+          onChange={e => { setResult(e.target.value); setMessage(''); }} /> :
           <textarea rows={3} value={result} onChange={e => setResult(e.target.value)} />}
       </label>
+      {hint && <small>입력 형식은 {hint}입니다.</small>}
       <button type="button" className="team-primary" disabled={!result.trim()} onClick={confirm}>입력칸에 넣기</button>
     </>}
   </dialog>;
