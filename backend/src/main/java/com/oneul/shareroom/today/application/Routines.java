@@ -7,7 +7,6 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -151,14 +150,16 @@ public class Routines {
                   AND EXISTS (SELECT 1 FROM push_subscriptions s WHERE s.account_id=a.id AND s.revoked_at IS NULL)
                 ORDER BY a.id LIMIT 32 FOR NO KEY UPDATE OF a SKIP LOCKED
                 """, UUID.class, today);
+        // PersonalPushJobs accepts reminders less than an hour late. A later batch or a
+        // restart must not discard midnight reminders by wrapping the cutoff to yesterday.
+        LocalTime earliest = now.getHour() == 0 ? LocalTime.MIDNIGHT : now.toLocalTime().minusHours(1).plusNanos(1);
         for (UUID owner : owners) {
             if (selection(owner, today) != null) continue;
             var defaults = jdbc.queryForList("""
                     SELECT t.id FROM routine_defaults d JOIN routine_templates t ON d.template_id=t.id
                     WHERE d.owner_id=? AND t.items @> '[{"remindAtStart":true}]'::jsonb
                     """, UUID.class, owner);
-            // Allow the midnight reminder during its first polling minute.
-            if (!defaults.isEmpty()) prepareDay(owner, today, defaults.getFirst(), now.toLocalTime().truncatedTo(ChronoUnit.MINUTES));
+            if (!defaults.isEmpty()) prepareDay(owner, today, defaults.getFirst(), earliest);
         }
     }
 

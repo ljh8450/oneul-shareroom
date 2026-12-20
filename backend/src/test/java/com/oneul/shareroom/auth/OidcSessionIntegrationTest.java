@@ -3755,9 +3755,12 @@ class OidcSessionIntegrationTest {
         routines.prepareReminderDays();
         assertThat(jdbc.queryForList(scheduled, Timestamp.class, id)).hasSize(1);
 
-        // Saturday starts at 15:00 UTC. The daily midnight item is eligible in this polling minute.
-        when(clock.instant()).thenReturn(Instant.parse("2030-06-14T15:00:20Z"));
+        // Saturday starts at 15:00 UTC. A delayed batch must still deliver the midnight item.
+        when(clock.instant()).thenReturn(Instant.parse("2030-06-14T15:02:20Z"));
         routines.prepareReminderDays();
+        routines.prepareReminderDays();
+        assertThat(jobs.due().stream().filter(j -> j.subscription().equals(device))
+                .map(j -> j.due().toInstant())).containsExactly(Instant.parse("2030-06-14T15:00:00Z"));
         String saturday = days + "2030-06-15/routine";
         var weekend = json.readTree(owner.get(saturday).body());
         assertThat(weekend.path("entries")).hasSize(3);
