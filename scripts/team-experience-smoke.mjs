@@ -66,6 +66,7 @@ try {
     if(p==='/api/ai/jobs'&&req.method()==='POST'){
       const data=req.postDataJSON();calls++;
       assert.ok(data.externalConsent);
+      if (aiFail === 'limit') return json({status:'FAILED',errorCode:'DAILY_API_LIMIT'},202);
       if (aiFail) return json({code:'SERVER_ERROR'},503);
       return json({status:'REVIEW',result:{proposals:[],fieldSuggestion:data.fieldAssist==='datetime-local'?dateSuggestion:'책 읽기 모임',
         transcriptText:data.audio?'책을 읽자':undefined}},202);
@@ -114,7 +115,13 @@ try {
     await tab.locator('button[data-view="멤버"]').first().click();
     await tab.locator('button[data-view="초대"]').first().click();
     await tab.getByRole('button',{name:/초대 링크 발급/}).click();
-    const pixels=await tab.locator('canvas[aria-label="팀 초대 QR 코드"]').evaluate(c=>Array.from(c.getContext('2d').getImageData(0,0,c.width,c.height).data));
+    // QRCodeCanvas paints in an effect after the element becomes visible.
+    const qr = 'canvas[aria-label="팀 초대 QR 코드"]';
+    await tab.waitForFunction(selector => {
+      const canvas = document.querySelector(selector);
+      return canvas?.getContext('2d').getImageData(0,0,1,1).data[3] === 255;
+    }, qr);
+    const pixels=await tab.locator(qr).evaluate(c=>Array.from(c.getContext('2d').getImageData(0,0,c.width,c.height).data));
     assert.equal(jsQR(new Uint8ClampedArray(pixels),256,256).data,invite.inviteUrl);
     await shot('invite-qr');
     console.log('PASS #185 QR pixel decode');
@@ -141,7 +148,30 @@ try {
     if(apple) {
       await button('받아쓰기 · AI').click();
       const review=tab.getByRole('dialog',{name:'받아쓰기와 AI 입력'});
+      if (testAudio) {
+        await tab.evaluate(() => Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+          configurable: true, value: async () => { throw new DOMException('Denied','NotAllowedError'); }
+        }));
+        await button('녹음 시작').click();
+        await review.getByText(/마이크 권한을 확인/).waitFor();
+        assert.equal(await title.inputValue(),'같이 책 읽자');
+        assert.equal(await review.locator('textarea').first().inputValue(),'같이 책 읽자');
+        assert.ok(await button('문장 정리하기').isDisabled());
+        assert.equal(calls,0);
+        await tab.evaluate(() => { delete navigator.mediaDevices.getUserMedia; });
+        console.log('PASS #186 microphone denied, request blocked and original intact');
+      }
       await review.getByRole('checkbox').check();
+      aiFail='limit';
+      await button('문장 정리하기').click();
+      await review.getByText(/오늘의 AI 사용 한도/).waitFor();
+      assert.equal(await title.inputValue(),'같이 책 읽자');
+      assert.equal(await review.locator('textarea').first().inputValue(),'같이 책 읽자');
+      assert.equal(writes,0);
+      await review.locator('textarea').first().fill('새로 쓴 원문');
+      assert.ok(await button('문장 정리하기').isDisabled());
+      await review.getByRole('checkbox').check();
+      console.log('PASS #186 daily limit kept original, changes reset consent');
       aiFail=true;
       await button('문장 정리하기').click();
       await review.getByRole('alert').waitFor();
@@ -266,6 +296,18 @@ try {
     assert.equal(await candidate.inputValue(),'2030-12-21T13:00');
     assert.equal(calls,beforeCancel);
     console.log('PASS #186 coordination suggestion and cancel');
+    await candidate.focus();
+    await button('받아쓰기 · AI').click();
+    await dialog.locator('textarea').first().fill('다음 모임');
+    await dialog.getByRole('checkbox').check();
+    await button('값 제안받기').click();
+    await confirm.waitFor();
+    await candidate.evaluate(el => { el.value = '2031-12-20T11:00'; });
+    await confirm.click();
+    await dialog.getByText(/입력칸이 바뀌었어요/).waitFor();
+    assert.equal(await candidate.inputValue(),'2031-12-20T11:00');
+    await dialog.getByRole('button',{name:'닫기'}).click();
+    console.log('PASS #186 stale proposal cannot overwrite a changed input');
     await tab.goto(origin+'/inbox');
     await tab.getByText('받은 공지와 일정 알림이 없어요.').waitFor();
     await button('응원 열기').waitFor();
