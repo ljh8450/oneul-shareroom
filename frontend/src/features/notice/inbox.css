@@ -1,0 +1,177 @@
+.team-main .inbox-panel {
+  --inbox-pad: clamp(1rem, 3.6vw, 2rem);
+  max-width: 53rem;
+  margin: 0 auto;
+  padding: 0 var(--inbox-pad) 1.5rem;
+  color: var(--team-ink);
+}
+.inbox-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .25rem;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--team-surface);
+  padding: 1.25rem 0 .8rem;
+}
+.inbox-title > div:first-child { min-height: 4.2rem; }
+.inbox-panel .inbox-title p { color: var(--team-primary); font-weight: 600; font-size: .875rem; margin: .2rem 0 0; }
+.inbox-actions { display: flex; gap: .25rem; align-items: center; }
+.inbox-actions :is(a,button), .inbox-panel .inbox-open {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  gap: .4rem;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  font: inherit;
+  color: var(--team-muted);
+  text-decoration: none;
+  cursor: pointer;
+}
+.inbox-actions a { border-radius: .75rem; padding-inline: .7rem; font-size: .875rem; font-weight: 600; }
+.inbox-panel .mobile-icon { display: block; margin: 0; width: 21px; height: 21px; flex: none; }
+.inbox-actions :is(a,button):hover { background: var(--team-accent); color: var(--team-primary); }
+.inbox-panel .choice-bar {
+  display: flex;
+  gap: 1.25rem;
+  border-bottom: 1px solid var(--team-line);
+}
+.inbox-panel .choice-bar button {
+  position: relative;
+  min-width: 3rem;
+  padding: .625rem .25rem;
+  border: none;
+  background: transparent;
+  font-size: .96rem;
+  font-weight: 600;
+  border-radius: 0;
+}
+.inbox-panel .choice-bar button:is(:hover,[aria-pressed=true]) { color: var(--team-primary); background: transparent; }
+.inbox-panel .choice-bar button[aria-pressed=true]::after {
+  content: "";
+  height: 3px;
+  position: absolute;
+  inset: auto 0 -1px;
+  background: currentColor;
+  border-radius: 3px;
+}
+.inbox-panel .inbox-day h2 {
+  color: var(--team-muted);
+  font-size: .875rem;
+  padding: 1.35rem 0 .5rem;
+}
+.inbox-day ul { margin: 0; padding: 0; list-style: none; }
+.inbox-panel .notice-row {
+  display: grid;
+  position: relative;
+  align-items: center;
+  grid-template-columns: auto minmax(0,1fr);
+  gap: .875rem;
+  padding: 1rem 2.875rem 1rem .875rem;
+  border: 0;
+  border-radius: .875rem;
+  margin: 0;
+}
+.inbox-day .notice-row + .notice-row { margin-top: .25rem; }
+.inbox-panel .notice-unread { background: #f0f9f5; }
+.inbox-symbol {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  color: #136757;
+  background: #daf1e9;
+}
+.inbox-symbol.inbox-heart { color: #bc3357; background: #ffe3eb; }
+.inbox-symbol.inbox-heart svg { fill: #ffc1d1; }
+.inbox-symbol.inbox-bell, .inbox-symbol.inbox-today { color: #975209; background: #ffedcf; }
+.inbox-symbol.inbox-addFriend, .inbox-symbol.inbox-team { color: #5847a1; background: #eae6ff; }
+.inbox-symbol.inbox-phone, .inbox-symbol.inbox-checkList { color: #2d5da1; background: #dfecff; }
+.notice-unread .inbox-symbol::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: .55rem;
+  height: .55rem;
+  border-radius: 50%;
+  background: #078266;
+  border: 2px solid #f0f9f5;
+}
+.inbox-source {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .5rem;
+  color: var(--team-muted);
+  font-size: .86rem;
+  line-height: 1.45;
+}
+.inbox-source time { white-space: nowrap; font-size: .8rem; font-variant-numeric: tabular-nums; }
+.inbox-content { min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.inbox-content strong { display: block; font-size: 1rem; font-weight: 550; margin-top: .12rem; line-height: 1.5; }
+.notice-unread .inbox-content strong { font-weight: 750; }
+.inbox-content .inbox-body { color: #435d56; margin: .25rem 0 0; font-size: .92rem; white-space: pre-wrap; }
+.inbox-body.collapsed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.inbox-expand {
+  position: relative;
+  z-index: 1;
+  border: none;
+  background: transparent;
+  color: var(--team-primary);
+  font: inherit;
+  font-weight: 600;
+  font-size: .875rem;
+  padding: .25rem 0;
+  min-height: 44px;
+  min-width: 44px;
+  cursor: pointer;
+}
+.inbox-expand:hover { text-decoration: underline; }
+.inbox-panel .inbox-open {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0 .75rem;
+  border-radius: inherit;
+  justify-content: flex-end;
+  color: #6b837c;
+}
+.inbox-panel .inbox-open .mobile-icon { width: 1.1rem; height: 1.1rem; }
+.inbox-panel .inbox-open:focus-visible { outline: 2px solid var(--team-primary); outline-offset: -2px; }
+.inbox-panel .inbox-open:enabled:is(:hover,:active) { background: #0966530b; }
+.inbox-panel .inbox-open:disabled { cursor: progress; }
+.inbox-day .notice-row, .inbox-open { scroll-margin-block: 7rem 6rem; }
+.inbox-empty { display: grid; justify-items: center; text-align: center; padding: 3.75rem 0; }
+.inbox-empty .mobile-icon { color: var(--team-primary); width: 2rem; height: 2rem; margin-bottom: 1rem; }
+.inbox-empty p { font-size: .9rem; }
+.inbox-older { display: flex; justify-content: center; padding-top: 1.25rem; }
+.inbox-error { margin-block: 1rem; }
+@media (max-width: 640px) {
+  .team-main .inbox-panel { padding: 0 .875rem 1rem; }
+  .inbox-panel .inbox-title { align-items: flex-start; padding-block: .5rem .25rem; }
+  .inbox-title > div:first-child { min-height: 3.9rem; }
+  .inbox-actions { gap: 0; margin-right: -.45rem; }
+  .inbox-actions a { border-radius: 50%; padding-inline: 0; }
+  .inbox-actions span { display: none; }
+  .inbox-panel .choice-bar { gap: 0; }
+  .inbox-panel .choice-bar button { flex: 1; }
+  .inbox-panel .inbox-day h2 { padding: 1.125rem 0 .5rem; }
+  .inbox-panel .notice-row { padding: .85rem 2.25rem .85rem .625rem; margin-inline: -.35rem; gap: .625rem; }
+  .inbox-symbol { width: 2.25rem; height: 2.25rem; }
+  .inbox-panel .inbox-open { padding-inline: .5rem; }
+  .inbox-source { font-size: .81rem; }
+  .inbox-content strong { font-size: .965rem; }
+  .inbox-content .inbox-body { font-size: .875rem; }
+  .inbox-published { position: absolute; clip-path: inset(50%); }
+}

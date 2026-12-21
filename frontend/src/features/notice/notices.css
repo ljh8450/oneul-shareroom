@@ -115,19 +115,6 @@
   .team-auto-notice .notice-pref-row label { font-size: .88rem; }
 }
 
-.notice-unread {
-  background: var(--team-accent);
-}
-
-.notice-row .team-meta { overflow-wrap: anywhere; }
-.inbox-panel .choice-bar { margin-block: .5rem 1.2rem; }
-.inbox-panel h2 { margin: 1.25rem 0 .65rem; }
-.inbox-panel .catalog-items { gap: .65rem; }
-.inbox-panel .notice-row { border-radius: .75rem; padding: .85rem 1rem; }
-.inbox-panel .notice-row .team-meta { margin-block: .25rem; font-size: .87rem; }
-.inbox-panel .notice-row button { padding-inline: .3rem; }
-.inbox-panel .notice-unread { background: #eff9f4; border-inline-start: 3px solid var(--team-primary); }
-
 .workspace-nav a[href="/inbox"] { position: relative; }
 .inbox-badge {
   border-radius: 1rem; background: #b42b50; color: white; font-size: .75rem;

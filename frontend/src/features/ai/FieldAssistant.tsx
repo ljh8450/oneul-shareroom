@@ -23,7 +23,9 @@ function apply(field: Field, value: string) {
   field.dispatchEvent(new Event('change',{ bubbles:true }));
 }
 
-function Review({ field, accountId, close }: {field: Field; accountId: string; close: () => void}) {
+export function FieldReview({ field, accountId, close, chat = false }: {
+  field: Field; accountId: string; close: () => void; chat?: boolean;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const controller = useRef<AbortController | null>(null);
   const send = useMemo(() => createAiWriter(accountId), [accountId]);
@@ -107,12 +109,17 @@ function Review({ field, accountId, close }: {field: Field; accountId: string; c
   return <dialog ref={dialog} className="field-assist" aria-label="받아쓰기와 AI 입력" onCancel={close}>
     <div className="assist-heading"><h2>받아쓰기와 AI 입력</h2>
       <button type="button" className="team-text-button" onClick={close}>닫기</button></div>
-    <p>{structured ? '날짜와 시간은 서울 기준이에요. 예를 들어 “내일 오후 3시”라고 입력해 보세요.' : '직접 말하거나 아래 문장을 다듬어 보세요.'}</p>
-    {original && <p>기존 값 · {original}</p>}
+    <p>{chat ? '받아쓴 글을 확인한 뒤 직접 보내세요.' :
+      structured ? '날짜와 시간은 서울 기준이에요. 예를 들어 “내일 오후 3시”라고 입력해 보세요.' : '직접 말하거나 아래 문장을 다듬어 보세요.'}</p>
+    {!chat && original && <p>기존 값 · {original}</p>}
     <fieldset disabled={busy} hidden={reviewing}>
-      <label>정리할 원문<textarea rows={3} maxLength={12000} value={text} onChange={e => { setText(e.target.value); approve(false); }} /></label>
-      <AudioCapture meeting={false} onCapturing={setCapturing} check={async () => ''} onAudio={value => {setAudio(value);approve(false);}} />
-      {audio && <><audio src={audio} controls /><button type="button" onClick={() => {setAudio('');approve(false);}}>녹음 버리기</button></>}
+      <div className="assist-voice" data-active={capturing || undefined}>
+        <AudioCapture meeting={false} onCapturing={setCapturing} check={async () => ''} onAudio={value => {setAudio(value);approve(false);}} />
+        {audio && <><audio src={audio} controls /><button type="button" onClick={() => {setAudio('');approve(false);}}>녹음 버리기</button></>}
+      </div>
+      <label>정리할 원문<textarea rows={chat ? 2 : 3} maxLength={12000} value={text}
+        placeholder={chat ? '직접 입력해도 돼요.' : undefined}
+        onChange={e => { setText(e.target.value); approve(false); }} /></label>
       <label className="assist-consent"><input type="checkbox" checked={consent} onChange={e => approve(e.target.checked)} />
         원문과 내 목소리를 외부 AI로 처리하는 데 동의해요. 개인 AI 기록에 최대 30일 보관돼요. 다른 사람의 대화와 민감 정보는 제외해 주세요.</label>
       <button type="button" className="team-primary" onClick={() => void generate()} disabled={capturing || !consent || (!audio && !text.trim())}>
@@ -144,8 +151,8 @@ export function FieldAssistant({ accountId }: {accountId: string}) {
   useEffect(() => {
     function select(event: Event) {
       const node = event.target;
-      if (open || node === button.current) return;
-      if (supported(node)) setField(node);
+      if (open || (node instanceof Node && button.current?.contains(node))) return;
+      if (supported(node) && !node.hasAttribute('data-manual-assist')) setField(node);
       else if (node instanceof Element && !node.closest('.field-assist')) setField(null);
     }
     document.addEventListener('focusin',select);
@@ -166,15 +173,18 @@ export function FieldAssistant({ accountId }: {accountId: string}) {
       const top = label?.height && label.top <= rect.top && label.bottom >= rect.top - 32
         ? label.top : rect.top;
       const height = anchor.offsetHeight || 44;
+      const width = anchor.offsetWidth || 44;
       const viewport = window.visualViewport;
       const visibleTop = viewport?.offsetTop ?? 0;
       const visibleBottom = visibleTop + (viewport?.height ?? innerHeight);
+      const visibleLeft = viewport?.offsetLeft ?? 0;
+      const visibleRight = visibleLeft + (viewport?.width ?? innerWidth);
       const above = top - height - 8;
       const below = rect.bottom + 8;
       const y = above >= visibleTop + 4 ? above : below;
       anchor.hidden ||= rect.bottom < visibleTop || rect.top > visibleBottom || y + height > visibleBottom;
       anchor.style.top = y + 'px';
-      anchor.style.left = Math.max(4,Math.min(innerWidth-130,rect.right-128)) + 'px';
+      anchor.style.left = Math.max(visibleLeft + 4, Math.min(visibleRight, rect.right) - width - 4) + 'px';
     }
     position();
     const viewport = window.visualViewport;
@@ -190,12 +200,16 @@ export function FieldAssistant({ accountId }: {accountId: string}) {
     };
   }, [field,open,slot]);
   if (!field) return null;
-  if (open) return createPortal(<Review field={field} accountId={accountId} close={() => {
+  if (open) return createPortal(<FieldReview field={field} accountId={accountId} close={() => {
     show(false); setField(null); requestAnimationFrame(() => field.focus());
   }} />, dialog ?? document.body);
   // WebKit can focus the containing dialog on mouse down and remove the trigger before its click.
   return createPortal(<button type="button" ref={button} aria-haspopup="dialog" className="field-assist-trigger"
+    aria-label="받아쓰기 · AI" title="받아쓰기 · AI"
     onMouseDown={slot ? event => event.preventDefault() : undefined}
     aria-description={slot ? field.labels?.[0]?.textContent ?? undefined : undefined}
-    onClick={() => show(true)}>받아쓰기 · AI</button>, slot ?? dialog ?? document.body);
+    onClick={() => show(true)}>
+    <span aria-hidden="true" className="assist-mic">🎙️</span>
+    {slot && <span className="assist-label">받아쓰기 · AI</span>}
+  </button>, slot ?? dialog ?? document.body);
 }

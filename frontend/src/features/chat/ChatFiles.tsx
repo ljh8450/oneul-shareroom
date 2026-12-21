@@ -23,9 +23,9 @@ function category(name: string) {
   return kinds.findIndex(k => k.accept.split(',').includes(ext));
 }
 
-export function ChatExtras({ disabled, file, change, preview, togglePreview, tools }: {
+export function ChatExtras({ disabled, file, change, preview, togglePreview, assist, tools }: {
   disabled: boolean; file: File | null; change: (file: File | null) => void;
-  preview: boolean; togglePreview: () => void; tools?: ReactNode;
+  preview: boolean; togglePreview: () => void; assist?: () => void; tools?: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState('');
@@ -35,7 +35,7 @@ export function ChatExtras({ disabled, file, change, preview, togglePreview, too
   const id = useId();
   useEffect(() => {
     if (!expanded) return;
-    function outside(event: PointerEvent) {
+    function outside(event: Event) {
       if (event.target instanceof Node && !panel.current?.contains(event.target) && !button.current?.contains(event.target))
         setExpanded(false);
     }
@@ -47,9 +47,11 @@ export function ChatExtras({ disabled, file, change, preview, togglePreview, too
       button.current?.focus();
     }
     document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
     document.addEventListener('keydown', escape, true);
     return () => {
       document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
       document.removeEventListener('keydown', escape, true);
     };
   }, [expanded]);
@@ -84,6 +86,10 @@ export function ChatExtras({ disabled, file, change, preview, togglePreview, too
           }}><span>{icon(index)}</span>{label}</button>)}
       </div>
       <div className="chat-extra-links">
+        {assist && <button type="button" className="chat-link" aria-haspopup="dialog" disabled={disabled}
+          onClick={() => { setExpanded(false); assist(); }}>
+          <span className="assist-mic" aria-hidden="true">🎙️</span>받아쓰기 · AI
+        </button>}
         <button type="button" className="chat-link" aria-pressed={preview}
           onClick={() => { setExpanded(false); togglePreview(); }}>
           <span aria-hidden="true">M↓</span>{preview ? '미리보기 닫기' : '마크다운 미리보기'}

@@ -63,6 +63,7 @@ try {
     Object.defineProperty(navigator,'clearAppBadge',{value:async()=>{state.badge=0;}});
   },{installed,mode,ipad});
   let registered=false,unread=1,attempts=0;
+  let unavailable='', longNotice=false;
   const reminders=['독서 스터디 준비','산책','모임 자료 보내기','주간 정리'].map((title,i)=>({
     id:uid(60+i),title,targetType:['PERSONAL_EVENT','ROUTINE_ENTRY','TASK','TASK'][i],targetId:uid(30+i),
     enabled:true,status:'PENDING',remindAt:'2030-12-19T0'+i+':20:00Z'}));
@@ -89,10 +90,12 @@ try {
     if(p==='/api/teams')return json({items:[{id:uid(3),name:'매주 한 권',role:'MEMBER'}]});
     if(p==='/api/planner/reminders')return json({items:reminders});
     if(p==='/api/planner/reminders/'+uid(60))return json({...reminders[0],anchor:reminders[0].remindAt,reminder:reminders[0]});
-    if(p==='/api/notices')return json({items:[{id:uid(4),teamId:uid(3),title:'다음 모임 시각 변경',body:'이번 주 토요일에 만나요.',createdAt:'2026-12-21T02:00:00Z',readAt:null}],unreadCount:1,nextCursor:null});
+    if(p===unavailable)return json({code:'SERVER_ERROR'},503);
+    if(p==='/api/notices')return json({items:[{id:uid(4),teamId:uid(3),title:'다음 모임 시각 변경',
+      body:longNotice ? '내용이긴공지입니다'.repeat(45) : '이번 주 토요일에 만나요.',createdAt:'2026-12-21T02:00:00Z',readAt:null}],unreadCount:1,nextCursor:null});
     if(p==='/api/interactions')return json({viewer:uid(1),items:['FRIEND_REQUEST','CHEER'].map((kind,i)=>({
       id:uid(10+i),eventId:uid(13+i),teamId:i?uid(3):null,scopeId:uid(16+i),label:i?'매주 한 권':'서윤',
-      kind,unread:i===0&&unread>0,happenedAt:'2026-12-21T01:25:00Z'}))});
+      kind,unread:i===0&&unread>0,happenedAt:i?'2026-12-20T14:59:00Z':'2026-12-20T15:01:00Z'}))});
     return json({},404);
   });
   const btn=name=>page.getByRole('button',{name,exact:true});
@@ -157,6 +160,15 @@ try {
     await snap('inbox');
     if(!before){
       await page.getByText('읽지 않은 알림 2건').waitFor();
+      const panel=page.locator('.inbox-panel');
+      assert.deepEqual(await panel.locator('.inbox-day h2').evaluateAll(nodes=>nodes.map(n=>n.id)),
+        ['day-2026-12-21','day-2026-12-20'],'group by Seoul midnight even in Los Angeles');
+      assert.deepEqual(await panel.locator('.inbox-open').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),
+        ['팀 열기','친구 요청 확인','응원 열기'],'mix both sources in reverse chronological order');
+      assert.equal(await panel.locator('.notice-unread').count(),2);
+      assert.match(await btn('친구 요청 확인').ariaSnapshot(),/친구 요청 확인/);
+      assert.equal(await btn('친구 요청 확인').evaluate(node=>node.getAttribute('aria-describedby').split(' ')
+        .map(id=>document.getElementById(id).textContent).join(' ')), '서윤 읽지 않음 친구 요청이 왔어요');
       await btn('안 읽음').click();
       assert.equal(await btn('응원 열기').count(),0);
       await btn('친구 요청 확인').waitFor();
@@ -168,6 +180,27 @@ try {
       await page.evaluate(()=>navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data:'inbox-changed'})));
       await page.getByText('읽지 않은 알림 1건').waitFor();
       await page.waitForFunction(()=>window.qa.badge===1);
+      await btn('전체').click();
+      for(const [path,visible,missing] of [['/api/interactions','팀 열기','응원 열기'],['/api/notices','응원 열기','팀 열기']]){
+        unavailable=path;
+        await btn('알림함 새로고침').click();
+        await btn('다시 확인').waitFor();
+        assert.ok(await btn(visible).isVisible());
+        assert.equal(await btn(missing).count(),0);
+        assert.equal(await panel.locator('.inbox-empty').count(),0);
+        unavailable='';
+        longNotice=true;
+        await btn('다시 확인').click();
+        await btn(missing).waitFor();
+        await page.getByText('읽지 않은 알림 1건').waitFor();
+      }
+      const body=panel.locator('.inbox-body');
+      const height=(await body.boundingBox()).height;
+      await btn('공지 더 보기').click();
+      assert.ok((await body.boundingBox()).height>height);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await btn('접기').click();
+      assert.equal((await body.boundingBox()).height,height);
     }
     console.log('PASS',mode,width);
   }catch(e){

@@ -33,6 +33,9 @@ for(const width of [390,320,360,430]){
  await p.route('**/*',r=>{
   const u=new URL(r.request().url()),path=u.pathname;
   if(u.host!=='qa.invalid')return r.abort();
+  if(path==='/icons/wordmark.svg')return r.fulfill({path:resolve('frontend/dist/icons/wordmark.svg')});
+  if(path==='/api/interactions')return r.fulfill({json:{viewer:account,items:[]}});
+  if(path==='/api/inbox/unread-count')return r.fulfill({json:{viewer:account,notices:1,interactions:0}});
   if(r.request().isNavigationRequest()||path.startsWith('/assets/'))return r.fulfill({path:resolve('frontend/dist',path.startsWith('/assets/')?path.slice(1):'index.html')});
   if(path==='/api/me')return r.fulfill({json:{id:account,displayName:'지민',timeZone:'Asia/Seoul',today:date}});
   return r.fulfill({status:data[path]?200:404,json:data[path]||{}});

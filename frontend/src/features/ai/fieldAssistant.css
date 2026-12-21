@@ -1,9 +1,18 @@
 .field-assist-trigger, .team-main .field-assist-trigger {
-  position:fixed; z-index:60; min-height:42px; width:124px; border:1px solid #bbd7cd;
-  background:white; color:#165d49; box-shadow:0 3px 12px #17352a22; font-size:14px; font-weight:650;
-  border-radius:22px; cursor:pointer;
+  position:fixed; z-index:60; width:44px; min-width:44px; min-height:44px; padding:0;
+  align-items:center; justify-content:center; gap:5px;
+  background:#e1f7ed; color:#165d49; box-shadow:0 3px 12px #17352a22; font-size:14px; font-weight:650;
+  border:1px solid #b0dacc; border-radius:22px; cursor:pointer;
 }
+.field-assist-trigger:not([hidden]) { display:inline-flex; }
 .field-assist-trigger[hidden] { display:none; }
+.field-assist-trigger:hover { background:#cdf0e1; }
+.field-assist-trigger:focus-visible { outline:2px solid #08745d; outline-offset:2px; }
+.assist-mic { font:22px/1 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif; }
+.field-assist-trigger:has(.assist-label) .assist-mic { font-size:18px; }
+@media (max-width:389px) {
+  .field-assist-trigger .assist-label { display:none; }
+}
 
 /* Keep the focused field's action above the scrollable form, even with a short keyboard viewport. */
 .planner-quick-entry[open] { display: flex; flex-direction: column; overflow: hidden; }
@@ -20,22 +29,34 @@
 .planner-quick-entry[open] > .planner-form > .team-actions { bottom: 0; }
 
 dialog.field-assist {
-  box-sizing:border-box; width:min(94vw,30rem); max-height:88dvh; padding:20px; border:0;
+  box-sizing:border-box; width:min(94vw,30rem); max-height:90dvh; padding:clamp(14px,4vw,22px); border:0;
   border-radius:18px; margin:auto; line-height:1.55; background:white; color:#213d33; overflow:auto;
   overflow-wrap:anywhere; text-align:left;
 }
 .field-assist::backdrop { background:#122a2370; }
-.field-assist .assist-heading { display:flex; align-items:center; justify-content:space-between; }
+.field-assist .assist-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.field-assist .assist-heading button { flex:none; }
+.field-assist p { margin:.4rem 0 .75rem; font-size:14px; color:#4a655b; word-break:keep-all; }
+.field-assist p[role=alert] { color:#983529; }
 .field-assist h2 { font-size:1.15rem; margin:0; }
 .field-assist fieldset { padding:0; border:0; min-width:0; margin:12px 0; }
 .field-assist textarea, .field-assist input:not([type=checkbox]) {
   box-sizing:border-box; display:block; width:100%; min-width:0; margin:5px 0 10px;
-  padding:10px; border:1px solid #b8cdc6; border-radius:10px; font:inherit; color:inherit; background:#fff;
+  padding:10px; border:1px solid #b8cdc6; border-radius:10px; font:inherit; font-size:16px; font-weight:400; color:inherit; background:#fff;
 }
-.field-assist label { display:block; margin-top:12px; }
+.field-assist label { display:block; margin-top:12px; font-size:14px; font-weight:650; }
 .field-assist audio { width:100%; }
-.field-assist button { min-height:44px; padding:8px 12px; border:1px solid #d4ded8; border-radius:10px; cursor:pointer; }
-.field-assist .team-primary { background:#185846; color:white; }
+.field-assist button { min-height:44px; padding:8px 12px; border:1px solid #d4ded8; border-radius:10px; cursor:pointer; font-size:14px; font-weight:650; color:#165d49; background:white; }
+.field-assist .team-primary { width:100%; background:#086651; border-color:transparent; color:white; }
 .field-assist button:disabled { opacity:.55; }
-.field-assist .assist-consent { display:block; font-size:14px; margin:14px 0; }
-.field-assist .assist-consent input { width:auto; }
+.field-assist .assist-consent { display:flex; gap:9px; color:#425d52; font-size:14px; font-weight:400; margin:14px 0; cursor:pointer; word-break:keep-all; }
+.field-assist .assist-consent input { width:19px; height:19px; min-height:0; flex:none; margin:2px 0 0; accent-color:#086651; }
+.assist-voice { padding:12px; border-radius:14px; background:#edf8f3; text-align:center; }
+.assist-voice fieldset { margin:0; }
+.assist-voice legend { margin:0 auto 8px; font-size:13px; font-weight:650; color:#356053; }
+.assist-voice fieldset > button:first-of-type { color:white; background:#086651; border-color:transparent; border-radius:24px; padding-inline:20px; }
+.assist-voice fieldset > button:first-of-type::before { content:""; display:inline-block; width:10px; height:10px; border-radius:50%; background:currentColor; margin-right:8px; }
+.assist-voice[data-active] { background:#fff3ed; }
+.assist-voice[data-active] fieldset > button:first-of-type { background:#ad3926; }
+.assist-voice[data-active] fieldset > button:first-of-type::before { border-radius:2px; }
+.assist-voice p[role=status] { margin:8px 0 0; }

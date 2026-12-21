@@ -208,11 +208,11 @@ export function FriendsPage({ accountId, checkSession }: Props) {
           </div>}
         </div>)}
       </section>
-      {mobile ? room && <ChatDock label="친구 채팅" close={close}>{room}</ChatDock>
-        : <div className="friend-conversation">{room ?? <div className="friend-placeholder">
+      {room ? <ChatDock label="친구 채팅" close={close} inline={!mobile}>{room}</ChatDock>
+        : !mobile && <div className="friend-conversation"><div className="friend-placeholder">
           <span className="chat-symbol"><MobileIcon name="chat"/></span><h2>둘만의 대화</h2>
           <p>{contacts.length ? '왼쪽에서 대화할 친구를 선택하세요.' : '친구 요청이 수락되면 여기서 대화할 수 있어요.'}</p>
-        </div>}</div>}
+        </div></div>}
     </div>
     {adding && <AddFriend key={token ?? 'create'} {...{accountId,checkSession,token}} close={closeInvite}
       sent={() => { closeInvite(); notify('친구 요청을 보냈어요.'); query.reload(); }}/>}
