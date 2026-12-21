@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pendingWrite } from '../frontend/src/shared/api/pendingWrite.ts';
-import { empty, persistSketch, restoreSketch } from '../frontend/src/features/ai/sketchStorage.ts';
+import { clearAccountSketches, empty, persistSketch, restoreSketch, sketchKey } from '../frontend/src/features/ai/sketchStorage.ts';
 
 class Storage {
   map = new Map();
@@ -81,4 +81,38 @@ test('E21: failed draft persistence, quota recovery, corruption and expiry stay 
   }
   assert.equal(persistSketch(a,empty()),true);
   assert.equal(storage.length,0);
+});
+
+test('E21: cleanup covers personal and meeting drafts only for the deleted account', () => {
+  const storage = new Storage();
+  globalThis.localStorage = storage;
+  assert.equal(sketchKey('a'), 'shareroom.ink.a..');
+  assert.equal(sketchKey('a','m','room'), 'shareroom.ink.a.m.room');
+  const keep = [[sketchKey('ab'),'other'],[sketchKey('b','m','room'),'team'],['other.a','setting']];
+  for(const [key,value] of keep) storage.setItem(key,value);
+  storage.setItem(sketchKey('a'),'personal');
+  storage.setItem(sketchKey('a','m','room'),'{');
+  storage.setItem(sketchKey('a','m','room2'),'photo');
+  clearAccountSketches('');
+  clearAccountSketches('a.m');
+  assert.equal(storage.length,6);
+  clearAccountSketches('a');
+  clearAccountSketches('a');
+  assert.deepEqual([...storage.map],keep);
+});
+
+test('E21: blocked storage cannot interrupt sign-out or erase another account', () => {
+  const storage = new Storage();
+  globalThis.localStorage = storage;
+  const first = sketchKey('a'), other = sketchKey('b');
+  storage.setItem(first,'denied');
+  storage.setItem(sketchKey('a','m','room'),'removable');
+  storage.setItem(other,'keep');
+  const blocked = () => { throw new DOMException('Blocked','SecurityError'); };
+  storage.removeItem = key => key === first ? blocked() : storage.map.delete(key);
+  assert.doesNotThrow(() => clearAccountSketches('a'));
+  assert.deepEqual([...storage.map],[[first,'denied'],[other,'keep']]);
+  storage.key = blocked;
+  assert.doesNotThrow(() => clearAccountSketches('a'));
+  assert.deepEqual([...storage.map],[[first,'denied'],[other,'keep']]);
 });

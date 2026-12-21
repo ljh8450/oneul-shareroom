@@ -24,7 +24,7 @@ export async function pendingWrite(account: string, scope: string, body: string,
   }
   const transient = () => {
     remember(fallback, deadlines.get(fallback) ?? started + lifetime);
-    return { key: fallback, complete() { deadlines.delete(fallback); } };
+    return { key: fallback, recovered: false, complete() { deadlines.delete(fallback); } };
   };
   try {
     const storage = window.sessionStorage;
@@ -51,7 +51,7 @@ export async function pendingWrite(account: string, scope: string, body: string,
     const expires = previous?.expires ?? deadlines.get(key) ?? now + lifetime;
     remember(key, expires);
     if (!previous) storage.setItem(id, JSON.stringify({ key, expires }));
-    return { key, complete() {
+    return { key, recovered: !!previous && key !== fallback, complete() {
       deadlines.delete(key);
       try {
         if (JSON.parse(storage.getItem(id) ?? 'null')?.key === key) storage.removeItem(id);

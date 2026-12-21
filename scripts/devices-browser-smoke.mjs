@@ -134,6 +134,121 @@ async function storage({tab,signIn,address,expire}) {
   assert.equal((await stored()).length,1);
   assert.equal((await jobs()).length,1);
   console.log('PASS E21 logout, other account, expired session, same account recovery, local erase server jobs=1');
+  await deletedDraft({tab,signIn,address,stored,jobs});
+}
+
+async function deleteFixture(profile,address,account,unchanged) {
+  assert.equal(new URL(address).hostname,'127.0.0.1');
+  await profile.goto(address+'/profile');
+  assert.equal((await (await profile.request.get(address+'/api/me')).json()).displayName,'반복 모임 검증 '+account);
+  const settings=profile.getByRole('region',{name:'내 데이터',exact:true});
+  const path=address+'/api/me/data-requests';
+  const requested=profile.waitForResponse(r=>r.url()===path && r.request().method()==='POST');
+  await button(settings,'계정 삭제 요청').click();
+  const pending=await (await requested).json();
+  assert.equal(pending.status,'PENDING');
+  const url=path+'/'+pending.id+'/confirm';
+  await button(settings,'삭제 확인').click();
+  const dialog=profile.getByRole('dialog',{name:'계정을 삭제할까요?'});
+  await dialog.getByText(/이 브라우저에 저장한 내 필기.*저장소 접근이 차단.*다른 기기/).waitFor();
+  const submit=button(dialog,'계정 영구 삭제');
+  if(unchanged) {
+    await unchanged();
+    // Failures are injected only for the confirmation URL. The final completion uses PostgreSQL.
+    await profile.route(url,route=>route.fulfill({status:403,json:{code:'FORBIDDEN'}}),{times:1});
+    await submit.click();
+    await dialog.getByRole('alert').waitFor();
+    await unchanged();
+    await profile.route(url,route=>route.fulfill({json:{...pending,status:'BLOCKED'}}),{times:1});
+    await submit.click();
+    await settings.getByText('계정 삭제 · 팀장 위임 필요',{exact:true}).waitFor();
+    await unchanged();
+    await profile.reload();
+    await button(settings,'삭제 확인').click();
+  } else {
+    await profile.evaluate(()=>{
+      Object.defineProperty(window,'localStorage',{configurable:true,get(){
+        throw new DOMException('Synthetic storage denial','SecurityError');
+      }});
+    });
+  }
+  const confirmed=profile.waitForResponse(r=>r.url()===url && r.request().method()==='POST');
+  await submit.click();
+  const response=await confirmed;
+  assert.equal(response.status(),200);
+  assert.equal((await response.json()).status,'COMPLETED');
+  await profile.getByRole('status').filter({hasText:'계정을 삭제했어요.'}).waitFor();
+}
+
+async function deletedDraft({tab,signIn,address,stored,jobs}) {
+  const me=async()=>tab.request.get(address+'/api/me');
+  const owner=await (await me()).json();
+  assert.equal(owner.displayName,'반복 모임 검증 E');
+  const [oldJob]=await jobs();
+  const status=address+'/api/ai/jobs/'+oldJob.id+'/status';
+  assert.equal((await tab.request.get(status)).status(),200);
+  // E has a stroke at the top and bottom. F already has one in the middle.
+  const bands=()=>canvas(tab).evaluate(surface=>{
+    const pixels=surface.getContext('2d').getImageData(0,0,900,600).data;
+    const found=[false,false,false];
+    for(let i=0;i<pixels.length;i+=4) {
+      if(pixels[i+3] && pixels[i]<200) found[Math.floor(i/(4*900*200))]=true;
+    }
+    return found;
+  });
+  await draw(tab,.25);
+  await draw(tab,.75);
+  assert.deepEqual(await bands(),[true,false,true]);
+  const prefix='shareroom.ink.'+owner.id+'.';
+  const before=await stored();
+  const mine=before.find(item=>item.key===prefix+'.');
+  const others=before.filter(item=>!item.key.startsWith(prefix));
+  assert.equal(others.length,1);
+  await tab.evaluate(({key,value})=>localStorage.setItem(key,JSON.stringify(value)),
+    {key:prefix+'member.meeting',value:mine.value});
+  const original=await stored();
+  assert.equal(original.length,3);
+  const profile=await tab.context().newPage();
+  profile.setDefaultTimeout(12000);
+  await deleteFixture(profile,address,'E',async()=>assert.deepEqual(await stored(),original));
+  await canvas(tab).waitFor({state:'detached'});
+  await tab.getByRole('link',{name:'Google로 로그인'}).waitFor();
+  assert.equal((await me()).status(),401);
+  assert.equal((await tab.request.get(status)).status(),401);
+  assert.deepEqual(await stored(),others);
+  await profile.close();
+  await signIn(tab,'repeat-e');
+  await tab.getByText('Google 로그인을 완료하지 못했어요. 다시 시도해 주세요.').waitFor();
+  assert.equal((await me()).status(),401);
+  assert.equal(await canvas(tab).count(),0);
+  for(const account of ['repeat-f','repeat-d']) {
+    await signIn(tab,account);
+    await button(tab,'로그아웃').waitFor();
+    assert.notEqual((await (await me()).json()).id,owner.id);
+    await tab.goto(address+'/today');
+    await sketch(tab);
+    await drawn(tab,account==='repeat-f');
+    assert.deepEqual(await bands(),[false,account==='repeat-f',false]);
+    assert.equal((await jobs()).length,0);
+    assert.equal((await tab.request.get(status)).status(),404);
+    if(account==='repeat-f') {
+      await button(tab,'로그아웃').click();
+      await tab.getByText('로그아웃했어요.').waitFor();
+      assert.deepEqual(await stored(),others);
+    }
+  }
+  console.log('PASS E21 PENDING/403/BLOCKED unchanged, deletion=COMPLETED sibling_canvas=detached relogin=401'+
+    ' other_job=404 own_or_empty=2 old_ink_keys=2->0 other_keys=1->1');
+  await draw(tab,.3);
+  const denied=await stored();
+  assert.equal(denied.length,2);
+  await deleteFixture(tab,address,'D');
+  assert.equal((await me()).status(),401);
+  await tab.reload();
+  await tab.getByRole('link',{name:'Google로 로그인'}).waitFor();
+  assert.deepEqual(await stored(),denied);
+  assert.equal(await canvas(tab).count(),0);
+  console.log('PASS E21 injected SecurityError deletion=COMPLETED session=401 denied_ink_keys=1 other_keys=1');
 }
 
 export async function exerciseDevices({page,signIn,address,oidc,expire}) {

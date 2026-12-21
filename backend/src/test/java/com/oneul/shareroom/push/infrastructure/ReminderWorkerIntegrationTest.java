@@ -1,6 +1,9 @@
 package com.oneul.shareroom.push.infrastructure;
 
 import java.io.IOException;
+import java.net.ConnectException;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
@@ -23,6 +26,8 @@ import com.oneul.shareroom.push.application.ReminderWorker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -466,6 +471,32 @@ class ReminderWorkerIntegrationTest {
     }
 
     @Test
+    @org.springframework.transaction.annotation.Transactional
+    void personalConnectionFailureUsesTheExistingOneMinuteRetry() {
+        var device = fixture(NOW.plusSeconds(300));
+        var event = UUID.randomUUID();
+        jdbc.update("INSERT INTO personal_events(id,owner_id,title,starts_at) VALUES(?,?,'fixture',?)",
+                event, device.account(), Timestamp.from(NOW.plusSeconds(120)));
+        var reminder = personal.set(device.account(), PersonalReminders.Kind.PERSONAL_EVENT, event, true, NOW.plusSeconds(10));
+        var calls = new AtomicInteger();
+        var worker = new PersonalPushWorker(personalJobs, new WebPushSender(PUBLIC_KEY, PRIVATE_KEY, SUBJECT, json, clock, request -> {
+            if (calls.incrementAndGet() == 1) throw new ConnectException("refused");
+            return new WebPushSender.Response(201,null);
+        }));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(10));
+        worker.poll();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(70).minusNanos(1000));
+        worker.poll();
+        assertThat(calls).hasValue(1);
+        when(clock.instant()).thenReturn(NOW.plusSeconds(70));
+        worker.poll();
+        worker.poll();
+        assertThat(calls).hasValue(2);
+        assertThat(jdbc.queryForObject("SELECT outcome FROM personal_reminder_deliveries WHERE reminder_id=?",
+                String.class, reminder.id())).isEqualTo("ACCEPTED");
+    }
+
+    @Test
     void lateGoneDoesNotRevokeARefreshedDevice() {
         var f = fixture(NOW.plusSeconds(300));
         var event = UUID.randomUUID();
@@ -604,6 +635,43 @@ class ReminderWorkerIntegrationTest {
         basic.poll();
         assertThat(job(f).status()).isEqualTo("ACCEPTED");
         assertThat(job(f).attempts()).isOne();
+    }
+
+    @ParameterizedTest(name = "roleConnection-{index}")
+    @ValueSource(booleans = {true,false})
+    @org.springframework.transaction.annotation.Transactional
+    void lateBasicReminderRunsOnlyIfTheRoleNoticeDefinitelyFailedToConnect(boolean unsent) {
+        var f = fixture(NOW.plusSeconds(600));
+        UUID team = jdbc.queryForObject("SELECT team_id FROM meetings WHERE id=?", UUID.class, f.meeting());
+        jdbc.update("INSERT INTO team_notice_policies(team_id,scope,role_since) VALUES(?,'ALL',nextval('team_notice_generation'))", team);
+        jdbc.update("INSERT INTO team_notice_choices(membership_id,role_since) VALUES(?,nextval('team_notice_generation'))", f.membership());
+        locks.setPreference(team, f.meeting(), f.membership(), f.account(), false, NOW);
+        assertThat(automation.publishNext()).isTrue();
+        var notices = new AtomicInteger();
+        var role = new NoticePushWorker(noticeJobs,
+                new WebPushSender(PUBLIC_KEY, PRIVATE_KEY, SUBJECT, json, clock, request -> {
+                    notices.incrementAndGet();
+                    if (unsent) throw new HttpConnectTimeoutException("no connection");
+                    throw new HttpTimeoutException("response lost");
+                }));
+        role.poll();
+        role.poll();
+        assertThat(notices).hasValue(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT status || '/' || error_code FROM notice_delivery_attempts WHERE subscription_id=?
+                """, String.class, f.subscription())).isEqualTo(unsent ? "FAILED/CONNECTION_FAILED" : "UNKNOWN/NETWORK_ERROR");
+
+        locks.setPreference(team, f.meeting(), f.membership(), f.account(), true, NOW);
+        var deliveries = new AtomicInteger();
+        var basic = worker(request -> {
+            deliveries.incrementAndGet();
+            return new WebPushSender.Response(201, null);
+        });
+        basic.poll();
+        basic.poll();
+        assertThat(deliveries).hasValue(unsent ? 1 : 0);
+        assertThat(job(f).status()).isEqualTo(unsent ? "ACCEPTED" : "CANCELED");
+        if (!unsent) assertThat(job(f).error()).isEqualTo("ROLE_NOTICE_UNKNOWN");
     }
 
     @Test
@@ -859,6 +927,44 @@ class ReminderWorkerIntegrationTest {
             assertThat(registry.get("shareroom.push.interaction.unconfirmed").gauge().value()).isOne();
             assertThat(registry.get("shareroom.push.backlog").tag("queue","interaction").gauge().value()).isZero();
         } finally { registry.close(); }
+    }
+
+    @ParameterizedTest(name = "interactionConnection-{index}")
+    @ValueSource(ints = {0,1,4})
+    @org.springframework.transaction.annotation.Transactional
+    void interactionRetriesOnlyKnownConnectionFailuresWithinFourAttempts(int failures) {
+        var author = fixture(NOW.plusSeconds(90));
+        var recipient = fixture(NOW.plusSeconds(90));
+        var event = UUID.randomUUID();
+        jdbc.update("INSERT INTO friendships(id,sender,recipient,created_at) VALUES(?,?,?,now())",
+                event, author.account(), recipient.account());
+        var calls = new AtomicInteger();
+        var fake = new WebPushSender(PUBLIC_KEY, PRIVATE_KEY, SUBJECT, json, Clock.systemUTC(), request -> {
+            int attempt = calls.incrementAndGet();
+            if (failures == 0) throw new IOException("response lost");
+            if (attempt <= failures) throw new ConnectException("refused");
+            return new WebPushSender.Response(201, null);
+        });
+        var worker = new com.oneul.shareroom.push.application.InteractionPushWorker(jdbc, fake);
+        int expected = failures == 0 ? 1 : Math.min(failures+1, 4);
+        for (int i=1; i<=expected; i++) {
+            worker.poll();
+            worker.poll();
+            assertThat(calls).hasValue(i);
+            if (i < expected) {
+                assertThat(jdbc.queryForObject("""
+                        SELECT attempts=? AND pending AND isfinite(ready_at) AND ready_at>now()
+                        FROM interaction_push WHERE event_id=?
+                        """,Boolean.class,i,event)).isTrue();
+                jdbc.update("UPDATE interaction_push SET ready_at=now() WHERE event_id=?", event);
+            }
+        }
+        new com.oneul.shareroom.push.application.InteractionPushWorker(jdbc, fake).poll();
+        assertThat(calls).hasValue(expected);
+        assertThat(jdbc.queryForObject("""
+                SELECT attempts=? AND NOT pending AND isfinite(ready_at)=?
+                FROM interaction_push WHERE event_id=?
+                """,Boolean.class,expected,failures!=0,event)).isTrue();
     }
 
     private Fixture fixture(Instant startsAt) {

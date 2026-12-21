@@ -168,6 +168,7 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
   const [preview, setPreview] = useState(false);
   const [assistField, setAssistField] = useState<HTMLTextAreaElement | null>(null);
   const [failedWhileTyping, setFailedWhileTyping] = useState(false);
+  const [recovered, setRecovered] = useState<'same' | 'expired' | null>(null);
   const [unread, setUnread] = useState(false);
   const [minimized, minimize] = useState(false);
   const action = useTeamAction(checkSession);
@@ -229,12 +230,12 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
   }, [text, preview]);
 
   const busy = !catalog.data || paused || action.busy;
-  const disabled = busy || failedWhileTyping;
+  const disabled = busy || failedWhileTyping || !!recovered;
   const hasDraft = !!text.trim() || !!file;
   const tooLong = text.length > 4000 || (text.length > 2000 && Array.from(text).length > 2000);
   const assist = () => setAssistField(input.current);
   function submit(retryPrevious = false) {
-    if (busy || readOnly || (!retryPrevious && (!hasDraft || failedWhileTyping || tooLong))) return;
+    if (busy || readOnly || (!retryPrevious && (!hasDraft || failedWhileTyping || recovered || tooLong))) return;
     if (!retryPrevious) {
       if (pending.current?.text !== text || pending.current.file !== file)
         pending.current = { text, file, key: crypto.randomUUID() };
@@ -255,8 +256,17 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
       try {
         const intent = await pendingWrite(accountId, path, draft.text, draft.key, draft.file);
         if (signal.aborted) return;
+        const changed = intent.key !== draft.key;
         draft.key = intent.key;
         draft.discard = intent.complete;
+        // After a reload identical text can be either a retry or a new reply.
+        // Wait for a choice before sending either request.
+        if (intent.recovered || (retryPrevious && changed)) {
+          setFailedWhileTyping(false);
+          setRecovered(intent.recovered ? 'same' : 'expired');
+          return;
+        }
+        setRecovered(null);
         await write(draft.file ? path + '/files' : path, accountId, signal, {
           method: 'POST', headers: { 'Idempotency-Key': intent.key }, body,
         });
@@ -340,6 +350,24 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
     </div>
     {notice && <div className="chat-notice">{notice}</div>}
     {action.busy && <div className="chat-count" role="status">보내는 중…</div>}
+    {recovered && pending.current && !readOnly && !closed && <div className="chat-retry" role="group" aria-label="같은 메시지 확인">
+      <span>{recovered === 'same' ? '같은 내용의 전송 결과를 확인하지 못했어요.' : '이전 요청의 재시도 시간이 지났어요.'}</span>
+      <span>{pending.current.file?.name || pending.current.text}</span>
+      {recovered === 'same' && <button type="button" className="chat-link" disabled={busy}
+        onClick={() => submit(true)}>이전 요청 재시도</button>}
+      <button type="button" className="chat-link" disabled={busy} onClick={() => {
+        if (!pending.current) return;
+        pending.current.discard?.();
+        pending.current.key = crypto.randomUUID();
+        setRecovered(null);
+        submit(true);
+      }}>새로 보내기</button>
+      <button type="button" className="chat-link" disabled={busy} onClick={() => {
+        pending.current?.discard?.();
+        pending.current = null;
+        setRecovered(null);
+      }}>버리기</button>
+    </div>}
     {failedWhileTyping && pending.current && <div className="chat-retry">
       <span>보내지 못한 메시지 · {pending.current.file?.name || pending.current.text}</span>
       <button type="button" className="chat-link" disabled={busy} onClick={() => submit(true)}>다시 보내기</button>
@@ -378,7 +406,7 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
           : <button type="button" className="chat-mic" disabled={disabled} aria-label="받아쓰기 · AI" title="받아쓰기 · AI"
               aria-haspopup="dialog" onClick={assist}><MobileIcon name="microphone" /></button>}
       </div>
-      {text.length > 1750 && <div className="chat-count">{text.length} / 2000</div>}
+      {text.length > 1750 && <div className="chat-count">{Array.from(text).length} / 2000</div>}
     </form>}
     {assistField && !readOnly && !closed && <FieldReview chat accountId={accountId} field={assistField}
       close={() => { setAssistField(null); requestAnimationFrame(() => input.current?.focus({ preventScroll: true })); }}/>}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { SeoulDate, fromInputTime, toInputTime } from '../../shared/ui/SeoulDate';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { AudioCapture, InkCapture } from './AiCapture';
+import { sketchKey } from './sketchStorage';
 import type { InkInput } from './AiCapture';
 import { getAttachments } from '../meeting/catalogApi';
 import { getMinutes } from '../meeting/meetingApi';
@@ -90,7 +91,7 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
   const consentEpoch=useRef('');
   const writeRequest = useMemo(() => createAiWriter(accountId), [accountId]);
   const agreement = recordingConsentPath(teamId, meetingId);
-  const inkKey=['shareroom.ink',accountId,memberId,meetingId].join('.');
+  const inkKey=sketchKey(accountId,memberId,meetingId);
   useEffect(()=>{
     if (!date) return;
     const ctrl = new AbortController();

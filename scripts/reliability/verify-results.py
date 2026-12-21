@@ -47,6 +47,13 @@ REQUIRED = {
     "AiReliabilityTest.acrossMidnightRechecksNewBudgetAndResumesAtGeneration",
     "AiReliabilityTest.assetCountAndSizeBoundariesAreIndependent",
     "PushDispatcherTest.slowProviderCoalescesTicksButOtherQueuesCanFinish",
+    "WebPushSenderTest.onlyDefiniteConnectionFailuresBeforeBodySubscriptionAreKnownUnsent",
+    "ReminderWorkerIntegrationTest.personalConnectionFailureUsesTheExistingOneMinuteRetry",
+    "ReminderWorkerIntegrationTest.roleConnection-1",
+    "ReminderWorkerIntegrationTest.roleConnection-2",
+    "ReminderWorkerIntegrationTest.interactionConnection-1",
+    "ReminderWorkerIntegrationTest.interactionConnection-2",
+    "ReminderWorkerIntegrationTest.interactionConnection-3",
     "ReminderWorkerIntegrationTest.interactionDispatchSeparatesExpiryDeviceAcceptanceAndMissingSamples",
 }
 JOURNEYS = dict(today=35, personalWrite=20, teamRead=15, chat=10, notifications=10,

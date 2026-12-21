@@ -168,6 +168,32 @@ async function checkRotationAndRetry(tab,button) {
   assert.deepEqual(bodies.slice(3),['세 번째 문장','세 번째 문장']);
   assert.ok(keys[3] && keys[4] && keys[3] !== keys[4]);
   console.log('PASS explicitly discarded draft does not suppress a new identical message');
+  for (const choice of ['이전 요청 재시도','새로 보내기']) {
+    const lost=Promise.withResolvers(),confirmed=Promise.withResolvers();
+    responses.push(lost,confirmed);
+    const start=keys.length;
+    await editor.fill('네');
+    await button('채팅 보내기').click();
+    lost.resolve(503);
+    await tab.locator('.chat-error').waitFor();
+    await tab.goto('https://qa.invalid/friends');
+    await tab.locator('.friend-contact').first().click();
+    await editor.fill('네');
+    await button('채팅 보내기').click();
+    const options=tab.getByRole('group',{name:'같은 메시지 확인'});
+    await options.waitFor();
+    assert.equal(keys.length,start+1,'no POST before an explicit choice');
+    await editor.fill('다음 답장');
+    await options.getByRole('button',{name:choice,exact:true}).click();
+    confirmed.resolve(204);
+    await options.waitFor({state:'hidden'});
+    await checkAction(tab,true);
+    assert.equal(keys.length,start+2);
+    assert.equal(keys[start]===keys[start+1],choice==='이전 요청 재시도');
+    assert.deepEqual(bodies.slice(start),['네','네']);
+    assert.equal(await editor.inputValue(),'다음 답장');
+  }
+  console.log('PASS identical chat after re-entry waits for retry or new intent and preserves the following reply');
   const emoji = '😀'.repeat(2000);
   await editor.fill(emoji);
   assert.equal(await editor.inputValue(),emoji);

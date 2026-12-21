@@ -1,4 +1,5 @@
 import { AnalyticsSettings } from './AnalyticsConsent';
+import { clearAccountSketches } from '../ai/sketchStorage';
 import { useRef, useState } from 'react';
 import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
 import { SeoulDate } from '../../shared/ui/SeoulDate';
@@ -97,13 +98,17 @@ export function DataSettings({ accountId, active, checkSession, accountDeleted }
       요청 상태 새로고침
     </button>
     {confirming && <ConfirmationDialog title="계정을 삭제할까요?"
-      description="개인 기록과 첨부가 삭제되고 모든 기기에서 로그아웃돼요. 회차에 올린 첨부와 팀 기록은 팀에 남아요."
+      description={<>개인 기록과 첨부가 삭제되고 모든 기기에서 로그아웃돼요. 회차에 올린 첨부와 팀 기록은 팀에 남아요.<br />
+        삭제가 완료되면 이 브라우저에 저장한 내 필기와 사진 초안도 지워요.
+        저장소 접근이 차단됐거나 다른 기기나 브라우저에 저장한 초안은 남을 수 있어요.</>}
       button="계정 영구 삭제" busy={action.busy} error={action.error} close={() => setConfirming(null)}
       confirm={event => {
         event.preventDefault();
         void action.run(async signal => {
           const response = await write(path + '/' + confirming.id + '/confirm', accountId, signal, { method: 'POST' });
           const result: DataRequest = await response.json();
+          if (result.kind !== 'DELETE' || result.id !== confirming.id) throw new Error('Unexpected deletion response.');
+          if (result.status === 'COMPLETED') clearAccountSketches(accountId);
           if (signal.aborted) return;
           setConfirming(null);
           if (result.status === 'COMPLETED') accountDeleted();

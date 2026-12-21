@@ -23,7 +23,28 @@
 - **통과**. 손상된 JSON, 만료된 시각, 캔버스를 벗어난 영역은 표시하지 않고 다시 열 때 정리했다. 저장한 초안을 AI에 제출한 뒤 첫 성공 응답만 502로 바꿨다. 두 요청이 같은 멱등 키를 사용했고 서버 작업은 1건이었다.
 - **통과**. 명시적 로그아웃과 세션 만료를 별도로 실행했다. 다른 계정으로 들어가면 빈 필기가 표시되고 이전 계정의 서버 작업은 보이지 않았다. 같은 계정으로 돌아오면 기한 안의 필기와 서버 작업 1건이 보였다. 기기 원본 삭제 후에도 서버 작업은 유지됐다. 팀에서 제외된 계정의 통화 탭과 비통화 탭에서 모두 필기 캔버스가 사라졌다. 같은 회차를 다시 열어도 표시되지 않았다.
 
-기기 필기는 마지막 변경 후 30일 동안 계정·멤버십·회차 키로 분리한다. 로그아웃 시 일괄 삭제하는 동작은 명세에 없어 같은 계정의 재진입 복구를 유지했다. 브라우저 저장소에는 원문이 남을 수 있다. 이 검증의 노출 0건은 앱 화면과 계정 권한에 관한 결과다. 공용 기기에서는 로그아웃 전 기기 원본을 지우도록 안내한다.
+기기 필기는 계정·멤버십·회차별로 분리한다. 일반 로그아웃 뒤 같은 계정으로 돌아오면 마지막 변경 후 30일 이내의 유효한 필기를 복원한다. 공용 기기에서는 로그아웃 전에 기기 원본을 지우는 편이 안전하다.
+
+### 계정 삭제 후 같은 브라우저에서 재진입
+
+2026-12-22에 [추가 시나리오](../../scripts/devices-browser-smoke.mjs)를 모의 로그인과 전용 V48 DB로 실행했다. Chrome의 동일한 저장소에서 E의 두 선은 상단·하단에, F의 한 선은 중앙에 그렸다. D는 빈 상태에서 시작했다. 900×600 캔버스를 높이 200픽셀씩 나누어 각 구간에 선이 있는지 검사했다.
+
+**수정 전**에는 E의 계정을 삭제해도 이 브라우저에 개인 필기 키 1개가 남았다. 앱에서 다른 계정이 볼 수 없더라도 원문은 기기에 남는 문제였다.
+
+**수정 후**에는 [영구 삭제 확인](../../frontend/src/features/account/DataSettings.tsx) 응답의 요청 ID와 종류가 일치하고 상태가 `COMPLETED`일 때만 [이 계정의 필기 키](../../frontend/src/features/ai/sketchStorage.ts)를 정리한다. 기존 개인·회차 형식을 유지했다. 재시험에는 E의 실제 캔버스 입력과 별도로 합성 회차 키 1개를 추가했다.
+
+| 확인한 동작 | 결과 |
+| --- | --- |
+| 삭제 전 로그아웃과 같은 계정 복귀 | E의 유효한 초안과 서버 작업 1건을 복원했다. 기기 원본만 지운 후 서버 작업 상태 조회는 200이었다. 그 뒤 E의 두 선을 새로 그렸다. |
+| E의 삭제 요청 대기 및 거절 | 서버의 `PENDING` 응답 후, 이어서 Playwright로 주입한 HTTP 403과 `BLOCKED` 응답 후에도 본인 2개와 F 1개의 저장값이 그대로였다. |
+| E의 다른 탭에서 영구 삭제 확정 | 테스트 서버에서 200과 `COMPLETED`를 받았다. E의 키는 2→0개, F의 키는 1→1개였다. 기존 필기 탭의 캔버스가 사라졌고 세션과 작업 상태 조회는 401이었다. |
+| 삭제한 E로 다시 로그인 시도 | 로그인 실패 안내가 표시됐다. 계정 조회 401, 캔버스 0개였다. |
+| F로 로그인 후 로그아웃하고 D로 로그인 | F는 중앙선만 복원했고 D는 빈 화면이었다. 두 계정 모두 E의 상단·하단 필기 노출 0건, 서버 작업 목록 0건, E의 작업 상태 조회 404였다. |
+| D의 필기 저장 후 저장소 접근 차단 | 삭제 확인 직전 `localStorage`에 `SecurityError`를 주입했다. 서버 삭제는 `COMPLETED`, 계정 조회는 401이었다. 새로고침 후 D와 F의 키는 각각 1개 남았고 로그인 화면에 필기는 보이지 않았다. |
+
+확인 대화상자에는 이 브라우저의 필기 정리와 저장소 차단·다른 기기의 한계를 안내한다. 저장소 접근 차단, 다른 기기·브라우저, 오프라인 상태의 탭, 삭제 완료 응답 유실은 이 화면에서 정리를 보장할 수 없다. 다른 탭이 동시에 다시 쓰는 경우도 미검증이다. 30일 만료 검사는 해당 키를 다시 읽을 때 동작하므로 만료 시각에 물리 삭제가 보장되지는 않는다.
+
+수정 후 별도 Vite 출력으로 실행한 Chrome 통합 시험 1건이 87.533초에 통과했다. [Node 회귀 시험](../../scripts/retry-storage.test.mjs) 5건도 통과했다. 그중 E21은 3건으로 기존 키 형식, 접두사가 같은 계정 ID 구분, 잘못된 계정 값, 부분 삭제 실패와 저장소 열거 거절을 검사했다.
 
 ## 재실행
 
@@ -35,6 +56,8 @@ Set-Location frontend
 npm run build
 Set-Location ../backend
 $env:SHAREROOM_DEVICE_SMOKE='1'
+$env:SHAREROOM_AI_WORKER_ENABLED='false'
+$env:SHAREROOM_AI_BASE_URL='http://127.0.0.1:1'
 $env:SHAREROOM_PLAYWRIGHT_MODULE='C:/path/to/playwright-core/index.mjs'
 $env:SHAREROOM_TEAM_BROWSER_SMOKE=(Resolve-Path ../scripts/team-browser-smoke.mjs).Path
 $env:SHAREROOM_MEDIA_STUN_URLS=''
@@ -44,7 +67,7 @@ $env:SHAREROOM_MEDIA_RELAY_ONLY='false'
 ./gradlew.bat --offline test --tests 'com.oneul.shareroom.auth.OidcSessionIntegrationTest.runsTeamAcceptanceInChromeWithMockOidcAndPostgres' --rerun-tasks
 ~~~
 
-동시 빌드를 피하려고 이 실행에서는 별도 Vite 출력 폴더를 SHAREROOM_DEVICE_DIST로 전달했다. [시나리오와 판정](../../scripts/devices-browser-smoke.mjs), [가상 미디어 계측](../../scripts/meeting-media-browser-smoke.mjs), [기기 보관 정책](../../frontend/src/features/ai/sketchStorage.ts)을 참고한다.
+다른 Vite 출력 폴더를 사용할 때는 SHAREROOM_DEVICE_DIST로 절대 경로를 전달한다. 계정 삭제 시험에서는 AI 작업 저장과 조회만 사용하고 외부 전송 작업자를 껐다. [시나리오와 판정](../../scripts/devices-browser-smoke.mjs), [가상 미디어 계측](../../scripts/meeting-media-browser-smoke.mjs), [기기 보관 정책](../../frontend/src/features/ai/sketchStorage.ts)을 참고한다.
 
 ## 실기기 미실행
 

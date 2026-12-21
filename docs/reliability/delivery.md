@@ -61,8 +61,22 @@
 - 모임·공지 발송은 1초, 상호작용은 2초, 개인은 5초마다 확인한다. 프로세스당 큐별 실행 1개, 총 4개이며 이미 실행 중이면 추가 작업을 쌓지 않는다. 종료 시 새 확인을 중단하고 8초 후 남은 실행에 인터럽트를 보낸다. 외부 요청 제한은 5초다.
 - 모임은 기존 30초 임대와 토큰으로 이전 작업자의 결과를 막는다. 임대 만료와 일시 오류 재시도는 공급자 중복 접수 가능성이 남는다. 개인·공지의 결과 미확인은 재발송하지 않는다. 모든 큐에서 공급자 접수와 기기 표시를 분리한다.
 - 상호작용은 후보를 최대 12건 조회하고 전송 직전 현재 이벤트·미열람·기기 등록 버전·권한·시도 수를 재확인해 한 기기씩 승인한다. 승인 전 중단은 다음 확인에서 재개한다. 승인 후 응답 유실이나 중단은 V48의 `pending=false`와 `ready_at='infinity'`로 남기며 자동 재전송하지 않는다. 공급자 도달 전 중단됐다면 기기 알림이 누락될 수 있다. 사용자는 앱 받은함에서 미열람을 확인할 수 있다. 새 이벤트는 이전 상태를 대체한다.
-- 일시 거절은 5·10·20초와 공급자 `Retry-After` 중 긴 지연을 적용해 24시간 안에 최대 4회까지 시도한다. 읽음이나 이벤트 교체 후 도착한 응답이 새 대기를 덮지 않는다. 이전 버전에서 시도 4회가 끝나 대기 시각을 지난 행도 미확인 수에 포함한다.
+- 상호작용의 일시 거절과 전송 전 연결 실패는 5·10·20초와 공급자 `Retry-After` 중 긴 지연을 적용해 24시간 안에 최대 4회까지 시도한다. 읽음이나 이벤트 교체 후 도착한 응답이 새 대기를 덮지 않는다. 이전 버전에서 시도 4회가 끝나 대기 시각을 지난 행도 미확인 수에 포함한다.
 - `ReminderWorkerIntegrationTest`에서 임대 만료 직후 1µs, 개인 정각·만료와 배치 20건, 두 작업자, 재기동, 최신 이벤트와 기기 변경, 부분 접수와 사라진 기기, 마지막 시도 중단, V47→V48 친구 요청 수신자를 확인했다. `ServiceReliabilityTest`의 소규모 환경은 메시지 10건 뒤 0·1·2대 대상과 늦은 읽음 404, 현재 읽음 204를 대조한다. B20~22·B34~35와 E12~15의 서버 경로에 해당한다.
+
+### 전송 전 연결 실패와 응답 유실
+
+[발송기](../../backend/src/main/java/com/oneul/shareroom/push/infrastructure/WebPushSender.java)는 HTTP 클라이언트가 아직 암호화된 본문을 요청하지 않았고 최상위 예외가 `HttpConnectTimeoutException`, `ConnectException`, `UnknownHostException`인 경우에만 `CONNECTION_FAILED`를 반환한다. 본문 구독이 한 번이라도 시작됐으면 같은 예외도 `NETWORK_ERROR`로 남긴다. 일반 I/O 오류와 읽기 시간 초과, 다른 예외에 감싸진 연결 오류도 미확인이다. 예외 메시지로 전송 여부를 추정하지 않는다.
+
+| 모의 조건 | 전송 전 연결 실패 | 전송 결과 미확인 |
+| --- | --- | --- |
+| 역할 공지 후 같은 기기의 기본 알림을 켬 | 공지 FAILED, 기본 알림 1회 접수 | 공지 UNKNOWN, 기본 알림 취소·추가 전송 0건 |
+| 상호작용 | 한 번 실패 뒤 다음 시도에서 접수, 계속 실패하면 4회 종료 | 최초 1회 뒤 작업자를 다시 만들어도 추가 전송 0건 |
+| 개인 알림 | 60초가 되기 1µs 전까지 대기, 60초에 재시도 1회 접수 | UNKNOWN, 추가 전송 0건 |
+
+[단위 시험](../../backend/src/test/java/com/oneul/shareroom/push/infrastructure/WebPushSenderTest.java)과 [PostgreSQL 통합 시험](../../backend/src/test/java/com/oneul/shareroom/push/infrastructure/ReminderWorkerIntegrationTest.java)에서 이 구분을 검증했다. 수정 전 새 시험 6건 중 4건이 실패했다. 역할 공지 연결 시간 초과가 UNKNOWN으로 남고 상호작용이 재시도 대기로 돌아오지 않았다. 수정 후 같은 6건이 통과했다. 상호작용 재시도는 대기 시각이 미래임을 확인한 뒤 DB에서 도래시켰다. 연결 실패와 응답 유실은 전송 어댑터로 모의했다. 실제 공급자·기기·프록시의 예외 형태는 검증하지 않았다.
+
+개인 알림의 연결 실패 시험을 추가하고 발송기 4건·작업자 31건·발송 분리 1건을 함께 실행해 36건 모두 통과했다. 임시 DB 복원 후 발송 시험도 포함했다. 일반 모임 알림은 기존 정책대로 시작 시각까지 네트워크 오류를 재시도한다. 위 표의 역할 공지 미확인에 따른 기본 알림 취소와 구분한다.
 
 ## 기한을 지난 미발송 행
 
@@ -85,6 +99,8 @@ Docker가 실행되고 PostgreSQL 및 Prometheus 이미지가 준비된 환경�
 
 ```sh
 cd backend
+SHAREROOM_RECOVERY_DRILL=1 ./gradlew --offline test \
+  --tests '*WebPushSenderTest' --tests '*ReminderWorkerIntegrationTest' --tests '*PushDispatcherTest'
 SHAREROOM_PUSH_COMPARISON=1 SHAREROOM_RECOVERY_DRILL=1 ./gradlew --offline test \
   --tests '*PushDispatcherTest' --tests '*PushSchedulerComparisonTest' \
   --tests '*ApiStorageDiagnosticsTest' --tests '*MeetingFailureQueueTest' \

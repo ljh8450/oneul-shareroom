@@ -4,6 +4,31 @@ export type Sketch = { strokes: Point[][]; photo: string; area: Area | null };
 export const empty = (): Sketch => ({ strokes: [], photo: '', area: null });
 const ttl = 30 * 86_400_000;
 
+function accountSketchPrefix(accountId: string) {
+  return 'shareroom.ink.' + accountId + '.';
+}
+
+export function sketchKey(accountId: string, memberId?: string, meetingId?: string): string {
+  return accountSketchPrefix(accountId) + [memberId, meetingId].join('.');
+}
+
+export function clearAccountSketches(accountId: string): void {
+  if (!accountId || accountId.includes('.')) return;
+  const prefix = accountSketchPrefix(accountId);
+  // Storage indexes change on removal. Snapshot only matching names, never the drawings.
+  try {
+    const storage = localStorage;
+    const keys: string[] = [];
+    for (let i = 0, length = storage.length; i < length; i++) {
+      const key = storage.key(i);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+    for (const key of keys) {
+      try { storage.removeItem(key); } catch { /* Continue with the other drafts. */ }
+    }
+  } catch { /* Blocked storage must not interrupt sign-out after confirmed account deletion. */ }
+}
+
 function normalized(n: unknown): n is number {
   return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1;
 }
