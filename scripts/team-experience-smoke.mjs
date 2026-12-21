@@ -156,7 +156,7 @@ try {
           configurable: true, value: async () => { throw new DOMException('Denied','NotAllowedError'); }
         }));
         await button('녹음 시작').click();
-        await review.getByText(/마이크 권한을 확인/).waitFor();
+        await review.getByText(/마이크를 허용/).waitFor();
         assert.equal(await title.inputValue(),'같이 책 읽자');
         assert.equal(await review.locator('textarea').first().inputValue(),'같이 책 읽자');
         assert.ok(await button('문장 정리하기').isDisabled());
@@ -191,15 +191,17 @@ try {
     if(testAudio) {
       await button('녹음 시작').click();
       await button('녹음 마치기').waitFor();
-      await dialog.getByRole('checkbox').check();
-      assert.ok(await button('문장 정리하기').isDisabled());
+      assert.equal(await dialog.getByRole('checkbox').count(),0);
+      assert.equal(await button('동의하고 받아쓰기').count(),0);
       await new Promise(r=>setTimeout(r,450));
       await button('녹음 마치기').click();
       await button('녹음 버리기').waitFor();
+      await button('동의하고 받아쓰기').click();
+      await button('받아쓴 원문').waitFor();
+    } else {
+      await dialog.getByRole('checkbox').check();
+      await button('문장 정리하기').click();
     }
-    await dialog.getByRole('checkbox').check();
-    await button('문장 정리하기').click();
-    if(testAudio)await button('받아쓴 원문 사용').waitFor();
     await button('입력칸에 넣기').waitFor();
     await shot(testAudio?'review-audio':'review-ai');
     assert.equal(await title.inputValue(),'같이 책 읽자');
