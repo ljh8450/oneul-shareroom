@@ -57,6 +57,7 @@ class ApiControllerAdvice {
     @ExceptionHandler(ApiFailure.class)
     void apiFailure(ApiFailure failure, HttpServletResponse response) throws IOException {
         var reason = failure.reason;
+        if (reason == ApiFailure.Reason.AI_PAUSED) response.setHeader("Retry-After", "60");
         errors.write(response, reason.status, reason.name(), failure.getMessage());
     }
 

@@ -40,6 +40,7 @@ try {
         assert.deepEqual(req.postDataJSON(), {});
         assert.ok(req.headers()['idempotency-key']);
         if (posts.length===4) return route.fulfill({status:429,headers:{'Retry-After':'17'},json:{code:'RATE_LIMITED'}});
+        if (posts.length===5) return route.fulfill({status:503,headers:{'Retry-After':'60'},json:{code:'AI_PAUSED'}});
         return route.fulfill({status:202,json:{id,status:'REVIEW',result:{transcriptText,fieldSuggestion}}});
       }
       if (path !== jobs) return route.fulfill({status:400});
@@ -183,8 +184,11 @@ try {
   await button('동의하고 받아쓰기').click();
   await dialog.getByText(/17초 후/).waitFor();
   await button('동의하고 받아쓰기').click();
+  await dialog.getByText(/점검하고 있어요.*60초 후/).waitFor();
+  assert.equal(posts.length,5);
+  await button('동의하고 받아쓰기').click();
   await result.waitFor();
-  assert.deepEqual(posts.slice(3),[jobs+'/'+id+'/retry',jobs+'/'+id+'/retry']);
+  assert.deepEqual(posts.slice(3),Array(3).fill(jobs+'/'+id+'/retry'));
   assert.deepEqual(errors,[]);
-  console.log('PASS unknown outcome warning, 429 delay and explicit retry on original job without audio');
+  console.log('PASS unknown outcome warning, 429 delay, 503 pause and explicit retry on original job without audio');
 } finally { await browser.close(); }

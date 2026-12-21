@@ -4,6 +4,7 @@
 
 ## 시험 코드
 
+- D · [BoundaryPersistenceTest](../../backend/src/test/java/com/oneul/shareroom/auth/BoundaryPersistenceTest.java)에서 B05·11·12·13·16·24를 PostgreSQL과 HTTP로 재검증한다. 회차·준비·자료 연결, 공지·수신자·발송 대기, 첨부, 요청 키와 AI 작업·호출 행을 거절 직전과 대조한다. 선택 수신자 1·99·100명과 팀 전체 102명(작성자 포함)의 실제 명단을 확인한다. 일반 첨부는 다운로드 원문 바이트까지 비교한다.
 - A · [AdmissionAndBoundaryTest](../../backend/src/test/java/com/oneul/shareroom/auth/AdmissionAndBoundaryTest.java)
 - O · [OidcSessionIntegrationTest](../../backend/src/test/java/com/oneul/shareroom/auth/OidcSessionIntegrationTest.java)
 - M · [MeetingBoundaryTest](../../backend/src/test/java/com/oneul/shareroom/meeting/web/MeetingBoundaryTest.java)

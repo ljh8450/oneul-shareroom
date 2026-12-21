@@ -6854,6 +6854,7 @@ paths:
               area: null
       responses:
         "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/AiPaused" }
         "202":
           description: "접수한 처리 상태"
           content:
@@ -6972,6 +6973,7 @@ paths:
             schema: {type: object, properties: {correctedTranscript: {type: string, minLength: 1, maxLength: 12000}, refreshTarget: {type: boolean}}}
       responses:
         "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/AiPaused" }
         "202":
           description: "실패 재시도 또는 수정한 전사로 재생성"
           content:
@@ -7958,6 +7960,16 @@ components:
               file: { type: string, format: binary }
               body: { type: string, maxLength: 2000 }
   responses:
+    AiPaused:
+      description: "작업자 전환 중 새 AI 요청을 받지 않는다. 이미 접수된 키는 기존 결과를 반환한다."
+      headers:
+        Retry-After:
+          required: true
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: AI_PAUSED, message: "AI 처리를 잠시 중지했어요. 잠시 후 다시 시도해 주세요.", requestId: demo-0001 }
     RateLimited:
       description: "계정의 해당 기능 사용량이 제한을 넘었다. Retry-After 초 후 같은 키로 다시 시도할 수 있다."
       headers:

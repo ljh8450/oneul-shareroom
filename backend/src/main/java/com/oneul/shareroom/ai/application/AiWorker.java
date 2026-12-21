@@ -30,7 +30,7 @@ class AiWorker {
 
     @Scheduled(fixedDelay = 1500)
     void poll() {
-        if (busy.compareAndSet(false, true))
+        if (!jobs.paused() && busy.compareAndSet(false, true))
             Thread.startVirtualThread(
                     () -> {
                         try {

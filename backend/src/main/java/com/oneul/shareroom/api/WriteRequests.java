@@ -26,7 +26,7 @@ public class WriteRequests {
         this.budgets = budgets;
     }
 
-    public void checkAiRetry(UUID actor) {
+    public void checkAiAdmission(UUID actor) {
         budgets.ai(actor);
     }
 
@@ -50,10 +50,7 @@ public class WriteRequests {
                 VALUES (?, ?, ?, ?, CAST(? AS jsonb), statement_timestamp())
                 ON CONFLICT (actor_id, operation, request_key) DO NOTHING
                 """, actor, operation, key, hash, json.writeValueAsString(newIds));
-        if (claimed == 1) {
-            if (operation.equals("startAiJob")) budgets.ai(actor);
-            return Optional.empty();
-        }
+        if (claimed == 1) return Optional.empty();
 
         // At READ COMMITTED, the next statement sees the committed conflicting claim.
         var previous = jdbc.queryForObject("""

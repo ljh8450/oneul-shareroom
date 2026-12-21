@@ -12,6 +12,10 @@ from pathlib import Path
 WORKLOAD = "ServiceReliabilityTest.verifySyntheticWorkload"
 REQUIRED = {
     WORKLOAD,
+    "AiPauseIntegrationTest.pausedInstanceKeepsReadsAndReplaysWhileOnlyTheResumedInstanceCanSend",
+    "BoundaryPersistenceTest.b05b11b12b13RejectWithoutChangingTheRound",
+    "BoundaryPersistenceTest.b16SelectedRecipientsMatchTheStoredDispatch",
+    "BoundaryPersistenceTest.b24MultipartLimitPersistsOnlyAcceptedBytes",
     "AiReliabilityTest.acceptedGenerationWithLostResponseIsUnknownAndNeedsExplicitResume",
     "AiReliabilityTest.legacyOrReplacedLeaseCannotBeReplayedByNewWorker",
     "OidcSessionIntegrationTest.serializesPreparationRetriesAndRejectsAnAddQueuedBehindFinalization",

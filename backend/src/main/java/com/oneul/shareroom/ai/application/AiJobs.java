@@ -13,6 +13,8 @@ import com.oneul.shareroom.api.*;
 import com.oneul.shareroom.meeting.application.AiMeetingEdits;
 import com.oneul.shareroom.today.application.AiPlannerEdits;
 
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +34,7 @@ public class AiJobs {
     private final AiPlannerEdits planner;
     private final AiMeetingEdits meetings;
     private final AiCallUsage usage;
+    private final boolean paused;
 
     AiJobs(
             JdbcTemplate db,
@@ -40,7 +43,8 @@ public class AiJobs {
             AiSources sources,
             AiPlannerEdits planner,
             AiMeetingEdits meetings,
-            AiCallUsage usage) {
+            AiCallUsage usage,
+            @Value("${shareroom.ai.paused:${SHAREROOM_AI_PAUSED:false}}") boolean paused) {
         this.db = db;
         this.json = json;
         this.writes = writes;
@@ -48,6 +52,16 @@ public class AiJobs {
         this.planner = planner;
         this.meetings = meetings;
         this.usage = usage;
+        this.paused = paused;
+        LoggerFactory.getLogger(AiJobs.class).info("AI processing paused={}", paused);
+    }
+
+    boolean paused() {
+        return paused;
+    }
+
+    private void requireActive() {
+        if (paused) throw new ApiFailure(AI_PAUSED);
     }
 
     record Job(
@@ -97,6 +111,9 @@ public class AiJobs {
         UUID id = UUID.randomUUID();
         var prior = writes.claimSingle(actor, "startAiJob", key, request.toString(), id);
         if (prior.isPresent()) return get(actor, prior.get());
+        // Replays stay readable. A pause rolls back a new key before charging any budget.
+        requireActive();
+        writes.checkAiAdmission(actor);
         command.validate();
         var original = json.createObjectNode();
         for (String field :
@@ -274,6 +291,7 @@ public class AiJobs {
         // original intent before deciding whether another transfer may be queued.
         if (writes.claimSingle(actor, "retryAiJob", requestKey, id + "/" + body, id).isPresent())
             return get(actor, id);
+        requireActive();
         if (!Set.of("REVIEW", "FAILED").contains(job.status)
                 || job.input.path("deleted").asBoolean(false)
                 || !applications(id).isEmpty()) throw new ApiFailure(VERSION_CONFLICT);
@@ -290,7 +308,7 @@ public class AiJobs {
                 throw new ApiFailure(VALIDATION_FAILED);
             input.put("correctedTranscript", text);
         }
-        writes.checkAiRetry(actor);
+        writes.checkAiAdmission(actor);
         // A retry cannot replace the original audio. A corrected transcript always wins.
         db.update("""
                 UPDATE ai_jobs SET status='PENDING',input=?::jsonb,
@@ -336,11 +354,14 @@ public class AiJobs {
 
     @Transactional
     public Work claim() {
+        if (paused) return null;
         var candidates =
                 db.queryForList(
                         """
                         SELECT id,owner_id FROM ai_jobs WHERE created_at>now()-interval '30 days' AND
-                        (status='PENDING' OR (status='RUNNING' AND leased_at<now()-interval '3 minutes')) ORDER BY created_at LIMIT 1
+                        (status='PENDING' OR (status='RUNNING' AND
+                            (leased_at IS NULL OR leased_at<now()-interval '3 minutes')))
+                        ORDER BY created_at LIMIT 1
                         """);
         if (candidates.isEmpty()) return null;
         UUID id = (UUID) candidates.getFirst().get("id"),
@@ -361,9 +382,10 @@ public class AiJobs {
                     UPDATE ai_jobs SET status='FAILED',error_code='PROVIDER_UNKNOWN',attempt=NULL,
                         result=CASE WHEN result->'speech' IS NOT NULL THEN
                           '{"clusters":[],"proposals":[]}'::jsonb || jsonb_build_object('speech',result->'speech') END
-                    WHERE id=? AND status='RUNNING' AND leased_at < now()-interval '3 minutes'
-                      AND (attempt IS NULL OR result->>'claim' IS DISTINCT FROM md5(attempt::text)
-                           OR jsonb_exists(result,'transfer'))
+                    WHERE id=? AND status='RUNNING' AND
+                        (leased_at IS NULL OR (leased_at < now()-interval '3 minutes'
+                         AND (attempt IS NULL OR result->>'claim' IS DISTINCT FROM md5(attempt::text)
+                              OR jsonb_exists(result,'transfer'))))
                     """, id) == 1) return null;
         // Old clients expect these two arrays on every non-null result. The current
         // API exposes result only in REVIEW and never returns the internal marker.
@@ -402,6 +424,7 @@ public class AiJobs {
 
     @Transactional
     public UUID beginTransfer(Work work, String operation, String model) {
+        requireActive();
         checkBeforeTransfer(work);
         return usage.begin(work.job.kind, operation, model, work.job.id);
     }

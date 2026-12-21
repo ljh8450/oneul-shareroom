@@ -11,6 +11,9 @@ export function teamErrorMessage(error: unknown): string {
   if (error instanceof TeamApiError) {
     if (error.requestId) return '저장 결과를 확인해 주세요. 고객지원에서 요청 번호로 장애 처리 상태를 조회할 수 있어요. 요청 번호 ' + error.requestId;
     switch (error.code) {
+      case 'AI_PAUSED': return error.retrySeconds
+        ? `AI 기능을 점검하고 있어요. ${error.retrySeconds}초 후 다시 시도해 주세요.`
+        : 'AI 기능을 점검하고 있어요. 잠시 후 다시 시도해 주세요.';
       case 'RATE_LIMITED': return error.retrySeconds
         ? `요청이 많아요. ${error.retrySeconds}초 후 다시 시도해 주세요.`
         : '요청이 많아요. 잠시 후 다시 시도해 주세요.';

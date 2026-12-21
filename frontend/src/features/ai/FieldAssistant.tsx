@@ -149,7 +149,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
       setResult(draft || raw);
     } catch (error) {
       if (!request.signal.aborted) {
-        if (error instanceof TeamApiError && error.status === 429) {
+        if (error instanceof TeamApiError && (error.status === 429 || error.code === 'AI_PAUSED')) {
           setMessage(teamErrorMessage(error));
           return;
         }
