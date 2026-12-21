@@ -6,6 +6,7 @@ import { composeNotice } from './noticeApi';
 import type { NoticeCompose, NoticeDispatch } from './noticeApi';
 import type { TeamMember } from '../team/teamApi';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
+import { TeamApiError } from '../../shared/api/http';
 
 export function NoticeComposer({ teamId, meetingId, accountId, members, verified, checkSession, source, onSent, chatEditor }: {
   teamId: string; meetingId?: string; accountId: string; members: TeamMember[]; verified: boolean;
@@ -47,7 +48,17 @@ export function NoticeComposer({ teamId, meetingId, accountId, members, verified
     if (!review) return;
     const signature = JSON.stringify(review);
     if (request.current?.signature !== signature) request.current = { signature, key: crypto.randomUUID() };
-    const saved = await composeNotice(teamId, meetingId, accountId, review, request.current.key, signal);
+    let saved: NoticeDispatch;
+    try {
+      saved = await composeNotice(teamId, meetingId, accountId, review, request.current.key, signal);
+    } catch (error) {
+      if (!signal.aborted && review.deliverAt && error instanceof TeamApiError && error.code === 'VALIDATION_FAILED') {
+        setReview(null);
+        setValidation('예약 시간을 서버의 현재 시각보다 늦게 설정하고 입력값을 확인해 주세요.');
+        return;
+      }
+      throw error;
+    }
     if (signal.aborted) return;
     request.current = null;
     setTitle('');
@@ -65,7 +76,8 @@ export function NoticeComposer({ teamId, meetingId, accountId, members, verified
   const editor = open && <form aria-labelledby={heading} className="meeting-editor" onSubmit={event => {
       event.preventDefault();
       const deliverAt = when === 'later' ? fromInputTime(time) : null;
-      if (when === 'later' && (!deliverAt || Date.parse(deliverAt) <= Date.now())) {
+      // Only the server knows whether the scheduled instant is still in the future.
+      if (when === 'later' && (!deliverAt || !Number.isFinite(Date.parse(deliverAt)))) {
         setValidation('현재보다 이후의 예약 시간을 선택해 주세요.');
         return;
       }

@@ -35,6 +35,19 @@ class GateTest(unittest.TestCase):
         self.suite.remove(self.case)
         self.check("미실행")
 
+    def test_each_boundary_needs_all_of_its_cases(self):
+        self.check("통과")
+        report = verify(self.folder, "small")[1]
+        self.assertEqual(report["boundaryGroups"], {f"B{i:02d}": "통과" for i in range(1,37)})
+        media = [case for case in self.suite.findall("testcase") if case.get("name").startswith("B26 ")]
+        self.assertEqual(len(media), 6)
+        self.suite.remove(media[0])
+        self.check("미실행")
+        self.assertEqual(verify(self.folder, "small")[1]["boundaryGroups"]["B26"], "미실행")
+        ET.SubElement(media[1], "failure")
+        self.check("실패")
+        self.assertEqual(verify(self.folder, "small")[1]["boundaryGroups"]["B26"], "실패")
+
     def test_disabled_and_failed(self):
         skip = ET.SubElement(self.case, "skipped")
         self.check("미실행")

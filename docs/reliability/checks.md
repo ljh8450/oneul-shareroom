@@ -19,6 +19,8 @@ node --test scripts/field-value.test.mjs scripts/ai-review.test.mjs scripts/retr
 
 첫 PR 검사 [50897017430](https://github.com/ljh8450/oneul-shareroom/actions/runs/50897017430)에서는 로컬 환경 변수에만 있던 Hikari 최대 4개 조건이 빠져 경합 시험 두 건이 실패했다. 테스트 구성에 직접 고정한 뒤 환경 변수를 제거하고 같은 두 건을 재검증했다. B16 통합 시험에서는 전체 팀에 작성자가 포함되는 규칙을 누락했다. 수신 인원을 임의로 고정하지 않고 전체 활성 멤버의 ID와 실제 수신자 ID를 비교했다.
 
+경계 B01~B36은 JUnit 검증 단위와 연결한다. 미디어 13개와 시각 15개는 인자별로 발생한 실행 이름까지 대조한다. 한 그룹에서 누락된 필수 사례가 있으면 해당 그룹을 미실행으로, 실패가 있으면 실패로 기록한다. 출력의 커밋은 GitHub가 PR에서 실제로 시험한 임시 병합본의 SHA이며 PR 브랜치의 SHA와 다를 수 있다. 브라우저 정·역순 조합 18개와 별도 JVM 기동은 [시각 검증](clocks.md)에서 따로 실행한다.
+
 ## 정기 검사와 출시 전 확인
 
 [정기 워크플로우](../../.github/workflows/reliability-sanity.yml)는 매일 UTC 19시 23분과 수동 실행을 지원한다. `SHAREROOM_RELIABILITY=sanity`로 일상 데이터와 100개 행동을 검사하고, 별도 `--mode sanity` 검증으로 경로 구성, 응답 표본, 미완료를 확인한다. 시간당 처리량이나 실제 사용자의 허용치를 뜻하지 않는다. [부하 도구](../../scripts/reliability/README.md)의 장시간·누적·복원 명령을 별도 실행한다.

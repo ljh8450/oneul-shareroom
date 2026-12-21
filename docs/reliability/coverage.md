@@ -28,18 +28,18 @@
 | B02 | 개인 메모 | 누락, null, 빈 문자열, 999, 1000, 1001 | 누락 400, null~1000 허용, 1001은 400. 공백도 센다 | A | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
 | B03 | 약속 종료 | 시작을 초 정각으로 고정. 종료 없음, 동일, +999ns, +1µs | null 허용, 동일·999ns는 400, 1µs 허용. 마이크로초 절삭 | A | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
 | B04 | 날짜 | 0000-01-01, 2027-02-29, 2028-02-29, 2028-03-01 | 앞 두 건 400, 뒤 두 건 유효. 날이 바뀌어도 날짜 전용 값 유지 | A | [#203](https://github.com/ljh8450/oneul-shareroom/issues/203) |
-| B05 | 버전 파서 | 0, 1, 2147483647, 2147483648, 1.5, 문자열 1 | 양의 int 범위 정수만 형식 통과. 현재 버전 불일치는 별도 409 | M | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
+| B05 | 버전 파서 | 0, 1, 2147483647, 2147483648, 1.5, 문자열 1 | 양의 int 범위 정수만 형식 통과. 현재 버전 불일치는 별도 409 | M·D | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
 | B06 | 할 일 목록 limit | 생략, 0, 1, 99, 100, 101 | 기본 20, 0·101은 400, 1~100 허용 | A | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
 | B07 | 미계획 첫 페이지 | 0, 19, 20, 21, 41건. 생성 시각 동일. `/api/today?pagedUnplanned=true`와 `/api/today/unplanned` | 첫 페이지 최대 20, 21부터 다음 커서. 끝까지 합산 시 ID 누락·중복 0건. 기본 `/api/today`는 전체 집합과 대조 | A | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
 | B08 | 루틴 템플릿 항목 | 0, 1, 39, 40, 41개 | 1~40 허용. 나머지 400, 이전 템플릿 유지 | A | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
 | B09 | 팀 이름 | 공백만, 1, 79, 80, 81 코드포인트 | 1~80 허용. 나머지 400 | A | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
 | B10 | 미사용 초대 유효 시간 | 발급 후 24시간 −1µs, 정각, +1µs | 직전만 수락, 정각부터 410. 매번 미사용 초대로 초기화 | O | [#203](https://github.com/ljh8450/oneul-shareroom/issues/203) |
-| B11 | 회차 생성 준비 | 0, 1, 29, 30, 31개 | 0~30 허용. 31은 400, 회차·준비 부분 생성 없음 | M | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
-| B12 | 마무리 요약 | 공백만, 1, 3999, 4000, 4001 코드포인트 | 1~4000 허용. 나머지 400, 기존 회차 유지 | M | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
-| B13 | 연결할 자료 | 0, 29, 30, 31개와 중복 ID 2개 | 0~30개의 고유한 허용 자료만 승인. 개수 초과와 중복 400 | M | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
+| B11 | 회차 생성 준비 | 0, 1, 29, 30, 31개 | 0~30 허용. 31은 400, 회차·준비 부분 생성 없음 | M·D | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
+| B12 | 마무리 요약 | 공백만, 1, 3999, 4000, 4001 코드포인트 | 1~4000 허용. 나머지 400, 기존 회차 유지 | M·D | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
+| B13 | 연결할 자료 | 0, 29, 30, 31개와 중복 ID 2개 | 0~30개의 고유한 허용 자료만 승인. 개수 초과와 중복 400 | M·D | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
 | B14 | 친구·팀 일반 채팅 | 공백만, 1, 1999, 2000, 2001 코드포인트 | 비공백 1~2000 허용. 거절 시 새 메시지·알림 없음 | A·O·Chrome | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
 | B15 | 친구·팀 채팅 이력 | 29, 30, 31건 | 29·30건은 끝, 31건은 첫 30건과 이어지는 1건 | O | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
-| B16 | 선택 공지 수신자 | SELECTED 0, 1, 99, 100, 101개, 중복 2개. TEAM 0, 1개 | 파서에서 선택은 고유 1~100, 팀 전체는 0만 허용. 실제 수신 권한은 별도 대조 | N | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
+| B16 | 선택 공지 수신자 | SELECTED 0, 1, 99, 100, 101개, 중복 2개. TEAM 0, 1개 | 파서에서 선택은 고유 1~100, 팀 전체는 0만 허용. 수신자 ID를 실제 활성 명단과 대조 | N·D | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
 | B17 | 공지 예약 시각 | null, 현재 −1µs, 정각, +1µs | null 즉시, 과거·정각 400, 미래 예약. 앱 시각 고정 | O | [#203](https://github.com/ljh8450/oneul-shareroom/issues/203) |
 | B18 | 연속 응원 | 첫 성공 후 3초 −1µs, 정각, +1µs. 각각 새 키 | 같은 발신자·수신팀·대상일 때 직전 409, 정각부터 허용 | O | [#203](https://github.com/ljh8450/oneul-shareroom/issues/203) |
 | B19 | 하트 반응 가능 기간 | 응원 발송 30일 −1µs, 정각, +1µs | 본인이 보내지 않은 접근 가능한 응원. 직전만 허용, 이후 404 | O | [#203](https://github.com/ljh8450/oneul-shareroom/issues/203) |
@@ -47,7 +47,7 @@
 | B21 | 개인 발송 배치 | 모두 기한 내인 기기별 대상 19, 20, 21건 | 첫 조회 19, 20, 20. 21건은 첫 20건 처리 후 1건 잔여 | P | [#217](https://github.com/ljh8450/oneul-shareroom/issues/217) |
 | B22 | 회차 선점 회수 | SENDING 진입 후 30초 −1µs, 정각, +1µs | 정각부터 새 선점 가능. 예전 토큰으로 확정 불가 | P | [#217](https://github.com/ljh8450/oneul-shareroom/issues/217) |
 | B23 | 내보내기 유효 시간 | 24시간 −1µs, 정각, +1µs, 별도 사전 회수 | 직전만 유효, 정각부터 EXPIRED. 사전 회수는 REVOKED 우선 | O | [#227](https://github.com/ljh8450/oneul-shareroom/issues/227) |
-| B24 | 일반 첨부 .txt | 0, 1, 10485759, 10485760, 10485761 B | 0은 400, 1~10 MiB는 유효한 본문 허용, 초과 413. 전체 요청 11 MiB 미만 유지 | M | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
+| B24 | 일반 첨부 .txt | 0, 1, 10485759, 10485760, 10485761 B | 0은 400, 1~10 MiB는 유효한 본문 허용, 초과 413. 전체 요청 11 MiB 미만 유지 | M·D | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
 | B25 | AI 직접 메모 | 유일 입력이 공백, 1, 11999, 12000, 12001 코드포인트 | 공백과 초과 400, 나머지 입력 검사 통과. 모의 공급자만 사용 | I·Chrome | [#209](https://github.com/ljh8450/oneul-shareroom/issues/209) |
 | B26 | AI 미디어 data URL | 오디오 8000000, 이미지 6000000, 사진 4000000자 각각 N−1, N, N+1 | 접두사 포함 길이 검사에서 N까지 통과. 유형·Base64 검사와 분리해 단위 시험. 통합은 유효 인코딩으로 가능한 가장 가까운 양쪽 크기 | I | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
 | B27 | AI 첨부 개수 | 11, 12, 13개, 중복 2개. 합계 10 MiB 이하 | 고유한 12개까지. 초과·중복은 400 | I | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) |
@@ -70,7 +70,7 @@
 | E03 | AT-08 | 저장 유실과 재진입 | O · finalize 충돌·롤백. 첨부와 할 일 응답 유실은 Chrome 재진입으로 대조 | [#216](https://github.com/ljh8450/oneul-shareroom/issues/216) |
 | E04 | AT-10 | 같은 버전 두 기기 | O · 같은 버전 두 세션 경합과 Chrome 최신 메모 확인. 삭제 재시도 조합은 별도 | [#204](https://github.com/ljh8450/oneul-shareroom/issues/204) |
 | E05 | AT-30 | 부분 저장 | A · 할 일 하나에 알림만 거절·재등록·반복. 의도적 동일 제목의 두 번째 작업은 다른 ID | [#216](https://github.com/ljh8450/oneul-shareroom/issues/216) |
-| E06 | AT-17 | 자정 루틴 | O · 윤일 자정 −2초·정각·+2초 및 +120초. 두 세션과 작업자, SKIPPED 보존. 프로세스 재기동은 별도 | [#203](https://github.com/ljh8450/oneul-shareroom/issues/203) |
+| E06 | AT-17 | 자정 루틴 | O · 윤일 자정 −2초·정각·+2초 및 +120초. 두 세션과 작업자, SKIPPED 보존. [별도 JVM 재기동](clocks.md) 후 00시 02분에 최초 보충 확인 | [#203](https://github.com/ljh8450/oneul-shareroom/issues/203) |
 | E07 | AT-33 | 음성 마지막 잔여량 | I · 음성 한도와 전사 재사용 | [#206](https://github.com/ljh8450/oneul-shareroom/issues/206) |
 | E08 | AT-32 | 서로 다른 업무의 시각 | I · 원문 인용과 시간 대조 | [#207](https://github.com/ljh8450/oneul-shareroom/issues/207) |
 | E09 | AT-32 | 첨부와 원문 지시 혼합 | I · 비신뢰 문장과 첨부·음성의 권한 분리 | [#207](https://github.com/ljh8450/oneul-shareroom/issues/207) |

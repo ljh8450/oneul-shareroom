@@ -41,9 +41,47 @@ class AdmissionAndBoundaryTest {
     @Autowired ObjectMapper json;
 
     private String team(FixtureApi.Session user, String name, int expected) throws Exception {
+        var before=state();
         var result = user.exchange("team", "POST", "/api/teams", UUID.randomUUID(),
                 json.createObjectNode().put("name", name).toString(), expected);
+        if(expected>=400) assertThat(state()).isEqualTo(before);
+        else assertThat(db.queryForObject("SELECT name FROM teams WHERE id=?",String.class,
+                UUID.fromString(result.get("id").asString()))).isEqualTo(name);
         return "/api/teams/" + result.path("id").asString("");
+    }
+
+    private java.util.Map<String,Object> state() {
+        return db.queryForMap("""
+                SELECT (SELECT count(*) FROM personal_tasks) AS tasks,
+                       (SELECT count(*) FROM personal_events) AS events,
+                       (SELECT count(*) FROM teams) AS teams,
+                       (SELECT count(*) FROM memberships) AS memberships,
+                       (SELECT jsonb_agg(t ORDER BY id)::text FROM routine_templates t) AS templates,
+                       (SELECT count(*) FROM team_chat_messages) AS messages,
+                       (SELECT count(*) FROM interaction_inbox) AS inbox,
+                       (SELECT count(*) FROM interaction_push) AS pushes,
+                       (SELECT count(*) FROM personal_reminders) AS reminders,
+                       (SELECT count(*) FROM ai_jobs) AS jobs,
+                       (SELECT count(*) FROM ai_call_attempts) AS calls,
+                       (SELECT count(*) FROM write_requests) AS keys
+                """);
+    }
+
+    private void checkEntry(FixtureApi.Session user,String id,String path,String body,int status) throws Exception {
+        var before=state();
+        var result=user.exchange(id,"POST",path,UUID.randomUUID(),body,status);
+        if(status>=400) {
+            assertThat(state()).as(id).isEqualTo(before);
+            return;
+        }
+        var saved=user.get(id,path+"/"+result.get("id").asString());
+        assertThat(saved).as(id).isEqualTo(result);
+        var input=json.readTree(body);
+        assertThat(saved.get("title").asString()).isEqualTo(input.get("title").asString().strip());
+        assertThat(saved.get("memo")).isEqualTo(input.get("memo"));
+        if(input.hasNonNull("endsAt"))
+            assertThat(java.time.Instant.parse(saved.get("endsAt").asString()))
+                    .isEqualTo(java.time.Instant.parse(input.get("endsAt").asString()));
     }
 
     private String task(String title, String memo) {
@@ -93,31 +131,44 @@ class AdmissionAndBoundaryTest {
                 var items = input.putArray("items");
                 for (int i=0;i<n;i++) items.addObject().putNull("id").put("title","할 일 "+i)
                         .put("repeat","DAILY").putNull("startsLocalTime").putNull("quantity");
-                a.exchange("B08","POST","/api/planner/routine-templates",UUID.randomUUID(),
+                var before=state();
+                var created=a.exchange("B08","POST","/api/planner/routine-templates",UUID.randomUUID(),
                         input.toString(),n>0 && n<=40 ? 201:400);
+                if(n==0 || n>40) assertThat(state()).isEqualTo(before);
+                else assertThat(db.queryForObject("SELECT jsonb_array_length(items) FROM routine_templates WHERE id=?",
+                        Integer.class,UUID.fromString(created.get("id").asString()))).isEqualTo(n);
             }
             String tasks = "/api/planner/tasks";
             for (int n : new int[]{0,1,119,120,121}) {
                 String title = "  " + "😀".repeat(n) + "  ";
                 int expected = n == 0 || n > 120 ? 400 : 201;
-                a.exchange("B01", "POST", tasks, UUID.randomUUID(), task(title,null), expected);
+                checkEntry(a,"B01/"+n,tasks,task(title,null),expected);
             }
             for (int n : new int[]{0,999,1000,1001})
-                a.exchange("B02", "POST", tasks, UUID.randomUUID(), task("경계","가".repeat(n)), n > 1000 ? 400 : 201);
-            a.exchange("B02", "POST", tasks, UUID.randomUUID(),
+                checkEntry(a,"B02/"+n,tasks,task("경계","가".repeat(n)),n>1000 ? 400:201);
+            checkEntry(a,"B02/absent",tasks,
                     "{\"title\":\"미입력\",\"dueAt\":null,\"plannedDate\":null}",400);
             for (String end : new String[]{"", "00:00:00", "00:00:00.000000999", "00:00:00.000001"}) {
                 var input = json.createObjectNode().put("title","약속").putNull("memo")
                         .put("startsAt","2028-02-29T00:00:00+09:00").putNull("endsAt");
                 if (!end.isEmpty()) input.put("endsAt", "2028-02-29T"+end+"+09:00");
-                a.exchange("B03", "POST", "/api/planner/events", UUID.randomUUID(),input.toString(),
+                checkEntry(a,"B03/"+end,"/api/planner/events",input.toString(),
                         end.isEmpty() || end.endsWith("1") ? 201 : 400);
             }
             for (String day : new String[]{"0000-01-01","2027-02-29","2028-02-29","2028-03-01"})
                 a.exchange("B04","GET","/api/planner/days/"+day,null,null,day.startsWith("2028") ? 200 : 400);
-            for (String limit : new String[]{"","0","1","99","100","101"})
-                a.exchange("B06","GET", tasks+(limit.isEmpty()?"":"?limit="+limit),null,null,
-                        limit.equals("0") || limit.equals("101") ? 400 : 200);
+            var reader=api.login(399);
+            db.update("""
+                    INSERT INTO personal_tasks(id,owner_id,title,created_at)
+                    SELECT gen_random_uuid(),?, 'limit'||n,now() FROM generate_series(1,101) n
+                    """,reader.owner);
+            var unchanged=state();
+            for (String limit : new String[]{"","0","1","99","100","101"}) {
+                boolean invalid=limit.equals("0") || limit.equals("101");
+                var page=reader.exchange("B06","GET", tasks+(limit.isEmpty()?"":"?limit="+limit),null,null,invalid?400:200);
+                if(!invalid) assertThat(page.path("items").size()).isEqualTo(limit.isEmpty()?20:Integer.parseInt(limit));
+                assertThat(state()).isEqualTo(unchanged);
+            }
             UUID key=UUID.randomUUID();
             String first=task("동일한 제목",null).replace("\"dueAt\":null", "\"dueAt\":\"2098-05-05T12:00:00Z\"");
             var saved=a.exchange("E05","POST",tasks,key,first,201);
@@ -152,8 +203,10 @@ class AdmissionAndBoundaryTest {
                 var body=json.createObjectNode().put("body","가".repeat(n)).toString();
                 UUID key=UUID.randomUUID();
                 int expected = n==0 || n>2000 ? 400 : 204;
+                var before=state();
                 a.send("B14","POST",path,key,body,"application/json",expected);
                 if (expected==204) a.send("replay","POST",path,key,body,"application/json",204);
+                else assertThat(state()).isEqualTo(before);
             }
             String body=json.createObjectNode().put("body","가".repeat(2000)).toString();
             String csrf=a.get("csrf", "/api/csrf").get("token").asString();

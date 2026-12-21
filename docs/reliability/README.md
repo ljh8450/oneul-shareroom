@@ -26,7 +26,7 @@ AI 음성 전송, 채팅·첨부·플래너 저장 재시도, 알림 예약과 �
 | 01 | [#199](https://github.com/ljh8450/oneul-shareroom/issues/199) | 격리 통과 | 합성 계정 규모와 실제 사용 분포의 대조 기준 정의 | 합성 분포와 모수, 서울 시간 7일 집계 규칙을 고정했다. 승인된 운영 세션 분포는 미확보 상태다. [합성 데이터와 부하](../../scripts/reliability/README.md) |
 | 02 | [#202](https://github.com/ljh8450/oneul-shareroom/issues/202) | 격리 통과 | V48 격리 데이터 생성과 동일 상태 재구축 | 전용 PostgreSQL V48, 모의 로그인과 외부 설정 차단을 확인했다. 같은 시드로 소형 데이터를 두 번 적재해 지문을 대조했다. [합성 데이터와 부하](../../scripts/reliability/README.md) |
 | 03 | [#200](https://github.com/ljh8450/oneul-shareroom/issues/200) | 격리 통과 | 풀 4개에서 잠금 관찰과 팀장 위임 경합 검사 분리 | 앱 풀 4개와 관찰 연결 1개를 분리했다. 팀장 위임과 회차 마무리 경합이 끝날 때마다 관찰 연결의 종료를 검사한다. [실행·감시](checks.md) |
-| 04 | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) | 후속 검증 | 입력 길이와 날짜·수량·만료 경계값을 자동 검증 | B01~36의 입력과 기대값을 연결했다. 일부 파서 단위 검사는 잘못된 값의 DB 행·발송 변화까지 대조하지 않았다. [경계](coverage.md) |
+| 04 | [#213](https://github.com/ljh8450/oneul-shareroom/issues/213) | 격리 통과 | 입력 길이와 날짜·수량·만료 경계값을 자동 검증 | 36개 그룹의 서버 판정을 시드와 함께 출력한다. 회차·공지·10MiB 파일 저장과 AI 미디어 13건을 통합 시험으로 보강했다. [경계](coverage.md) |
 | 05 | [#204](https://github.com/ljh8450/oneul-shareroom/issues/204) | 격리 통과 | 사용자 전환과 다중 기기·재시도 시나리오 재생 | 모의 로그인, 동시 편집, 권한 회수와 저장 재진입을 분리했다. E01~30별 검증 위치와 미실행 범위를 기록했다. [사용자 엣지](coverage.md) |
 | 06 | [#205](https://github.com/ljh8450/oneul-shareroom/issues/205) | 후속 검증 | 실제 동선을 섞은 동시 세션과 분당 유입 부하 측정 | 분당 30회와 고정 세션을 분리했다. 드문 쓰기 경로의 표본이 부족해 상위 구간의 처리 용량 판정을 보류했다. [합성 데이터와 부하](../../scripts/reliability/README.md) |
 | 07 | [#215](https://github.com/ljh8450/oneul-shareroom/issues/215) | 후속 검증 | 접속 집중·장시간 실행과 의존 서비스 회복 검증 | 장시간 관찰과 AI 지연, ZIP 연결 취소를 분리했다. 기준 부하 확정과 그 아래에서의 급증 재현이 남았다. [합성 데이터와 부하](../../scripts/reliability/README.md) |
@@ -43,8 +43,8 @@ AI 음성 전송, 채팅·첨부·플래너 저장 재시도, 알림 예약과 �
 | 18 | [#218](https://github.com/ljh8450/oneul-shareroom/issues/218) | 후속 검증 | 구버전과 신버전이 겹치는 배포·마이그레이션·롤백 검증 | 빈 DB와 기존 V46→47→48, 동시 쓰기와 발송 SQL을 대조했다. 실제 두 앱의 동시 배포·복귀는 미실행이다. [버전 호환](release.md) |
 | 19 | [#219](https://github.com/ljh8450/oneul-shareroom/issues/219) | 후속 검증 | 동일 팀 집중 쓰기와 느린 구독자의 실제 API 영향 측정 | 분산과 한 팀 80% 집중에 실시간 구독·시그널링을 추가했다. 요청별 잠금 보유 시간과 충분한 표본의 타 팀 저장 지연은 미확정이다. [합성 데이터와 부하](../../scripts/reliability/README.md) |
 | 20 | [#209](https://github.com/ljh8450/oneul-shareroom/issues/209) | 격리 통과 | 한글·이모지와 AI 입력 경로별 길이 및 잘림 대조 | 한글·이모지·줄바꿈과 원문·첨부·모의 음성 경로의 코드포인트, UTF-16, 바이트 경계를 대조했다. [AI](ai.md) |
-| 21 | [#203](https://github.com/ljh8450/oneul-shareroom/issues/203) | 후속 검증 | 앱·DB·브라우저 기준시각 차이와 만료 판정 검증 | 서울 윤일과 자정, 초대·알림·AI 임대 경계를 제어했다. 실제 브라우저·DB·서버의 모든 시계 편차 조합은 미검증이다. [경계](coverage.md) |
-| 22 | [#220](https://github.com/ljh8450/oneul-shareroom/issues/220) | 후속 검증 | 탈퇴·재가입과 전사 동의 및 개인 준비 보존 교차 검증 | 대기·실행·검토의 명단 변경과 개인 준비 보존을 분리해 확인했다. 재가입 뒤 기존 자료의 가시성 정책은 인수 대상이다. [AI](ai.md) |
+| 21 | [#203](https://github.com/ljh8450/oneul-shareroom/issues/203) | 격리 통과 | 앱·DB·브라우저 기준시각 차이와 만료 판정 검증 | 윤일 자정 전후 서버·브라우저 18개 조합과 DB 임대·예약을 정순과 역순으로 대조했다. 새 JVM에서 자정 루틴 복구를 확인했다. [시계](clocks.md) |
+| 22 | [#220](https://github.com/ljh8450/oneul-shareroom/issues/220) | 격리 통과 | 탈퇴·재가입과 전사 동의 및 개인 준비 보존 교차 검증 | 탈퇴 중 개인 준비의 출처를 숨기고 재가입하면 유효 원본만 다시 연결하는 기존 정책을 대조했다. 기존 전사 동의와 늦은 응답은 되살아나지 않았다. [AI](ai.md) |
 | 23 | [#210](https://github.com/ljh8450/oneul-shareroom/issues/210) | 격리 통과 | 대화별 최신 알림과 늦은 읽음·업그레이드 대상 대조 | 10개 메시지와 수신자 3명, 기기 0·1·2대를 대조했다. 늦은 읽음과 V47에서 넘어온 알림의 소급 발송을 검사했다. [발송과 진단](delivery.md) |
 | 24 | [#223](https://github.com/ljh8450/oneul-shareroom/issues/223) | 격리 통과 | 동일 메시지 수에서 대화방 수에 따른 알림함 조회 비용 측정 | 메시지 1,000건으로 1·10·100개 방을 비교했다. 같은 시각의 역전이 재현되지 않아 현행 정렬을 유지했다. [합성 데이터와 부하](../../scripts/reliability/README.md) |
 | 25 | [#221](https://github.com/ljh8450/oneul-shareroom/issues/221) | 후속 검증 | 다중 탭·절전 복귀 시 통화 연결과 화면 공유 회수 | 두 탭 교체·공유 경합·권한 회수와 타이머 정지를 검사했다. 실기기 2대, 네트워크 전환과 음성 인수는 #196에서 추적한다. [기기와 복귀](devices.md) |

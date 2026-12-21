@@ -12,8 +12,9 @@ const oidc = new URL(process.env.SHAREROOM_BROWSER_OIDC);
 assert.equal(oidc.hostname, '127.0.0.1');
 
 const deviceSmoke = process.env.SHAREROOM_DEVICE_SMOKE === '1';
+const clockSmoke = process.env.SHAREROOM_CLOCK_SMOKE === '1';
 const reentrySmoke = process.env.SHAREROOM_REENTRY_SMOKE === '1';
-const dist = deviceSmoke && process.env.SHAREROOM_DEVICE_DIST ? resolve(process.env.SHAREROOM_DEVICE_DIST)
+const dist = (deviceSmoke || clockSmoke) && process.env.SHAREROOM_DEVICE_DIST ? resolve(process.env.SHAREROOM_DEVICE_DIST)
   : fileURLToPath(new URL('../frontend/dist', import.meta.url));
 const output = resolve(process.env.SHAREROOM_BROWSER_OUTPUT ?? 'build/team-browser');
 const contentTypes = {
@@ -35,7 +36,7 @@ function relay(request, response) {
   }, upstream => {
     if (create) teamCreateStatuses.push(upstream.statusCode);
     if (request.url === '/api/invitations/accept' && request.method === 'POST') invitePosts.push(upstream.statusCode);
-    if (firstCreate && !deviceSmoke && !reentrySmoke && process.env.SHAREROOM_COLLAB_SMOKE !== '1' && process.env.SHAREROOM_CHAT_REGRESSION !== '1'
+    if (firstCreate && !deviceSmoke && !clockSmoke && !reentrySmoke && process.env.SHAREROOM_COLLAB_SMOKE !== '1' && process.env.SHAREROOM_CHAT_REGRESSION !== '1'
         && process.env.SHAREROOM_OPERATIONS_SMOKE !== '1') {
       upstream.resume().once('end', () => {
         response.writeHead(502, { 'Content-Type': 'application/json' });
@@ -101,6 +102,8 @@ async function page(viewport) {
   const context = await browser.newContext({ viewport });
   await context.addCookies([{ name: 'sr_analytics_v1', value: 'no', url: address }]);
   const tab = await context.newPage();
+  if (clockSmoke) await context.route('**/*', route =>
+    [address, oidc.origin].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
   tab.setDefaultTimeout(12_000);
   tab.on('pageerror', error => errors.push(error.message));
   tab.context().on('page', () => {
@@ -141,7 +144,11 @@ async function expire(kind, id) {
 }
 
 try {
-  if (reentrySmoke) {
+  if (clockSmoke) {
+    const { exerciseClocks } = await import('./reliability/clocks.mjs');
+    await exerciseClocks({ page, signIn, address, oidc });
+    assert.deepEqual(errors, []);
+  } else if (reentrySmoke) {
     const { exerciseAttachmentRecovery } = await import('./attachment-recovery-smoke.mjs');
     await exerciseAttachmentRecovery({ page, signIn, address, output });
     assert.deepEqual(errors, []);

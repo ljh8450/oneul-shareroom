@@ -6012,6 +6012,23 @@ class OidcSessionIntegrationTest {
                 return;
             }
             switch (formValue(request.getRequestURI().getRawQuery(), "day")) {
+                case "issue", "before", "exact", "after" -> {
+                    long seconds = switch (formValue(request.getRequestURI().getRawQuery(), "day")) {
+                        case "issue" -> -86400;
+                        case "before" -> -2;
+                        case "after" -> 2;
+                        default -> 0;
+                    };
+                    Instant app = Instant.parse("2028-02-28T15:00:00Z").plusSeconds(seconds);
+                    when(clock.instant()).thenReturn(app);
+                    var before = Instant.now();
+                    var db = jdbc.queryForMap("SELECT now() AS tx, clock_timestamp() AS wall");
+                    MockOidcProvider.respond(request, 200, json.writeValueAsString(Map.of(
+                            "app", app.toString(), "jvmBefore", before.toString(), "jvmAfter", Instant.now().toString(),
+                            "dbTx", ((Timestamp) db.get("tx")).toInstant().toString(),
+                            "dbWall", ((Timestamp) db.get("wall")).toInstant().toString())));
+                    return;
+                }
                 case "today" -> when(clock.instant()).thenReturn(fixtureDate.atTime(9, 0).atZone(SEOUL).toInstant());
                 case "tomorrow" -> when(clock.instant()).thenReturn(fixtureDate.plusDays(1).atTime(9, 0).atZone(SEOUL).toInstant());
                 case "reset" -> when(clock.instant()).thenAnswer(invocation -> Instant.now());

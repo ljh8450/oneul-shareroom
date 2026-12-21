@@ -35,6 +35,7 @@ public class AiJobs {
     private final AiMeetingEdits meetings;
     private final AiCallUsage usage;
     private final boolean paused;
+    private final Clock clock;
 
     AiJobs(
             JdbcTemplate db,
@@ -44,6 +45,7 @@ public class AiJobs {
             AiPlannerEdits planner,
             AiMeetingEdits meetings,
             AiCallUsage usage,
+            Clock clock,
             @Value("${shareroom.ai.paused:${SHAREROOM_AI_PAUSED:false}}") boolean paused) {
         this.db = db;
         this.json = json;
@@ -53,6 +55,7 @@ public class AiJobs {
         this.meetings = meetings;
         this.usage = usage;
         this.paused = paused;
+        this.clock = clock;
         LoggerFactory.getLogger(AiJobs.class).info("AI processing paused={}", paused);
     }
 
@@ -156,7 +159,7 @@ public class AiJobs {
                     "target",
                     planner.target(actor, request.path("targetResource").asString(""), target));
         }
-        original.put("date", LocalDate.now(ZoneId.of("Asia/Seoul")).toString());
+        original.put("date", LocalDate.ofInstant(clock.instant(), ZoneId.of("Asia/Seoul")).toString());
         original.set(
                 "sources",
                 json.valueToTree(sources.submitted(actor, team, meeting, original)));
