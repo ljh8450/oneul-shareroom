@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
+import { MobileIcon } from '../../MobileIcon';
 
 type Point = [number, number];
 export type Area = { x: number; y: number; width: number; height: number };
@@ -103,25 +104,47 @@ export function InkCapture({ storageKey, onInput }: { storageKey: string; onInpu
 
 const recordingTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/wav', 'audio/mpeg'];
 
-export function AudioCapture({ check, onAudio, meeting, onCapturing }: { onCapturing?:(active:boolean)=>void; check: () => Promise<string>; onAudio:(data:string,epoch:string)=>void; meeting:boolean }) {
-  const [recording,setRecording]=useState(false);
+type CaptureState = 'idle' | 'preparing' | 'recording' | 'finishing';
+
+export function AudioCapture({ check, onAudio, meeting, onCapturing, dictation, hasAudio }: {
+  onCapturing?:(active:boolean)=>void; check: () => Promise<string>; onAudio:(data:string,epoch:string)=>void;
+  meeting:boolean; dictation?:boolean; hasAudio?:boolean;
+}) {
+  const [phase,setPhase]=useState<CaptureState>('idle');
+  const [elapsed,setElapsed]=useState(0);
   const [message,setMessage]=useState('');
   const stop=useRef<((keep:boolean)=>void)|null>(null);
   const generation=useRef(0);
-  const starting=useRef(false);
+  const active=useRef(false);
   const checkRef=useRef(check);checkRef.current=check;
   useEffect(()=>()=>{generation.current++;stop.current?.(false);},[]);
+  function done(notice:string) {
+    active.current=false;
+    setPhase('idle');
+    setMessage(notice);
+    onCapturing?.(false);
+  }
+  function cancelPreparation() {
+    if(!active.current) return;
+    if(stop.current) {stop.current(false);return;}
+    // A pending browser prompt may still grant access after cancellation.
+    generation.current++;
+    done('녹음 준비를 취소했어요.');
+  }
   async function record() {
-    if(starting.current || stop.current) return;
+    if(active.current) return;
     const mimeType = recordingTypes.find(type => window.MediaRecorder?.isTypeSupported?.(type));
     if (!mimeType) {
       setMessage('이 브라우저에서 사용할 수 있는 녹음 형식이 없어요. 텍스트를 입력해 주세요.');
       return;
     }
-    starting.current=true;onCapturing?.(true);const serial=++generation.current;
+    active.current=true;
+    setMessage('');setPhase('preparing');setElapsed(0);
+    onCapturing?.(true);const serial=++generation.current;
     let mic:MediaStream|undefined;let mixer:AudioContext|undefined;
     try {
       const epoch=await checkRef.current();
+      if(serial!==generation.current) return;
       mic=await navigator.mediaDevices.getUserMedia({audio:true});
       if(serial!==generation.current || (await checkRef.current())!==epoch) throw Error();
       let stream=mic;
@@ -141,36 +164,79 @@ export function AudioCapture({ check, onAudio, meeting, onCapturing }: { onCaptu
       }
       if(serial!==generation.current) throw Error();
       const rec=new MediaRecorder(stream, { mimeType });const chunks:Blob[]=[];let keep=false;let checking=false;
-      const finish=(save:boolean)=>{keep=save;if(rec.state!=='inactive') rec.stop();mic?.getTracks().forEach(t=>t.stop());};
+      let cancelled=false;
+      const finish=(save:boolean)=>{
+        if(!save) keep=false;
+        if(rec.state==='inactive') return;
+        keep=save;
+        rec.stop();
+        mic?.getTracks().forEach(t=>t.stop());
+      };
       rec.start();
-      stop.current=finish;
+      const started=performance.now();
+      stop.current=save=>{cancelled=!save;finish(save);};
       const timer=window.setTimeout(()=>finish(true),60000);
-      const poll=window.setInterval(async()=>{if(checking) return;checking=true;try {
-        if(await checkRef.current()!==epoch) finish(false);else syncRemote();
-      }catch {finish(false);}finally{checking=false;}},1000);
+      const poll=window.setInterval(async()=>{
+        if(dictation) setElapsed(Math.min(60,Math.floor((performance.now()-started)/1000)));
+        if(checking) return;
+        checking=true;
+        try {
+          if(await checkRef.current()!==epoch) finish(false);else syncRemote();
+        }catch {finish(false);}finally{checking=false;}
+      },1000);
       rec.ondataavailable=e=>{if(e.data.size) chunks.push(e.data);};
       rec.onstop=async()=>{
         clearInterval(poll);clearTimeout(timer);stop.current=null;mic?.getTracks().forEach(t=>t.stop());void mixer?.close();
         if(serial!==generation.current) return;
-        setRecording(false);
-        if(!keep){onCapturing?.(false);setMessage('녹음을 취소했어요.');return;}
+        if(!keep){
+          done(!dictation || cancelled ? '녹음을 취소했어요.' : '녹음이 중단됐어요. 다시 시작해 주세요.');
+          return;
+        }
+        setPhase('finishing');
         try {
+          if(dictation && !chunks.length) throw Error();
           const data=await fileData(new Blob(chunks,{type:rec.mimeType.split(';')[0]}));
-          if(await checkRef.current()!==epoch || serial!==generation.current) throw Error();
-          onAudio(data,epoch);setMessage('녹음 원본을 준비했어요.');
-        } catch {setMessage('동의 상태가 바뀌어 녹음을 폐기했어요.');}
-        finally { if(serial===generation.current) onCapturing?.(false); }
+          if(await checkRef.current()!==epoch || serial!==generation.current || !keep) throw Error();
+          onAudio(data,epoch);
+          done(dictation ? '' : '녹음 원본을 준비했어요.');
+        } catch {
+          if(serial===generation.current) done(dictation ? '녹음 파일을 만들지 못했어요. 다시 녹음해 주세요.' : '동의 상태가 바뀌어 녹음을 폐기했어요.');
+        }
       };
-      rec.onerror=()=>finish(false);setRecording(true);setMessage('');
-    } catch {
+      rec.onerror=()=>finish(false);
+      setPhase('recording');
+    } catch (error) {
       mic?.getTracks().forEach(t=>t.stop());void mixer?.close();
       if(serial===generation.current) {
-        onCapturing?.(false);
-        setMessage(meeting ? '녹음을 시작할 수 없어요. 마이크 권한과 회의 동의를 확인하거나 텍스트를 입력해 주세요.'
-          : '녹음을 시작할 수 없어요. 마이크 권한을 확인하거나 텍스트를 입력해 주세요.');
+        if(dictation && error instanceof DOMException && error.name==='NotAllowedError') {
+          done('사이트 설정에서 마이크를 허용한 뒤 다시 시도하거나 직접 입력해 주세요.');
+        } else {
+          done(meeting ? '녹음을 시작할 수 없어요. 마이크 권한과 회의 동의를 확인하거나 텍스트를 입력해 주세요.'
+            : '녹음을 시작할 수 없어요. 마이크 권한을 확인하거나 텍스트를 입력해 주세요.');
+        }
       }
-    } finally {starting.current=false;}
+    }
   }
+  const recording=phase==='recording';
+  if(dictation) return <div className="dictation-recorder" data-state={phase}>
+    {phase==='idle' && <>
+      <button type="button" className={hasAudio?'dictation-restart':'dictation-start'} onClick={()=>void record()}>
+        {!hasAudio && <MobileIcon name="microphone" />}{hasAudio?'다시 녹음':'녹음 시작'}
+      </button>
+      {!hasAudio && <small className="dictation-hint">최대 1분 · 시간이 되면 자동으로 멈춰요.</small>}
+    </>}
+    <p className="dictation-status" role="status">
+      {phase==='preparing' ? '마이크 준비 중…' : recording ? '녹음 중' : phase==='finishing' ? '녹음 파일 준비 중…' : message}
+    </p>
+    {phase==='preparing' && <button type="button" className="dictation-cancel" onClick={cancelPreparation}>취소</button>}
+    {recording && <>
+      <span className="dictation-time" role="timer">{elapsed===60?'01:00':'00:'+String(elapsed).padStart(2,'0')} / 01:00</span>
+      <div className="dictation-actions">
+        <button type="button" className="dictation-stop" onClick={()=>stop.current?.(true)}>녹음 마치기</button>
+        <button type="button" className="dictation-cancel" onClick={()=>stop.current?.(false)}>녹음 취소</button>
+      </div>
+    </>}
+  </div>;
   return <fieldset><legend>{meeting?'회의 녹음':'음성 메모'} · 최대 1분</legend>
     {recording?<><button type="button" onClick={()=>stop.current?.(true)}>녹음 마치기</button> <button type="button" onClick={()=>stop.current?.(false)}>녹음 취소</button></>
       :<button type="button" onClick={()=>void record()}>녹음 시작</button>}{message && <p role="status">{message}</p>}</fieldset>;

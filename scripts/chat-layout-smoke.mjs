@@ -66,7 +66,7 @@ async function checkComposer(tab,width,button,posts) {
   await editor.fill('');
   await button('받아쓰기 · AI').click();
   await dialog.getByRole('button',{name:'녹음 시작'}).waitFor();
-  await dialog.getByLabel('정리할 원문').fill('월요일에 보자');
+  await dialog.getByLabel('직접 입력').fill('월요일에 보자');
   assert.ok(await button('문장 정리하기').isDisabled());
   assert.deepEqual(posts,[]);
   await dialog.getByRole('checkbox').check();
@@ -80,7 +80,7 @@ async function checkComposer(tab,width,button,posts) {
   await button('첨부 및 도구').click();
   await checkMicIcon(button('받아쓰기 · AI'));
   await button('받아쓰기 · AI').click();
-  assert.equal(await dialog.getByLabel('정리할 원문').inputValue(),'월요일에 만나요.');
+  assert.equal(await dialog.getByLabel('직접 입력').inputValue(),'월요일에 만나요.');
   await tab.keyboard.press('Escape');
   await dialog.waitFor({state:'hidden'});
   assert.equal(await editor.inputValue(),'월요일에 만나요.');
@@ -112,11 +112,11 @@ async function checkRotationAndRetry(tab,button) {
   await button('첨부 및 도구').click();
   await button('받아쓰기 · AI').click();
   const dialog=tab.getByRole('dialog',{name:'받아쓰기와 AI 입력'});
-  await dialog.getByLabel('정리할 원문').fill('회전 중 받아쓰기');
+  await dialog.getByLabel('직접 입력').fill('회전 중 받아쓰기');
   await tab.setViewportSize({width:390,height:844});
   await tab.locator('.chat-dock').waitFor();
   await dialog.getByRole('button',{name:'녹음 시작'}).click({trial:true});
-  assert.equal(await dialog.getByLabel('정리할 원문').inputValue(),'회전 중 받아쓰기');
+  assert.equal(await dialog.getByLabel('직접 입력').inputValue(),'회전 중 받아쓰기');
   await dialog.getByRole('button',{name:'닫기'}).click();
   await tab.locator('.chat-dock:modal').waitFor();
   assert.equal(await editor.inputValue(),'회전 전 초안');
