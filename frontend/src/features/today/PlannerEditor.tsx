@@ -5,6 +5,7 @@ import { deletePlannerItem, getPlannerItem, savePlannerItem } from './todayApi';
 import type { PlannerItem, PlannerKind, PlanFields } from './todayApi';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 import { PersonalDeviceHint, setPersonalReminder } from './ConnectedPlanner';
+import { pendingWrite } from '../../shared/api/pendingWrite';
 
 type Draft = { title: string; date: string; due: string; start: string; end: string; memo: string };
 
@@ -140,7 +141,12 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
       try {
         let saved: PlannerItem | undefined;
         if (deleting && baseline) await deletePlannerItem(kind, accountId, baseline, signal);
-        else saved = await savePlannerItem(kind, accountId, fields, baseline, key, signal);
+        else {
+          const intent = baseline ? null : await pendingWrite(accountId, 'planner/' + kind, serialized, key);
+          if (signal.aborted) return;
+          saved = await savePlannerItem(kind, accountId, fields, baseline, intent?.key ?? key, signal);
+          intent?.complete();
+        }
         if (signal.aborted) return;
         if (saved && lead && anchor) return saveReminder(saved, reminderAt === null ? null : new Date(reminderAt).toISOString(), signal);
         onSaved(deleting ? `${label}을 삭제했어요.` : `${label}을 저장했어요.`, saved);

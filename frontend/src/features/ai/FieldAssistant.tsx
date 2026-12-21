@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { withTimeout } from '../../shared/api/session';
 import { AudioCapture } from './AiCapture';
-import { createAiWriter, getJob, jobsPath, type Job } from './aiApi';
+import { createAiWriter, exceedsAiLimit, getJob, getJobStatus, jobsPath, type Job } from './aiApi';
 import { assistKind, formatHint, isTemporal, validTemporal } from './fieldValue';
 import './fieldAssistant.css';
 
@@ -59,7 +59,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
   }
 
   async function generate() {
-    if (busy || capturing || !consent) return;
+    if (busy || capturing || !consent || exceedsAiLimit(text.trim())) return;
     const request = new AbortController();
     controller.current = request;
     review(false); setBusy(true); setMessage(''); setResult(''); setTranscript('');
@@ -72,13 +72,20 @@ export function FieldReview({ field, accountId, close, chat = false }: {
         while (response.status === 'PENDING' || response.status === 'RUNNING') {
           await new Promise(resolve => window.setTimeout(resolve,1200));
           if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+          if (document.hidden) continue;
+          const next = await getJobStatus(response.id,signal);
+          if (next.status === 'PENDING' || next.status === 'RUNNING') continue;
           response = await getJob(response.id,signal);
         }
         return response;
       });
       if (request.signal.aborted) return;
       if (job.status !== 'REVIEW') {
-        setMessage(job.errorCode === 'DAILY_API_LIMIT' ? '오늘의 AI 사용 한도에 도달했어요.' : '처리하지 못했어요. 원문을 확인하거나 직접 입력해 주세요.');
+        setMessage(job.errorCode === 'DAILY_API_LIMIT' ? '오늘의 AI 사용 한도에 도달했어요.' :
+          job.errorCode === 'PROVIDER_UNKNOWN' ? '이전 처리 결과를 확인하지 못했어요. 다시 요청하면 사용량이 추가될 수 있어요.' :
+          job.errorCode === 'EMPTY_TRANSCRIPT' ? '말소리가 들리지 않았어요. 가까이에서 다시 녹음하거나 직접 입력해 주세요.' :
+          job.errorCode === 'TRANSCRIPT_TOO_LONG' ? '받아쓴 글이 12,000자를 넘었어요. 나누어 녹음해 주세요.' :
+          '처리하지 못했어요. 원문을 확인하거나 직접 입력해 주세요.');
         return;
       }
       const draft = job.result?.fieldSuggestion ?? '';
@@ -117,12 +124,13 @@ export function FieldReview({ field, accountId, close, chat = false }: {
         <AudioCapture meeting={false} onCapturing={setCapturing} check={async () => ''} onAudio={value => {setAudio(value);approve(false);}} />
         {audio && <><audio src={audio} controls /><button type="button" onClick={() => {setAudio('');approve(false);}}>녹음 버리기</button></>}
       </div>
-      <label>정리할 원문<textarea rows={chat ? 2 : 3} maxLength={12000} value={text}
+      <label>정리할 원문<textarea rows={chat ? 2 : 3} value={text}
         placeholder={chat ? '직접 입력해도 돼요.' : undefined}
         onChange={e => { setText(e.target.value); approve(false); }} /></label>
       <label className="assist-consent"><input type="checkbox" checked={consent} onChange={e => approve(e.target.checked)} />
         원문과 내 목소리를 외부 AI로 처리하는 데 동의해요. 개인 AI 기록에 최대 30일 보관돼요. 다른 사람의 대화와 민감 정보는 제외해 주세요.</label>
-      <button type="button" className="team-primary" onClick={() => void generate()} disabled={capturing || !consent || (!audio && !text.trim())}>
+      {exceedsAiLimit(text.trim()) && <p role="alert">원문을 12,000자 이내로 줄여 주세요.</p>}
+      <button type="button" className="team-primary" onClick={() => void generate()} disabled={capturing || !consent || (!audio && !text.trim()) || exceedsAiLimit(text.trim())}>
         {busy ? '처리 중…' : structured ? '값 제안받기' : '문장 정리하기'}</button>
     </fieldset>
     {reviewing && <button type="button" onClick={() => { review(false); setResult(''); setTranscript(''); setMessage(''); }}>원문 다시 편집</button>}

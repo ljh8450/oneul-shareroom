@@ -7,7 +7,7 @@ import { getAttachments } from '../meeting/catalogApi';
 import { getMinutes } from '../meeting/meetingApi';
 import { getFeedback } from '../meeting/live/liveMeetingApi';
 
-import { createAiWriter, getConsent, getCurrentTarget, getJob, getJobs, getPlannerTargets, jobsPath, kinds, recordingConsentPath } from './aiApi';
+import { createAiWriter, exceedsAiLimit, getConsent, getCurrentTarget, getJob, getJobStatus, getJobs, getPlannerTargets, jobsPath, kinds, pollVisible, recordingConsentPath } from './aiApi';
 import type { Consent, Entry, Job, Kind, Source, Target, Value } from './aiApi';
 
 type Props={selectedView:boolean;dataRevision?:number;previousMeetingId?:string|null;date?:string;accountId:string;meetingId?:string;teamId?:string;memberId?:string;leader?:boolean;materials?:Source[];targets?:Target[];onApplied:()=>void};
@@ -38,7 +38,7 @@ export function AiPanel(props:Props) {
   useEffect(() => { if (visible) setVisited(true); }, [visible]);
   return <section className="team-card ai-review">
     <h2>{props.teamId ? '회차 AI 초안' : '개인 AI 초안'}</h2>
-    {visited && <Workbench {...props} visible={visible}/>}
+    {visited && <Workbench key={[props.accountId,props.memberId,props.teamId,props.meetingId].join('/')} {...props} visible={visible}/>}
   </section>;
 }
 
@@ -78,6 +78,7 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
   const [text,setText]=useState(''), [approved,setApproved]=useState(false),[target,setTarget]=useState('');
   const [ink,setInk]=useState<InkInput|null>(null),[audio,setAudio]=useState<{data:string;epoch:string}|null>(null);
   const [consent,setConsent]=useState<Consent|null>(null),[entries,setEntries]=useState<Entry[]>([]);
+  const [accessLost,setAccessLost]=useState(false);
   const [decisions,setDecisions]=useState<Source[]>([]);
   const [files,setFiles]=useState<Source[]>([]),[feedback,setFeedback]=useState<Source[]>([]),[sources,setSources]=useState<string[]>([]);
   const [job,setJob]=useState<Job|null>(null),[selected,setSelected]=useState<Record<string,Value>>({});
@@ -85,6 +86,7 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
   const [current,setCurrent]=useState<Record<string,unknown>|null>(null);
   const [transcript,setTranscript]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const life=useRef(new AbortController()), activeJob=useRef('');
+  const consentEpoch=useRef('');
   const writeRequest = useMemo(() => createAiWriter(accountId), [accountId]);
   const agreement = recordingConsentPath(teamId, meetingId);
   const inkKey=['shareroom.ink',accountId,memberId,meetingId].join('.');
@@ -105,13 +107,35 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
       .catch(e=>{if(!ctrl.signal.aborted) setError(teamErrorMessage(e));});
     return ()=>ctrl.abort();
   },[teamId,meetingId,agreement,date,previousMeetingId]);
-  useEffect(() => {
-    if(teamId && visible) {
-      const ctrl = new AbortController();
-      const poll=()=>void getConsent(agreement,ctrl.signal).then(c=>{setConsent(c);if(!c.ready) setAudio(null);}).catch(()=>{if(!ctrl.signal.aborted){setConsent(null);setAudio(null);}});
-      poll();const timer=setInterval(poll,2000);return ()=>{ctrl.abort();clearInterval(timer);};
+  function forget() {
+    activeJob.current='';
+    writeRequest.clear();
+    setJob(null); setAudio(null); setTranscript(''); setConfirmed({}); setSelected({});
+    setCurrent(null); setApproved(false); setPage('create');
+  }
+  function updateConsent(value: Consent | null) {
+    setConsent(value);
+    const changed = consentEpoch.current && consentEpoch.current !== value?.epoch;
+    consentEpoch.current = value?.epoch ?? '';
+    if (!value?.ready || changed) {
+      setAudio(null);
+      if (job?.kind === 'MEETING_TRANSCRIPT') forget();
     }
-  }, [agreement,teamId,visible]);
+  }
+  useEffect(() => {
+    if (!teamId || !visible || busy) return;
+    return pollVisible(2000, async signal => {
+      const value = await getConsent(agreement,signal);
+      if (!signal.aborted) { setAccessLost(false); updateConsent(value); }
+    }, error => {
+      updateConsent(null);
+      if (error instanceof TeamApiError && [401,403,404].includes(error.status)) {
+        forget();
+        setInk(null);
+        setAccessLost(true);
+      }
+    });
+  }, [agreement,teamId,visible,busy,job?.kind]);
   useEffect(() => {
     if (!visible) return;
     const ctrl = new AbortController();
@@ -127,21 +151,46 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
       setPage('review');
       setApproved(false);
     }
-    if (value.input?.deleted) setPage(current => current === 'source' ? 'review' : current);
+    if (value.input?.deleted) {
+      setPage(current => current === 'source' ? 'review' : current);
+      setAudio(null);
+      writeRequest.clear();
+    }
     activeJob.current=value.id;setCurrent(null);setConfirmed({});setJob(value);setSelected({});setTranscript(value.result?.transcriptText??'');
-    setEntries(list=>[value,...list.filter(i=>i.id!==value.id)]);
+    const {id,kind,status,createdAt}=value;
+    setEntries(list=>[{id,kind,status,createdAt},...list.filter(i=>i.id!==id)]);
   }
   useEffect(()=>{
-    if(!job || !['PENDING','RUNNING'].includes(job.status) && job.kind!=='MEETING_TRANSCRIPT') return;
-    const ctrl=new AbortController(), id=job.id;
-    const timer=setInterval(()=>void getJob(id,ctrl.signal).then(next=>{
-      if(!ctrl.signal.aborted && activeJob.current===id && next.status!==job.status) show(next);
-    }).catch(()=>{if(!ctrl.signal.aborted){setJob(null);setError('작업 접근 권한을 다시 확인해 주세요.');}}),1000);
-    return ()=>{ctrl.abort();clearInterval(timer);};
-  },[job?.id,job?.status,job?.kind]);
+    if (!job || !visible || busy || job.status==='CANCELED') return;
+    const pending = ['PENDING','RUNNING'].includes(job.status);
+    if (!pending && job.kind !== 'MEETING_TRANSCRIPT') return;
+    const id=job.id;
+    return pollVisible(pending ? 1000 : 3000, async signal => {
+      const next=await getJobStatus(id,signal);
+      if (signal.aborted || activeJob.current!==id) return;
+      if (next.status==='CANCELED') {
+        forget();
+        setEntries(list=>list.map(item=>item.id===id ? {...item,status:next.status} : item));
+        return;
+      }
+      if (next.status===job.status && next.inputDeleted===!!job.input?.deleted) return;
+      if (['PENDING','RUNNING'].includes(next.status)) {
+        show({...job,status:next.status,result:null,input:next.inputDeleted ? null : job.input});
+        return;
+      }
+      const detail=await getJob(id,signal);
+      if (!signal.aborted && activeJob.current===id) show(detail);
+    },()=>{
+      if (activeJob.current===id) {
+        forget();
+        setError('작업 접근 권한을 다시 확인해 주세요.');
+      }
+    });
+  },[job?.id,job?.status,job?.kind,job?.input?.deleted,visible,busy]);
   async function run(action:()=>Promise<void>) {
     if(busy) return;setBusy(true);setError('');
     try{await action();}catch(e){
+      if(e instanceof TeamApiError && [401,403,404].includes(e.status)) forget();
       if(e instanceof TeamApiError && e.status===409 && activeJob.current && !life.current.signal.aborted) {
         try {setCurrent(await getCurrentTarget(activeJob.current,life.current.signal));}catch{setCurrent(null);}
       }
@@ -165,6 +214,7 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
   const message = [text.trim(), request.trim() && (text.trim() ? '요청 · ' : '') + request.trim()].filter(Boolean).join('\n\n');
   const targetMissing = !!target && !allTargets.some(t => t.id === target);
   const missing = !message && !audio && !ink && !ids([...decisions,...materials,...files,...feedback]).length;
+  if(accessLost) return <p role="alert">회차 접근 권한을 확인해 주세요.</p>;
   return <div className="ai-workbench">
     <div className="ai-pages" role="group" aria-label="AI 초안 메뉴">
       <button type="button" aria-pressed={page==='create'} onClick={()=>setPage('create')}>새 초안</button>
@@ -184,11 +234,11 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
     {teamId && <fieldset><legend>회의 녹음·전사 동의</legend>
       <p>이 회차의 모든 활성 멤버가 동의하면 팀장이 녹음할 수 있습니다. 외부 AI가 전사하며 원본과 결과는 최대 30일 보관합니다. 철회하면 이 회차의 녹음·전사 작업을 폐기합니다.</p>
       <p>{consent?.ready?'모두 동의했어요.':'참가자 동의를 기다리고 있어요.'}</p>
-      <button disabled={busy || !consent} onClick={()=>void run(async()=>setConsent(await send<Consent>(agreement,'PUT',{
+      <button disabled={busy || !consent} onClick={()=>void run(async()=>updateConsent(await send<Consent>(agreement,'PUT',{
         allowed:!consent!.allowed,policyVersion:consent!.policyVersion} )))}>{consent?.allowed?'녹음 동의 철회':'이 회차 녹음에 동의'}</button></fieldset>}
     {kind==='INK_OR_SKETCH' && <>{teamId && <label>스케치 용도 <select value={sketchTarget} onChange={e=>setSketchTarget(e.target.value)}>
       <option value="TEAM_SLIDES">발표</option>{leader && <option value="TEAM_MINUTES">회의록</option>}</select></label>}
-      <InkCapture storageKey={inkKey} onInput={setInk}/></>}
+      <InkCapture key={inkKey} storageKey={inkKey} onInput={setInk}/></>}
     {visible && page==='create' && (kind==='PERSONAL_AUDIO' || kind==='MEETING_TRANSCRIPT') && <>
       <AudioCapture key={kind} meeting={kind==='MEETING_TRANSCRIPT'} check={async()=>{
         if(kind==='PERSONAL_AUDIO') return '';
@@ -196,19 +246,20 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
       }} onAudio={(data,epoch)=>setAudio({data,epoch})}/>
       {audio && <><audio controls src={audio.data}/><button onClick={()=>setAudio(null)}>녹음 원본 버리기</button></>}</>}
     <label>원문 · 정리할 내용
-      <textarea rows={3} maxLength={12000} value={text} placeholder={teamId ? '회의 메모나 참고할 내용을 붙여 넣으세요.' : '예) 금요일 오후 3시 독서 모임. 목요일까지 질문 두 개 준비'}
+      <textarea rows={3} value={text} placeholder={teamId ? '회의 메모나 참고할 내용을 붙여 넣으세요.' : '예) 금요일 오후 3시 독서 모임. 목요일까지 질문 두 개 준비'}
         onChange={e=>setText(e.target.value)}/></label>
     <label>AI에게 부탁할 일 (선택)
-      <textarea rows={2} maxLength={12000} value={request} placeholder={teamId ? '예) 결정한 내용과 논의할 내용을 나눠 줘' : '예) 약속과 준비할 일을 따로 만들어 줘'}
+      <textarea rows={2} value={request} placeholder={teamId ? '예) 결정한 내용과 논의할 내용을 나눠 줘' : '예) 약속과 준비할 일을 따로 만들어 줘'}
         onChange={e=>setRequest(e.target.value)}/></label>
-    {message.length > 12000 && <p role="alert">원문과 요청을 합쳐 12,000자 이내로 줄여 주세요.</p>}
+    {exceedsAiLimit(message) && <p role="alert">원문과 요청을 합쳐 12,000자 이내로 줄여 주세요.</p>}
+    {ids(files).length>0 && <p className="team-meta">텍스트 첨부는 UTF-8 파일당 12,000자까지 사용할 수 있어요.</p>}
     {allTargets.length > 0 && <TargetPicker key={date} items={allTargets} target={target}
       choose={id => { setTarget(id); setApproved(false); }} />}
     {sourcesList(decisions,'이전 회의록의 결정')}{sourcesList(materials,'참고 자료')}{sourcesList(files,teamId?'참고할 회차 파일':'참고할 내 파일')}{sourcesList(feedback,'참고할 질문·피드백')}
     <label><input type="checkbox" checked={approved} onChange={e=>setApproved(e.target.checked)}/>선택한 원본의 외부 AI 처리에 동의합니다. 작업은 최대 30일 보관됩니다.</label>
     {targetMissing && <p role="alert">변경 대상이 사라졌어요. <button type="button" onClick={()=>setTarget('')}>새로 만들기</button></p>}
     <p className="team-meta">{missing ? '내용을 입력하거나 원본을 선택하세요.' : '결과를 검토한 뒤 직접 선택한 변경만 적용돼요.'}</p>
-    <button className="team-primary" disabled={busy || targetMissing || missing || message.length>12000 || !approved || (kind==='INK_OR_SKETCH' && !ink) || (kind==='MEETING_TRANSCRIPT' && !consent?.ready)}
+    <button className="team-primary" disabled={busy || targetMissing || missing || exceedsAiLimit(message) || !approved || (kind==='INK_OR_SKETCH' && !ink) || (kind==='MEETING_TRANSCRIPT' && !consent?.ready)}
       onClick={()=>void run(async()=>show(await send<Job>(jobsPath,'POST',{kind,teamId:teamId??null,meetingId:meetingId??null,text:message,
         previousDecisionId:ids(decisions)[0]??null,assetIds:ids(files),feedbackIds:ids(feedback),sourceMaterialIds:ids(materials),externalConsent:approved,
         ...(kind==='INK_OR_SKETCH'?{...ink,sketchTarget:teamId?sketchTarget:null}:{}),audio:audio?.data??null,recordingEpoch:audio?.epoch??consent?.epoch,
@@ -235,12 +286,17 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
         {job.input.area && <p>선택 영역 · 가로 {Math.round(job.input.area.width*100)}%, 세로 {Math.round(job.input.area.height*100)}%</p>}
         <button disabled={busy} onClick={()=>void run(async()=>{await send(jobPath+'/input','DELETE');await openJob(job.id);})}>작업 원본 삭제</button></div> : <>
       {!job.result && job.status==='REVIEW' && <p>저장된 제안이 없어요.</p>}
-      {job.status==='FAILED' && <><p>{job.errorCode==='DAILY_API_LIMIT'?'오늘의 AI 호출 한도에 도달했어요. 서울 시간 자정 이후 다시 시도해 주세요.':job.errorCode==='PROVIDER_UNCONFIGURED'?'AI 연결을 확인할 수 없어요. 운영자에게 문의한 뒤 다시 시도해 주세요.':'원본 접근과 공급자 연결 상태를 확인해 주세요.'}</p>
+      {job.status==='FAILED' && <><p>{job.errorCode==='DAILY_API_LIMIT'?'오늘의 AI 호출 한도에 도달했어요. 서울 시간 자정 이후 다시 시도해 주세요.':
+        job.errorCode==='PROVIDER_UNKNOWN'?'이전 처리 결과를 확인하지 못했어요. 다시 시도하면 사용량이 추가될 수 있어요.':
+        job.errorCode==='EMPTY_TRANSCRIPT'?'말소리를 확인하지 못했어요. 가까이에서 다시 녹음해 주세요.':
+        job.errorCode==='TRANSCRIPT_TOO_LONG'?'받아쓴 글이 12,000자를 넘었어요. 나누어 녹음해 주세요.':
+        job.errorCode==='PROVIDER_UNCONFIGURED'?'AI 연결을 확인할 수 없어요. 운영자에게 문의한 뒤 다시 시도해 주세요.':'원본 접근과 공급자 연결 상태를 확인해 주세요.'}</p>
         <button disabled={busy} onClick={()=>void run(async()=>show(await send<Job>(jobPath+'/retry','POST',{})))}>같은 작업 다시 시도</button></>}
       {job.result && <>
-        {job.result.transcriptText && <><label>전사 수정 <textarea maxLength={12000} readOnly={busy || job.applications.length>0 || job.input?.deleted} value={transcript} onChange={e=>setTranscript(e.target.value)}/></label>
+        {job.result.transcriptText && <><label>전사 수정 <textarea readOnly={busy || job.applications.length>0 || job.input?.deleted} value={transcript} onChange={e=>setTranscript(e.target.value)}/></label>
+          {exceedsAiLimit(transcript) && <p role="alert">전사를 12,000자 이내로 줄여 주세요.</p>}
           {transcriptChanged && <p role="status">아래 제안은 수정 전 전사를 기준으로 만들었어요. 수정한 전사로 다시 제안해 주세요.</p>}
-          <button disabled={busy || !transcript.trim() || job.applications.length>0 || job.input?.deleted} onClick={()=>void run(async()=>show(await send<Job>(jobPath+'/retry','POST',{correctedTranscript:transcript})))}>수정한 전사로 다시 제안</button></>}
+          <button disabled={busy || !transcript.trim() || exceedsAiLimit(transcript) || job.applications.length>0 || job.input?.deleted} onClick={()=>void run(async()=>show(await send<Job>(jobPath+'/retry','POST',{correctedTranscript:transcript})))}>수정한 전사로 다시 제안</button></>}
         {job.result.clusters.map((c,i)=><p key={i}>{c.label} · {c.feedbackIds.map(id=>feedback.find(f=>f.id===id)?.title??'확인할 수 없는 의견').join(', ')}</p>)}
         {job.result.proposals.map(p=>{
           const value=selected[p.id]??p.after;

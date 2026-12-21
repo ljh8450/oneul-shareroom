@@ -2,6 +2,7 @@ import { InstantCall } from '../meeting/live/InstantCall';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { readTeamJson, TeamApiError, write } from '../../shared/api/http';
+import { pendingWrite } from '../../shared/api/pendingWrite';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 import { useCatalog, type CatalogPage } from '../../shared/api/useCatalog';
 import { RequestError } from '../../shared/ui/RequestError';
@@ -251,9 +252,13 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
         body.set('body', draft.text);
       } else body = JSON.stringify({ body: draft.text });
       try {
+        const intent = await pendingWrite(accountId, path, draft.text, draft.key, draft.file);
+        if (signal.aborted) return;
+        draft.key = intent.key;
         await write(draft.file ? path + '/files' : path, accountId, signal, {
-          method: 'POST', headers: { 'Idempotency-Key': draft.key }, body,
+          method: 'POST', headers: { 'Idempotency-Key': intent.key }, body,
         });
+        intent.complete();
       } catch (error) {
         if (!signal.aborted) {
           // Do not overwrite the next message if the user has already started typing.

@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 
-type Point = [number, number];
-export type Area = { x: number; y: number; width: number; height: number };
-type Sketch = { strokes: Point[][]; photo: string; area: Area | null };
+import { empty, persistSketch, restoreSketch, type Area, type Point } from './sketchStorage';
+export type { Area } from './sketchStorage';
 export type InkInput = { ink: string; image: string; photo: string | null; area: Area | null };
 export function fileData(blob: Blob): Promise<string> {
   return new Promise((resolve,reject) => {
@@ -12,12 +11,10 @@ export function fileData(blob: Blob): Promise<string> {
     reader.readAsDataURL(blob);
   });
 }
-const empty = (): Sketch => ({ strokes: [], photo: '', area: null });
-
 export function InkCapture({ storageKey, onInput }: { storageKey: string; onInput: (input: InkInput | null) => void }) {
-  const [sketch,setSketch]=useState<Sketch>(() => {
-    try { const stored=JSON.parse(localStorage.getItem(storageKey) ?? 'null'); return stored?.expires>Date.now()?stored.sketch:empty(); } catch { return empty(); }
-  });
+  const [sketch,setSketch]=useState(() => restoreSketch(storageKey));
+  const persisted = useRef(sketch);
+  const [storageFailed, setStorageFailed] = useState(false);
   const [mode,setMode]=useState<'draw'|'select'>('draw');
   const [message,setMessage]=useState('');
   const [upload,setUpload]=useState<'ready'|'loading'|'failed'>('ready');
@@ -28,8 +25,11 @@ export function InkCapture({ storageKey, onInput }: { storageKey: string; onInpu
     onInput(null);
     if(upload!=='ready') return;
     let active=true;
-    try { localStorage.setItem(storageKey,JSON.stringify({sketch,expires:Date.now()+30*86400000})); }
-    catch { setMessage('기기 저장 공간이 부족해요. 작은 이미지를 선택해 주세요.'); }
+    if (sketch !== persisted.current) {
+      const saved = persistSketch(storageKey, sketch);
+      if (saved) persisted.current = sketch;
+      setStorageFailed(!saved);
+    }
     async function render() {
       const element=canvas.current;
       if(!element) return;
@@ -98,6 +98,10 @@ export function InkCapture({ storageKey, onInput }: { storageKey: string; onInpu
           setSketch(s=>({...s,area:{x:Math.min(p[0],o[0]),y:Math.min(p[1],o[1]),width:Math.abs(p[0]-o[0]),height:Math.abs(p[1]-o[1])}}));}}
       onPointerCancel={()=>{start.current=null;}} />
     <button type="button" onClick={()=>{generation.current++;setMessage('');setUpload('ready');setSketch(empty());}}>기기 필기 원본 지우기</button>
+    <p className="team-meta">이 기기에 저장한 필기는 마지막 변경 후 30일 동안 같은 계정에서 다시 열 수 있어요.
+      공용 기기에서는 로그아웃 전에 원본을 지워 주세요. 서버 제출 여부는 요청 기록에서 확인할 수 있어요.</p>
+    {storageFailed && <p role="alert">기기 저장 공간이나 권한을 확인해 주세요. 이번 변경은 기기에 저장되지 않았어요.
+      <button type="button" onClick={() => setSketch(s => ({ ...s }))}>기기에 다시 저장</button></p>}
     {message && <p role="status">{message}</p>}</fieldset>;
 }
 
