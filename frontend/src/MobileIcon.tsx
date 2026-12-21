@@ -13,6 +13,7 @@ const paths = {
   phone: 'M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2Zm4 17h2',
   download: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
   plus: 'M5 12h14M12 5v14',
+  microphone: 'M8.5 6a3.5 3.5 0 0 1 7 0v5a3.5 3.5 0 0 1-7 0ZM5 10.5v.5a7 7 0 0 0 14 0v-.5M12 18v3.5M9 21.5h6',
   support: 'M4 13v-2a8 8 0 0 1 16 0v5a4 4 0 0 1-4 4h-3M4 11h2a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 1-2Zm16 0h-2a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h2',
   inbox: 'M3 14l4-10h10l4 10v6H3Zm0 0h5l2 3h4l2-3h5',
 };

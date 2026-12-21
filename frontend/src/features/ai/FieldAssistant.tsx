@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { MobileIcon } from '../../MobileIcon';
 import { withTimeout } from '../../shared/api/session';
 import { AudioCapture } from './AiCapture';
 import { createAiWriter, exceedsAiLimit, getJob, getJobStatus, jobsPath, type Job } from './aiApi';
@@ -217,7 +218,7 @@ export function FieldAssistant({ accountId }: {accountId: string}) {
     onMouseDown={slot ? event => event.preventDefault() : undefined}
     aria-description={slot ? field.labels?.[0]?.textContent ?? undefined : undefined}
     onClick={() => show(true)}>
-    <span aria-hidden="true" className="assist-mic">🎙️</span>
+    <MobileIcon name="microphone" />
     {slot && <span className="assist-label">받아쓰기 · AI</span>}
   </button>, slot ?? dialog ?? document.body);
 }
