@@ -86,12 +86,30 @@
 
 [ExpiredInteractionMetricsDrillTest](../../backend/src/test/java/com/oneul/shareroom/push/infrastructure/ExpiredInteractionMetricsDrillTest.java)에서 합성 기기 행 10,000건 중 기한을 지난 대기 100건을 준비했다. 예열 후 20회 집계 p95는 3.954ms였다. 별도 연결에서 테이블을 잠그자 2,012.713ms 뒤 조회가 취소됐고, Prometheus HTTP 응답으로 100→`NaN`→100을 확인했다. 수집 토큰 없는 요청은 차단됐고 인증된 응답에서 합성 계정·기기 주소·수집 토큰이 노출되지 않았다. 실제 운영 분포에 따른 스캔 비용은 별도 관찰 대상이다.
 
+## E12 개인 알림의 기기 재등록
+
+사용자는 개인 알림 상세의 **상태 새로고침**으로 조회 시점의 결과를 확인한다. 조회 실패 시 기존 입력을 남기고 이전 결과임을 알린다. 재등록을 안내할 때 설정에서 직접 알림을 켜면 같은 항목으로 돌아갈 수 있다. 돌아간 뒤에는 서버에서 상태를 다시 읽는다. 같은 계정으로 열린 현재 화면 안에서만 복귀 링크를 보관한다.
+
+| 현재 예약의 상태 | 표시 |
+| --- | --- |
+| 사용자가 끈 알림 | 알림 꺼짐 |
+| 한 기기 이상에서 공급자가 접수함 | 푸시 접수 |
+| 접수 없이 예정 시각에서 한 시간 이상 지남 | 만료 |
+| 예정 시각부터 한 시간 미만이며 전송 이력이 한 건 이상이고 모두 GONE, 활성 구독 0개 | 기기 재등록 필요 |
+| 그 외의 활성 예약 | 예약 |
+
+이전 시각의 접수나 다른 계정의 구독은 제외한다. 접수는 기기 표시와 읽음을 보장하지 않는다. 전송 결과가 섞여 있으면 모든 주소가 만료됐다고 표시하지 않는다. 새 기기의 접수는 다음 발송 시도 후에만 확인할 수 있다. 같은 기기·예약에 대한 재발송 차단과 취소·완료 처리는 그대로 유지한다.
+
+1. [상태 시험](../../backend/src/test/java/com/oneul/shareroom/push/infrastructure/PersonalReminderStatusTest.java)에서 PostgreSQL과 모의 공급자를 사용한다. 예약 경계, 지연된 만료 응답, 동일 주소와 새 주소 등록, 다른 기기 접수, 100건 목록을 검사한다. 지연 응답 시험은 순서를 지정해 재생한다.
+2. 저장소 루트에서 프런트엔드를 빌드하고 Chrome과 Playwright를 준비한 뒤 `node scripts/reminder-expiry-smoke.mjs frontend/dist <playwright-core/index.mjs> <빈-결과-폴더>`를 실행한다. [화면 시험](../../scripts/reminder-expiry-smoke.mjs)은 기기 권한·서비스 워커·HTTP를 모의한다. 이전 주소만 남은 상태와 503 후 재시도, 등록 충돌, 저장 중 새로고침, 복귀 경로까지 확인한다.
+3. 실기기에서는 만료된 수신 주소로 다시 보내지 않는지, 새 주소에서 받은 푸시를 열었을 때 해당 항목을 확인할 수 있는지 별도로 검수한다. 실제 담당자 수신 시각부터 복구가 확인될 때까지 사건 번호로 연결한다.
+
 ## 운영 확인
 
 1. `metrics` 프로필에서 큐별 `shareroom_push_backlog`와 `shareroom_push_oldest_delay_seconds`를 확인한다. 상호작용이 5번째 큐다. AI 대기와 3분을 넘긴 임대는 `shareroom_ai_backlog`, `shareroom_ai_oldest_delay_seconds`로 구분한다. 상호작용과 AI의 기준은 DB 시각이다. 모임·개인·공지의 기준은 앱 시각이다. DB 실패 또는 갱신 두 주기 초과 시 값은 `NaN`이다.
 2. `shareroom_push_worker_last_success_seconds`는 마지막 정상 확인 시각이며 빈 큐 확인도 포함한다. `shareroom_push_worker_skips_total`과 `shareroom_push_worker_failures_total` 증분, `shareroom_push_results_total`의 큐별 결과를 대조한다. `shareroom_push_interaction_unconfirmed`에는 전송 중인 요청도 포함된다. `shareroom_push_interaction_no_device`는 24시간 이내 미열람 중 현재 가용 기기가 없는 수다. [경보 규칙과 복구 리허설](../../ops/metrics/README.md)에서 담당자 통지 시각과 실제 복구를 따로 기록한다.
 3. 저장 실패는 로그에 임의 요청 번호·배포 버전·경로 유형·오류 분류를 먼저 남긴다. 회차 실패의 로컬 스풀을 통해 DB로 옮긴다. `shareroom_incident_spool_failures_total`과 `shareroom_incident_relay_retries_total`, `shareroom_incident_relay_delay_seconds`를 확인한다. 마지막 값은 DB 기록까지의 지연이다. DB 중단과 같은 요청 재처리, 스풀 쓰기 실패, 로그의 합성 비밀 제외를 검증했다.
-4. 인스턴스 교체 때 기존 스풀 볼륨을 재연결해야 소유자별 복구가 가능하다. 스풀에는 소유자 ID가 있어 서비스 계정으로 읽기·쓰기를 제한한다. 진단 로그는 당직 담당자에게 최소 접근 권한으로 7일 보관하는 안을 제안한다. 권한 변경·열람 감사 기록은 별도 저장소와 관리자 권한을 쓴다. 운영 수집기의 수신 확인·유실·보존 정책, 실제 호스트 교체와 영속 볼륨 연결, 기기 표시·재등록 화면과 실제 통지는 미실행이다.
+4. 인스턴스 교체 때 기존 스풀 볼륨을 재연결해야 소유자별 복구가 가능하다. 스풀에는 소유자 ID가 있어 서비스 계정으로 읽기·쓰기를 제한한다. 진단 로그는 당직 담당자에게 최소 접근 권한으로 7일 보관하는 안을 제안한다. 권한 변경·열람 감사 기록은 별도 저장소와 관리자 권한을 쓴다. 운영 수집기의 수신 확인·유실·보존 정책, 실제 호스트 교체와 영속 볼륨 연결, 실기기 표시·재등록과 실제 통지는 미실행이다.
 
 ## 재현
 

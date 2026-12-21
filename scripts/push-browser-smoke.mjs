@@ -183,14 +183,14 @@ export async function exercisePush({ page, signIn, expire, address, oidc, output
   await button(leader, '팀 생성').click();
   await heading(leader, teamName).waitFor();
   const team = leader.url();
-  await button(leader, '초대 링크 발급').click();
+  await button(leader, '초대 링크 발급 · QR 보기').click();
   const invitation = new URL(await leader.getByRole('textbox', { name: '공유할 초대 링크' }).inputValue());
   await member.goto(address + invitation.pathname + invitation.hash);
   await signIn(member, 'push-b');
   await button(member, '초대 수락').click();
   await heading(member, teamName).waitFor();
   await button(leader, '첫 회차 만들기').click();
-  await leader.getByLabel('회차 제목', { exact: true }).fill(meetingTitle);
+  await leader.getByRole('textbox', { name: '회차 제목', exact: true }).fill(meetingTitle);
   await button(leader, '회차 생성').click();
   await heading(leader, meetingTitle).waitFor();
   const meeting = leader.url();
@@ -280,8 +280,9 @@ export async function exercisePush({ page, signIn, expire, address, oidc, output
   await heading(member, meetingTitle).waitFor();
   assert.equal(member.url(), meeting);
   await button(member, '회차 알림 끄기').waitFor();
-  assert.equal(await member.getByRole('region', { name: '회차 알림' })
-    .getByRole('link', { name: '알림 설정' }).count(), 0);
+  const reminder = member.getByRole('region', { name: '회차 알림', exact: true });
+  await reminder.getByText('이 기기 알림 켜짐', { exact: true }).waitFor();
+  assert.equal(await reminder.getByRole('link', { name: '알림 설정' }).count(), 0);
   await member.screenshot({ path: resolve(output, 'push-04-meeting-from-notification.png'), fullPage: true });
 
   await expire('session', 'push-b');
@@ -309,17 +310,19 @@ export async function exercisePush({ page, signIn, expire, address, oidc, output
   await heading(member, '전환 계정님, 안녕하세요.').waitFor();
   await nav(member, '알림 설정').click();
   await button(member, deviceOn).waitFor();
-  // Recover an orphan browser subscription whose ownership receipt was lost.
+  // An orphan browser subscription must be retired before any registration POST.
   await member.evaluate(([key, endpoint]) => localStorage.setItem(key, endpoint), [subscriptionKey, oldEndpoint]);
   const responses = [];
   const record = response => {
-    if (response.url() === address + '/api/push/subscriptions') responses.push(response.status());
+    if (response.url() === address + '/api/push/subscriptions') {
+      responses.push([response.status(), response.request().postDataJSON()?.endpoint === oldEndpoint]);
+    }
   };
   member.on('response', record);
   await button(member, deviceOn).click();
   await button(member, deviceOff).waitFor();
   member.off('response', record);
-  assert.deepEqual(responses, [409, 201]);
+  assert.deepEqual(responses, [[201, false]]);
   assert.notEqual(await member.evaluate(key => localStorage.getItem(key), subscriptionKey), oldEndpoint);
   assert.notEqual((await member.evaluate(key => JSON.parse(localStorage.getItem(key)), receiptKey)).accountId, oldReceipt.accountId);
   await clicks.reopen();

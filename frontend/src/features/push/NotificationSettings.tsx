@@ -102,8 +102,8 @@ function AlertSources({ active, checkSession }: { active: boolean; checkSession:
   </div>;
 }
 
-export function NotificationSettings({ device, active, checkSession }: {
-  device: ReturnType<typeof useDevicePush>; active: boolean; checkSession: () => void;
+export function NotificationSettings({ device, active, checkSession, reminderReturn }: {
+  device: ReturnType<typeof useDevicePush>; active: boolean; checkSession: () => void; reminderReturn?: string;
 }) {
   const installation = useInstallState();
   const [installError, setInstallError] = useState(false);
@@ -142,6 +142,7 @@ export function NotificationSettings({ device, active, checkSession }: {
             기기 등록 해제
           </button>}
       </div>
+      {reminderReturn && !device.busy && <a className="team-text-link" href={reminderReturn}>개인 알림으로 돌아가기</a>}
       {registered && <TestDisplay disabled={device.busy} />}
       <p className="team-meta">친구 요청·수락, 채팅, 응원과 팀 공지를 알려 드려요. 대화 본문은 잠금 화면에 표시하지 않아요.</p>
       {!registered && <p className="team-meta">기기 알림을 꺼도 알림함은 계속 사용할 수 있어요.</p>}

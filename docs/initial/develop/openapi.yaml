@@ -11309,7 +11309,12 @@ components:
           type: boolean
         status:
           type: string
-          enum: [PENDING, DISABLED, DELIVERED, EXPIRED]
+          enum: [PENDING, DISABLED, DELIVERED, EXPIRED, REGISTRATION_REQUIRED]
+          description: >
+            알림을 끄면 DISABLED다. 같은 예약 시각에 한 기기라도 공급자가 접수하면 DELIVERED이며
+            실제 기기 표시나 읽음을 보장하지 않는다. 접수 없이 예약 시각에서 한 시간이 지나면 EXPIRED다.
+            예약 시각부터 한 시간 미만에 해당 예약의 전송 기록이 한 건 이상이고 모두 GONE이며
+            계정에 활성 수신 기기가 없을 때만 REGISTRATION_REQUIRED다. 나머지는 PENDING이다.
     PersonalReminderList:
       type: object
       additionalProperties: false

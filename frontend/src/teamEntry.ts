@@ -28,6 +28,11 @@ export const friendFragment = new RegExp('^#(chat|request)-' + routeId + '$', 'i
 const todayTask = new RegExp('^#task-' + routeId + '$', 'i');
 const todayDate = new RegExp('^#date-((?!0000)\\d{4}-\\d{2}-\\d{2})(?:-(event|routine|task)-' + routeId + ')?$', 'i');
 const personalRoute = new RegExp('^/personal-reminders/' + routeId + '$', 'i');
+export function personalReminderPath(id: string | undefined) {
+  const path = '/personal-reminders/' + id;
+  return personalRoute.test(path) ? path : undefined;
+}
+
 const todayReturn = (path: string) => path === '/today' || (path.startsWith('/today#')
   && (todayTask.test(path.slice(6)) || todayDate.test(path.slice(6))));
 const teamReturn = (path: string) => {
