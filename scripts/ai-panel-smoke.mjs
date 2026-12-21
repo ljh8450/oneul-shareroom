@@ -28,7 +28,7 @@ const bundle=await build({
 const code=[bundle].flat()[0].output.find(file=>file.type==='chunk').code;
 const browser=await chromium.launch({channel:process.argv[3] ?? 'chrome',headless:true});
 try {
-  for(const mode of ['withdraw','expired']) {
+  for(const mode of ['withdraw','expired','transient']) {
     const page=await browser.newPage({serviceWorkers:'block'});
     page.setDefaultTimeout(8000);
     const errors=[];
@@ -60,6 +60,7 @@ try {
       if(url.pathname==='/api/ai/jobs/fixture/status') {
         reads++;
         await release.promise;
+        if(mode==='transient' && reads===1) return route.fulfill({status:503,json:{code:'SERVER_ERROR'}});
         return mode==='expired' ? route.fulfill({status:401,json:{code:'AUTH_REQUIRED'}})
           : route.fulfill({json:{status:'REVIEW',inputDeleted:false}});
       }
@@ -73,7 +74,8 @@ try {
     const full='가'.repeat(11999)+'😀';
     if(mode==='expired') {
       const lines='가\n'.repeat(4000);
-      await original.fill(lines,{timeout:30000});
+      await original.focus();
+      await page.keyboard.insertText(lines);
       assert.ok(await original.inputValue()===lines);
       assert.ok(await button('초안 요청').isEnabled());
     }
@@ -103,6 +105,19 @@ try {
       assert.equal(allowed,false);
     }
     release.resolve();
+    if(mode==='transient') {
+      await page.getByText(/연결이 불안정해요/).waitFor();
+      assert.equal(await page.locator('audio').count(),0);
+      await page.locator('audio').waitFor();
+      await button('결과로 돌아가기').click();
+      assert.equal(await corrected.inputValue(),sample+'a');
+      assert.equal(details,1);
+      assert.equal(reads,2);
+      assert.deepEqual(errors,[]);
+      console.log('PASS transient status 503 hides the source and preserves edits after revalidation');
+      await page.close();
+      continue;
+    }
     await button('결과 검토').waitFor({state:'detached'});
     assert.equal(await page.locator('audio').count(),0);
     assert.equal(await corrected.count(),0);

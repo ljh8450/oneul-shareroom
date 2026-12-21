@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.WriteBudgets;
 import com.oneul.shareroom.meeting.live.infrastructure.MediaIce;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -38,9 +39,12 @@ public class MeetingMedia {
     private final JdbcTemplate jdbc;
     private final MediaIce ice;
 
-    MeetingMedia(JdbcTemplate jdbc, MediaIce ice) {
+    private final WriteBudgets budgets;
+
+    MeetingMedia(JdbcTemplate jdbc, MediaIce ice, WriteBudgets budgets) {
         this.jdbc = jdbc;
         this.ice = ice;
+        this.budgets = budgets;
     }
 
     // Serialize room admission, publication and SDP sequence allocation across app instances.
@@ -86,6 +90,7 @@ public class MeetingMedia {
         if (!existing.isEmpty()) return state(a, existing.getFirst(), 0);
         // Re-admission from the same login replaces a lost connection even when its DELETE never arrived.
         jdbc.update("DELETE FROM meeting_media_peers WHERE room_key = ? AND session_primary_id = ?", a.roomKey(), grant.sessionKey());
+        budgets.call(a.account());
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO meeting_media_peers (id, join_key, meeting_id, team_room, friendship_id, friend_account,

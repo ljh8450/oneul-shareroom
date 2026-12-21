@@ -15,6 +15,7 @@ import com.oneul.shareroom.auth.ApiSecurityErrors;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -37,11 +38,20 @@ class ApiControllerAdvice {
     private final ApiSecurityErrors errors;
 
     private final MeetingFailureQueue meetingFailures;
+    private final String release;
     private static final Set<String> WRITES = Set.of("POST", "PUT", "PATCH", "DELETE");
 
-    ApiControllerAdvice(ApiSecurityErrors errors, MeetingFailureQueue meetingFailures) {
+    ApiControllerAdvice(ApiSecurityErrors errors, MeetingFailureQueue meetingFailures,
+            @Value("${RENDER_GIT_COMMIT:local}") String commit) {
+        this.release = commit.matches("[a-fA-F0-9]{7,64}") ? commit : "local";
         this.meetingFailures = meetingFailures;
         this.errors = errors;
+    }
+
+    @ExceptionHandler(WriteBudgets.Limited.class)
+    void limited(WriteBudgets.Limited failure, HttpServletResponse response) throws IOException {
+        response.setHeader("Retry-After", Integer.toString(failure.retrySeconds));
+        errors.write(response, HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", failure.getMessage());
     }
 
     @ExceptionHandler(ApiFailure.class)
@@ -65,10 +75,13 @@ class ApiControllerAdvice {
     void storageFailure(RuntimeException failure, HttpServletRequest request, HttpServletResponse response) throws IOException {
         var route = String.valueOf(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
         UUID reference = UUID.randomUUID();
-        if ((route.equals("/api/teams/{teamId}/meetings") || route.startsWith("/api/teams/{teamId}/meetings/"))
-                && WRITES.contains(request.getMethod()) && request.getUserPrincipal() instanceof Authentication auth
+        boolean meeting = (route.equals("/api/teams/{teamId}/meetings") || route.startsWith("/api/teams/{teamId}/meetings/"))
+                && WRITES.contains(request.getMethod());
+        // The platform log stream receives the correlation record even if local persistence fails.
+        LOG.error("storage_failure requestId={} release={} route={} error={}", reference, release,
+                meeting ? "meeting_write" : "other", failure instanceof CannotCreateTransactionException ? "transaction" : "database");
+        if (meeting && request.getUserPrincipal() instanceof Authentication auth
                 && auth.getPrincipal() instanceof AccountOidcUser user) {
-            LOG.error("Meeting write failed requestId={} ({})", reference, failure.getClass().getSimpleName());
             if (meetingFailures.record(reference, user.getAccountId())) {
                 response.setHeader("X-Meeting-Failure-Reference", reference.toString());
                 errors.write(response, HttpStatus.INTERNAL_SERVER_ERROR, "SERVER_ERROR",
@@ -76,7 +89,6 @@ class ApiControllerAdvice {
                 return;
             }
         }
-        LOG.error("API storage operation failed requestId={} ({})", reference, failure.getClass().getSimpleName());
         errors.write(response, HttpStatus.INTERNAL_SERVER_ERROR, "SERVER_ERROR", "잠시 후 다시 시도해 주세요.", reference);
     }
 }

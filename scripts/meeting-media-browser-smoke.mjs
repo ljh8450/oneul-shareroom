@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 const panel = tab => tab.getByRole('region', { name: '회차 통화', exact: true });
 const click = (tab, label) => panel(tab).getByRole('button', { name: label, exact: true }).click();
 
-async function instrument(tab, address) {
+export async function instrument(tab, address) {
   await tab.context().grantPermissions(['camera', 'microphone'], { origin: address });
   await tab.addInitScript(origin => {
     if (window.location.origin !== origin) return;
@@ -63,7 +63,7 @@ async function packets(tab, source) {
   }, source);
 }
 
-async function flowing(tab, source) {
+export async function flowing(tab, source) {
   const before = await packets(tab, source);
   // Packet counters must advance after each media change.
   const deadline = Date.now() + 32000;
@@ -78,7 +78,7 @@ async function flowing(tab, source) {
   assert.fail('No new inbound ' + source + ' packets/frames: ' + JSON.stringify(state));
 }
 
-async function stopped(tab) {
+export async function stopped(tab) {
   await tab.waitForFunction(() => window.testMedia.tracks.every(track => track.readyState === 'ended')
     && window.testMedia.pcs.every(pc => pc.connectionState === 'closed'));
 }

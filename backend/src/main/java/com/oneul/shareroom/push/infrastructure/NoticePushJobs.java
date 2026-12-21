@@ -85,6 +85,6 @@ public class NoticePushJobs {
                 """, status.name(), Timestamp.from(clock.instant()), error, id);
     }
 
-    public enum Status { ACCEPTED, FAILED, CANCELED }
+    public enum Status { ACCEPTED, FAILED, CANCELED, UNKNOWN }
     public record Delivery(UUID recipientId, Instant expiresAt, String role, WebPushSender.Subscription subscription) {}
 }

@@ -549,6 +549,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/ChatWrite" }
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
         "204": { description: "저장 완료 또는 같은 요청이 이미 처리됨" }
         "400": { $ref: "#/components/responses/InvalidRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
@@ -588,6 +589,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/ChatWrite" }
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
         "204": { description: "저장 완료 또는 같은 요청이 이미 처리됨" }
         "400": { $ref: "#/components/responses/InvalidRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
@@ -608,6 +610,7 @@ paths:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody: { $ref: "#/components/requestBodies/ChatFileUpload" }
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
         "204": { description: "메시지와 파일이 함께 저장됐거나 같은 요청이 이미 처리됨" }
         "400": { $ref: "#/components/responses/InvalidRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
@@ -643,6 +646,7 @@ paths:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody: { $ref: "#/components/requestBodies/ChatFileUpload" }
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
         "204": { description: "메시지와 파일이 함께 저장됐거나 같은 요청이 이미 처리됨" }
         "400": { $ref: "#/components/responses/InvalidRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
@@ -679,6 +683,7 @@ paths:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody: { $ref: "#/components/requestBodies/ChatFileUpload" }
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
         "204": { description: "메시지와 파일이 함께 저장됐거나 같은 요청이 이미 처리됨" }
         "400": { $ref: "#/components/responses/InvalidRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
@@ -3770,6 +3775,7 @@ paths:
             schema:
               $ref: "#/components/schemas/FileUpload"
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
         "200":
           description: "같은 키로 처리한 기존 결과"
           content:
@@ -3819,6 +3825,7 @@ paths:
             schema:
               $ref: "#/components/schemas/FileUpload"
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
         "200":
           description: "같은 키로 처리한 기존 결과"
           content:
@@ -4532,6 +4539,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ChatWrite"
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
         "200":
           description: "같은 키로 처리한 기존 결과"
           content:
@@ -5943,6 +5951,7 @@ paths:
         - sessionCookie: []
           csrfHeader: []
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
         "200":
           description: "팀 통화 입장"
           content:
@@ -6093,6 +6102,7 @@ paths:
         - sessionCookie: []
           csrfHeader: []
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
         "200":
           description: "친구 통화 입장"
           content:
@@ -6244,6 +6254,7 @@ paths:
         - sessionCookie: []
           csrfHeader: []
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
         "200":
           description: "회차 통화 입장"
           content:
@@ -6842,6 +6853,7 @@ paths:
               feedbackIds: []
               area: null
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
         "202":
           description: "접수한 처리 상태"
           content:
@@ -6860,7 +6872,7 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "종류에 따라 소유한 원문, 회차 권한, 동의와 사용 범위를 확인한다. 작업은 검토용 결과를 만든다."
+      description: "종류에 따라 소유한 원문, 회차 권한, 동의와 사용 범위를 확인한다. 메모는 요청문을 합쳐 12,000 코드포인트, UTF-8 텍스트 첨부는 파일마다 12,000 코드포인트까지 허용한다. 작업은 검토용 결과를 만든다."
       x-priority: "하"
       x-feature-ids: [AI-01, AI-02, AI-03, AI-04, AI-05]
       x-design-status: "구현 계약"
@@ -6893,6 +6905,38 @@ paths:
       x-priority: "하"
       x-feature-ids: [AI-01, AI-02, AI-03, AI-04, AI-05]
       x-design-status: "구현 계약"
+  /api/ai/jobs/{jobId}/status:
+    get:
+      tags: ["AI와 입력 원본"]
+      summary: "원문·전사·초안 없이 작업 상태와 원본 삭제 여부 조회"
+      operationId: getAiJobStatus
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      x-access: "본인 또는 현재 세션"
+      responses:
+        "200":
+          description: "본인 작업의 상태. 팀은 현재 활성 멤버와 조회 가능한 회차만 허용한다."
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, inputDeleted]
+                properties:
+                  status: {type: string, enum: [PENDING, RUNNING, REVIEW, FAILED, CANCELED]}
+                  inputDeleted: {type: boolean}
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      description: "생성 후 30일 미만인 작업의 상태만 반환한다. 원본과 검토 결과는 상세 조회에서 별도로 권한을 재확인한다."
+      x-priority: "하"
+      x-feature-ids: [AI-01, AI-02, AI-03, AI-04, AI-05]
+      x-design-status: "구현 계약"
   /api/ai/jobs/{jobId}/current:
     get:
       tags: ["AI와 입력 원본"]
@@ -6913,6 +6957,11 @@ paths:
       summary: "실패 재시도 또는 수정한 전사로 재생성"
       parameters:
         - {"$ref": "#/components/parameters/JobId"}
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: "같은 키와 본문은 재등록 없이 현재 작업을 돌려준다. 키가 없는 이전 클라이언트의 재시도는 별도 요청으로 처리한다."
+          schema: {type: string, format: uuid}
       security:
         - sessionCookie: []
           csrfHeader: []
@@ -6922,6 +6971,7 @@ paths:
           application/json:
             schema: {type: object, properties: {correctedTranscript: {type: string, minLength: 1, maxLength: 12000}, refreshTarget: {type: boolean}}}
       responses:
+        "429": { $ref: "#/components/responses/RateLimited" }
         "202":
           description: "실패 재시도 또는 수정한 전사로 재생성"
           content:
@@ -7908,6 +7958,16 @@ components:
               file: { type: string, format: binary }
               body: { type: string, maxLength: 2000 }
   responses:
+    RateLimited:
+      description: "계정의 해당 기능 사용량이 제한을 넘었다. Retry-After 초 후 같은 키로 다시 시도할 수 있다."
+      headers:
+        Retry-After:
+          required: true
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: RATE_LIMITED, message: "요청이 많아요. 60초 후 다시 시도해 주세요.", requestId: demo-0001 }
     ChatFileDownload:
       description: "요청한 대화에 속한 메시지의 첨부 원본"
       headers:

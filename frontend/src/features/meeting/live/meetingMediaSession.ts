@@ -65,7 +65,13 @@ export class MeetingMediaSession {
       const response = await sessionRequest(this.path + path, signal, {
         method, headers, body: body && JSON.stringify(body),
       });
-      if (!response.ok) throw new TeamApiError(response.status, (await response.json().catch(() => null))?.code ?? '');
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        const retry = response.headers.get('Retry-After') ?? '';
+        const seconds = /^\d+$/.test(retry) ? Number(retry) : 0;
+        throw new TeamApiError(response.status, body?.code ?? '', undefined,
+          Number.isSafeInteger(seconds) && seconds > 0 ? seconds : undefined);
+      }
       return response.status === 204 ? undefined : response.json();
     });
   }

@@ -40,10 +40,17 @@ class InteractionController {
     @PostMapping("/{id}/read/{event}")
     ResponseEntity<Void> read(@AuthenticationPrincipal AccountOidcUser user, @PathVariable UUID id,
                               @PathVariable UUID event) {
-        if (db.update("""
-                UPDATE interaction_inbox i SET read_at=coalesce(i.read_at,clock_timestamp())
-                FROM current_interactions c WHERE c.id=i.id AND i.id=? AND i.event_id=? AND c.account_id=?
-                """,id,event,user.getAccountId()) == 0) throw new ApiFailure(ApiFailure.Reason.NOT_FOUND);
+        if (!Boolean.TRUE.equals(db.queryForObject("""
+                WITH seen AS (
+                    UPDATE interaction_inbox i SET read_at=coalesce(i.read_at,clock_timestamp())
+                    FROM current_interactions c WHERE c.id=i.id AND i.id=? AND i.event_id=? AND c.account_id=?
+                    RETURNING i.id,i.event_id
+                ), canceled AS (
+                    UPDATE interaction_push p SET pending=false
+                    FROM seen s WHERE p.notice_id=s.id AND p.event_id=s.event_id AND p.pending
+                )
+                SELECT EXISTS (SELECT 1 FROM seen)
+                """, Boolean.class, id, event, user.getAccountId()))) throw new ApiFailure(ApiFailure.Reason.NOT_FOUND);
         return ResponseEntity.noContent().build();
     }
 

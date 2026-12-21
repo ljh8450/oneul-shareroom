@@ -79,6 +79,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
 @Testcontainers
+@org.springframework.test.annotation.DirtiesContext
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"google.client.id=false", "spring.session.jdbc.cleanup-cron=-", "shareroom.notices.scheduler.enabled=false",
                 "SHAREROOM_PUBLIC_ORIGIN=http://localhost:5174", "google.client.secret=test-fixture",
@@ -1832,7 +1833,15 @@ class OidcSessionIntegrationTest {
         assertError(member.get(path), 404, "NOT_FOUND");
         assertThat(json.readTree(member.get("/api/teams").body()).get("items")).isEmpty();
         assertThat(json.readTree(leader.get(path).body()).get("members")).hasSize(1);
-        jdbc.update("UPDATE invitations SET expires_at = CURRENT_TIMESTAMP WHERE id = ?", invitation);
+        // Align the stored instant with the application clock even if Docker is ahead of the JVM.
+        Instant boundary = jdbc.queryForObject("SELECT clock_timestamp()", java.sql.Timestamp.class).toInstant();
+        jdbc.update("UPDATE invitations SET expires_at = ? WHERE id = ?", java.sql.Timestamp.from(boundary), invitation);
+        when(clock.instant()).thenReturn(boundary.minusSeconds(2));
+        assertThat(json.readTree(leader.get(path).body()).get("activeInvitationId").asString())
+                .isEqualTo(invitation.toString());
+        when(clock.instant()).thenReturn(boundary);
+        assertThat(json.readTree(leader.get(path).body()).get("activeInvitationId").isNull()).isTrue();
+        when(clock.instant()).thenReturn(boundary.plusSeconds(2));
         assertThat(json.readTree(leader.get(path).body()).get("activeInvitationId").isNull()).isTrue();
     }
 
@@ -1973,6 +1982,115 @@ class OidcSessionIntegrationTest {
                 UUID.class, memberId)).containsExactly(membership);
         assertThat(jdbc.queryForObject("SELECT accepted_by FROM invitations WHERE id = ?", UUID.class, unused.id()))
                 .isEqualTo(memberId);
+    }
+
+    @Test
+    void b10B17B23UseServerTimeAtTheExactExpiry(
+            @Autowired com.oneul.shareroom.account.application.DataRequests exports) throws Exception {
+        var leader = signIn("edge-time-owner", "시각 검증");
+        var member = signIn("edge-time-member", "시간 검증");
+        UUID owner = accountId(leader);
+        String csrf = csrfToken(leader), memberCsrf = csrfToken(member);
+        var midnight = Instant.parse("2028-02-28T15:00:00Z");
+        String team = createTeamPath(leader, csrf);
+        for (long us : new long[]{-1, 0, 1}) {
+            when(clock.instant()).thenReturn(midnight);
+            String target = createTeamPath(leader, csrf);
+            var link = issue(leader, target + "/invitations", csrf);
+            assertThat(link.expiresAt()).isEqualTo(midnight.plus(Duration.ofDays(1)));
+            when(clock.instant()).thenReturn(link.expiresAt().plusNanos(us*1000));
+            assertThat(member.acceptInvitation(link.token(), memberCsrf).statusCode()).isEqualTo(us < 0 ? 200 : 410);
+        }
+        when(clock.instant()).thenReturn(midnight);
+        var archive = exports.create(owner, UUID.randomUUID(),
+                com.oneul.shareroom.account.application.DataRequests.Kind.EXPORT);
+        var revoked = exports.create(owner, UUID.randomUUID(),
+                com.oneul.shareroom.account.application.DataRequests.Kind.EXPORT);
+        exports.revoke(owner, revoked.id());
+        for (long us : new long[]{-1, 0, 1}) {
+            when(clock.instant()).thenReturn(midnight.plus(Duration.ofHours(24)).plusNanos(us*1000));
+            assertThat(exports.get(owner,archive.id()).status().name()).isEqualTo(us < 0 ? "READY" : "EXPIRED");
+            assertThat(exports.get(owner,revoked.id()).status().name()).isEqualTo("REVOKED");
+        }
+        when(clock.instant()).thenReturn(midnight);
+        for (Instant delivery : new Instant[]{null,midnight.minusNanos(1000),midnight,midnight.plusNanos(1000)}) {
+            var input = new Notices.Compose("공지","테스트",Notices.Audience.TEAM,List.of(),delivery,null);
+            if (delivery == null || delivery.isAfter(midnight))
+                assertThat(notices.compose(pathId(team),null,owner,UUID.randomUUID(),input)).isNotNull();
+            else org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                    notices.compose(pathId(team),null,owner,UUID.randomUUID(),input))
+                    .isInstanceOf(com.oneul.shareroom.api.ApiFailure.class);
+        }
+    }
+
+    @Test
+    void b14AndB15FriendChatRejectsWhitespaceAndRetainsOnlyValidMessages() throws Exception {
+        var sender=signIn("boundary-sender","친구");
+        var recipient=signIn("boundary-reader","수신");
+        String csrf=csrfToken(sender);
+        String friends="/api/friends";
+        var request=json.writeValueAsString(Map.of("accountId",accountId(recipient)));
+        assertThat(sender.write(friends,"POST",csrf,request).statusCode()).isEqualTo(204);
+        var id=json.readTree(recipient.get(friends).body()).path("items").get(0).path("id").asString();
+        var connection=friends+"/"+id;
+        assertThat(recipient.write(connection+"/accept","POST",csrfToken(recipient),null).statusCode()).isEqualTo(204);
+        var chat=connection+"/chat";
+        for (int n : new int[]{0,1,1999,2000,2001}) {
+            String payload=json.createObjectNode().put("body",n==0 ? "  " : "😀".repeat(n)).toString();
+            assertThat(sender.postWithKey(chat,UUID.randomUUID().toString(),csrf,payload).statusCode())
+                    .isEqualTo(n==0 || n>2000 ? 400:204);
+        }
+        String withSpaces=json.createObjectNode().put("body"," "+"가".repeat(1999)+" ").toString();
+        assertError(sender.postWithKey(chat,UUID.randomUUID().toString(),csrf,withSpaces),400,"VALIDATION_FAILED");
+        assertThat(json.readTree(recipient.get(chat).body()).path("items")).hasSize(3);
+        for(int n=4;n<=31;n++) {
+            assertThat(sender.postWithKey(chat,UUID.randomUUID().toString(),csrf,"{\"body\":\"대화\"}").statusCode()).isEqualTo(204);
+            if(n<29) continue;
+            var page=json.readTree(recipient.get(chat).body());
+            assertThat(page.path("items").size()).isEqualTo(Math.min(30,n));
+            if(n==31) assertThat(json.readTree(recipient.get(chat+"?cursor="+page.path("nextCursor").asString()).body())
+                    .path("items")).hasSize(1);
+            else assertThat(page.path("nextCursor").isNull()).isTrue();
+        }
+    }
+
+    @Test
+    void b15B18AndB19CheckPagingCooldownAndReactions() throws Exception {
+        var author = signIn("edge-chat-owner", "대화 검증");
+        var target = signIn("edge-chat-target", "수신 확인");
+        String a=csrfToken(author), t=csrfToken(target);
+        String team=createTeamPath(author,a), board=team+"/board", chat=team+"/chat";
+        assertThat(target.acceptInvitation(issue(author,team+"/invitations",a).token(),t).statusCode()).isEqualTo(200);
+        for (int n=1;n<=31;n++) {
+            assertThat(author.postWithKey(chat,UUID.randomUUID().toString(),a,"{\"body\":\"메시지"+n+"\"}")
+                    .statusCode()).isEqualTo(204);
+            if(n<29) continue;
+            var page=json.readTree(target.get(chat).body());
+            assertThat(page.path("items").size()).isEqualTo(Math.min(30,n));
+            if(n==31) {
+                var next=json.readTree(target.get(chat+"?cursor="+page.path("nextCursor").asString()).body());
+                assertThat(next.path("items").size()).isOne();
+                assertThat(next.path("items").get(0).path("body").asString()).isEqualTo("메시지1");
+            } else assertThat(page.path("nextCursor").isNull()).isTrue();
+        }
+        var start=Instant.parse("2028-02-28T15:00:00Z");
+        var send="{\"action\":\"cheer\",\"target\":\""+ownMembershipId(target,team)+"\",\"phrase\":\"응원해요\"}";
+        when(clock.instant()).thenReturn(start);
+        changeBoard(author,board,a,send);
+        String id=readBoard(target,board).path("cheers").get(0).path("id").asString();
+        when(clock.instant()).thenReturn(start.plusSeconds(3).minusNanos(1000));
+        assertError(author.postWithKey(board,UUID.randomUUID().toString(),a,send),409,"VERSION_CONFLICT");
+        when(clock.instant()).thenReturn(start.plusSeconds(3));
+        changeBoard(author,board,a,send);
+        when(clock.instant()).thenReturn(start.plusSeconds(6).plusNanos(1000));
+        changeBoard(author,board,a,send);
+        var expires=start.plus(Duration.ofDays(30));
+        when(clock.instant()).thenReturn(expires.minusNanos(1000));
+        changeBoard(target,board,t,reaction(id,true));
+        for (var at : new Instant[]{expires,expires.plusNanos(1000)}) {
+            when(clock.instant()).thenReturn(at);
+            assertError(target.postWithKey(board,UUID.randomUUID().toString(),t,reaction(id,false)),404,"NOT_FOUND");
+        }
     }
 
     @Test
@@ -2531,19 +2649,31 @@ class OidcSessionIntegrationTest {
         assertThat(json.readTree(recovered.body())).isEqualTo(saved);
     }
 
-    private void awaitTeamLockWaiters(long expected) throws InterruptedException {
-        Instant deadline = Instant.now().plusSeconds(5);
+    private void awaitTeamLockWaiters(long expected) throws Exception {
+        // The lock holder and three waiters may occupy the entire application pool.
+        // Reuse exactly one test-only connection per observation and never leave it open.
+        var appPool = jdbc.getDataSource().unwrap(com.zaxxer.hikari.HikariDataSource.class);
+        assertThat(appPool.getMaximumPoolSize()).isEqualTo(4);
+        var observer = java.sql.DriverManager.getConnection(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         long waiting;
-        do {
-            waiting = jdbc.queryForObject("""
-                    SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'
-                        AND query LIKE 'SELECT id FROM teams WHERE id = % FOR UPDATE'
-                    """, Long.class);
-            if (waiting < expected) {
-                Thread.sleep(10);
-            }
-        } while (waiting < expected && Instant.now().isBefore(deadline));
+        try (observer; var statement = observer.prepareStatement("""
+                SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'
+                    AND query LIKE 'SELECT id FROM teams WHERE id = % FOR UPDATE'
+                """)) {
+            statement.setQueryTimeout(3);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            do {
+                try (var rows = statement.executeQuery()) {
+                    assertThat(rows.next()).isTrue();
+                    waiting = rows.getLong(1);
+                }
+                if (waiting < expected) Thread.sleep(10);
+            } while (waiting < expected && System.nanoTime() < deadline);
+        }
+        assertThat(observer.isClosed()).as("test observer closed").isTrue();
         assertThat(waiting).as("meeting writes waiting on the team lock").isEqualTo(expected);
+        System.out.printf("OBSERVER pool=4 observer=1 waiting=%d closed=true%n",waiting);
     }
 
     private String preparationWrite(String title, String assignee, String fixedDue) {
@@ -3707,6 +3837,49 @@ class OidcSessionIntegrationTest {
         assertThat(owner.write(path + "?expectedVersion=2", "DELETE", csrf, null).statusCode()).isEqualTo(204);
         assertError(owner.get(path), 404, "NOT_FOUND");
         assertThat(json.readTree(owner.get(day).body()).get("events")).containsExactly(late);
+    }
+
+    @Test
+    void midnightDefaultSurvivesConcurrentSessionsAndScheduler(
+            @Autowired com.oneul.shareroom.today.application.Routines routines) throws Exception {
+        var phone = signIn("midnight-owner", "자정 루틴");
+        var desktop = signIn("midnight-owner", "자정 루틴");
+        var id = accountId(phone);
+        String a = csrfToken(phone), b = csrfToken(desktop);
+        Instant midnight = Instant.parse("2028-02-28T15:00:00Z");
+        when(clock.instant()).thenReturn(midnight.minusSeconds(2));
+        var base = postPlanner(phone, a, "/api/planner/routine-templates", (ObjectNode) json.readTree("""
+                {"title":"윤일","items":[{"id":null,"title":"읽기","repeat":"DAILY",
+                 "startsLocalTime":"09:00","quantity":null,"remindAtStart":true}]}
+                """));
+        registerPush(phone, a, pushBody("https://push.example.test/leap-day"));
+        String defaults = "/api/planner/routine-default";
+        String select = json.createObjectNode().set("templateId", base.get("id")).toString();
+        assertThat(phone.write(defaults, "PUT", a, select).statusCode()).isEqualTo(200);
+        String route = "/api/planner/days/2028-02-29/routine";
+        String use = "{\"templateId\":null}";
+        routines.prepareReminderDays();
+        assertThat(json.readTree(phone.get(route).body()).path("entries")).isEmpty();
+        when(clock.instant()).thenReturn(midnight);
+        var first = phone.writeAsync(route, "PUT", a, use);
+        var second = desktop.writeAsync(route, "PUT", b, use);
+        routines.prepareReminderDays();
+        var day = json.readTree(first.get(15, TimeUnit.SECONDS).body());
+        assertThat(day.path("entries")).hasSize(1);
+        assertThat(json.readTree(second.get(15, TimeUnit.SECONDS).body())).isEqualTo(day);
+        String where = " FROM personal_reminder_schedule WHERE owner_id=? AND enabled AND remind_at=?";
+        Timestamp due = Timestamp.from(midnight.plusSeconds(9*3600));
+        when(clock.instant()).thenReturn(midnight.plusSeconds(2));
+        routines.prepareReminderDays();
+        assertThat(jdbc.queryForObject("SELECT count(*)"+where, Integer.class, id, due)).isOne();
+        String path = route + "-entries/" + day.get("entries").get(0).path("id").asString();
+        assertThat(phone.write(path, "PATCH", a, "{\"status\":\"SKIPPED\",\"expectedVersion\":1}").statusCode()).isEqualTo(200);
+        when(clock.instant()).thenReturn(midnight.plusSeconds(120));
+        routines.prepareReminderDays();
+        assertThat(json.readTree(desktop.write(route, "PUT", b, use).body())
+                .path("entries").get(0).path("status").asString()).isEqualTo("SKIPPED");
+        assertThat(jdbc.queryForObject("SELECT count(*)"+where, Integer.class, id, due)).isZero();
+        assertThat(phone.write(defaults, "PUT", a, use).statusCode()).isEqualTo(200);
     }
 
     @Test
@@ -5820,8 +5993,8 @@ class OidcSessionIntegrationTest {
             }
             var query = request.getRequestURI().getRawQuery();
             int changed = switch (formValue(query, "kind")) {
-                case "invitation" -> jdbc.update("UPDATE invitations SET expires_at = CURRENT_TIMESTAMP WHERE id = ?",
-                        UUID.fromString(formValue(query, "id")));
+                case "invitation" -> jdbc.update("UPDATE invitations SET expires_at = ? WHERE id = ?",
+                        java.sql.Timestamp.from(clock.instant().minusSeconds(1)), UUID.fromString(formValue(query, "id")));
                 case "session" -> jdbc.update("""
                         UPDATE spring_session SET last_access_time = 0, expiry_time = 0
                         WHERE principal_name IN (SELECT CAST(id AS text) FROM accounts

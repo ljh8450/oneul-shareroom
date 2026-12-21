@@ -52,21 +52,24 @@ class AiWorker {
         tools.jackson.databind.JsonNode result;
         try {
             result = provider.generateTracked(work.job().kind(), work.job().input(), work.sources(), (operation, model) -> {
-                jobs.checkBeforeTransfer(work);
-                var attempt = usage.begin(work.job().kind(), operation, model);
+                var attempt = jobs.beginTransfer(work, operation, model);
                 return (success, metrics) -> usage.finish(attempt, success,
                         new AiCallUsage.Usage(metrics.inputTokens(), metrics.outputTokens(), metrics.audioSeconds()));
-            });
+            }, work.job().result().path("speech"), speech -> jobs.checkpoint(work, speech));
         } catch (AiCallUsage.LimitReached limit) {
             jobs.finish(work, null, "DAILY_API_LIMIT");
+            return;
+        } catch (AiMeter.UnknownTransfer unknown) {
+            jobs.finish(work, null, "PROVIDER_UNKNOWN");
             return;
         } catch (RuntimeException failed) {
             jobs.finish(
                     work,
                     null,
-                    "PROVIDER_UNCONFIGURED".equals(failed.getMessage())
-                            ? "PROVIDER_UNCONFIGURED"
-                            : "PROVIDER_FAILED");
+                    switch (String.valueOf(failed.getMessage())) {
+                        case "PROVIDER_UNCONFIGURED", "EMPTY_TRANSCRIPT", "TRANSCRIPT_TOO_LONG" -> failed.getMessage();
+                        default -> "PROVIDER_FAILED";
+                    });
             return;
         }
         jobs.finish(work, result, null);

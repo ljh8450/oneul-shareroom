@@ -36,11 +36,19 @@ try {
     if (req.method() === 'POST') {
       if (path.startsWith('/api/interactions/read-chat/')) return route.fulfill({status:204});
       posts.push(path);
+      if (path === jobs+'/'+id+'/retry') {
+        assert.deepEqual(req.postDataJSON(), {});
+        assert.ok(req.headers()['idempotency-key']);
+        if (posts.length===4) return route.fulfill({status:429,headers:{'Retry-After':'17'},json:{code:'RATE_LIMITED'}});
+        return route.fulfill({status:202,json:{id,status:'REVIEW',result:{transcriptText,fieldSuggestion}}});
+      }
       if (path !== jobs) return route.fulfill({status:400});
       const body = req.postDataJSON();
       assert.equal(body.kind,'PERSONAL_AUDIO');
       assert.equal(body.externalConsent,true);
       assert.ok(body.audio?.startsWith('data:audio/') && body.audio.length > 100);
+      if (posts.length===3)
+        return route.fulfill({status:202,json:{id,status:'FAILED',errorCode:'PROVIDER_UNKNOWN'}});
       if (posts.length === 1) assert.ok(body.audio === original,'submitted the retained recording');
       return route.fulfill({status:202,json:posts.length === 1 ? {id,status:'RUNNING'} :
         {id,status:'REVIEW',result:{transcriptText,fieldSuggestion:''}}});
@@ -168,4 +176,15 @@ try {
   assert.deepEqual(posts,[jobs,jobs]);
   assert.deepEqual(errors,[]);
   console.log('PASS transcript fallback, discard without upload');
+  await record(false);
+  await button('동의하고 받아쓰기').click();
+  await dialog.getByText(/사용량이 추가될 수 있어요/).waitFor();
+  assert.deepEqual(posts,[jobs,jobs,jobs]);
+  await button('동의하고 받아쓰기').click();
+  await dialog.getByText(/17초 후/).waitFor();
+  await button('동의하고 받아쓰기').click();
+  await result.waitFor();
+  assert.deepEqual(posts.slice(3),[jobs+'/'+id+'/retry',jobs+'/'+id+'/retry']);
+  assert.deepEqual(errors,[]);
+  console.log('PASS unknown outcome warning, 429 delay and explicit retry on original job without audio');
 } finally { await browser.close(); }

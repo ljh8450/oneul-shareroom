@@ -1,0 +1,61 @@
+rule_files:
+  - push.rules.yml
+evaluation_interval: 1m
+tests:
+  - name: all five queues required and a late interaction triggers the same incident
+    interval: 1m
+    input_series:
+      - series: 'up{job="shareroom",instance="one"}'
+        values: '1 1 1 1 1 1 1 0'
+      - series: 'shareroom_push_oldest_delay_seconds{job="shareroom",instance="one",queue="notice_dispatch"}'
+        values: '0x7'
+      - series: 'shareroom_push_oldest_delay_seconds{job="shareroom",instance="one",queue="notice_delivery"}'
+        values: '0x7'
+      - series: 'shareroom_push_oldest_delay_seconds{job="shareroom",instance="one",queue="meeting"}'
+        values: '0x7'
+      - series: 'shareroom_push_oldest_delay_seconds{job="shareroom",instance="one",queue="personal"}'
+        values: '0x7'
+      - series: 'shareroom_push_oldest_delay_seconds{job="shareroom",instance="one",queue="interaction"}'
+        values: '_ 299 300 360 420 NaN 0 0'
+    promql_expr_test:
+      - expr: shareroom:push_backlog_clear
+        eval_time: 0m
+        exp_samples:
+          - labels: 'shareroom:push_backlog_clear{}'
+            value: 0
+      - expr: shareroom:push_backlog_clear
+        eval_time: 1m
+        exp_samples:
+          - labels: 'shareroom:push_backlog_clear{}'
+            value: 1
+      - expr: shareroom:push_backlog_clear
+        eval_time: 2m
+        exp_samples:
+          - labels: 'shareroom:push_backlog_clear{}'
+            value: 0
+      - expr: shareroom:push_backlog_clear
+        eval_time: 5m
+        exp_samples:
+          - labels: 'shareroom:push_backlog_clear{}'
+            value: 0
+      - expr: shareroom:push_backlog_clear
+        eval_time: 6m
+        exp_samples:
+          - labels: 'shareroom:push_backlog_clear{}'
+            value: 1
+      - expr: shareroom:push_backlog_clear
+        eval_time: 7m
+        exp_samples:
+          - labels: 'shareroom:push_backlog_clear{}'
+            value: 0
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ShareRoomPushBacklog
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: ShareRoomPushBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: 푸시 발송 적체

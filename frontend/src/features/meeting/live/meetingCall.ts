@@ -74,6 +74,7 @@ export class MeetingCall {
   async join() {
     window.addEventListener('offline', this.disconnected);
     window.addEventListener('pagehide', this.disconnected);
+    document.addEventListener('freeze', this.disconnected);
     try {
       const state = await this.session.join();
       if (this.abort.signal.aborted) return;
@@ -323,6 +324,11 @@ export class MeetingCall {
 
   private disconnected = () => this.close(interrupted);
   private fail(error: unknown) {
+    if (error instanceof TeamApiError && error.status === 429) {
+      const wait = error.retrySeconds ? `${error.retrySeconds}초` : '잠시';
+      this.close(`통화 요청이 많아요. ${wait} 후 다시 입장해 주세요.`);
+      return;
+    }
     const accessChanged = error instanceof TeamApiError && [401, 403, 404].includes(error.status);
     this.close(accessChanged ? '통화가 종료됐거나 접근 권한이 바뀌었어요. 로그인과 참여 권한을 확인해 주세요.' : interrupted, accessChanged);
   }
@@ -338,6 +344,7 @@ export class MeetingCall {
     window.clearTimeout(this.timer);
     window.removeEventListener('offline', this.disconnected);
     window.removeEventListener('pagehide', this.disconnected);
+    document.removeEventListener('freeze', this.disconnected);
     for (const id of this.links.keys()) this.drop(id);
     for (const source of sources) { stop(this.local[source]); delete this.local[source]; }
     this.pending.forEach(stop);

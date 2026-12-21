@@ -1,18 +1,15 @@
 package com.oneul.shareroom.push.application;
 
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import com.oneul.shareroom.push.infrastructure.NoticePushJobs;
 import com.oneul.shareroom.push.infrastructure.WebPushSender;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
-
 import static com.oneul.shareroom.push.infrastructure.NoticePushJobs.Status.*;
 
-public class NoticePushWorker {
-    private static final Logger LOG = LoggerFactory.getLogger(NoticePushWorker.class);
+public class NoticePushWorker implements PushBatch {
     private final NoticePushJobs jobs;
     private final WebPushSender sender;
 
@@ -21,22 +18,16 @@ public class NoticePushWorker {
         this.sender = sender;
     }
 
-    @Scheduled(fixedDelay = 1_000)
-    public void poll() {
-        try {
-            for (int count = 0; count < 12; count++) {
-                var claim = jobs.claim();
-                if (claim.isEmpty()) return;
-                send(claim.get());
-            }
-        } catch (InterruptedException stopped) {
-            Thread.currentThread().interrupt();
-        } catch (RuntimeException failure) {
-            LOG.error("Notice Web Push poll failed ({})", failure.getClass().getSimpleName());
+    @Override
+    public void runBatch(BooleanSupplier running, Consumer<WebPushSender.Result> observe) throws InterruptedException {
+        for (int count = 0; count < 12 && running.getAsBoolean(); count++) {
+            var claim = jobs.claim();
+            if (claim.isEmpty()) return;
+            send(claim.get(), observe);
         }
     }
 
-    private void send(UUID id) throws InterruptedException {
+    private void send(UUID id, Consumer<WebPushSender.Result> observe) throws InterruptedException {
         var pending = jobs.device(id);
         if (pending.isEmpty()) {
             jobs.finish(id, CANCELED, "ACCESS_CHANGED");
@@ -49,10 +40,11 @@ public class NoticePushWorker {
             result = sender.sendNotice(delivery.subscription(), "notice-" + delivery.recipientId(), delivery.expiresAt(),
                     () -> jobs.authorized(id));
         }
+        observe.accept(result);
         switch (result.outcome()) {
             case ACCEPTED -> jobs.finish(id, ACCEPTED, null);
             case CLAIM_LOST -> jobs.finish(id, CANCELED, "ACCESS_CHANGED");
-            default -> jobs.finish(id, FAILED, result.error());
+            default -> jobs.finish(id, "NETWORK_ERROR".equals(result.error()) ? UNKNOWN : FAILED, result.error());
         }
     }
 }

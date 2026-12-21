@@ -48,6 +48,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
 @Testcontainers
+@org.springframework.test.annotation.DirtiesContext
 @SpringBootTest(classes = ShareroomApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"google.client.id=false", "shareroom.push.worker.enabled=false", "shareroom.notices.scheduler.enabled=false"})
 class ReminderWorkerIntegrationTest {
@@ -86,7 +87,7 @@ class ReminderWorkerIntegrationTest {
         }
         assertThat(old.id()).isEqualTo(fixture.job());
         assertThat(jobs.beginAttempt(old)).isPresent();
-        when(clock.instant()).thenReturn(NOW.plusSeconds(29));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(30).minusNanos(1000));
         assertThat(jobs.claimNext()).isEmpty();
         when(clock.instant()).thenReturn(NOW.plusSeconds(30));
         var replacement = jobs.claimNext().orElseThrow();
@@ -96,6 +97,17 @@ class ReminderWorkerIntegrationTest {
         assertThat(jobs.beginAttempt(old)).isEmpty();
         worker(request -> new WebPushSender.Response(201, null)).process(replacement);
         assertThat(job(fixture)).isEqualTo(new JobState("ACCEPTED", 2, null, clock.instant(), null));
+    }
+
+    @Test
+    void reminderLeaseCanBeReclaimedOneMicrosecondAfterExpiry() {
+        fixture(NOW.plusSeconds(120));
+        var old = jobs.claimNext().orElseThrow();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(30).plusNanos(1000));
+        var replacement = jobs.claimNext().orElseThrow();
+        assertThat(replacement.id()).isEqualTo(old.id());
+        assertThat(jobs.finish(old, ReminderJobs.Status.ACCEPTED, null, null, clock.instant())).isFalse();
+        assertThat(jobs.holdsLease(replacement)).isTrue();
     }
 
     @Test
@@ -340,6 +352,47 @@ class ReminderWorkerIntegrationTest {
         assertThat(calls).hasValue(1);
         jdbc.update("DELETE FROM personal_events WHERE id=?",event);
         assertThat(personal.list(owner)).isEmpty();
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void personalWindowIncludesDueTimeButExcludesTheExactExpiryAndBatchesAtTwenty() {
+        var device = fixture(NOW.plusSeconds(300));
+        var due = NOW.plusSeconds(86400);
+        for (int size=1; size<=21; size++) {
+            var event = UUID.randomUUID();
+            jdbc.update("INSERT INTO personal_events(id,owner_id,title,starts_at) VALUES(?,?,'fixture',?)",
+                    event, device.account(), Timestamp.from(due.plusSeconds(3600)));
+            personal.set(device.account(), PersonalReminders.Kind.PERSONAL_EVENT, event, true, due);
+            if (size == 1) {
+                when(clock.instant()).thenReturn(due.minusNanos(1000));
+                assertThat(personalJobs.due()).isEmpty();
+                when(clock.instant()).thenReturn(due);
+                assertThat(personalJobs.due()).hasSize(1);
+                when(clock.instant()).thenReturn(due.plusSeconds(3600).minusNanos(1000));
+                assertThat(personalJobs.due()).hasSize(1);
+                when(clock.instant()).thenReturn(due.plusSeconds(3600));
+                assertThat(personalJobs.due()).isEmpty();
+            }
+            if (size >= 19) {
+                when(clock.instant()).thenReturn(due);
+                assertThat(personalJobs.due()).hasSize(Math.min(size,20));
+            }
+            when(clock.instant()).thenReturn(NOW);
+        }
+        when(clock.instant()).thenReturn(due);
+        var calls = new AtomicInteger();
+        var worker = new PersonalPushWorker(personalJobs, new WebPushSender(PUBLIC_KEY, PRIVATE_KEY,
+                SUBJECT, json, clock, request -> {
+                    calls.incrementAndGet();
+                    return new WebPushSender.Response(201, null);
+                }));
+        worker.poll();
+        assertThat(calls.get()).isEqualTo(20);
+        assertThat(personalJobs.due()).hasSize(1);
+        worker.poll();
+        assertThat(calls.get()).isEqualTo(21);
+        assertThat(personalJobs.due()).isEmpty();
     }
 
     @Test
@@ -616,21 +669,19 @@ class ReminderWorkerIntegrationTest {
             WebPushSender.Subscription device = call.getArgument(0);
             assertThat(device.endpoint()).endsWith(member.subscription().toString());
             java.util.function.BooleanSupplier allowed = call.getArgument(3);
-            assertThat(allowed.getAsBoolean()).isTrue();
             int attempt = calls.incrementAndGet();
-            if (attempt==1) throw new IllegalStateException("worker interrupted after claim");
-            if (attempt==2) return new WebPushSender.Result(WebPushSender.Outcome.RETRY,"NETWORK_ERROR","180");
+            if (attempt==1) throw new IllegalStateException("worker interrupted before transport authorization");
+            assertThat(allowed.getAsBoolean()).isTrue();
+            if (attempt==2) return new WebPushSender.Result(WebPushSender.Outcome.RETRY,"HTTP_503","180");
             if (attempt==3) post.run();  // a newer message arrives before old acknowledgement
             return new WebPushSender.Result(WebPushSender.Outcome.ACCEPTED,null,null);
         });
         var worker = new com.oneul.shareroom.push.application.InteractionPushWorker(jdbc,sender);
         post.run();
         post.run();
-        worker.poll();
-        worker.poll();
+        org.assertj.core.api.Assertions.assertThatThrownBy(worker::poll).isInstanceOf(IllegalStateException.class);
         assertThat(calls.get()).isOne();
         Runnable expire = () -> jdbc.update("UPDATE interaction_push SET ready_at=now() WHERE subscription_id=?",member.subscription());
-        expire.run();
         worker.poll();
         assertThat(jdbc.queryForObject("""
                 SELECT pending AND ready_at>now()+interval '2 minutes'
@@ -652,6 +703,164 @@ class ReminderWorkerIntegrationTest {
         assertThat(calls.get()).isEqualTo(4);
     }
 
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void interactionDispatchSeparatesExpiryDeviceAcceptanceAndMissingSamples() {
+        var sender = fixture(NOW.plusSeconds(90));
+        var receiver = fixture(NOW.plusSeconds(90));
+        var second = UUID.randomUUID();
+        var endpoint = ENDPOINT + "/" + second;
+        jdbc.update("""
+                INSERT INTO push_subscriptions (id, account_id, endpoint, endpoint_digest, p256dh, auth,
+                                                registered_session_id, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, now())
+                """, second, receiver.account(), endpoint, ApiRequest.sha256(endpoint), RECEIVER_KEY,
+                AUTH, UUID.randomUUID());
+        UUID event = UUID.randomUUID();
+        jdbc.update("INSERT INTO friendships(id,sender,recipient,created_at) VALUES(?,?,?,now())",
+                event, sender.account(), receiver.account());
+        var registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        try {
+            var metrics = new PushQueueMetrics(jdbc, clock, registry, 30000);
+            var backlog = registry.get("shareroom.push.backlog").tag("queue","interaction").gauge();
+            var expired = registry.get("shareroom.push.interaction.expired.pending").gauge();
+            assertThat(backlog.value()).isNaN();
+            assertThat(expired.value()).isNaN();
+            jdbc.update("UPDATE interaction_inbox SET happened_at=now()-interval '1 day'-interval '1 microsecond' WHERE event_id=?", event);
+            metrics.refresh();
+            assertThat(backlog.value()).isZero();
+            metrics.refreshExpired();
+            assertThat(expired.value()).isEqualTo(2);
+            jdbc.update("UPDATE interaction_inbox SET happened_at=now()-interval '1 day' WHERE event_id=?", event);
+            metrics.refresh();
+            assertThat(backlog.value()).isZero();
+            metrics.refreshExpired();
+            assertThat(expired.value()).isEqualTo(2);
+            jdbc.update("UPDATE interaction_inbox SET happened_at=now()-interval '1 day'+interval '1 microsecond' WHERE event_id=?", event);
+            metrics.refreshExpired();
+            assertThat(expired.value()).isZero();
+            jdbc.update("""
+                    INSERT INTO ai_jobs(id,owner_id,kind,input,status,created_at)
+                    VALUES(gen_random_uuid(),?, 'PERSONAL_TEXT','{}','PENDING',now()-interval '5 minutes')
+                    """, receiver.account());
+            metrics.refresh();
+            assertThat(backlog.value()).isEqualTo(2);
+            assertThat(registry.get("shareroom.ai.backlog").gauge().value()).isOne();
+            assertThat(registry.get("shareroom.ai.oldest.delay").gauge().value()).isEqualTo(300);
+            var calls = new AtomicInteger();
+            var dbTime = jdbc.queryForObject("SELECT now()", Timestamp.class).toInstant();
+            var fake = new WebPushSender(PUBLIC_KEY, PRIVATE_KEY, SUBJECT, json,
+                    Clock.fixed(dbTime.minusSeconds(2), ZoneOffset.UTC), request -> {
+                calls.incrementAndGet();
+                return new WebPushSender.Response(request.uri().toString().equals(endpoint) ? 410 : 201, null);
+            });
+            var worker = new com.oneul.shareroom.push.application.InteractionPushWorker(jdbc, fake);
+            jdbc.update("UPDATE interaction_inbox SET happened_at=now()-interval '1 day' WHERE event_id=?", event);
+            worker.poll();
+            assertThat(calls.get()).isZero();
+            jdbc.update("UPDATE interaction_inbox SET happened_at=now()-interval '1 day'+interval '1 microsecond' WHERE event_id=?", event);
+            worker.poll();
+            worker.poll();
+            assertThat(calls.get()).isEqualTo(2);
+            assertThat(jdbc.queryForList("SELECT id FROM push_subscriptions WHERE account_id=? AND revoked_at IS NULL",
+                    UUID.class, receiver.account())).containsExactly(receiver.subscription());
+            metrics.refresh();
+            assertThat(backlog.value()).isZero();
+            assertThat(registry.get("shareroom.push.interaction.unconfirmed").gauge().value()).isZero();
+            var noDevice = registry.get("shareroom.push.interaction.no.device").gauge();
+            assertThat(noDevice.value()).isZero();
+            jdbc.update("UPDATE push_subscriptions SET revoked_at=now() WHERE id=?", receiver.subscription());
+            metrics.refresh();
+            assertThat(noDevice.value()).isOne();
+            jdbc.update("UPDATE push_subscriptions SET revoked_at=null,updated_at=clock_timestamp() WHERE id=?", receiver.subscription());
+            metrics.refresh();
+            assertThat(noDevice.value()).isZero();
+            worker.poll();
+            assertThat(calls.get()).isEqualTo(2);
+            when(clock.instant()).thenReturn(NOW.plusSeconds(61));
+            assertThat(backlog.value()).isNaN();
+            assertThat(noDevice.value()).isNaN();
+            assertThat(expired.value()).isZero();
+            when(clock.instant()).thenReturn(NOW.plusSeconds(601));
+            assertThat(expired.value()).isNaN();
+        } finally { registry.close(); }
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void explicitRetriesStopAfterFourAndExpiredLegacyClaimsStayUnconfirmed() {
+        var author = fixture(NOW.plusSeconds(90));
+        var targets = new UUID[3];
+        for (int n=0; n<3; n++) {
+            var receiver = fixture(NOW.plusSeconds(90));
+            targets[n] = UUID.randomUUID();
+            jdbc.update("INSERT INTO friendships(id,sender,recipient,created_at) VALUES(?,?,?,now())",
+                    targets[n], author.account(), receiver.account());
+            jdbc.update("UPDATE interaction_push SET attempts=? WHERE event_id=?", n+2, targets[n]);
+        }
+        var calls = new AtomicInteger();
+        var fake = new WebPushSender(PUBLIC_KEY,PRIVATE_KEY,SUBJECT,json,Clock.systemUTC(), request -> {
+            calls.incrementAndGet();
+            return new WebPushSender.Response(503,"60");
+        });
+        var worker = new com.oneul.shareroom.push.application.InteractionPushWorker(jdbc,fake);
+        worker.poll();
+        worker.poll();
+        assertThat(calls.get()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT attempts=3 AND pending AND ready_at>now() FROM interaction_push WHERE event_id=?",
+                Boolean.class,targets[0])).isTrue();
+        assertThat(jdbc.queryForObject("SELECT attempts=4 AND NOT pending AND isfinite(ready_at) FROM interaction_push WHERE event_id=?",
+                Boolean.class,targets[1])).isTrue();
+        assertThat(jdbc.queryForObject("SELECT attempts=4 AND pending AND ready_at<=now() FROM interaction_push WHERE event_id=?",
+                Boolean.class,targets[2])).isTrue();
+        var registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        try {
+            var metrics = new PushQueueMetrics(jdbc, clock, registry, 30000);
+            metrics.refresh();
+            assertThat(registry.get("shareroom.push.interaction.unconfirmed").gauge().value()).isOne();
+            jdbc.update("UPDATE interaction_inbox SET happened_at=now()-interval '72 hours' WHERE event_id IN (?,?,?)",
+                    targets[0],targets[1],targets[2]);
+            metrics.refreshExpired();
+            var expired = registry.get("shareroom.push.interaction.expired.pending").gauge();
+            assertThat(expired.value()).isOne();
+            worker.poll();
+            assertThat(calls.get()).isEqualTo(2);
+            jdbc.update("UPDATE interaction_inbox SET read_at=now() WHERE event_id=?",targets[0]);
+            metrics.refreshExpired();
+            assertThat(expired.value()).isZero();
+        } finally { registry.close(); }
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void unconfirmedFourthInteractionIsNeverAutomaticallyReplayed() {
+        var sender = fixture(NOW.plusSeconds(90));
+        var receiver = fixture(NOW.plusSeconds(90));
+        UUID event = UUID.randomUUID();
+        jdbc.update("INSERT INTO friendships(id,sender,recipient,created_at) VALUES(?,?,?,now())",
+                event, sender.account(), receiver.account());
+        jdbc.update("UPDATE interaction_push SET attempts=3 WHERE event_id=?", event);
+        var calls = new AtomicInteger();
+        var fake = new WebPushSender(PUBLIC_KEY, PRIVATE_KEY, SUBJECT, json, Clock.systemUTC(), request -> {
+            calls.incrementAndGet();
+            throw new IllegalStateException("simulated termination after provider acceptance");
+        });
+        var worker = new com.oneul.shareroom.push.application.InteractionPushWorker(jdbc, fake);
+        org.assertj.core.api.Assertions.assertThatThrownBy(worker::poll).isInstanceOf(IllegalStateException.class);
+        new com.oneul.shareroom.push.application.InteractionPushWorker(jdbc, fake).poll();
+        assertThat(calls.get()).isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT NOT pending AND ready_at='infinity' AND attempts=4 FROM interaction_push WHERE event_id=?
+                """, Boolean.class, event)).isTrue();
+        var registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        try {
+            var metrics = new PushQueueMetrics(jdbc, clock, registry, 30000);
+            metrics.refresh();
+            assertThat(registry.get("shareroom.push.interaction.unconfirmed").gauge().value()).isOne();
+            assertThat(registry.get("shareroom.push.backlog").tag("queue","interaction").gauge().value()).isZero();
+        } finally { registry.close(); }
+    }
+
     private Fixture fixture(Instant startsAt) {
         UUID account = UUID.randomUUID();
         UUID subscription = UUID.randomUUID();
@@ -666,6 +875,44 @@ class ReminderWorkerIntegrationTest {
                 """, subscription, account, endpoint, ApiRequest.sha256(endpoint), RECEIVER_KEY,
                 AUTH, UUID.randomUUID(), Timestamp.from(NOW.minusSeconds(1)));
         return meetingFor(account, subscription, startsAt, NOW);
+    }
+
+    @Test
+    void upgradingOpenFriendRequestsDoesNotNotifyRetroactively() {
+        String schema = "upgrade_friend_requests";
+        org.flywaydb.core.Flyway.configure().dataSource(jdbc.getDataSource()).schemas(schema)
+                .target("47").load().migrate();
+        var ds = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        ds.setSchema(schema);
+        var upgrade = new JdbcTemplate(ds);
+        UUID author = UUID.randomUUID(), recipient = UUID.randomUUID(), friendship = UUID.randomUUID();
+        for (UUID account : java.util.List.of(author, recipient)) {
+            upgrade.update("INSERT INTO accounts(id,oidc_issuer,oidc_subject,display_name) VALUES (?,'test',?,'user')",
+                    account, account.toString());
+            var endpoint = ENDPOINT + "/" + UUID.randomUUID();
+            upgrade.update("""
+                    INSERT INTO push_subscriptions(id,account_id,endpoint,endpoint_digest,p256dh,auth,registered_session_id,updated_at)
+                    VALUES(gen_random_uuid(),?,?,?,?,?,gen_random_uuid(),now())
+                    """, account, endpoint, ApiRequest.sha256(endpoint), RECEIVER_KEY, AUTH);
+        }
+        upgrade.update("INSERT INTO friendships(id,sender,recipient,created_at) VALUES (?,?,?,now()-interval '1 day')",
+                friendship, author, recipient);
+        org.flywaydb.core.Flyway.configure().dataSource(jdbc.getDataSource()).schemas(schema)
+                .target("48").load().migrate();
+        String request = "SELECT account_id FROM current_interactions WHERE kind='FRIEND_REQUEST'";
+        String queued = "SELECT account_id FROM current_interactions i JOIN interaction_push p ON p.notice_id=i.id AND p.pending";
+        assertThat(upgrade.queryForList(request,UUID.class)).containsExactly(recipient);
+        assertThat(upgrade.queryForList(queued,UUID.class)).isEmpty();
+        upgrade.update("UPDATE friendships SET ended_at=now()");
+        upgrade.update("INSERT INTO friendships(id,sender,recipient,created_at) VALUES (gen_random_uuid(),?,?,now())",
+                author, recipient);
+        assertThat(upgrade.queryForList(queued,UUID.class)).containsExactly(recipient);
+        upgrade.update("UPDATE friendships SET accepted_at=now() WHERE ended_at IS NULL");
+        assertThat(upgrade.queryForList(queued,UUID.class)).containsExactly(author);
+        upgrade.update("UPDATE friendships SET ended_at=now() WHERE ended_at IS NULL");
+        assertThat(upgrade.queryForList("SELECT id FROM current_interactions",UUID.class)).isEmpty();
+        assertThat(upgrade.queryForList("SELECT notice_id FROM interaction_push",UUID.class)).isEmpty();
     }
 
     private Fixture meetingFor(UUID account, UUID subscription, Instant startsAt, Instant dueAt) {

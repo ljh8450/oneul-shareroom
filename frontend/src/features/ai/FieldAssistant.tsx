@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { withTimeout } from '../../shared/api/session';
+import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { AudioCapture } from './AiCapture';
 import { createAiWriter, exceedsAiLimit, getJob, getJobStatus, jobsPath, type Job } from './aiApi';
 import { assistKind, formatHint, isTemporal, validTemporal } from './fieldValue';
@@ -46,6 +47,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
   const [rawDraft,setRawDraft] = useState('');
   const [useRaw,setUseRaw] = useState(false);
   const [pendingId,setPendingId] = useState('');
+  const [retryId,setRetryId] = useState('');
   const [submitted,setSubmitted] = useState(false);
   const busy = screen === 'busy';
   const reviewing = screen === 'review';
@@ -77,6 +79,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
   }
 
   function changeAudio(next: string) {
+    setRetryId('');
     setAudio(next);
     setIncludeText(!!text);
     approve(false);
@@ -102,7 +105,8 @@ export function FieldReview({ field, accountId, close, chat = false }: {
     let id = pendingId;
     try {
       const job = await withTimeout(request.signal, 90000, async signal => {
-        const created = id ? null : await send<Job>(jobsPath,'POST',signal,{
+        const created = id ? null : retryId ? await send<Job>(jobsPath+'/'+retryId+'/retry','POST',signal,{})
+          : await send<Job>(jobsPath,'POST',signal,{
           kind:audio ? 'PERSONAL_AUDIO' : 'PERSONAL_PLAN', fieldAssist:kind, externalConsent:true,
           text:text.trim(), audio:audio || null,
         });
@@ -119,6 +123,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
       });
       if (request.signal.aborted) return;
       setPendingId('');
+      setRetryId(job.status === 'FAILED' && !job.input?.deleted ? job.id : '');
       if (job.status !== 'REVIEW') {
         setMessage(job.errorCode === 'DAILY_API_LIMIT' ? '오늘의 AI 사용 한도에 도달했어요.' :
           job.errorCode === 'PROVIDER_UNKNOWN' ? '이전 처리 결과를 확인하지 못했어요. 다시 요청하면 사용량이 추가될 수 있어요.' :
@@ -142,8 +147,17 @@ export function FieldReview({ field, accountId, close, chat = false }: {
         return;
       }
       setResult(draft || raw);
-    } catch {
+    } catch (error) {
       if (!request.signal.aborted) {
+        if (error instanceof TeamApiError && error.status === 429) {
+          setMessage(teamErrorMessage(error));
+          return;
+        }
+        if (error instanceof TeamApiError && [401,403,404].includes(error.status)) {
+          setRetryId(''); setPendingId(''); setAudio(''); setText(''); setRawDraft('');
+          setMessage('이 작업에 접근할 수 없어요. 로그인 상태와 AI 기록을 확인해 주세요.');
+          return;
+        }
         setPendingId(id);
         setMessage(id ? '연결이 끊겼어요. 새로 요청하지 않고 기존 작업의 결과를 확인할 수 있어요.'
           : '요청을 확인하지 못했어요. AI 초안 기록을 확인하거나 다시 시도해 주세요.');
@@ -196,7 +210,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
         {(!audio || includeText) && <label>{audio ? '함께 보낼 글' : '직접 입력'}
           <textarea rows={2} value={text}
             placeholder={audio ? '필요하면 내용을 덧붙이세요.' : '다듬고 싶은 내용을 적어 주세요.'}
-            onChange={e => { setText(e.target.value); approve(false); setMessage(''); }} />
+            onChange={e => { setText(e.target.value); setRetryId(''); approve(false); setMessage(''); }} />
         </label>}
         {exceedsAiLimit(text.trim()) && <p role="alert">원문을 12,000자 이내로 줄여 주세요.</p>}
         {!audio && (text || structured) && <>

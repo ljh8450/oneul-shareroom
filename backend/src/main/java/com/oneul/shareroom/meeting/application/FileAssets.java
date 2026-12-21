@@ -69,6 +69,7 @@ public class FileAssets {
         boolean leader = teamId != null && teams.isLeader(teamId, actor);
         if (previous.isPresent()) return new Written(findReadable(previous.get(), actor).info(actor, leader), false);
         if (teamId != null) requireMeetingWrite(teamId, request.meetingId(), actor);
+        writes.checkUpload(actor, request.bytes().length);
         return new Written(insert(id, id, null, 1, actor, teamId, request).info(actor, leader), true);
     }
 
@@ -86,6 +87,7 @@ public class FileAssets {
         if (previous.isPresent()) return new Written(findReadable(previous.get(), actor).info(actor, leader), false);
         findReadable(sourceId, actor);
         if (repository.hasSuccessor(sourceId)) throw new ApiFailure(VERSION_CONFLICT);
+        writes.checkUpload(actor, request.bytes().length);
         var saved = insert(id, source.rootId(), sourceId, source.version() + 1, source.ownerId(), source.teamId(), request);
         return new Written(saved.info(actor, leader), true);
     }

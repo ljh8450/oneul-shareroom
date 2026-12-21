@@ -7,6 +7,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 @Component
@@ -17,14 +18,24 @@ public record AiPipeline(DraftGenerator generator, AudioTranscriber transcriber)
                     + "자정|정오|\\b(?:noon|midnight)\\b)");
 
     public JsonNode generateTracked(String kind, JsonNode original, List<Map<String, Object>> sources, AiMeter meter) {
+        return generateTracked(kind, original, sources, meter,
+                tools.jackson.databind.node.JsonNodeFactory.instance.nullNode(), ignored -> {});
+    }
+
+    JsonNode generateTracked(String kind, JsonNode original, List<Map<String, Object>> sources,
+            AiMeter meter, JsonNode saved, Consumer<AudioTranscriber.Transcript> checkpoint) {
         String text = AiValues.field(original, "correctedTranscript", 12000);
         JsonNode segments = null;
         if ((text == null || text.isBlank()) && original.hasNonNull("audio")) {
-            var speech = transcriber.transcribe(original.get("audio").asString(), meter);
+            var speech = saved.hasNonNull("text")
+                    ? new AudioTranscriber.Transcript(AiValues.field(saved, "text", 12000), saved.get("segments"))
+                    : transcriber.transcribe(original.get("audio").asString(), meter);
             text = speech.text();
             segments = speech.segments();
-            if (text == null || text.isBlank() || text.length() > 12000)
-                throw new IllegalStateException("EMPTY_TRANSCRIPT");
+            if (text == null || text.isBlank()) throw new IllegalStateException("EMPTY_TRANSCRIPT");
+            if (text.codePointCount(0, text.length()) > 12000) throw new IllegalStateException("TRANSCRIPT_TOO_LONG");
+            com.oneul.shareroom.api.ApiRequest.boundedText(text, 12000);
+            if (!saved.hasNonNull("text")) checkpoint.accept(speech);
         }
         ObjectNode context = tools.jackson.databind.node.JsonNodeFactory.instance.objectNode();
         for (String field : List.of("text", "area", "target", "minutesVersion", "date", "sketchTarget", "image", "fieldAssist"))
@@ -58,9 +69,12 @@ public record AiPipeline(DraftGenerator generator, AudioTranscriber transcriber)
         String quote = item.path("deadlineTimeQuote").asString("");
         item.remove("deadlineTimeQuote");
         if (!item.hasNonNull("dueAt")) return;
-        boolean hasTimeInSource = CLOCK_TIME.matcher(quote).find()
-                && (memo.contains(quote) || (transcript != null && transcript.contains(quote))
-                || sources.stream().anyMatch(s -> s.get("body") instanceof String body && body.contains(quote)));
-        if (!hasTimeInSource) item.putNull("dueAt");
+        if (!DeadlineEvidence.supports(item, quote, memo, transcript, sources)) {
+            item.putNull("dueAt");
+            item.remove("evidence");
+            if (!item.path("needsConfirmation").isArray()) item.putArray("needsConfirmation");
+            var flags = item.withArray("needsConfirmation");
+            if (flags.valueStream().noneMatch(v -> "TIME".equals(v.asString("")))) flags.add("TIME");
+        }
     }
 }

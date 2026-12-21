@@ -18,10 +18,24 @@ public class WriteRequests {
     private static final TypeReference<List<UUID>> RESULT_IDS = new TypeReference<>() {};
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
+    private final WriteBudgets budgets;
 
-    WriteRequests(JdbcTemplate jdbc, ObjectMapper json) {
+    WriteRequests(JdbcTemplate jdbc, ObjectMapper json, WriteBudgets budgets) {
         this.jdbc = jdbc;
         this.json = json;
+        this.budgets = budgets;
+    }
+
+    public void checkAiRetry(UUID actor) {
+        budgets.ai(actor);
+    }
+
+    public void checkChat(UUID actor, String operation, UUID room) {
+        budgets.chat(actor, operation, room);
+    }
+
+    public void checkUpload(UUID actor, int bytes) {
+        budgets.files(actor, bytes);
     }
 
     public Optional<UUID> claimSingle(UUID actor, String operation, UUID key, String request, UUID newId) {
@@ -32,11 +46,12 @@ public class WriteRequests {
     public Optional<List<UUID>> claim(UUID actor, String operation, UUID key, String request, List<UUID> newIds) {
         byte[] hash = sha256(request);
         int claimed = jdbc.update("""
-                INSERT INTO write_requests (actor_id, operation, request_key, request_hash, result_resource_ids)
-                VALUES (?, ?, ?, ?, CAST(? AS jsonb))
+                INSERT INTO write_requests (actor_id, operation, request_key, request_hash, result_resource_ids, created_at)
+                VALUES (?, ?, ?, ?, CAST(? AS jsonb), statement_timestamp())
                 ON CONFLICT (actor_id, operation, request_key) DO NOTHING
                 """, actor, operation, key, hash, json.writeValueAsString(newIds));
         if (claimed == 1) {
+            if (operation.equals("startAiJob")) budgets.ai(actor);
             return Optional.empty();
         }
 

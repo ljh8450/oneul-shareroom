@@ -79,6 +79,7 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
   const [ink,setInk]=useState<InkInput|null>(null),[audio,setAudio]=useState<{data:string;epoch:string}|null>(null);
   const [consent,setConsent]=useState<Consent|null>(null),[entries,setEntries]=useState<Entry[]>([]);
   const [accessLost,setAccessLost]=useState(false);
+  const [statusUnavailable,setStatusUnavailable]=useState(false);
   const [decisions,setDecisions]=useState<Source[]>([]);
   const [files,setFiles]=useState<Source[]>([]),[feedback,setFeedback]=useState<Source[]>([]),[sources,setSources]=useState<string[]>([]);
   const [job,setJob]=useState<Job|null>(null),[selected,setSelected]=useState<Record<string,Value>>({});
@@ -108,6 +109,7 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
     return ()=>ctrl.abort();
   },[teamId,meetingId,agreement,date,previousMeetingId]);
   function forget() {
+    setStatusUnavailable(false);
     activeJob.current='';
     writeRequest.clear();
     setJob(null); setAudio(null); setTranscript(''); setConfirmed({}); setSelected({});
@@ -128,11 +130,13 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
       const value = await getConsent(agreement,signal);
       if (!signal.aborted) { setAccessLost(false); updateConsent(value); }
     }, error => {
-      updateConsent(null);
+      // Hide the workbench until the next consent check. A transient outage
+      // should not discard local edits when the same epoch is still authorized.
+      setAccessLost(true);
       if (error instanceof TeamApiError && [401,403,404].includes(error.status)) {
+        updateConsent(null);
         forget();
         setInk(null);
-        setAccessLost(true);
       }
     });
   }, [agreement,teamId,visible,busy,job?.kind]);
@@ -147,6 +151,7 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
   }, [visible, meetingId]);
 
   function show(value:Job) {
+    setStatusUnavailable(false);
     if (activeJob.current !== value.id) {
       setPage('review');
       setApproved(false);
@@ -168,6 +173,7 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
     return pollVisible(pending ? 1000 : 3000, async signal => {
       const next=await getJobStatus(id,signal);
       if (signal.aborted || activeJob.current!==id) return;
+      setStatusUnavailable(false);
       if (next.status==='CANCELED') {
         forget();
         setEntries(list=>list.map(item=>item.id===id ? {...item,status:next.status} : item));
@@ -180,10 +186,14 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
       }
       const detail=await getJob(id,signal);
       if (!signal.aborted && activeJob.current===id) show(detail);
-    },()=>{
+    },error=>{
       if (activeJob.current===id) {
-        forget();
-        setError('작업 접근 권한을 다시 확인해 주세요.');
+        if (error instanceof TeamApiError && [401,403,404].includes(error.status)) {
+          forget();
+          setError('작업 접근 권한을 다시 확인해 주세요.');
+        } else {
+          setStatusUnavailable(true);
+        }
       }
     });
   },[job?.id,job?.status,job?.kind,job?.input?.deleted,visible,busy]);
@@ -272,7 +282,8 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
         onClick={()=>void run(async()=>{await openJob(e.id);setPage('review');})}>
         <span>{kinds[e.kind]}{e.createdAt && <small><SeoulDate value={e.createdAt}/></small>}</span>{names[e.status]}</button>)}
     </div>}
-    {job && (page==='review' || page==='source') && <section aria-label="초안 검토"><h3>{kinds[job.kind]} · {names[job.status]}</h3>
+    {job && statusUnavailable && <p role="status">연결이 불안정해요. 작업 상태를 다시 확인하면 편집을 이어갈 수 있어요.</p>}
+    {job && !statusUnavailable && (page==='review' || page==='source') && <section aria-label="초안 검토"><h3>{kinds[job.kind]} · {names[job.status]}</h3>
       {page==='review' && job.result?.fieldSuggestion && <p>입력 제안 · {job.result.fieldSuggestion}</p>}
       {page==='review' && job.status==='REVIEW' && !job.result?.fieldSuggestion && <p className="team-meta">적용할 제안만 체크하세요. 내용을 고친 뒤 적용하거나 나중에 되돌릴 수 있어요.</p>}
       {job.input && !job.input.deleted && <button className="team-text-button" onClick={()=>setPage(page==='source'?'review':'source')}>

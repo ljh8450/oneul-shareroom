@@ -42,13 +42,35 @@ public class AiCallUsage {
 
     @Transactional
     public UUID begin(String feature, String operation, String model) {
+        return begin(feature, operation, model, null);
+    }
+
+    // A worker already holds its job lock. Serialize the short admission transaction across
+    // instances, including the first transfer of the day. No lock spans provider I/O.
+    @Transactional
+    public UUID begin(String feature, String operation, String model, UUID job) {
+        db.query("SELECT pg_advisory_xact_lock(hashtextextended('oneul:ai:admission', 0))", row -> {});
         Instant now = clock.instant();
         var day = dayOf(now);
-        if (limit == 0 || db.update("""
+        int required = job != null && "TRANSCRIPTION".equals(operation) ? 2 : 1;
+        int held = db.queryForObject("""
+                SELECT count(*) FROM ai_jobs
+                WHERE status='RUNNING' AND leased_at >= now()-interval '3 minutes'
+                  AND result->>'generationDay'=? AND id IS DISTINCT FROM ?::uuid
+                """, Integer.class, day.toString(), job);
+        // Hold one future generation slot per transcription. The attempt ledger still
+        // counts only actual transfers. A future-day generation must qualify again.
+        if (limit - held < required || db.update("""
                 INSERT INTO ai_api_days (usage_day, calls) VALUES (?, 1)
                 ON CONFLICT (usage_day) DO UPDATE SET calls = ai_api_days.calls + 1
-                WHERE ai_api_days.calls < ?
-                """, day, limit) == 0) throw new LimitReached();
+                WHERE ai_api_days.calls <= ?
+                """, day, limit - held - required) == 0) throw new LimitReached();
+        if (job != null && db.update("""
+                UPDATE ai_jobs SET result=(coalesce(result,'{}'::jsonb)-'generationDay')
+                    || jsonb_strip_nulls(jsonb_build_object('transfer',?::text,'generationDay',?::text))
+                WHERE id=? AND status='RUNNING' AND NOT jsonb_exists(coalesce(result,'{}'::jsonb),'transfer')
+                """, operation, required == 2 ? day.toString() : null, job) != 1)
+            throw new IllegalStateException("TRANSFER_NOT_ALLOWED");
         db.update("""
                 INSERT INTO ai_api_features (usage_day, feature, operation, calls) VALUES (?, ?, ?, 1)
                 ON CONFLICT (usage_day, feature, operation) DO UPDATE SET calls = ai_api_features.calls + 1
