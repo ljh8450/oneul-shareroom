@@ -49,17 +49,25 @@ export async function exerciseConnectedPlanner({ page, signIn, address, output, 
     localStorage.removeItem('qa:notification-permission');
     localStorage.setItem('qa:notification-choice', 'denied');
   });
-  await tab.getByRole('button', { name: '이 기기 알림 켜기' }).click();
-  await tab.getByText(/알림이 차단됐어요/).waitFor();
-  const bind = tab.waitForResponse(r => r.url().includes('/api/push/native-devices/') && r.request().method() === 'PUT', { timeout: 12000 });
+  const settings = tab.getByRole('region', { name: '이 기기의 알림', exact: true });
+  const enable = settings.getByRole('button', { name: '이 기기 알림 켜기', exact: true });
+  await enable.click();
+  await settings.getByRole('status').filter({ hasText: '알림이 차단됐어요' }).waitFor();
+  const prompts = await tab.evaluate(() => localStorage.getItem('qa:notification-requests'));
+  // A denial ends the outstanding request. After changing system settings, opt in explicitly.
   await tab.evaluate(() => {
     localStorage.setItem('qa:notification-permission', 'granted');
     window.dispatchEvent(new Event('focus'));
   });
-  console.log('Resuming Android registration after system permission grant');
+  await settings.getByRole('button', { name: '다시 확인', exact: true }).click();
+  await enable.waitFor();
+  assert.equal(await tab.evaluate(() => localStorage.getItem('shareroom:push-device')), null);
+  const bind = tab.waitForResponse(r => r.url().includes('/api/push/native-devices/') && r.request().method() === 'PUT', { timeout: 12000 });
+  await enable.click();
   const binding = await bind;
   assert.equal(binding.status(), 200);
   await tab.getByRole('button', { name: '이 기기 알림 끄기' }).waitFor();
+  assert.equal(await tab.evaluate(() => localStorage.getItem('qa:notification-requests')), prompts);
   const device = await tab.evaluate(() => JSON.parse(localStorage.getItem('shareroom:push-device')).id);
   assert.equal(new URL(binding.url()).pathname, '/api/push/native-devices/' + device);
   console.log('PASS native subscription after denied permission recovery');
@@ -84,7 +92,9 @@ export async function exerciseConnectedPlanner({ page, signIn, address, output, 
   await tab.getByRole('button', { name: '외래 진료 편집' }).waitFor();
   assert.equal(await tab.locator('#planner-schedule-heading').evaluate(el => el === document.activeElement), true);
   console.log('PASS monthly calendar navigation, selected event and mobile detail');
-  await tab.getByRole('button', { name: '개인 알림 설정' }).click();
+  const entry = tab.getByRole('region', { name: '선택한 날짜 일정', exact: true }).getByRole('listitem')
+    .filter({ has: tab.getByRole('button', { name: event.title + ' 편집', exact: true }) });
+  await entry.getByRole('button', { name: '개인 알림 설정', exact: true }).click();
   await tab.getByRole('button', { name: '알림 켜기', exact: true }).click();
   await tab.getByRole('button', { name: '10분 미루기' }).click();
   await tab.locator('time[datetime="2090-06-12T00:10:00Z"]').waitFor();
@@ -125,6 +135,22 @@ export async function exerciseConnectedPlanner({ page, signIn, address, output, 
   assert.equal((await tab.request.put(deviceUrl, { headers, data: { platform: 'ANDROID', deliveryToken: device } })).status(), 404);
   console.log('PASS personal push opens its item; another account, disabled reminder and revoked device are blocked');
   await tab.goto(address + '/notifications');
+  // Unlike denial, an unanswered prompt retains the user's intent and resumes on focus.
+  await tab.evaluate(() => {
+    localStorage.setItem('qa:notification-permission', 'default');
+    localStorage.setItem('qa:notification-choice', 'default');
+  });
+  await enable.click();
+  await tab.waitForFunction(() => localStorage.getItem('shareroom:push-permission-request'));
+  const resumed = tab.waitForResponse(r => r.url().includes('/api/push/native-devices/') && r.request().method() === 'PUT', { timeout: 12000 });
+  await tab.evaluate(() => {
+    localStorage.setItem('qa:notification-permission', 'granted');
+    window.dispatchEvent(new Event('focus'));
+  });
+  assert.equal((await resumed).status(), 200);
+  await settings.getByRole('button', { name: '이 기기 알림 끄기', exact: true }).click();
+  await enable.waitFor();
+  console.log('PASS pending Android enrollment resumes on focus after a system grant');
   const signingOut = await holdRegistration(tab.context(), address);
   await tab.getByRole('button', { name: '이 기기 알림 켜기' }).click();
   await signingOut.registered;

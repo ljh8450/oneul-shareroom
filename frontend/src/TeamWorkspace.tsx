@@ -4,7 +4,7 @@ import { BrandLogo } from './BrandLogo';
 import { MobileIcon } from './MobileIcon';
 import { FriendsPage } from './features/chat/FriendsPage';
 import { friendsPath } from './teamEntry';
-import { lazy, Suspense, type MouseEvent } from 'react';
+import { lazy, Suspense, useEffect, useState, type MouseEvent } from 'react';
 import type { Account } from './shared/api/session';
 import { DeviceState, useDevicePush } from './features/push/devicePush';
 import { TeamHome, TeamUnavailable } from './features/team/TeamHome';
@@ -21,7 +21,7 @@ import { SupportPage } from './features/support/SupportPage';
 import { OperationsPage } from './features/operations/OperationsPage';
 import { acceptInvite } from './features/team/teamApi';
 import { TeamApiError, teamErrorMessage } from './shared/api/http';
-import { clearInvite, clearTeamReturn, navigateTo, inboxPath, notificationsPath, operationsPath, profilePath, teamPath, workspaceLink } from './teamEntry';
+import { clearInvite, clearTeamReturn, navigateTo, inboxPath, notificationsPath, operationsPath, personalReminderPath, profilePath, teamPath, workspaceLink } from './teamEntry';
 import type { readTeamEntry } from './teamEntry';
 import { useTeamAction } from './shared/api/useTeamRequests';
 import './features/team/teams.css';
@@ -95,6 +95,11 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
   accountDeleted: () => void;
 }) {
   const device = useDevicePush(account.id, active, checkSession);
+  // The workspace is keyed by account. Keep this one return link out of URLs and browser storage.
+  const [reminderReturn, setReminderReturn] = useState<string>();
+  useEffect(() => {
+    if (entry.kind !== 'notifications') setReminderReturn(undefined);
+  }, [entry.kind]);
 
   function followWorkspaceLink(event: MouseEvent<HTMLDivElement>) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -104,6 +109,9 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
     const url = new URL(link.href);
     if (!workspaceLink(url)) return;
     event.preventDefault();
+    if (url.pathname === notificationsPath && entry.kind !== 'notifications') {
+      setReminderReturn(personalReminderPath(link.dataset.reminderId));
+    }
     navigateTo(url.pathname + url.hash);
   }
 
@@ -171,7 +179,8 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {entry.kind === 'meeting' && <MeetingPage key={entry.id + ':' + entry.meetingId + ':' + entry.finalize}
               teamId={entry.id} meetingId={entry.meetingId} finalize={entry.finalize} accountId={account.id}
               device={device.state} active={active} checkSession={checkSession} />}
-            {entry.kind === 'notifications' && <NotificationSettings device={device} active={active} checkSession={checkSession} />}
+            {entry.kind === 'notifications' && <NotificationSettings device={device} active={active}
+              reminderReturn={reminderReturn} checkSession={checkSession} />}
             {entry.kind === 'inbox' && <NoticeInbox accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'friends' && active && <FriendsPage accountId={account.id} checkSession={checkSession} />}
             {entry.kind === 'support' && <SupportPage accountId={account.id} active={active} checkSession={checkSession} />}

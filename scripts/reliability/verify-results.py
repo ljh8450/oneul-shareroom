@@ -11,6 +11,16 @@ from pathlib import Path
 
 WORKLOAD = "ServiceReliabilityTest.verifySyntheticWorkload"
 REQUIRED = {
+    "PersonalReminderStatusTest.allDevicesGoneNeedsRegistrationAndOnlyANewAddressCanReceiveThisScheduleOnce",
+    "PersonalReminderStatusTest.voluntaryRevocationCanReactivateTheSameDeviceBeforeItsFirstAttempt",
+    "PersonalReminderStatusTest.lateGoneForAnOlderClaimDoesNotRevokeOrResendToTheRefreshedSubscription",
+    "PersonalReminderStatusTest.upcomingListKeepsItsOrderAndLimitWithoutHidingAnOlderDetail",
+    "PersonalReminderStatusTest.acceptanceOnAnotherDeviceSurvivesRevocationAndExpiry",
+    "PersonalReminderStatusTest.acceptanceForAnEarlierScheduleCannotHideLaterExpiration",
+    "PersonalReminderStatusTest.registrationGuidanceAndDispatchShareTheSameHalfOpenWindow",
+    "PersonalReminderStatusTest.noEvidenceOrADifferentDueTimeCannotTriggerGuidance",
+    "PersonalReminderStatusTest.cancellationAndCompletionStopDeliveryEvenAfterRegistration",
+    *(f"PersonalReminderStatusTest.mixedOutcome-{n}" for n in range(1, 6)),
     WORKLOAD,
     "AiPauseIntegrationTest.pausedInstanceKeepsReadsAndReplaysWhileOnlyTheResumedInstanceCanSend",
     "BoundaryPersistenceTest.b05b11b12b13RejectWithoutChangingTheRound",

@@ -6,13 +6,31 @@ import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 
 const receiptKey = 'shareroom:push-device';
 const pendingKey = 'shareroom:push-permission-request';
+const enrollmentKey = 'shareroom:push-enrollment';
 const onboardingKey = 'shareroom:push-onboarding:';
 // A browser grant is shared by accounts. Resume only the account's own request.
 function pendingAccount() {
   try { return localStorage.getItem(pendingKey); } catch { return null; }
 }
 
+// A failed POST may already have reached the server. Keep only its account, login epoch and
+// endpoint digest so a retry can reuse the fresh subscription without reviving an orphan.
+let memoryEnrollment: string | undefined;
+function enrollment() {
+  if (memoryEnrollment !== undefined) return memoryEnrollment;
+  try { return localStorage.getItem(enrollmentKey) ?? ''; } catch { return ''; }
+}
+
+function rememberEnrollment(value: string) {
+  try {
+    if (value) localStorage.setItem(enrollmentKey, value);
+    else localStorage.removeItem(enrollmentKey);
+    memoryEnrollment = undefined;
+  } catch { memoryEnrollment = value; }
+}
+
 function clearPendingPush(accountId: string) {
+  if (enrollment().startsWith(accountId + ':')) rememberEnrollment('');
   try { if (pendingAccount() === accountId) localStorage.removeItem(pendingKey); } catch { /* Storage unavailable. */ }
 }
 
@@ -190,6 +208,7 @@ async function register(accountId: string, epoch: string, subscription: PushSubs
   const { keys } = subscription.toJSON();
   if (!keys?.p256dh || !keys.auth) throw new Error('Incomplete browser subscription.');
   const fingerprint = await digest(subscription.endpoint);
+  rememberEnrollment(accountId + ':' + epoch + ':' + fingerprint);
   const response = await write(subscriptions, accountId, signal, {
     method: 'POST', body: JSON.stringify({ endpoint: subscription.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } }),
   });
@@ -216,9 +235,12 @@ async function enableDevice(accountId: string, epoch: string, signal: AbortSigna
   const key = await pushKey(signal);
   if ((await readAccount(signal))?.id !== accountId) throw new TeamApiError(401, 'AUTH_REQUIRED');
   let subscription = await pushManager.getSubscription();
+  const previousEndpoint = subscription?.endpoint;
   const previous = storedReceipt();
   const browserKey = subscription?.options.applicationServerKey;
-  const endpointChanged = previous && subscription && await digest(subscription.endpoint) !== previous.digest;
+  const fingerprint = subscription && await digest(subscription.endpoint);
+  const endpointChanged = previous && subscription && fingerprint !== previous.digest;
+  const orphan = !previous && subscription && enrollment() !== accountId + ':' + epoch + ':' + fingerprint;
   const keyChanged = browserKey && (browserKey.byteLength !== key.length
     || new Uint8Array(browserKey).some((byte, index) => byte !== key[index]));
   const serverRevoked = previous?.accountId === accountId && subscription && !endpointChanged
@@ -228,16 +250,18 @@ async function enableDevice(accountId: string, epoch: string, signal: AbortSigna
     await revokeReceipt(previous, signal);
     if (sameReceipt(previous)) storeReceipt(null);
   }
-  if (subscription && (serverRevoked || keyChanged || (previous && previous.accountId !== accountId && !endpointChanged))) {
+  if (subscription && (orphan || serverRevoked || keyChanged || (previous && previous.accountId !== accountId && !endpointChanged))) {
     await unsubscribe(pushManager, subscription);
     subscription = null;
   }
 
-  const subscribe = () => {
+  const subscribe = async (retired: string | undefined) => {
     signal.throwIfAborted();
-    return pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    const fresh = await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    if (fresh.endpoint === retired) throw new Error('The browser returned the retired subscription.');
+    return fresh;
   };
-  let current = subscription ?? await subscribe();
+  let current = subscription ?? await subscribe(previousEndpoint);
   try {
     try {
       await register(accountId, epoch, current, signal);
@@ -245,7 +269,7 @@ async function enableDevice(accountId: string, epoch: string, signal: AbortSigna
       if (!(error instanceof TeamApiError) || error.status !== 409 || error.code !== 'PUSH_ENDPOINT_CONFLICT') throw error;
       signal.throwIfAborted();
       await unsubscribe(pushManager, current);
-      current = await subscribe();
+      current = await subscribe(current.endpoint);
       await register(accountId, epoch, current, signal);
     }
   } finally {

@@ -210,6 +210,8 @@
 .reminder-form form, .reminder-form label { display: grid; min-width: 0; gap: .5rem; }
 .reminder-form input, .routine-alarm-inputs input[type=time] { width: 100%; min-width: 0; max-width: 100%; }
 .reminder-form p, .reminder-form .team-actions { margin: 0; }
+.reminder-registration-label { display: inline-block; color: #774302; word-break: keep-all; }
+.reminder-form .reminder-registration span { flex-basis: 18rem; word-break: keep-all; text-wrap: pretty; }
 .reminder-form .date-shortcuts button { font-size: .82rem; padding-inline: .1rem; }
 .reminder-form small, .routine-alarms p { font-size: .85rem; line-height: 1.5; word-break: keep-all; }
 .planner-fields .planner-reminder-quick {
