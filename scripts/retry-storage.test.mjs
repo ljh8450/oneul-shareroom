@@ -39,6 +39,25 @@ test('E03/E05: ambiguous writes reuse one key on re-entry, committed identical i
   assert.equal((await pendingWrite('a','task','new task',fallback)).key,fallback);
 });
 
+test('the open editor cannot revive its recovered key at the exact 15 minute boundary', async t => {
+  const storage = new Storage();
+  globalThis.window = { sessionStorage: storage };
+  let now = 123456789;
+  t.mock.method(Date, 'now', () => now);
+  const intent = async key => (await pendingWrite('a', 'planner', 'same', key)).key;
+  const first = await intent(crypto.randomUUID());
+  now += 899999;
+  assert.equal(await intent(first), first);
+  now += 1;
+  const next = await intent(first);
+  assert.notEqual(next, first);
+  storage.map.clear();
+  storage.full = true;
+  assert.equal(await intent(next), next);
+  now += 900000;
+  assert.notEqual(await intent(next), next);
+});
+
 test('E21: failed draft persistence, quota recovery, corruption and expiry stay local to each account', () => {
   const storage = new Storage();
   globalThis.localStorage = storage;

@@ -171,7 +171,7 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
   const [unread, setUnread] = useState(false);
   const [minimized, minimize] = useState(false);
   const action = useTeamAction(checkSession);
-  const pending = useRef<{ text: string; file: File | null; key: string } | null>(null);
+  const pending = useRef<{ text: string; file: File | null; key: string; discard?: () => void } | null>(null);
   const feed = useRef<HTMLUListElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
@@ -231,9 +231,10 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
   const busy = !catalog.data || paused || action.busy;
   const disabled = busy || failedWhileTyping;
   const hasDraft = !!text.trim() || !!file;
+  const tooLong = text.length > 4000 || (text.length > 2000 && Array.from(text).length > 2000);
   const assist = () => setAssistField(input.current);
   function submit(retryPrevious = false) {
-    if (busy || readOnly || (!retryPrevious && (!hasDraft || failedWhileTyping))) return;
+    if (busy || readOnly || (!retryPrevious && (!hasDraft || failedWhileTyping || tooLong))) return;
     if (!retryPrevious) {
       if (pending.current?.text !== text || pending.current.file !== file)
         pending.current = { text, file, key: crypto.randomUUID() };
@@ -255,6 +256,7 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
         const intent = await pendingWrite(accountId, path, draft.text, draft.key, draft.file);
         if (signal.aborted) return;
         draft.key = intent.key;
+        draft.discard = intent.complete;
         await write(draft.file ? path + '/files' : path, accountId, signal, {
           method: 'POST', headers: { 'Idempotency-Key': intent.key }, body,
         });
@@ -342,6 +344,7 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
       <span>보내지 못한 메시지 · {pending.current.file?.name || pending.current.text}</span>
       <button type="button" className="chat-link" disabled={busy} onClick={() => submit(true)}>다시 보내기</button>
       <button type="button" className="chat-link" disabled={busy} onClick={() => {
+        pending.current?.discard?.();
         pending.current = null;
         setFailedWhileTyping(false);
         action.setError(null);
@@ -353,12 +356,13 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
         : <RequestError error={action.error} />}
     </div>}
     {!readOnly && !closed && <form className="chat-compose" onSubmit={e => {e.preventDefault(); submit();}}>
-      {preview && <div className="chat-preview">{text ? <RichText text={text}/> : '메시지를 입력하면 서식을 확인할 수 있어요.'}</div>}
+      {tooLong && <p className="team-message team-error" role="alert">채팅은 공백을 포함해 2,000자까지 보낼 수 있어요.</p>}
+      {preview && !tooLong && <div className="chat-preview">{text ? <RichText text={text}/> : '메시지를 입력하면 서식을 확인할 수 있어요.'}</div>}
       <div className="chat-editor">
         <ChatExtras disabled={!!disabled} file={file} change={value => {
           setFile(value); action.setError(null);
         }} preview={preview} togglePreview={() => setPreview(!preview)} assist={hasDraft ? assist : undefined} tools={tools}/>
-        <textarea ref={input} data-manual-assist rows={1} aria-label="채팅 메시지" placeholder="메시지 입력" maxLength={2000} title="Shift + Enter 줄바꿈"
+        <textarea ref={input} data-manual-assist rows={1} aria-label="채팅 메시지" aria-invalid={tooLong} placeholder="메시지 입력" title="Shift + Enter 줄바꿈"
           value={text} onChange={e => setText(e.target.value)}
           onKeyDown={e => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -367,7 +371,7 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
             submit();
           }}/>
         {hasDraft
-          ? <button type="submit" disabled={disabled} aria-label="채팅 보내기" title="채팅 보내기" className="chat-send">
+          ? <button type="submit" disabled={disabled || tooLong} aria-label="채팅 보내기" title="채팅 보내기" className="chat-send">
               <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" strokeWidth="2"
                 strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 3 3 10l7.5 3.5L14 21 21 3Zm0 0L10.5 13.5"/></svg>
             </button>

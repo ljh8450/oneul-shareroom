@@ -6,6 +6,7 @@ import { SeoulDate } from '../../shared/ui/SeoulDate';
 import { RequestError } from '../../shared/ui/RequestError';
 import { hasErrorStatus, isUncertainWrite } from './meetingApi';
 import { readTeamFile } from '../../shared/api/http';
+import { pendingWrite } from '../../shared/api/pendingWrite';
 import { meetingPath } from '../../teamEntry';
 import { useCatalog } from '../../shared/api/useCatalog';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
@@ -149,7 +150,13 @@ function UploadEditor({ source, meetingId, accountId, verified, checkSession, cl
     const key = pending.current;
     void action.run(async signal => {
       try {
-        const saved = await uploadFile(file, source ? source.meetingId : meetingId, kind, source?.id ?? null, accountId, key, signal);
+        const target = source ? source.meetingId : meetingId;
+        const scope = JSON.stringify([target, source?.id, kind]);
+        const intent = await pendingWrite(accountId, 'files', scope, key, file);
+        if (signal.aborted) return;
+        pending.current = intent.key;
+        const saved = await uploadFile(file, target, kind, source?.id ?? null, accountId, intent.key, signal);
+        intent.complete();
         if (!signal.aborted) onSaved(saved);
       } catch (error) {
         if (!signal.aborted && hasErrorStatus(error, 409, 404)) {

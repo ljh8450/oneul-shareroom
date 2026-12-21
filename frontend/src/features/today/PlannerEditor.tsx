@@ -144,6 +144,7 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
         else {
           const intent = baseline ? null : await pendingWrite(accountId, 'planner/' + kind, serialized, key);
           if (signal.aborted) return;
+          if (intent) pending.current = { request: serialized, key: intent.key };
           saved = await savePlannerItem(kind, accountId, fields, baseline, intent?.key ?? key, signal);
           intent?.complete();
         }
