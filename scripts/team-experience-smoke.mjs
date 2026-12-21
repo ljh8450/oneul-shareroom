@@ -86,7 +86,10 @@ try {
     await shot(apple?'install-iphone':'install-android');
     await button('안내 닫기').click();
     signedIn=true;
+    const todayReady=Promise.all(['/api/today','/api/today/live-stages'].map(path =>
+      tab.waitForResponse(response => new URL(response.url()).pathname===path).then(response=>response.finished())));
     await tab.goto(origin+'/today');
+    await todayReady;
     await button('앱 설치').waitFor();
     if (!apple) {
       for(const outcome of ['dismissed','accepted']){
@@ -309,12 +312,16 @@ try {
     await dialog.getByRole('button',{name:'닫기'}).click();
     console.log('PASS #186 stale proposal cannot overwrite a changed input');
     await tab.goto(origin+'/inbox');
-    await tab.getByText('받은 공지와 일정 알림이 없어요.').waitFor();
     await button('응원 열기').waitFor();
     await button('팀 채팅 열기').waitFor();
+    assert.equal(await tab.locator('.notice-row').count(), 2);
+    assert.equal(await tab.locator('.inbox-empty').count(), 0);
     assert.ok(await tab.locator('img.brand-logo').first().evaluate(image=>image.naturalWidth>0));
     await shot('interaction-inbox');
-    await button('응원 열기').click();
+    await tab.locator('.notice-unread .inbox-open:enabled').first().waitFor();
+    const cheerTitle=await tab.locator('.notice-row strong').first().boundingBox();
+    assert.equal(await tab.evaluate(({x,y})=>document.elementFromPoint(x+8,y+8)?.closest('button')?.getAttribute('aria-label'),cheerTitle),'응원 열기');
+    await tab.mouse.click(cheerTitle.x+8,cheerTitle.y+8);
     await recipient.waitFor();
     console.log('PASS #188 inbox links to the cheer panel');
     signedIn=false;

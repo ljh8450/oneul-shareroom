@@ -19,6 +19,7 @@ const history = (scope, count) => ({viewer: me, items: Array.from({length:count}
 const data = {
  '/api/csrf':{token:'fixture',headerName:'X-CSRF-TOKEN'},
  '/api/me':{ id:me, displayName:'지우', timeZone:'Asia/Seoul', today:'2026-12-14' },
+ '/api/inbox/unread-count':{viewer:me,notices:0,interactions:0},
  '/api/teams':{items:[group]}, ['/api'+team]:{team:group,members},
  ['/api'+team+'/meetings']:{current:record,recent:[]}, ['/api'+team+'/materials']:{items:[]},
  ['/api'+team+'/board']:{goals:[],links:[],cheers:[],today:'2026-12-14'},
@@ -30,6 +31,122 @@ const data = {
  '/api/friends':{viewer:me,items:['민서','준호','하늘','유진'].map((displayName,i)=>({id:peer+i,displayName,note:i===0?'저녁 스터디':null,status:'FRIEND'}))},
  ['/api/friends/'+peer+'0/chat']:history('friend',7), ['/api/friends/'+peer+'1/chat']:history('other',0),
 };
+async function checkAction(tab,canSend) {
+  const button=name=>tab.getByRole('button',{name,exact:true});
+  const mic=button('받아쓰기 · AI'),send=button('채팅 보내기');
+  const action=canSend?send:mic;
+  await action.and(tab.locator('button:enabled')).waitFor();
+  assert.equal(await (canSend?mic:send).count(),0,'only one chat action is available');
+  assert.ok(await action.isEnabled());
+  const [plus,field,primary]=await Promise.all([button('첨부 및 도구'),tab.getByLabel('채팅 메시지'),action].map(item=>item.boundingBox()));
+  assert.ok(plus.x+plus.width<=field.x+1 && field.x+field.width<=primary.x+1,'attachment, message and action order');
+  for(const box of [plus,primary]) {
+    assert.ok(box.width>=44 && box.height>=44,'chat touch target');
+    assert.ok(Math.abs(box.y+box.height-field.y-field.height)<=2,'buttons align with bottom of field');
+  }
+  return primary;
+}
+
+async function checkComposer(tab,width,button,posts) {
+  const editor=tab.getByLabel('채팅 메시지');
+  const dialog=tab.getByRole('dialog',{name:'받아쓰기와 AI 입력'});
+  const empty=await checkAction(tab,false);
+  await editor.fill('   ');
+  await editor.press('Control+Enter');
+  await checkAction(tab,false);
+  await editor.fill('');
+  await button('받아쓰기 · AI').click();
+  await dialog.getByRole('button',{name:'녹음 시작'}).waitFor();
+  await dialog.getByLabel('정리할 원문').fill('월요일에 보자');
+  assert.ok(await button('문장 정리하기').isDisabled());
+  assert.deepEqual(posts,[]);
+  await dialog.getByRole('checkbox').check();
+  await button('문장 정리하기').click();
+  await button('입력칸에 넣기').click();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await editor.inputValue(),'월요일에 만나요.');
+  const ready=await checkAction(tab,true);
+  assert.ok(Math.abs(empty.x-ready.x)<=1 && Math.abs(empty.width-ready.width)<=1,'action swaps in place');
+  await tab.screenshot({path:resolve(output,'send-'+width+'.png')});
+  await button('첨부 및 도구').click();
+  await button('받아쓰기 · AI').click();
+  assert.equal(await dialog.getByLabel('정리할 원문').inputValue(),'월요일에 만나요.');
+  await tab.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await editor.inputValue(),'월요일에 만나요.');
+  assert.deepEqual(posts,['assist'],'draft never sends automatically');
+  await button('채팅 보내기').click();
+  await checkAction(tab,false);
+  assert.equal(await editor.inputValue(),'');
+  assert.deepEqual(posts,['assist','월요일에 만나요.']);
+  await button('첨부 및 도구').click();
+  const pick=tab.waitForEvent('filechooser');
+  await button('파일').click();
+  await (await pick).setFiles({name:'memo.txt',mimeType:'text/plain',buffer:Buffer.from('메모')});
+  await checkAction(tab,true);
+  await button('채팅 보내기').click();
+  await checkAction(tab,false);
+  assert.equal(await button('첨부 취소').count(),0);
+  assert.deepEqual(posts,['assist','월요일에 만나요.','file']);
+  console.log('composer passed',width);
+}
+async function checkRotationAndRetry(tab,button) {
+  const editor=tab.getByLabel('채팅 메시지');
+  await editor.fill('회전 전 초안');
+  await button('첨부 및 도구').click();
+  const pick=tab.waitForEvent('filechooser');
+  await button('파일').click();
+  await (await pick).setFiles({name:'메모.txt',mimeType:'text/plain',buffer:Buffer.from('회전')});
+  await tab.setViewportSize({width:844,height:390});
+  await tab.locator('dialog.friend-conversation[open]:not(:modal)').waitFor();
+  await button('첨부 및 도구').click();
+  await button('받아쓰기 · AI').click();
+  const dialog=tab.getByRole('dialog',{name:'받아쓰기와 AI 입력'});
+  await dialog.getByLabel('정리할 원문').fill('회전 중 받아쓰기');
+  await tab.setViewportSize({width:390,height:844});
+  await tab.locator('.chat-dock').waitFor();
+  await dialog.getByRole('button',{name:'녹음 시작'}).click({trial:true});
+  assert.equal(await dialog.getByLabel('정리할 원문').inputValue(),'회전 중 받아쓰기');
+  await dialog.getByRole('button',{name:'닫기'}).click();
+  await tab.locator('.chat-dock:modal').waitFor();
+  assert.equal(await editor.inputValue(),'회전 전 초안');
+  await button('첨부 취소').click();
+  console.log('PASS rotation preserved file, text and voice editor');
+
+  const responses=[],keys=[],bodies=[];
+  const path='**/api/friends/*/chat';
+  const intercept=async route=>{
+    if(route.request().method()!=='POST')return route.fallback();
+    keys.push(route.request().headers()['idempotency-key']);
+    bodies.push(route.request().postDataJSON().body);
+    const status=await responses.shift().promise;
+    return route.fulfill(status===204?{status}:{status,json:{code:'SERVER_ERROR'}});
+  };
+  await tab.route(path,intercept);
+  const first=Promise.withResolvers(),second=Promise.withResolvers(),retry=Promise.withResolvers();
+  responses.push(first,second,retry);
+  await editor.fill('첫 문장');
+  await button('채팅 보내기').click();
+  await tab.getByText('보내는 중…',{exact:true}).waitFor();
+  assert.equal(await editor.inputValue(),'');
+  await editor.pressSequentially('second');
+  first.resolve(204);
+  await checkAction(tab,true);
+  assert.equal(await editor.inputValue(),'second');
+  await button('채팅 보내기').click();
+  await tab.getByText('보내는 중…',{exact:true}).waitFor();
+  await editor.fill('세 번째 문장');
+  second.resolve(503);
+  await button('다시 보내기').click();
+  retry.resolve(204);
+  await checkAction(tab,true);
+  assert.equal(await editor.inputValue(),'세 번째 문장');
+  assert.deepEqual(bodies,['첫 문장','second','second']);
+  assert.ok(keys[1] && keys[1]===keys[2] && keys[0]!==keys[1]);
+  await tab.unroute(path,intercept);
+  await editor.fill('');
+  console.log('PASS drafts during slow send and failed send, retry uses original key');
+}
 async function checkMessageMenu(tab,width,button) {
   const leader=tab.locator('.chat-bubble').last();
   const menu=tab.getByRole('dialog',{name:'메시지 메뉴'});
@@ -91,14 +208,34 @@ try {
   data['/api/me'].operator=width===320;
   const height=width===320?568:width===1280?720:width<=640?844:width===1366||width===1024?768:900;
   const tab=await browser.newPage({viewport:{width,height},serviceWorkers:'block',hasTouch:width<=640});
+  await tab.context().addCookies([{name:'sr_analytics_v1',value:'no',url:'https://qa.invalid'}]);
   tab.setDefaultTimeout(5000);
   const errors=[];
+  const posts=[];
   tab.on('pageerror',e=>{errors.push(e.message); console.error(e.message)});
   await tab.route('**/*',route=>{
    const url=new URL(route.request().url()),path=url.pathname;
    if(url.host!=='qa.invalid')return route.abort();
-   if(path.endsWith('/chat/files')&&route.request().method()==='POST')
+   if(path==='/icons/wordmark.svg')return route.fulfill({path:resolve('frontend/dist/icons/wordmark.svg')});
+   if(path.startsWith('/api/interactions/read-chat/')&&route.request().method()==='POST')
+    return route.fulfill({status:204});
+   if(path==='/api/ai/jobs'&&route.request().method()==='POST'){
+    const request=route.request().postDataJSON();
+    assert.ok(request.externalConsent && request.text==='월요일에 보자' && !request.audio);
+    posts.push('assist');
+    return route.fulfill({json:{status:'REVIEW',result:{fieldSuggestion:'월요일에 만나요.'}}});
+   }
+   if(path.endsWith('/chat')&&route.request().method()==='POST'){
+    posts.push(route.request().postDataJSON().body);
+    return route.fulfill({status:204});
+   }
+   if(path.endsWith('/chat/files')&&route.request().method()==='POST'){
+    if(route.request().postDataBuffer()?.includes('filename="memo.txt"')){
+     posts.push('file');
+     return route.fulfill({status:204});
+    }
     return route.fulfill({status:400,json:{code:'FILE_TYPE_UNSUPPORTED'}});
+   }
    if(path==='/api'+meeting+'/chat/notice-source' && route.request().method()==='PUT'){
     const message=data['/api'+meeting+'/chat'].items.find(item=>item.id===route.request().postDataJSON().messageId);
     assert.ok(message);
@@ -131,14 +268,15 @@ try {
     assert.ok(x>=-1 && y>=-1 && x+w<=width+1 && y+h<=height+1,name+' fits '+JSON.stringify(bounds));
     assert.ok(width<=640 || (name==='friend' && width>=768 ? w<=Math.max(420,width*.53) : w<=400));
     const metrics=await tab.evaluate(()=>{
-     const feed=document.querySelector('.chat-feed'),input=document.querySelector('.chat-thread textarea'),send=document.querySelector('.chat-send');
+     const feed=document.querySelector('.chat-feed'),input=document.querySelector('.chat-thread textarea'),mic=document.querySelector('.chat-mic');
      const nav=[...document.querySelectorAll('.workspace-nav a')].map(a=>a.getBoundingClientRect());
      return {overflow:document.documentElement.scrollWidth-innerWidth, feedOverflow:feed.scrollWidth-feed.clientWidth,
-      end:feed.scrollHeight-feed.clientHeight-feed.scrollTop,controls:Math.abs(input.offsetHeight-send.offsetHeight),
+      end:feed.scrollHeight-feed.clientHeight-feed.scrollTop,controls:Math.abs(input.offsetHeight-mic.offsetHeight),
       nav:Math.max(...nav.map(r=>r.height))-Math.min(...nav.map(r=>r.height)),
       widths:Math.max(...nav.map(r=>r.width))-Math.min(...nav.map(r=>r.width))};
     });
     for(const [key,v] of Object.entries(metrics))assert.ok(v<=2, name+' '+width+' '+key+' '+v);
+    await checkAction(tab,false);
     if(width>=1024 && name!=='friend') {
      const card=await tab.locator(name==='team'?'.board':'.meeting-hero').first().boundingBox();
      assert.ok(card.x+card.width<=x-10, name+' obscured by dock at '+width);
@@ -158,6 +296,15 @@ try {
    if(width===320||width===390)await tab.screenshot({path:resolve(output,'meeting-home-'+width+'.png')});
    await button('통화 채팅').click();
    await snap('call');
+   if([1440,390,320].includes(width)){
+    await button('받아쓰기 · AI').click();
+    const review=tab.getByRole('dialog',{name:'받아쓰기와 AI 입력'});
+    await review.waitFor();
+    await tab.screenshot({path:resolve(output,'dictation-'+width+'.png')});
+    await tab.keyboard.press('Escape');
+    await review.waitFor({state:'hidden'});
+    await checkAction(tab,false);
+   }
    assert.equal(await button('마크다운 미리보기').count(),0);
    await button('첨부 및 도구').click();
    await aligned('.chat-file-types button');
@@ -167,6 +314,8 @@ try {
    if([1440,390,320].includes(width))await tab.screenshot({path:resolve(output,'tools-'+width+'.png')});
    await tab.keyboard.press('Escape');
    await tray.waitFor({state:'hidden'});
+   assert.equal(await button('첨부 및 도구').getAttribute('aria-expanded'),'false');
+   assert.ok(await button('첨부 및 도구').evaluate(el=>el===document.activeElement));
    if([1440,390,320].includes(width))await checkMessageMenu(tab,width,button);
    const chatViewport=width<=640?baseViewport+', interactive-widget=resizes-content':baseViewport;
    assert.equal(await viewport(),chatViewport);
@@ -212,20 +361,23 @@ try {
    await tab.getByText('저녁 스터디',{exact:true}).waitFor();
    await tab.locator('.friend-contact').first().click();
    await snap('friend');
+   if([1440,390,320].includes(width))await checkComposer(tab,width,button,posts);
    if(width===390){
+    await checkRotationAndRetry(tab,button);
     await button('첨부 및 도구').click();
     assert.equal(await button('회차 파일 주고받기').count(),0);
     const pick=tab.waitForEvent('filechooser');
     await button('파일').click();
     await (await pick).setFiles({name:'취소.txt',mimeType:'text/plain',buffer:Buffer.from('취소')});
+    await checkAction(tab,true);
     await button('첨부 취소').click();
-    assert.equal(await button('채팅 보내기').isDisabled(),true);
+    await checkAction(tab,false);
     await button('첨부 및 도구').click();
     const bad=tab.waitForEvent('filechooser');
     await button('사진').click();
     await (await bad).setFiles({name:'크기초과.jpg',mimeType:'image/jpeg',buffer:Buffer.alloc(10485761)});
     await tab.getByText(/10 MiB 이하의 파일/).waitFor();
-    assert.equal(await button('채팅 보내기').isDisabled(),true);
+    await checkAction(tab,false);
     await tab.getByLabel('채팅 메시지').fill('작성 중인 메시지');
     await button('첨부 및 도구').click();
     const invalid=tab.waitForEvent('filechooser');
@@ -235,12 +387,14 @@ try {
     await tab.getByText(/파일 형식이나 내용이 올바르지/).waitFor();
     await button('첨부 취소').click();
     assert.equal(await tab.getByLabel('채팅 메시지').inputValue(),'작성 중인 메시지');
+    await checkAction(tab,true);
     assert.equal(await tab.locator('.chat-error').count(),0);
    }
    assert.equal(await tab.locator('.chat-actionable').count(),0);
    assert.equal(await viewport(),chatViewport);
    const editor=tab.getByLabel('채팅 메시지');
    await editor.fill('한글 조합 중');
+   await checkAction(tab,true);
    await editor.dispatchEvent('keydown',{key:'Enter',isComposing:true});
    assert.equal(await editor.inputValue(),'한글 조합 중');
    if(width===320||width===1440) {

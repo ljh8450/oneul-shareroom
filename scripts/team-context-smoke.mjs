@@ -38,6 +38,8 @@ try {
     const data = {
       '/api/csrf': { token: 'qa', headerName: 'X-CSRF-TOKEN' },
       '/api/me': { id: user, displayName: '테스트', timeZone: 'Asia/Seoul', today: date },
+      '/api/interactions': { viewer: user, items: [] },
+      '/api/inbox/unread-count': { viewer: user, notices: items.length, interactions: 0 },
       '/api/today': { date, meetings: entries, tasks: [], events: [], unplannedTasks: [], progress: { total: 0, done: 0 } },
       '/api/notices': url.searchParams.has('cursor')
         ? { items: [{ ...notices[0], id: 'older', title: '지난 공지' }], nextCursor: null, unreadCount: 2 }
@@ -57,7 +59,7 @@ try {
     for (const [i, name] of teams.entries()) {
       const row = rows.nth(i);
       const description = await row.locator('a,button').first().getAttribute('aria-describedby');
-      assert.equal((await page.locator('#' + description).textContent()).trim(), name);
+      assert.equal((await page.locator('#' + description.split(' ')[0]).textContent()).trim(), name);
       if (route === 'inbox') assert.match(await row.innerText(), /발행/);
     }
     await capture(route);
@@ -82,7 +84,8 @@ try {
   user = 'other';
   teams = ['새 팀'];
   await page.reload();
-  await page.getByText('받은 공지와 일정 알림이 없어요.').waitFor();
+  await page.getByText('아직 받은 알림이 없어요').waitFor();
+  assert.equal(await page.locator('.notice-row').count(), 0);
   assert.doesNotMatch(await page.locator('body').innerText(), /문학팀|독서팀|수학팀/);
   console.log('PASS team context, pagination, rename, duplicates, outage, 403/404 and account change');
 } finally {

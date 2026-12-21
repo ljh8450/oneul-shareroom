@@ -1,16 +1,18 @@
-import { Interactions, useInteractions } from './Interactions';
+import { dayLabel, inboxDays, InboxRow } from './InboxFeed';
+import { openInteraction, useInteractions } from './Interactions';
 import { refreshInbox, useInboxRefresh } from './InboxBadge';
 import { ChoiceBar } from '../../shared/ui/ChoiceBar';
 import { MobileIcon } from '../../MobileIcon';
 import { teamLabels } from '../team/teamLabels';
 import { useCallback, useState } from 'react';
-import { SeoulDate } from '../../shared/ui/SeoulDate';
+import { toInputTime } from '../../shared/ui/SeoulDate';
 import { RequestError } from '../../shared/ui/RequestError';
 import { getInbox, markNoticeRead } from './noticeApi';
 import type { InboxNotice } from './noticeApi';
 import { meetingPath, navigateTo, notificationsPath, supportPath, teamPath } from '../../teamEntry';
 import { TeamApiError } from '../../shared/api/http';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
+import './inbox.css';
 
 async function readPage(cursor: string | null, signal: AbortSignal) {
   const page = await getInbox(cursor, signal);
@@ -31,8 +33,11 @@ export function NoticeInbox({ accountId, active, checkSession }: {
   const error = query.result.kind === 'error' ? query.result.error
     : query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
   const [filter, setFilter] = useState('전체');
-  const visible = data?.items.filter(item => filter === '전체' || filter === (item.readAt ? '읽음' : '안 읽음'));
-  const busy = !active || query.checking || action.busy;
+  const days = inboxDays(data?.items ?? [], interactions.items, filter);
+  const busy = !active || action.busy;
+  const loading = (!data && query.checking) || interactions.loading;
+  const unread = data && !interactions.error && !loading ? data.unreadCount + interactions.unread : null;
+  const today = toInputTime(new Date().toISOString()).slice(0, 10);
 
   async function open(item: InboxNotice, signal: AbortSignal) {
     try {
@@ -46,41 +51,73 @@ export function NoticeInbox({ accountId, active, checkSession }: {
     }
   }
 
+  function reload() {
+    action.setError(null);
+    refreshInbox();
+  }
+
   return <section className="team-card catalog-panel inbox-panel" aria-labelledby="inbox-heading">
     <div className="inbox-title">
-      <h1 id="inbox-heading">알림함</h1>
-      <a className="support-entry inbox-support" href={supportPath} aria-label="고객센터 문의하기">
-        <MobileIcon name="support" />문의하기
-      </a>
-    </div>
-    <div className="notice-heading inbox-meta">
-      {data && !interactions.error && !interactions.loading &&
-        <p className="team-meta" role="status">읽지 않은 알림 {data.unreadCount + interactions.unread}건</p>}
-      <a className="team-text-link" href={notificationsPath}>알림 설정</a>
+      <div>
+        <h1 id="inbox-heading">알림함</h1>
+        {unread != null && <p role="status">읽지 않은 알림 {unread}건</p>}
+      </div>
+      <div className="inbox-actions">
+        <button aria-label="알림함 새로고침" title="알림함 새로고침" type="button"
+          disabled={busy || query.checking || interactions.checking} onClick={reload}>
+          <MobileIcon name="refresh"/>
+        </button>
+        <a href={notificationsPath} aria-label="알림 설정" title="알림 설정">
+          <MobileIcon name="settings"/><span>알림 설정</span>
+        </a>
+        <a href={supportPath} aria-label="고객센터 문의하기" title="고객센터 문의하기">
+          <MobileIcon name="support"/><span>문의하기</span>
+        </a>
+      </div>
     </div>
     <ChoiceBar label="알림 보기" value={filter} onChoose={setFilter}
       options={['전체', '안 읽음', '읽음'].map(label => ({ id: label, label }))} />
-    <Interactions {...{accountId, checkSession, filter}} query={interactions} />
-    <h2>팀 공지와 일정</h2>
-    {!data && query.checking && <p role="status">알림을 확인하고 있어요.</p>}
-    <RequestError error={error ?? action.error} />
-    {data && (visible?.length ? <ul className="meeting-preparations catalog-items">
-      {visible.map(item => <li key={item.id} className={'notice-row' + (item.readAt ? '' : ' notice-unread')}>
-        <p className="team-meta" id={'notice-team-' + item.id}>
-          {query.checking ? '팀 확인 중' : data.labels.get(item.teamId) ?? '팀 이름 확인 불가'}
-        </p>
-        <div className="notice-heading"><strong>{item.title}</strong>
-          <span className="team-meta">{item.readAt ? '읽음' : '읽지 않음'}</span></div>
-        <p className="meeting-summary">{item.body}</p>
-        <p className="team-meta">발행 <SeoulDate value={item.createdAt} /></p>
-        <button type="button" className="team-text-button" disabled={busy} aria-describedby={'notice-team-' + item.id}
-          onClick={() => void action.run(signal => open(item, signal))}>
-          {item.publicationId ? '회의록 열기' : item.meetingId ? '회차 열기' : '팀 열기'}
-        </button>
-      </li>)}
-    </ul> : <p className="team-meta">{filter === '전체' ? '받은 공지와 일정 알림이 없어요.' : '불러온 알림 중 해당하는 항목이 없어요.'}</p>)}
-    <div className="team-actions">
-      {data?.nextCursor && <button type="button" className="team-secondary" disabled={busy}
+    {loading && <p role="status">알림을 확인하고 있어요.</p>}
+    {interactions.error != null && <div className="inbox-error">
+      <p>친구·응원·채팅 알림을 불러오지 못했어요.</p>
+      <RequestError error={interactions.error}/>
+      <button className="team-text-button" onClick={interactions.reload}>다시 확인</button>
+    </div>}
+    {error != null && <div className="inbox-error">
+      <p>팀 공지와 일정을 불러오지 못했어요.</p>
+      <RequestError error={error}/>
+      <button className="team-text-button" onClick={query.reload}>다시 확인</button>
+    </div>}
+    {action.error instanceof TeamApiError && action.error.status === 404
+      ? <p role="status">알림이 바뀌었거나 만료됐어요. 최신 목록을 확인해 주세요.</p>
+      : <RequestError error={action.error}/>}
+    {!loading && !days.size && data && !interactions.error && <div className="inbox-empty" role="status">
+      <MobileIcon name={filter === '안 읽음' ? 'checkList' : 'inbox'}/>
+      <strong>{filter === '전체' ? '아직 받은 알림이 없어요' : filter === '안 읽음' && !unread
+        ? '모든 알림을 읽었어요' : '불러온 알림 중 ' + (filter === '안 읽음' ? '읽지 않은' : '읽은') + ' 알림이 없어요'}</strong>
+      {filter === '전체' ? <p>친구 소식과 모임 공지를 여기서 확인할 수 있어요.</p>
+        : <button className="team-text-button" onClick={() => setFilter('전체')}>전체 알림 보기</button>}
+    </div>}
+    {[...days].map(([day, entries]) => <section key={day} className="inbox-day" aria-labelledby={'day-' + day}>
+      <h2 id={'day-' + day}>{dayLabel(day, today)}</h2>
+      <ul>
+        {entries.map(entry => 'interaction' in entry
+          ? <InboxRow key={entry.key} entry={entry} disabled={busy || interactions.checking}
+              onOpen={() => void action.run(async signal => {
+                try {
+                  await openInteraction(entry.interaction, accountId, signal);
+                } catch (e) {
+                  if (!signal.aborted) interactions.reload();
+                  throw e;
+                }
+              })}/>
+          : <InboxRow key={entry.key} entry={entry} disabled={busy || query.checking}
+              teamName={query.checking ? '팀 확인 중' : data?.labels.get(entry.notice.teamId) ?? '팀 이름 확인 불가'}
+              onOpen={() => void action.run(signal => open(entry.notice, signal))}/>)}
+      </ul>
+    </section>)}
+    {data?.nextCursor && <div className="inbox-older">
+      <button type="button" className="team-secondary" disabled={busy || query.checking}
         onClick={() => void action.run(async signal => {
           const cursor = data.nextCursor;
           const older = await readPage(cursor, signal).catch(error => {
@@ -89,9 +126,7 @@ export function NoticeInbox({ accountId, active, checkSession }: {
           });
           if (!signal.aborted) query.update(previous => previous === data && previous.nextCursor === cursor
             ? { ...older, items: [...previous.items, ...older.items] } : previous);
-        })}>지난 알림 더 보기</button>}
-      <button type="button" className="team-text-button" disabled={busy}
-        onClick={refreshInbox}>알림함 새로고침</button>
-    </div>
+        })}>지난 알림 더 보기</button>
+    </div>}
   </section>;
 }

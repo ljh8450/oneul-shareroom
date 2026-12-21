@@ -104,22 +104,3 @@
 .profile-support small { display: block; margin-top: .12rem; font-size: .82rem; font-weight: 500; color: #365b50; }
 .profile-support span:last-child { margin-left: auto; font-size: 1.55rem; line-height: 1; }
 .profile-support:hover { background: #cceee1; }
-.inbox-title {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: .4rem;
-  background: var(--team-surface);
-  padding-block: .35rem;
-}
-.inbox-title h1 { margin: 0; }
-.inbox-support { padding: 0 .9rem; font-size: .92rem; color: white; background: var(--team-primary); }
-.inbox-support:hover { background: #064a3e; }
-.inbox-meta { align-items: center; margin-bottom: .45rem; }
-.inbox-meta .team-text-link { margin-left: auto; display: inline-flex; align-items: center; min-height: 44px; font-size: .9rem; }
-.inbox-title ~ .mobile-views { position: static; }
-.inbox-title ~ ul button { scroll-margin-top: 4rem; }

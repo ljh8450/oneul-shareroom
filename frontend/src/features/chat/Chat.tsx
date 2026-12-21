@@ -5,6 +5,7 @@ import { readTeamJson, TeamApiError, write } from '../../shared/api/http';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 import { useCatalog, type CatalogPage } from '../../shared/api/useCatalog';
 import { RequestError } from '../../shared/ui/RequestError';
+import { FieldReview } from '../ai/FieldAssistant';
 import { refreshInbox } from '../notice/InboxBadge';
 import { RichText } from '../RichText';
 import { NoticeBubble } from './NoticeBubble';
@@ -39,7 +40,9 @@ export function ChatButton({ label, open }: { label: string; open: () => void })
 
 // A compact non-modal window keeps desktop call controls accessible.
 // On phones use a modal above the keyboard without unmounting the active call.
-export function ChatDock({ close, label, children }: { close: () => void; label: string; children: ReactNode }) {
+export function ChatDock({ close, label, children, inline = false }: {
+  close: () => void; label: string; children: ReactNode; inline?: boolean;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const box = ref.current!;
@@ -58,18 +61,33 @@ export function ChatDock({ close, label, children }: { close: () => void; label:
       box.style.setProperty('--chat-height', (view?.height ?? innerHeight) + 'px');
       box.style.setProperty('--chat-top', (view?.offsetTop ?? 0) + 'px');
     }
+    const deferred = new MutationObserver(display);
     function display() {
-      if (box.open) box.close();
       resizeForKeyboard(mobile.matches);
       size();
+      deferred.disconnect();
+      if (box.open && box.matches(':modal') === mobile.matches) return;
+      // Reopening the dock above an active recording or call would hide its controls.
+      // Wait for the overlay to close or unmount, including after another rotation.
+      if (box.open && Array.from(document.querySelectorAll('dialog:modal')).some(dialog => dialog !== box)) {
+        deferred.observe(document.body, { subtree:true, childList:true, attributeFilter:['open'] });
+        return;
+      }
+      const focused = document.activeElement;
+      const feed = box.querySelector<HTMLElement>('.chat-feed');
+      const top = feed?.scrollTop;
+      if (box.open) box.close();
       if (mobile.matches) box.showModal();
       else box.show();
+      if (focused instanceof HTMLElement && box.contains(focused)) focused.focus({ preventScroll:true });
+      if (feed && top !== undefined) feed.scrollTop = top;
     }
     display();
     view?.addEventListener('resize', size);
     view?.addEventListener('scroll', size);
     mobile.addEventListener('change', display);
     return () => {
+      deferred.disconnect();
       box.close();
       resizeForKeyboard(false);
       mobile.removeEventListener('change', display);
@@ -77,10 +95,10 @@ export function ChatDock({ close, label, children }: { close: () => void; label:
       view?.removeEventListener('scroll', size);
     };
   }, []);
-  return <dialog ref={ref} className="chat-dock" aria-label={label}
+  return <dialog ref={ref} className={inline ? 'friend-conversation' : 'chat-dock'} aria-label={label}
     onCancel={event => { if (event.target === event.currentTarget) close(); }}
     onKeyDown={event => {
-      if (!(event.target instanceof Element) || event.target.closest('dialog') !== event.currentTarget) return;
+      if (inline || !(event.target instanceof Element) || event.target.closest('dialog') !== event.currentTarget) return;
       if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); close(); }
     }}>{children}</dialog>;
 }
@@ -147,6 +165,8 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
   const [text, setText] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState(false);
+  const [assistField, setAssistField] = useState<HTMLTextAreaElement | null>(null);
+  const [failedWhileTyping, setFailedWhileTyping] = useState(false);
   const [unread, setUnread] = useState(false);
   const [minimized, minimize] = useState(false);
   const action = useTeamAction(checkSession);
@@ -207,28 +227,48 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
     if (follow.current) bottom();
   }, [text, preview]);
 
-  const disabled = !catalog.data || paused || action.busy;
-  function submit() {
-    if ((!text.trim() && !file) || disabled || readOnly) return;
-    if (pending.current?.text !== text || pending.current.file !== file)
-      pending.current = { text, file, key: crypto.randomUUID() };
-    const { key } = pending.current;
-    if (!file) input.current?.focus({ preventScroll: true });
-    void action.run(async signal => {
-      let body: FormData | string;
-      if (file) {
-        body = new FormData();
-        body.set('file', file);
-        body.set('body', text);
-      } else body = JSON.stringify({ body: text });
-      await write(file ? path + '/files' : path, accountId, signal, {
-        method: 'POST', headers: { 'Idempotency-Key': key }, body,
-      });
-      if (signal.aborted) return;
-      pending.current = null;
-      setText(value => value === text ? '' : value);
+  const busy = !catalog.data || paused || action.busy;
+  const disabled = busy || failedWhileTyping;
+  const hasDraft = !!text.trim() || !!file;
+  const assist = () => setAssistField(input.current);
+  function submit(retryPrevious = false) {
+    if (busy || readOnly || (!retryPrevious && (!hasDraft || failedWhileTyping))) return;
+    if (!retryPrevious) {
+      if (pending.current?.text !== text || pending.current.file !== file)
+        pending.current = { text, file, key: crypto.randomUUID() };
+      if (!file) input.current?.focus({ preventScroll: true });
+      setText('');
       setFile(null);
       setPreview(false);
+    }
+    if (!pending.current) return;
+    const draft = pending.current;
+    void action.run(async signal => {
+      let body: FormData | string;
+      if (draft.file) {
+        body = new FormData();
+        body.set('file', draft.file);
+        body.set('body', draft.text);
+      } else body = JSON.stringify({ body: draft.text });
+      try {
+        await write(draft.file ? path + '/files' : path, accountId, signal, {
+          method: 'POST', headers: { 'Idempotency-Key': draft.key }, body,
+        });
+      } catch (error) {
+        if (!signal.aborted) {
+          // Do not overwrite the next message if the user has already started typing.
+          if (input.current?.value) setFailedWhileTyping(true);
+          else {
+            setFailedWhileTyping(false);
+            setText(draft.text);
+            setFile(draft.file);
+          }
+        }
+        throw error;
+      }
+      if (signal.aborted) return;
+      pending.current = null;
+      setFailedWhileTyping(false);
       follow.current = true;
       catalog.reload();
     });
@@ -292,6 +332,16 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
       {unread && <button className="chat-unread" type="button" onClick={bottom}>새 메시지 ↓</button>}
     </div>
     {notice && <div className="chat-notice">{notice}</div>}
+    {action.busy && <div className="chat-count" role="status">보내는 중…</div>}
+    {failedWhileTyping && pending.current && <div className="chat-retry">
+      <span>보내지 못한 메시지 · {pending.current.file?.name || pending.current.text}</span>
+      <button type="button" className="chat-link" disabled={busy} onClick={() => submit(true)}>다시 보내기</button>
+      <button type="button" className="chat-link" disabled={busy} onClick={() => {
+        pending.current = null;
+        setFailedWhileTyping(false);
+        action.setError(null);
+      }}>이전 메시지 버리기</button>
+    </div>}
     {action.error != null && <div className="chat-error">
       {file && action.error instanceof TeamApiError && action.error.code === 'FILE_TYPE_UNSUPPORTED'
         ? <p role="alert" className="team-message team-error">파일 형식이나 내용이 올바르지 않아요. +에서 다른 파일을 선택해 주세요.</p>
@@ -300,7 +350,10 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
     {!readOnly && !closed && <form className="chat-compose" onSubmit={e => {e.preventDefault(); submit();}}>
       {preview && <div className="chat-preview">{text ? <RichText text={text}/> : '메시지를 입력하면 서식을 확인할 수 있어요.'}</div>}
       <div className="chat-editor">
-        <textarea ref={input} rows={1} aria-label="채팅 메시지" placeholder="메시지 입력" maxLength={2000} title="Shift + Enter 줄바꿈"
+        <ChatExtras disabled={!!disabled} file={file} change={value => {
+          setFile(value); action.setError(null);
+        }} preview={preview} togglePreview={() => setPreview(!preview)} assist={hasDraft ? assist : undefined} tools={tools}/>
+        <textarea ref={input} data-manual-assist rows={1} aria-label="채팅 메시지" placeholder="메시지 입력" maxLength={2000} title="Shift + Enter 줄바꿈"
           value={text} onChange={e => setText(e.target.value)}
           onKeyDown={e => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -308,13 +361,18 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
             e.preventDefault();
             submit();
           }}/>
-        <ChatExtras disabled={!!disabled} file={file} change={value => {
-          setFile(value); action.setError(null);
-        }} preview={preview} togglePreview={() => setPreview(!preview)} tools={tools}/>
-        <button type="submit" disabled={disabled || (!text.trim() && !file)} aria-label="채팅 보내기" className="chat-send">전송</button>
+        {hasDraft
+          ? <button type="submit" disabled={disabled} aria-label="채팅 보내기" title="채팅 보내기" className="chat-send">
+              <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" strokeWidth="2"
+                strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 3 3 10l7.5 3.5L14 21 21 3Zm0 0L10.5 13.5"/></svg>
+            </button>
+          : <button type="button" className="chat-mic" disabled={disabled} aria-label="받아쓰기 · AI" title="받아쓰기 · AI"
+              aria-haspopup="dialog" onClick={assist}><span className="assist-mic" aria-hidden="true">🎙️</span></button>}
       </div>
       {text.length > 1750 && <div className="chat-count">{text.length} / 2000</div>}
     </form>}
+    {assistField && !readOnly && !closed && <FieldReview chat accountId={accountId} field={assistField}
+      close={() => { setAssistField(null); requestAnimationFrame(() => input.current?.focus({ preventScroll: true })); }}/>}
     {readOnly && <div className="chat-audience">취소된 회차는 대화만 볼 수 있어요.</div>}
   </section>;
 }

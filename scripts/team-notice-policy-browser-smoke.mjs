@@ -85,7 +85,8 @@ export async function exerciseTeamNoticePolicy({ page, signIn, address, oidc, ou
   await mine.getByRole('button', { name: '내 수신 설정 저장' }).click();
   await member.getByText('내 수신 설정을 저장했어요.').waitFor();
   await member.goto(address + '/inbox');
-  await member.getByText('받은 공지와 일정 알림이 없어요.').waitFor();
+  await member.getByText('아직 받은 알림이 없어요').waitFor();
+  assert.equal(await canceled.count(), 0);
   console.log('PASS leader policy, member scope and consent, latest schedule/cancellation in inbox, withdrawal');
   await member.close();
   await leader.close();
