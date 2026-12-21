@@ -88,7 +88,7 @@ export function ChatExtras({ disabled, file, change, preview, togglePreview, ass
       <div className="chat-extra-links">
         {assist && <button type="button" className="chat-link" aria-haspopup="dialog" disabled={disabled}
           onClick={() => { setExpanded(false); assist(); }}>
-          <span className="assist-mic" aria-hidden="true">🎙️</span>받아쓰기 · AI
+          <MobileIcon name="microphone" />받아쓰기 · AI
         </button>}
         <button type="button" className="chat-link" aria-pressed={preview}
           onClick={() => { setExpanded(false); togglePreview(); }}>

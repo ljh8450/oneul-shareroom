@@ -8,8 +8,8 @@
 .field-assist-trigger[hidden] { display:none; }
 .field-assist-trigger:hover { background:#cdf0e1; }
 .field-assist-trigger:focus-visible { outline:2px solid #08745d; outline-offset:2px; }
-.assist-mic { font:22px/1 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif; }
-.field-assist-trigger:has(.assist-label) .assist-mic { font-size:18px; }
+.field-assist-trigger .mobile-icon { display:block; flex:none; width:22px; height:22px; margin:0; }
+.field-assist-trigger:has(.assist-label) .mobile-icon { width:18px; height:18px; }
 @media (max-width:389px) {
   .field-assist-trigger .assist-label { display:none; }
 }

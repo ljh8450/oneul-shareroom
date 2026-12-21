@@ -31,6 +31,14 @@ const data = {
  '/api/friends':{viewer:me,items:['민서','준호','하늘','유진'].map((displayName,i)=>({id:peer+i,displayName,note:i===0?'저녁 스터디':null,status:'FRIEND'}))},
  ['/api/friends/'+peer+'0/chat']:history('friend',7), ['/api/friends/'+peer+'1/chat']:history('other',0),
 };
+async function checkMicIcon(button,primary) {
+  const icon=await button.locator('svg[aria-hidden="true"]').boundingBox();
+  assert.ok(icon && icon.width>=16 && icon.height>=16,'visible microphone icon');
+  if(primary) {
+    assert.ok(Math.abs(icon.x+icon.width/2-primary.x-primary.width/2)<=1 &&
+      Math.abs(icon.y+icon.height/2-primary.y-primary.height/2)<=1,'microphone centered in action button');
+  }
+}
 async function checkAction(tab,canSend) {
   const button=name=>tab.getByRole('button',{name,exact:true});
   const mic=button('받아쓰기 · AI'),send=button('채팅 보내기');
@@ -39,6 +47,7 @@ async function checkAction(tab,canSend) {
   assert.equal(await (canSend?mic:send).count(),0,'only one chat action is available');
   assert.ok(await action.isEnabled());
   const [plus,field,primary]=await Promise.all([button('첨부 및 도구'),tab.getByLabel('채팅 메시지'),action].map(item=>item.boundingBox()));
+  if(!canSend)await checkMicIcon(mic,primary);
   assert.ok(plus.x+plus.width<=field.x+1 && field.x+field.width<=primary.x+1,'attachment, message and action order');
   for(const box of [plus,primary]) {
     assert.ok(box.width>=44 && box.height>=44,'chat touch target');
@@ -69,6 +78,7 @@ async function checkComposer(tab,width,button,posts) {
   assert.ok(Math.abs(empty.x-ready.x)<=1 && Math.abs(empty.width-ready.width)<=1,'action swaps in place');
   await tab.screenshot({path:resolve(output,'send-'+width+'.png')});
   await button('첨부 및 도구').click();
+  await checkMicIcon(button('받아쓰기 · AI'));
   await button('받아쓰기 · AI').click();
   assert.equal(await dialog.getByLabel('정리할 원문').inputValue(),'월요일에 만나요.');
   await tab.keyboard.press('Escape');
