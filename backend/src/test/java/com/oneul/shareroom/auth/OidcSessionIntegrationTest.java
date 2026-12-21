@@ -82,6 +82,7 @@ import static org.mockito.Mockito.when;
 @org.springframework.test.annotation.DirtiesContext
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"google.client.id=false", "spring.session.jdbc.cleanup-cron=-", "shareroom.notices.scheduler.enabled=false",
+                "spring.datasource.hikari.maximum-pool-size=4",
                 "SHAREROOM_PUBLIC_ORIGIN=http://localhost:5174", "google.client.secret=test-fixture",
                 "SHAREROOM_CALENDAR_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                 "SHAREROOM_VAPID_PUBLIC_KEY=" + OidcSessionIntegrationTest.VAPID_PUBLIC_KEY})
