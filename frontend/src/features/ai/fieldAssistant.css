@@ -39,7 +39,6 @@ dialog.field-assist {
 .field-assist p { margin:.4rem 0 .75rem; font-size:14px; color:#4a655b; word-break:keep-all; }
 .field-assist p[role=alert] { color:#983529; }
 .field-assist h2 { font-size:1.15rem; margin:0; }
-.field-assist fieldset { padding:0; border:0; min-width:0; margin:12px 0; }
 .field-assist textarea, .field-assist input:not([type=checkbox]) {
   box-sizing:border-box; display:block; width:100%; min-width:0; margin:5px 0 10px;
   padding:10px; border:1px solid #b8cdc6; border-radius:10px; font:inherit; font-size:16px; font-weight:400; color:inherit; background:#fff;
@@ -47,16 +46,42 @@ dialog.field-assist {
 .field-assist label { display:block; margin-top:12px; font-size:14px; font-weight:650; }
 .field-assist audio { width:100%; }
 .field-assist button { min-height:44px; padding:8px 12px; border:1px solid #d4ded8; border-radius:10px; cursor:pointer; font-size:14px; font-weight:650; color:#165d49; background:white; }
-.field-assist .team-primary { width:100%; background:#086651; border-color:transparent; color:white; }
-.field-assist button:disabled { opacity:.55; }
+.field-assist .team-primary { width:100%; min-height:48px; font-size:15px; background:#086651; border-color:transparent; color:white; }
+.field-assist button:disabled { opacity:.55; cursor:default; }
 .field-assist .assist-consent { display:flex; gap:9px; color:#425d52; font-size:14px; font-weight:400; margin:14px 0; cursor:pointer; word-break:keep-all; }
 .field-assist .assist-consent input { width:19px; height:19px; min-height:0; flex:none; margin:2px 0 0; accent-color:#086651; }
-.assist-voice { padding:12px; border-radius:14px; background:#edf8f3; text-align:center; }
-.assist-voice fieldset { margin:0; }
-.assist-voice legend { margin:0 auto 8px; font-size:13px; font-weight:650; color:#356053; }
-.assist-voice fieldset > button:first-of-type { color:white; background:#086651; border-color:transparent; border-radius:24px; padding-inline:20px; }
-.assist-voice fieldset > button:first-of-type::before { content:""; display:inline-block; width:10px; height:10px; border-radius:50%; background:currentColor; margin-right:8px; }
-.assist-voice[data-active] { background:#fff3ed; }
-.assist-voice[data-active] fieldset > button:first-of-type { background:#ad3926; }
-.assist-voice[data-active] fieldset > button:first-of-type::before { border-radius:2px; }
-.assist-voice p[role=status] { margin:8px 0 0; }
+.field-assist .assist-heading h2:focus { outline:none; }
+.field-assist :is(button,summary):focus-visible { outline:2px solid #086651; outline-offset:2px; }
+.field-assist .assist-edit { display:block; margin:6px auto 0; border:0; }
+.field-assist .assist-processing { padding:18px; background:#edf8f3; border-radius:14px; }
+.assist-processing strong { display:block; margin-bottom:6px; color:#125944; }
+.field-assist .assist-privacy { margin:14px 0; color:#425d52; }
+.assist-original summary { cursor:pointer; padding:12px 0; color:#216650; font-size:14px; }
+.assist-options { display:flex; gap:4px; background:#edf4f1; border-radius:12px; padding:4px; margin-top:12px; }
+.assist-options button { flex:1; background:transparent; border:0; padding-inline:4px; color:#446258; }
+.assist-options [aria-pressed=true] { background:white; color:#086651; box-shadow:0 1px 4px #14413122; }
+.assist-voice { padding:18px 12px; margin-top:12px; border-radius:16px; background:#edf8f3; text-align:center; }
+.assist-voice .dictation-start {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  padding:12px 24px; border-radius:28px; border:0; background:#086651; color:white; font-size:16px;
+}
+.assist-voice .mobile-icon { display:block; width:22px; height:22px; margin:0; }
+.dictation-hint { display:block; color:#45665b; font-size:13px; margin-top:9px; }
+.assist-voice .dictation-status { margin:8px 0 0; }
+.dictation-status:empty { display:none; }
+.assist-voice[data-active] { background:#fff4ee; }
+.assist-voice[data-active] .dictation-status { margin:0 0 6px; color:#913b23; font-weight:650; }
+.dictation-recorder[data-state=recording] .dictation-status::before {
+  content:""; display:inline-block; width:10px; height:10px; margin-right:6px; border-radius:50%; background:#b83723;
+}
+.dictation-time { display:block; font-size:24px; font-weight:650; font-variant-numeric:tabular-nums; letter-spacing:.02em; }
+.dictation-actions { display:flex; justify-content:center; gap:8px; margin-top:14px; }
+.dictation-actions button { white-space:nowrap; }
+.dictation-actions .dictation-stop { background:#a33928; color:white; border-color:transparent; }
+.assist-voice[data-ready] {
+  display:grid; grid-template-columns:1fr 1fr; align-items:start; gap:8px; padding:12px;
+}
+.assist-voice audio { grid-column:1/-1; display:block; min-width:0; }
+.assist-voice :is(.dictation-restart,.assist-delete) { width:100%; padding-inline:4px; }
+.assist-voice .assist-delete { color:#815044; }
+.field-assist :is(.team-primary,.dictation-start):hover:not(:disabled) { background:#06503f; }
