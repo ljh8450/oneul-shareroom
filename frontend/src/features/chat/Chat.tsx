@@ -367,7 +367,7 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
                 strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 3 3 10l7.5 3.5L14 21 21 3Zm0 0L10.5 13.5"/></svg>
             </button>
           : <button type="button" className="chat-mic" disabled={disabled} aria-label="받아쓰기 · AI" title="받아쓰기 · AI"
-              aria-haspopup="dialog" onClick={assist}><span className="assist-mic" aria-hidden="true">🎙️</span></button>}
+              aria-haspopup="dialog" onClick={assist}><MobileIcon name="microphone" /></button>}
       </div>
       {text.length > 1750 && <div className="chat-count">{text.length} / 2000</div>}
     </form>}
