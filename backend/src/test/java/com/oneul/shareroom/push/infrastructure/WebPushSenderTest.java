@@ -1,8 +1,14 @@
 package com.oneul.shareroom.push.infrastructure;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
@@ -124,6 +130,30 @@ class WebPushSenderTest {
         assertThatThrownBy(() -> new WebPushSender(RECEIVER_KEY, PRIVATE_KEY, SUBJECT, json,
                 Clock.fixed(NOW, ZoneOffset.UTC), request -> new WebPushSender.Response(201, null)))
                 .isInstanceOf(IllegalStateException.class).hasMessageNotContaining(PRIVATE_KEY);
+    }
+
+    @Test
+    void onlyDefiniteConnectionFailuresBeforeBodySubscriptionAreKnownUnsent() throws Exception {
+        var delivery = delivery("https://fcm.googleapis.com/fcm/send/fixture");
+        for (IOException error : List.of(new HttpConnectTimeoutException("timeout"),
+                new ConnectException("refused"), new UnknownHostException("lookup"))) {
+            var before = sender(request -> { throw error; }).send(delivery, () -> true);
+            assertThat(before).isEqualTo(new WebPushSender.Result(WebPushSender.Outcome.RETRY, "CONNECTION_FAILED", null));
+            var after = sender(request -> {
+                try {
+                    assertThat(body(request)).isNotEmpty();
+                } catch (Exception failed) {
+                    throw new AssertionError(failed);
+                }
+                throw error;
+            }).send(delivery, () -> true);
+            assertThat(after.error()).isEqualTo("NETWORK_ERROR");
+        }
+        for (IOException error : List.of(new HttpTimeoutException("timeout"), new SocketTimeoutException("read"),
+                new IOException("Connection refused"), new IOException(new ConnectException("refused")))) {
+            var result = sender(request -> { throw error; }).send(delivery, () -> true);
+            assertThat(result.error()).isEqualTo("NETWORK_ERROR");
+        }
     }
 
     private WebPushSender sender(WebPushSender.Transport transport) {

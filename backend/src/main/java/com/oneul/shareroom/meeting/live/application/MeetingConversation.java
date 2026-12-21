@@ -117,6 +117,8 @@ public class MeetingConversation {
         var previous = writes.claimSingle(actor, "postMeetingChat", key,
                 teamId + "/" + meetingId + "\n" + ChatFile.fingerprint(body, file), id);
         if (previous.isPresent()) return new Written<>(requireChat(teamId, meetingId, previous.get()), false);
+        writes.checkChat(actor, "postMeetingChat", meetingId);
+        if (file != null) writes.checkUpload(actor, file.bytes().length);
         jdbc.update("""
                 INSERT INTO meeting_chat_messages (id, team_id, meeting_id, author_membership_id, body, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)

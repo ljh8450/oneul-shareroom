@@ -207,7 +207,11 @@ public class ChatService {
     private boolean claim(UUID actor, String operation, UUID scope, UUID key, String text, ChatFile.Upload file, UUID id) {
         if (text.isBlank()) throw new ApiFailure(VALIDATION_FAILED);
         boundedText(text, 2000);
-        return writes.claimSingle(actor, operation, key, scope + "\n" + ChatFile.fingerprint(text, file), id).isEmpty();
+        if (writes.claimSingle(actor, operation, key, scope + "\n" + ChatFile.fingerprint(text, file), id).isPresent())
+            return false;
+        writes.checkChat(actor, operation, scope);
+        if (file != null) writes.checkUpload(actor, file.bytes().length);
+        return true;
     }
 
     private History history(UUID actor, List<Message> messages) {

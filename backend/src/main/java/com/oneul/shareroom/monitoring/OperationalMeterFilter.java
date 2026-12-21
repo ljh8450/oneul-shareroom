@@ -14,7 +14,13 @@ import org.springframework.stereotype.Component;
 class OperationalMeterFilter implements MeterFilter {
     private static final String HTTP = "http.server.requests";
     private static final Set<String> METERS = Set.of(HTTP, "hikaricp.connections.pending",
-            "shareroom.push.backlog", "shareroom.push.oldest.delay", "shareroom.ai.jobs.completed");
+            "shareroom.push.backlog", "shareroom.push.oldest.delay", "shareroom.ai.jobs.completed",
+            "shareroom.write.admissions", "shareroom.write.usage",
+            "shareroom.ai.backlog", "shareroom.ai.oldest.delay", "shareroom.push.interaction.unconfirmed",
+            "shareroom.push.interaction.expired.pending",
+            "shareroom.push.interaction.no.device", "shareroom.push.worker.last.success", "shareroom.push.results",
+            "shareroom.push.worker.skips", "shareroom.push.worker.failures",
+            "shareroom.incident.spool.failures", "shareroom.incident.relay.retries", "shareroom.incident.relay.delay");
     private static final Set<String> METHODS = Set.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
     private static final List<String> API_GROUPS =
             List.of("teams", "planner", "ai", "push", "support", "billing", "me", "csrf");

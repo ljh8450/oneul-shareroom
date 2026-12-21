@@ -9,6 +9,7 @@ import { emptyMeeting, MeetingBadge, MeetingFields, meetingWrite } from './Meeti
 import type { TeamMember } from '../team/teamApi';
 import { meetingPath, navigateTo } from '../../teamEntry';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
+import { pendingWrite } from '../../shared/api/pendingWrite';
 
 type Recovery = 'check' | 'retry' | 'completed';
 type Pending = { key: string; body: FinalizeWrite; serialized: string };
@@ -54,7 +55,11 @@ export function MeetingFinalization({ meeting, materials, members, accountId, ch
     setPosted(true);
     void action.run(async signal => {
       try {
+        const intent = await pendingWrite(accountId, currentPath + '/finalize', request.serialized, request.key);
+        if (signal.aborted) return;
+        request.key = intent.key;
         const saved = await finalizeMeeting(meeting.teamId, meeting.id, accountId, request.body, request.key, signal);
+        intent.complete();
         if (!signal.aborted) navigateTo(meetingPath(meeting.teamId, saved.meeting.id), { replace: true });
       } catch (error) {
         if (!signal.aborted && (isUncertainWrite(error) || hasErrorStatus(error, 409))) setRecovery('check');

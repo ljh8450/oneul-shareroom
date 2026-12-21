@@ -3,7 +3,7 @@ groups:
     rules:
       - record: shareroom:push_backlog_clear
         expr: |
-          (count(shareroom_push_oldest_delay_seconds{job="shareroom"} >= 0) == bool 4)
+          (count(shareroom_push_oldest_delay_seconds{job="shareroom"} >= 0) == bool (5 * count(up{job="shareroom"})))
           * (max(shareroom_push_oldest_delay_seconds{job="shareroom"} >= 0) < bool 300)
           * (min(up{job="shareroom"}) == bool 1)
       - alert: ShareRoomPushBacklog

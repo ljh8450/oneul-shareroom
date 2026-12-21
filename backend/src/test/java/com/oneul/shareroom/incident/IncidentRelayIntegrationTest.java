@@ -43,6 +43,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
 @Testcontainers
+@org.springframework.test.annotation.DirtiesContext
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"google.client.id=false", "shareroom.notices.scheduler.enabled=false", "spring.session.jdbc.cleanup-cron=-"})
 class IncidentRelayIntegrationTest {
@@ -189,7 +190,8 @@ class IncidentRelayIntegrationTest {
                 POSTGRES.getUsername(), POSTGRES.getPassword());
         var storeForRelay = new IncidentStore(new JdbcTemplate(db),
                 new org.springframework.jdbc.datasource.DataSourceTransactionManager(db), clock);
-        var queue = new MeetingFailureQueue(storeForRelay, clock, Environment.PILOT, folder.toString());
+        var queue = new MeetingFailureQueue(storeForRelay, clock, Environment.PILOT, folder.toString(),
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
         UUID owner = UUID.randomUUID(), request = UUID.randomUUID();
         jdbc.update("INSERT INTO accounts(id,oidc_issuer,oidc_subject,display_name) VALUES(?,'fixture',?,'fixture')",
                 owner, owner.toString());

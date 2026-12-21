@@ -5,6 +5,8 @@ import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import com.oneul.shareroom.push.infrastructure.ReminderJobs;
 import com.oneul.shareroom.push.infrastructure.ReminderJobs.Claim;
@@ -12,12 +14,7 @@ import com.oneul.shareroom.push.infrastructure.ReminderJobs.Delivery;
 import com.oneul.shareroom.push.infrastructure.ReminderJobs.Status;
 import com.oneul.shareroom.push.infrastructure.WebPushSender;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
-
-public class ReminderWorker {
-    private static final Logger LOG = LoggerFactory.getLogger(ReminderWorker.class);
+public class ReminderWorker implements PushBatch {
     private static final int POLL_LIMIT = 12;
     private final ReminderJobs jobs;
     private final WebPushSender sender;
@@ -29,25 +26,20 @@ public class ReminderWorker {
         this.clock = clock;
     }
 
-    @Scheduled(fixedDelay = 1_000)
-    public void poll() {
-        try {
-            for (int count = 0; count < POLL_LIMIT; count++) {
-                var claim = jobs.claimNext();
-                if (claim.isEmpty()) {
-                    return;
-                }
-                process(claim.get());
-            }
-        } catch (InterruptedException stopped) {
-            Thread.currentThread().interrupt();
-        } catch (RuntimeException failure) {
-            // Provider URIs, response headers and credentials can appear in exception messages.
-            LOG.error("Reminder worker poll failed ({})", failure.getClass().getSimpleName());
+    @Override
+    public void runBatch(BooleanSupplier running, Consumer<WebPushSender.Result> observe) throws InterruptedException {
+        for (int count = 0; count < POLL_LIMIT && running.getAsBoolean(); count++) {
+            var claim = jobs.claimNext();
+            if (claim.isEmpty()) return;
+            process(claim.get(), observe);
         }
     }
 
     public void process(Claim claim) throws InterruptedException {
+        process(claim, ignored -> {});
+    }
+
+    private void process(Claim claim, Consumer<WebPushSender.Result> observe) throws InterruptedException {
         var pending = jobs.beginAttempt(claim);
         if (pending.isEmpty()) {
             return;
@@ -60,6 +52,7 @@ public class ReminderWorker {
             // A last-moment change to optional consent must not consume the basic reminder.
             result = sender.send(delivery, () -> jobs.holdsLease(claim));
         }
+        observe.accept(result);
         Instant now = clock.instant();
         switch (result.outcome()) {
             case ACCEPTED -> jobs.finish(claim, Status.ACCEPTED, null, null, now);

@@ -85,6 +85,15 @@ public class AiSources {
 
     List<Map<String, Object>> resolve(
             UUID actor, UUID team, UUID meeting, JsonNode input, boolean includeContents) {
+        return resolve(actor,team,meeting,input,includeContents,false);
+    }
+
+    List<Map<String, Object>> submitted(UUID actor, UUID team, UUID meeting, JsonNode input) {
+        return resolve(actor,team,meeting,input,false,true);
+    }
+
+    private List<Map<String, Object>> resolve(UUID actor, UUID team, UUID meeting, JsonNode input,
+            boolean includeContents, boolean validateText) {
         var sources = new ArrayList<Map<String, Object>>();
         for (UUID id : AiValues.ids(input, "sourceMaterialIds", 30)) {
             var rows =
@@ -128,19 +137,22 @@ public class AiSources {
                     one(
                             db.queryForList(
                                     "SELECT id,name,content_type,size"
-                                            + (includeContents ? ",content" : "")
+                                            + (includeContents ? ",content"
+                                                : validateText ? ",CASE WHEN content_type='text/plain' AND size<=48000 THEN content END AS content" : "")
                                             + scope
                                             + " AND id=?",
                                     team == null ? actor : team,
                                     id));
             totalBytes += ((Number) row.get("size")).longValue();
             if (totalBytes > 10485760) throw new ApiFailure(FILE_TOO_LARGE);
-            if (includeContents) {
-                byte[] bytes = (byte[]) row.remove("content");
+            if (validateText && "text/plain".equals(row.get("content_type")) && row.get("content") == null)
+                throw new ApiFailure(VALIDATION_FAILED);
+            byte[] bytes = (byte[]) row.remove("content");
+            if (includeContents || bytes != null) {
                 switch (row.get("content_type").toString()) {
                     case "text/plain" -> {
-                        String text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
-                        row.put("text", text.substring(0, Math.min(12000, text.length())));
+                        String text = attachmentText(bytes);
+                        if (includeContents) row.put("text", text);
                     }
                     case "image/png", "image/jpeg" ->
                             row.put(
@@ -155,6 +167,18 @@ public class AiSources {
             sources.add(row);
         }
         return sources;
+    }
+
+    static String attachmentText(byte[] bytes) {
+        // Each valid Unicode code point occupies at most four UTF-8 bytes.
+        if (bytes.length > 4 * 12000) throw new ApiFailure(VALIDATION_FAILED);
+        try {
+            String text = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                    .decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+            return com.oneul.shareroom.api.ApiRequest.boundedText(text, 12000);
+        } catch (java.nio.charset.CharacterCodingException invalid) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
     }
 
     private static Map<String, Object> one(List<Map<String, Object>> rows) {

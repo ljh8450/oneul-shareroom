@@ -33,6 +33,12 @@ export function getJob(id: string, signal: AbortSignal) {
   return readTeamJson<Job>(jobsPath + '/' + id, signal);
 }
 
+export function getJobStatus(id: string, signal: AbortSignal) {
+  return readTeamJson<{status:string; inputDeleted:boolean}>(jobsPath + '/' + id + '/status', signal);
+}
+
+export { exceedsAiLimit, pollVisible } from './aiReview';
+
 export function getCurrentTarget(id: string, signal: AbortSignal) {
   return readTeamJson<Record<string, unknown>>(jobsPath + '/' + id + '/current', signal);
 }
@@ -43,9 +49,13 @@ export function getConsent(path: string, signal: AbortSignal) {
 
 export function createAiWriter(accountId: string) {
   const keys = new Map<string, string>();
-  return async function send<T>(url: string, method: string, signal: AbortSignal, body?: unknown): Promise<T> {
+  async function send<T>(url: string, method: string, signal: AbortSignal, body?: unknown): Promise<T> {
     const payload = body === undefined ? undefined : JSON.stringify(body);
-    const fingerprint = url + '|' + method + '|' + (payload ?? '');
+    // Retrying an ambiguous write needs the same key, never a cached copy of the audio.
+    const digest = payload === undefined ? '' : Array.from(new Uint8Array(
+      await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload))
+    )).join('.');
+    const fingerprint = url + '|' + method + '|' + digest;
     const key = keys.get(fingerprint) ?? crypto.randomUUID();
     keys.set(fingerprint, key);
     const response = await write(url, accountId, signal, {
@@ -54,7 +64,8 @@ export function createAiWriter(accountId: string) {
     const data = response.status === 204 ? null : await response.json();
     keys.delete(fingerprint);
     return data as T;
-  };
+  }
+  return Object.assign(send, {clear: () => keys.clear()});
 }
 
 type UsageReport = { asOf: string; fromUtc: string; untilUtc: string; breakdown: {

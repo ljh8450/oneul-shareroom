@@ -15,10 +15,16 @@ export async function exerciseBilling({ page, signIn, address, output }) {
   const team = (await teamResponse.json()).id;
   const teamUrl = address + '/teams/' + team;
   const panel = lead.getByRole('region', { name: '팀 구독', exact: true });
+  async function openBilling() {
+    await lead.goto(teamUrl);
+    const views = lead.getByRole('group', { name: '팀 보기', exact: true });
+    await views.getByRole('button', { name: /^설정( 바로가기)?$/ }).click();
+    await views.getByRole('button', { name: /^결제( 바로가기)?$/ }).click();
+  }
   // Keep both hosted pages on this computer. The application still creates each session through the provider API.
   await lead.route('https://checkout.stripe.com/**', route => route.fulfill({ body: 'Fixture checkout' }));
   await lead.route('https://billing.stripe.com/**', route => route.fulfill({ body: 'Fixture portal' }));
-  await lead.goto(teamUrl);
+  await openBilling();
   await panel.getByText('구독 없음', { exact: true }).waitFor();
   await panel.getByRole('button', { name: '테스트 결제 시작' }).click();
   await lead.waitForURL('https://checkout.stripe.com/**');
@@ -44,7 +50,7 @@ export async function exerciseBilling({ page, signIn, address, output }) {
       headers: { 'Content-Type': 'application/json', 'Stripe-Signature': 't=' + now + ',v1=' + signature } });
     assert.equal(result.status, 204, await result.text());
   }
-  await lead.goto(teamUrl);
+  await openBilling();
   await panel.getByText('결제 대기', { exact: true }).waitFor();
   await send('invoice.paid', created + month);
   await panel.getByRole('button', { name: '구독 상태 새로고침' }).click();
@@ -52,7 +58,7 @@ export async function exerciseBilling({ page, signIn, address, output }) {
   await panel.getByRole('button', { name: '결제 관리·취소' }).click();
   await lead.waitForURL('https://billing.stripe.com/**');
   await send('invoice.payment_failed', created + 2 * month);
-  await lead.goto(teamUrl);
+  await openBilling();
   await panel.getByText('결제 실패', { exact: true }).waitFor();
   await panel.getByText(/결제 관리·취소에서 결제 수단을 확인/).waitFor();
   assert.equal(await panel.getByRole('button', { name: '테스트 결제 시작' }).count(), 0);

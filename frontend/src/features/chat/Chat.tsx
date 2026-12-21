@@ -2,6 +2,7 @@ import { InstantCall } from '../meeting/live/InstantCall';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { readTeamJson, TeamApiError, write } from '../../shared/api/http';
+import { pendingWrite } from '../../shared/api/pendingWrite';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 import { useCatalog, type CatalogPage } from '../../shared/api/useCatalog';
 import { RequestError } from '../../shared/ui/RequestError';
@@ -167,10 +168,11 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
   const [preview, setPreview] = useState(false);
   const [assistField, setAssistField] = useState<HTMLTextAreaElement | null>(null);
   const [failedWhileTyping, setFailedWhileTyping] = useState(false);
+  const [recovered, setRecovered] = useState<'same' | 'expired' | null>(null);
   const [unread, setUnread] = useState(false);
   const [minimized, minimize] = useState(false);
   const action = useTeamAction(checkSession);
-  const pending = useRef<{ text: string; file: File | null; key: string } | null>(null);
+  const pending = useRef<{ text: string; file: File | null; key: string; discard?: () => void } | null>(null);
   const feed = useRef<HTMLUListElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
@@ -228,11 +230,12 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
   }, [text, preview]);
 
   const busy = !catalog.data || paused || action.busy;
-  const disabled = busy || failedWhileTyping;
+  const disabled = busy || failedWhileTyping || !!recovered;
   const hasDraft = !!text.trim() || !!file;
+  const tooLong = text.length > 4000 || (text.length > 2000 && Array.from(text).length > 2000);
   const assist = () => setAssistField(input.current);
   function submit(retryPrevious = false) {
-    if (busy || readOnly || (!retryPrevious && (!hasDraft || failedWhileTyping))) return;
+    if (busy || readOnly || (!retryPrevious && (!hasDraft || failedWhileTyping || recovered || tooLong))) return;
     if (!retryPrevious) {
       if (pending.current?.text !== text || pending.current.file !== file)
         pending.current = { text, file, key: crypto.randomUUID() };
@@ -251,9 +254,23 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
         body.set('body', draft.text);
       } else body = JSON.stringify({ body: draft.text });
       try {
+        const intent = await pendingWrite(accountId, path, draft.text, draft.key, draft.file);
+        if (signal.aborted) return;
+        const changed = intent.key !== draft.key;
+        draft.key = intent.key;
+        draft.discard = intent.complete;
+        // After a reload identical text can be either a retry or a new reply.
+        // Wait for a choice before sending either request.
+        if (intent.recovered || (retryPrevious && changed)) {
+          setFailedWhileTyping(false);
+          setRecovered(intent.recovered ? 'same' : 'expired');
+          return;
+        }
+        setRecovered(null);
         await write(draft.file ? path + '/files' : path, accountId, signal, {
-          method: 'POST', headers: { 'Idempotency-Key': draft.key }, body,
+          method: 'POST', headers: { 'Idempotency-Key': intent.key }, body,
         });
+        intent.complete();
       } catch (error) {
         if (!signal.aborted) {
           // Do not overwrite the next message if the user has already started typing.
@@ -333,10 +350,29 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
     </div>
     {notice && <div className="chat-notice">{notice}</div>}
     {action.busy && <div className="chat-count" role="status">보내는 중…</div>}
+    {recovered && pending.current && !readOnly && !closed && <div className="chat-retry" role="group" aria-label="같은 메시지 확인">
+      <span>{recovered === 'same' ? '같은 내용의 전송 결과를 확인하지 못했어요.' : '이전 요청의 재시도 시간이 지났어요.'}</span>
+      <span>{pending.current.file?.name || pending.current.text}</span>
+      {recovered === 'same' && <button type="button" className="chat-link" disabled={busy}
+        onClick={() => submit(true)}>이전 요청 재시도</button>}
+      <button type="button" className="chat-link" disabled={busy} onClick={() => {
+        if (!pending.current) return;
+        pending.current.discard?.();
+        pending.current.key = crypto.randomUUID();
+        setRecovered(null);
+        submit(true);
+      }}>새로 보내기</button>
+      <button type="button" className="chat-link" disabled={busy} onClick={() => {
+        pending.current?.discard?.();
+        pending.current = null;
+        setRecovered(null);
+      }}>버리기</button>
+    </div>}
     {failedWhileTyping && pending.current && <div className="chat-retry">
       <span>보내지 못한 메시지 · {pending.current.file?.name || pending.current.text}</span>
       <button type="button" className="chat-link" disabled={busy} onClick={() => submit(true)}>다시 보내기</button>
       <button type="button" className="chat-link" disabled={busy} onClick={() => {
+        pending.current?.discard?.();
         pending.current = null;
         setFailedWhileTyping(false);
         action.setError(null);
@@ -348,12 +384,13 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
         : <RequestError error={action.error} />}
     </div>}
     {!readOnly && !closed && <form className="chat-compose" onSubmit={e => {e.preventDefault(); submit();}}>
-      {preview && <div className="chat-preview">{text ? <RichText text={text}/> : '메시지를 입력하면 서식을 확인할 수 있어요.'}</div>}
+      {tooLong && <p className="team-message team-error" role="alert">채팅은 공백을 포함해 2,000자까지 보낼 수 있어요.</p>}
+      {preview && !tooLong && <div className="chat-preview">{text ? <RichText text={text}/> : '메시지를 입력하면 서식을 확인할 수 있어요.'}</div>}
       <div className="chat-editor">
         <ChatExtras disabled={!!disabled} file={file} change={value => {
           setFile(value); action.setError(null);
         }} preview={preview} togglePreview={() => setPreview(!preview)} assist={hasDraft ? assist : undefined} tools={tools}/>
-        <textarea ref={input} data-manual-assist rows={1} aria-label="채팅 메시지" placeholder="메시지 입력" maxLength={2000} title="Shift + Enter 줄바꿈"
+        <textarea ref={input} data-manual-assist rows={1} aria-label="채팅 메시지" aria-invalid={tooLong} placeholder="메시지 입력" title="Shift + Enter 줄바꿈"
           value={text} onChange={e => setText(e.target.value)}
           onKeyDown={e => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -362,14 +399,14 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
             submit();
           }}/>
         {hasDraft
-          ? <button type="submit" disabled={disabled} aria-label="채팅 보내기" title="채팅 보내기" className="chat-send">
+          ? <button type="submit" disabled={disabled || tooLong} aria-label="채팅 보내기" title="채팅 보내기" className="chat-send">
               <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" strokeWidth="2"
                 strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 3 3 10l7.5 3.5L14 21 21 3Zm0 0L10.5 13.5"/></svg>
             </button>
           : <button type="button" className="chat-mic" disabled={disabled} aria-label="받아쓰기 · AI" title="받아쓰기 · AI"
               aria-haspopup="dialog" onClick={assist}><MobileIcon name="microphone" /></button>}
       </div>
-      {text.length > 1750 && <div className="chat-count">{text.length} / 2000</div>}
+      {text.length > 1750 && <div className="chat-count">{Array.from(text).length} / 2000</div>}
     </form>}
     {assistField && !readOnly && !closed && <FieldReview chat accountId={accountId} field={assistField}
       close={() => { setAssistField(null); requestAnimationFrame(() => input.current?.focus({ preventScroll: true })); }}/>}

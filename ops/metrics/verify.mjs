@@ -76,6 +76,13 @@ const before = { http5xx: await scalar(errors), pending: await scalar(pending),
   }, value => Number.isFinite(value) && value > 0, 'baseline p95') };
 assert.equal(before.due, 0);
 assert.equal(before.oldest, 0);
+assert.equal(await scalar('count(shareroom_push_backlog >= 0)'), 5);
+assert.equal(await scalar('shareroom_push_backlog{queue="interaction"}'), 0);
+assert.equal(await scalar('shareroom_push_interaction_unconfirmed'), 0);
+assert.equal(await scalar('shareroom_push_interaction_expired_pending'), 0);
+assert.equal(await scalar('shareroom_push_interaction_no_device'), 0);
+assert.equal(await scalar('shareroom_ai_backlog'), 0);
+assert.equal(await scalar('shareroom_ai_oldest_delay_seconds'), 0);
 
 const target = compose('ps', '-q', 'postgres');
 assert.ok(target);
@@ -116,7 +123,7 @@ try {
   assert.ok(after.oldest >= 120);
   const raw = await (await fetch(app + '/actuator/prometheus', { headers: scrapeHeaders })).text();
   for (const value of [owner, team, job, notice, privateValue, token]) assert.ok(!raw.includes(value));
-  const allowedLabels = new Set(['route', 'method', 'status', 'le', 'queue', 'outcome', 'pool']);
+  const allowedLabels = new Set(['route', 'method', 'status', 'le', 'queue', 'outcome', 'pool', 'feature', 'result']);
   const labels = [...raw.matchAll(/([A-Za-z_][A-Za-z0-9_]*)="/g)].map(match => match[1]);
   assert.ok(labels.every(label => allowedLabels.has(label)));
   const result = { status: 'passed', before, after, exposedLabels: [...new Set(labels)].sort(), panels: 7 };

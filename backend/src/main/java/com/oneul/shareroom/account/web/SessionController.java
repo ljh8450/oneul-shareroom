@@ -1,6 +1,7 @@
 package com.oneul.shareroom.account.web;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.UUID;
@@ -41,10 +42,12 @@ class SessionController {
     private final PushSubscriptions pushSubscriptions;
     private final OperatorScope operators;
     private final IncidentAccess incidents;
+    private final Clock clock;
     private final SecurityContextLogoutHandler logoutHandler = new SecurityContextLogoutHandler();
 
     SessionController(AccountService accountService, ApiSecurityErrors errors,
-            PushSubscriptions pushSubscriptions, OperatorScope operators, IncidentAccess incidents) {
+            PushSubscriptions pushSubscriptions, OperatorScope operators, IncidentAccess incidents, Clock clock) {
+        this.clock = clock;
         this.accountService = accountService;
         this.errors = errors;
         this.pushSubscriptions = pushSubscriptions;
@@ -84,7 +87,7 @@ class SessionController {
     private ResponseEntity<Me> meResponse(AccountOidcUser user, AccountService.Profile profile) {
         UUID id = user.getAccountId();
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
-                .body(new Me(id, profile.displayName(), profile.guidePending(), LocalDate.now(SEOUL), SEOUL.getId(), operators.hasAccess(id),
+                .body(new Me(id, profile.displayName(), profile.guidePending(), LocalDate.ofInstant(clock.instant(), SEOUL), SEOUL.getId(), operators.hasAccess(id),
                         operators.isMaster(user), operators.canReadAiUsage(user), incidents.canManage(id)));
     }
 

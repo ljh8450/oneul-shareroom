@@ -1,7 +1,10 @@
 package com.oneul.shareroom.push.infrastructure;
 
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.URI;
+import java.net.UnknownHostException;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -14,6 +17,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 import com.oneul.shareroom.api.ApiRequest;
@@ -115,14 +119,26 @@ public final class WebPushSender {
             // Topic has a 32-character limit. The payload also carries the stable browser notification tag.
             String topic = BASE64.encodeToString(Arrays.copyOf(ApiRequest.sha256(message.tag()), 24));
             Duration timeout = remaining.compareTo(REQUEST_TIMEOUT) < 0 ? remaining : REQUEST_TIMEOUT;
+            var payloadRequested = new AtomicBoolean();
+            var body = HttpRequest.BodyPublishers.ofByteArray(encrypted);
             var request = HttpRequest.newBuilder(endpoint).timeout(timeout)
                     .header("Authorization", authorization)
                     .header("Content-Encoding", "aes128gcm")
                     .header("Content-Type", "application/octet-stream")
                     .header("TTL", Long.toString(remaining.toSeconds()))
                     .header("Topic", topic)
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(encrypted)).build();
-            return classify(transport.post(request));
+                    .POST(HttpRequest.BodyPublishers.fromPublisher(subscriber -> {
+                        payloadRequested.set(true);
+                        body.subscribe(subscriber);
+                    }, body.contentLength())).build();
+            try {
+                return classify(transport.post(request));
+            } catch (ConnectException | HttpConnectTimeoutException | UnknownHostException connection) {
+                // A later connection error cannot disprove an earlier send of this payload.
+                // Only a typed establishment failure before any subscription is known unsent.
+                if (payloadRequested.get()) throw connection;
+                return new Result(Outcome.RETRY, "CONNECTION_FAILED", null);
+            }
         } catch (GeneralSecurityException invalid) {
             return new Result(Outcome.REJECTED, "INVALID_SUBSCRIPTION_KEYS", null);
         } catch (IOException failed) {

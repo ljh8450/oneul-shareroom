@@ -2,8 +2,9 @@ import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { withTimeout } from '../../shared/api/session';
+import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { AudioCapture } from './AiCapture';
-import { createAiWriter, getJob, jobsPath, type Job } from './aiApi';
+import { createAiWriter, exceedsAiLimit, getJob, getJobStatus, jobsPath, type Job } from './aiApi';
 import { assistKind, formatHint, isTemporal, validTemporal } from './fieldValue';
 import './fieldAssistant.css';
 
@@ -46,6 +47,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
   const [rawDraft,setRawDraft] = useState('');
   const [useRaw,setUseRaw] = useState(false);
   const [pendingId,setPendingId] = useState('');
+  const [retryId,setRetryId] = useState('');
   const [submitted,setSubmitted] = useState(false);
   const busy = screen === 'busy';
   const reviewing = screen === 'review';
@@ -77,6 +79,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
   }
 
   function changeAudio(next: string) {
+    setRetryId('');
     setAudio(next);
     setIncludeText(!!text);
     approve(false);
@@ -95,30 +98,37 @@ export function FieldReview({ field, accountId, close, chat = false }: {
   }
 
   async function generate() {
-    if (busy || capturing || (!pendingId && !audio && !(consent && text.trim()))) return;
+    if (busy || capturing || (!pendingId && (exceedsAiLimit(text.trim()) || (!audio && !(consent && text.trim()))))) return;
     const request = new AbortController();
     controller.current = request;
     setScreen('busy'); setMessage(''); setResult(''); setTranscript(''); setUseRaw(false);
     let id = pendingId;
     try {
       const job = await withTimeout(request.signal, 90000, async signal => {
-        let response = id ? await getJob(id,signal) : await send<Job>(jobsPath,'POST',signal,{
+        const created = id ? null : retryId ? await send<Job>(jobsPath+'/'+retryId+'/retry','POST',signal,{})
+          : await send<Job>(jobsPath,'POST',signal,{
           kind:audio ? 'PERSONAL_AUDIO' : 'PERSONAL_PLAN', fieldAssist:kind, externalConsent:true,
           text:text.trim(), audio:audio || null,
         });
-        id = response.id;
+        if (created) id = created.id;
         setSubmitted(true);
-        while (response.status === 'PENDING' || response.status === 'RUNNING') {
+        let status = created ? created.status : (await getJobStatus(id,signal)).status;
+        while (status === 'PENDING' || status === 'RUNNING') {
           await new Promise(resolve => window.setTimeout(resolve,1200));
           if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
-          response = await getJob(response.id,signal);
+          if (document.hidden) continue;
+          status = (await getJobStatus(id,signal)).status;
         }
-        return response;
+        return created && status === created.status ? created : await getJob(id,signal);
       });
       if (request.signal.aborted) return;
       setPendingId('');
+      setRetryId(job.status === 'FAILED' && !job.input?.deleted ? job.id : '');
       if (job.status !== 'REVIEW') {
         setMessage(job.errorCode === 'DAILY_API_LIMIT' ? '오늘의 AI 사용 한도에 도달했어요.' :
+          job.errorCode === 'PROVIDER_UNKNOWN' ? '이전 처리 결과를 확인하지 못했어요. 다시 요청하면 사용량이 추가될 수 있어요.' :
+          job.errorCode === 'EMPTY_TRANSCRIPT' ? '말소리가 들리지 않았어요. 가까이에서 다시 녹음하거나 직접 입력해 주세요.' :
+          job.errorCode === 'TRANSCRIPT_TOO_LONG' ? '받아쓴 글이 12,000자를 넘었어요. 나누어 녹음해 주세요.' :
           audio ? '받아쓰기를 마치지 못했어요. 녹음을 들어 보고 같은 녹음으로 다시 시도하거나 직접 입력해 주세요.'
             : '처리하지 못했어요. 원문을 확인하거나 직접 입력해 주세요.');
         return;
@@ -137,8 +147,17 @@ export function FieldReview({ field, accountId, close, chat = false }: {
         return;
       }
       setResult(draft || raw);
-    } catch {
+    } catch (error) {
       if (!request.signal.aborted) {
+        if (error instanceof TeamApiError && (error.status === 429 || error.code === 'AI_PAUSED')) {
+          setMessage(teamErrorMessage(error));
+          return;
+        }
+        if (error instanceof TeamApiError && [401,403,404].includes(error.status)) {
+          setRetryId(''); setPendingId(''); setAudio(''); setText(''); setRawDraft('');
+          setMessage('이 작업에 접근할 수 없어요. 로그인 상태와 AI 기록을 확인해 주세요.');
+          return;
+        }
         setPendingId(id);
         setMessage(id ? '연결이 끊겼어요. 새로 요청하지 않고 기존 작업의 결과를 확인할 수 있어요.'
           : '요청을 확인하지 못했어요. AI 초안 기록을 확인하거나 다시 시도해 주세요.');
@@ -189,14 +208,15 @@ export function FieldReview({ field, accountId, close, chat = false }: {
       </div>
       {!capturing && <>
         {(!audio || includeText) && <label>{audio ? '함께 보낼 글' : '직접 입력'}
-          <textarea rows={2} maxLength={12000} value={text}
+          <textarea rows={2} value={text}
             placeholder={audio ? '필요하면 내용을 덧붙이세요.' : '다듬고 싶은 내용을 적어 주세요.'}
-            onChange={e => { setText(e.target.value); approve(false); setMessage(''); }} />
+            onChange={e => { setText(e.target.value); setRetryId(''); approve(false); setMessage(''); }} />
         </label>}
+        {exceedsAiLimit(text.trim()) && <p role="alert">원문을 12,000자 이내로 줄여 주세요.</p>}
         {!audio && (text || structured) && <>
           <label className="assist-consent"><input type="checkbox" checked={consent} onChange={e => approve(e.target.checked)} />
             원문을 외부 AI로 처리하는 데 동의해요. 개인 AI 기록에 최대 30일 보관돼요. 민감 정보는 제외해 주세요.</label>
-          <button type="button" className="team-primary" onClick={() => void generate()} disabled={!consent || !text.trim()}>
+          <button type="button" className="team-primary" onClick={() => void generate()} disabled={!consent || !text.trim() || exceedsAiLimit(text.trim())}>
             {structured ? '값 제안받기' : '문장 정리하기'}</button>
         </>}
       </>}
@@ -209,7 +229,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
       <p className="assist-privacy" id="dictation-privacy">
         {text.trim() ? '녹음과 입력한 글을' : '녹음을'} 외부 AI로 처리하고 개인 AI 기록에 최대 30일 보관해요.
         다른 사람의 대화와 민감 정보는 제외해 주세요.</p>
-      <button type="button" className="team-primary" aria-describedby="dictation-privacy"
+      <button type="button" className="team-primary" aria-describedby="dictation-privacy" disabled={exceedsAiLimit(text.trim())}
         onClick={() => void generate()}>동의하고 받아쓰기</button>
     </>}
     {!busy && pendingId && <>

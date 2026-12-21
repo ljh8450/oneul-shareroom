@@ -1,15 +1,17 @@
 package com.oneul.shareroom.push.application;
 
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+
 import com.oneul.shareroom.push.infrastructure.PersonalPushJobs;
 import com.oneul.shareroom.push.infrastructure.WebPushSender;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 @Component
 @ConditionalOnProperty(name = "shareroom.push.worker.enabled", havingValue = "true")
-public class PersonalPushWorker {
+public class PersonalPushWorker implements PushBatch {
     private final PersonalPushJobs jobs;
     private final WebPushSender sender;
 
@@ -18,21 +20,17 @@ public class PersonalPushWorker {
         this.sender = sender;
     }
 
-    @Scheduled(fixedDelay = 5000)
-    public void poll() {
+    @Override
+    public void runBatch(BooleanSupplier running, Consumer<WebPushSender.Result> observe) throws InterruptedException {
         for (var job : jobs.due()) {
-            if (Thread.currentThread().isInterrupted()) return;
+            if (!running.getAsBoolean()) return;
             var claim = jobs.claim(job);
             if (claim == null) continue;
-            try {
-                var result = sender.sendPersonal(claim.device(), job.reminder(), job.due().toInstant().plusSeconds(3600),
-                        () -> jobs.authorize(job, claim));
-                if (result.outcome() != WebPushSender.Outcome.CLAIM_LOST) {
-                    jobs.finish(job, claim, result);
-                }
-            } catch (InterruptedException stopped) {
-                Thread.currentThread().interrupt();
-                return;
+            var result = sender.sendPersonal(claim.device(), job.reminder(), job.due().toInstant().plusSeconds(3600),
+                    () -> jobs.authorize(job, claim));
+            observe.accept(result);
+            if (result.outcome() != WebPushSender.Outcome.CLAIM_LOST) {
+                jobs.finish(job, claim, result);
             }
         }
     }

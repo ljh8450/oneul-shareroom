@@ -11,7 +11,11 @@ assert.equal(backend.origin.startsWith('http://localhost:'), true);
 const oidc = new URL(process.env.SHAREROOM_BROWSER_OIDC);
 assert.equal(oidc.hostname, '127.0.0.1');
 
-const dist = fileURLToPath(new URL('../frontend/dist', import.meta.url));
+const deviceSmoke = process.env.SHAREROOM_DEVICE_SMOKE === '1';
+const clockSmoke = process.env.SHAREROOM_CLOCK_SMOKE === '1';
+const reentrySmoke = process.env.SHAREROOM_REENTRY_SMOKE === '1';
+const dist = (deviceSmoke || clockSmoke) && process.env.SHAREROOM_DEVICE_DIST ? resolve(process.env.SHAREROOM_DEVICE_DIST)
+  : fileURLToPath(new URL('../frontend/dist', import.meta.url));
 const output = resolve(process.env.SHAREROOM_BROWSER_OUTPUT ?? 'build/team-browser');
 const contentTypes = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png',
@@ -32,7 +36,7 @@ function relay(request, response) {
   }, upstream => {
     if (create) teamCreateStatuses.push(upstream.statusCode);
     if (request.url === '/api/invitations/accept' && request.method === 'POST') invitePosts.push(upstream.statusCode);
-    if (firstCreate && process.env.SHAREROOM_COLLAB_SMOKE !== '1' && process.env.SHAREROOM_CHAT_REGRESSION !== '1'
+    if (firstCreate && !deviceSmoke && !clockSmoke && !reentrySmoke && process.env.SHAREROOM_COLLAB_SMOKE !== '1' && process.env.SHAREROOM_CHAT_REGRESSION !== '1'
         && process.env.SHAREROOM_OPERATIONS_SMOKE !== '1') {
       upstream.resume().once('end', () => {
         response.writeHead(502, { 'Content-Type': 'application/json' });
@@ -88,7 +92,7 @@ const address = 'http://127.0.0.1:' + server.address().port;
 const mediaSmoke = process.env.SHAREROOM_MEDIA_SMOKE === '1';
 const browser = await chromium.launch({
   ...(process.env.SHAREROOM_CHROME_PATH ? { executablePath: process.env.SHAREROOM_CHROME_PATH } : { channel: 'chrome' }),
-  args: (mediaSmoke || process.env.SHAREROOM_AI_BROWSER_SMOKE==='1') ? ['--use-fake-device-for-media-stream'] : [],
+  args: (deviceSmoke || mediaSmoke || process.env.SHAREROOM_AI_BROWSER_SMOKE==='1') ? ['--use-fake-device-for-media-stream'] : [],
 });
 const errors = [];
 const unexpectedTabs = [];
@@ -98,6 +102,8 @@ async function page(viewport) {
   const context = await browser.newContext({ viewport });
   await context.addCookies([{ name: 'sr_analytics_v1', value: 'no', url: address }]);
   const tab = await context.newPage();
+  if (clockSmoke) await context.route('**/*', route =>
+    [address, oidc.origin].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
   tab.setDefaultTimeout(12_000);
   tab.on('pageerror', error => errors.push(error.message));
   tab.context().on('page', () => {
@@ -138,7 +144,19 @@ async function expire(kind, id) {
 }
 
 try {
-  if (process.env.SHAREROOM_OPERATIONS_SMOKE === '1') {
+  if (clockSmoke) {
+    const { exerciseClocks } = await import('./reliability/clocks.mjs');
+    await exerciseClocks({ page, signIn, address, oidc });
+    assert.deepEqual(errors, []);
+  } else if (reentrySmoke) {
+    const { exerciseAttachmentRecovery } = await import('./attachment-recovery-smoke.mjs');
+    await exerciseAttachmentRecovery({ page, signIn, address, output });
+    assert.deepEqual(errors, []);
+  } else if (deviceSmoke) {
+    const { exerciseDevices } = await import('./devices-browser-smoke.mjs');
+    await exerciseDevices({ page, signIn, address, oidc, expire });
+    assert.deepEqual(errors, []);
+  } else if (process.env.SHAREROOM_OPERATIONS_SMOKE === '1') {
     const { exerciseSupport } = await import('./support-browser-smoke.mjs');
     await exerciseSupport({ page, signIn, address, oidc, output });
     assert.deepEqual(errors, []);
@@ -389,11 +407,9 @@ try {
   await member.bringToFront();
   await member.goto(team);
   await heading(member, winner === member ? '데이터베이스 스터디' : '팀을 열 수 없어요').waitFor();
-  if (today) {
-    await today.leaveDraft(member);
-    // Finish the page's authenticated reads before expiring its JDBC session.
-    await member.waitForLoadState('networkidle');
-  }
+  if (today) await today.leaveDraft(member);
+  // A late JDBC session save by an in-flight page read can undo the test's expiry.
+  await member.waitForLoadState('networkidle');
   await expire('session', 'b');
   if (today) await member.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   else await member.reload();

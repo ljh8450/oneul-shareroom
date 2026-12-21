@@ -19,6 +19,8 @@ public record OpenAiTranscriber(OpenAiClient api) implements AudioTranscriber {
     public Transcript transcribe(String data, AiMeter meter) {
         if (!api.configured) throw new IllegalStateException("PROVIDER_UNCONFIGURED");
         var response = api.call(meter, "TRANSCRIPTION", api.speechModel, () -> send(data));
+        String text = response.path("text").asString("");
+        if (text.codePointCount(0, text.length()) > 12000) throw new IllegalStateException("TRANSCRIPT_TOO_LONG");
         return new Transcript(AiValues.field(response, "text", 12000), response.get("segments"));
     }
 

@@ -1,7 +1,8 @@
 import { readAccount, readCsrfToken, sessionRequest } from './session';
 
 export class TeamApiError extends Error {
-  constructor(readonly status: number, readonly code: string, readonly requestId?: string) {
+  constructor(readonly status: number, readonly code: string, readonly requestId?: string,
+    readonly retrySeconds?: number) {
     super('Team request failed.');
   }
 }
@@ -10,6 +11,12 @@ export function teamErrorMessage(error: unknown): string {
   if (error instanceof TeamApiError) {
     if (error.requestId) return '저장 결과를 확인해 주세요. 고객지원에서 요청 번호로 장애 처리 상태를 조회할 수 있어요. 요청 번호 ' + error.requestId;
     switch (error.code) {
+      case 'AI_PAUSED': return error.retrySeconds
+        ? `AI 기능을 점검하고 있어요. ${error.retrySeconds}초 후 다시 시도해 주세요.`
+        : 'AI 기능을 점검하고 있어요. 잠시 후 다시 시도해 주세요.';
+      case 'RATE_LIMITED': return error.retrySeconds
+        ? `요청이 많아요. ${error.retrySeconds}초 후 다시 시도해 주세요.`
+        : '요청이 많아요. 잠시 후 다시 시도해 주세요.';
       case 'VALIDATION_FAILED': return '입력값을 확인해 주세요.';
       case 'FILE_TYPE_UNSUPPORTED': return '파일 형식을 확인해 주세요. 캡처는 PNG 또는 JPEG로 올릴 수 있어요.';
       case 'FILE_TOO_LARGE': return '첨부 파일은 10 MiB까지 올릴 수 있어요.';
@@ -38,7 +45,10 @@ export function teamErrorMessage(error: unknown): string {
 async function checked(response: Response): Promise<Response> {
   if (response.ok) return response;
   const error = await response.json().catch(() => null);
-  throw new TeamApiError(response.status, typeof error?.code === 'string' ? error.code : '', response.headers.get('X-Meeting-Failure-Reference') ?? undefined);
+  const wait = Number(response.headers.get('Retry-After'));
+  throw new TeamApiError(response.status, typeof error?.code === 'string' ? error.code : '',
+    response.headers.get('X-Meeting-Failure-Reference') ?? undefined,
+    Number.isSafeInteger(wait) && wait > 0 ? wait : undefined);
 }
 
 export async function write(path: string, accountId: string, signal: AbortSignal, options: RequestInit) {

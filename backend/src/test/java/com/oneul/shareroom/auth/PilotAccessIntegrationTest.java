@@ -10,6 +10,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @Testcontainers
+@org.springframework.test.annotation.DirtiesContext
 @ActiveProfiles("pilot")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "google.client.id=false", "spring.flyway.enabled=true", "SHAREROOM_PUBLIC_ORIGIN=https://pilot.example.org",

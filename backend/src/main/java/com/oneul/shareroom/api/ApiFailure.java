@@ -11,6 +11,7 @@ public final class ApiFailure extends RuntimeException {
         DRAFT_SOURCE_UNAVAILABLE(HttpStatus.NOT_FOUND, "참고 자료나 양식에 접근할 수 없어요."),
         FORBIDDEN(HttpStatus.FORBIDDEN, "이 작업을 할 권한이 없어요."),
         NOT_FOUND(HttpStatus.NOT_FOUND, "항목을 찾을 수 없어요."),
+        AI_PAUSED(HttpStatus.SERVICE_UNAVAILABLE, "AI 처리를 잠시 중지했어요. 잠시 후 다시 시도해 주세요."),
         BILLING_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "결제 연결을 확인한 뒤 다시 시도해 주세요."),
         BILLING_STATE_CONFLICT(HttpStatus.CONFLICT, "구독 상태를 새로 확인해 주세요."),
         INVALID_PROVIDER_SIGNATURE(HttpStatus.UNAUTHORIZED, "결제 이벤트 서명을 확인해 주세요."),

@@ -23,6 +23,11 @@ jobs:
           java-version: '25'
       - name: Test and package with the Gradle Wrapper
         run: ./gradlew --no-daemon --console=plain test bootJar
+      - name: Confirm required PostgreSQL, concurrency and boundary cases actually ran
+        if: always()
+        run: |
+          python3 -B ../scripts/reliability/verify-results.py build/test-results/test
+          python3 -B ../scripts/reliability/test-results.py
 
   frontend:
     name: React type check and build
@@ -42,6 +47,11 @@ jobs:
         run: npm ci
       - name: Type-check and build React
         run: npm run build
+      - name: Check AI review, field limits, write recovery, local storage and load gates
+        run: |
+          node --test ../scripts/field-value.test.mjs ../scripts/ai-review.test.mjs \
+            ../scripts/retry-storage.test.mjs ../scripts/reliability/qualify.test.mjs \
+            ../scripts/meeting-call.test.mjs
 
   openapi:
     name: OpenAPI syntax and internal references

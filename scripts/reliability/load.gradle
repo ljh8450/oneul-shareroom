@@ -1,0 +1,8 @@
+// Keep long-running qualification tests independent of ordinary Gradle test output.
+allprojects {
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/reliability"))
+    tasks.withType(Test).configureEach {
+        testLogging.showStandardStreams = true
+        testLogging.exceptionFormat = "full"
+    }
+}

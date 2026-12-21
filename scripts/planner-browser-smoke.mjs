@@ -73,6 +73,11 @@ export async function exercisePlanner({ page, signIn, address, output }) {
   await create.getByRole('alert').waitFor();
   assert.equal(await label(create, '할 일 제목').inputValue(), name);
   assert.equal(await label(create, '메모 (선택)').inputValue(), '처음 입력한 메모');
+  await wide.reload();
+  await button(wide, '할 일 추가').click();
+  await label(create, '할 일 제목').fill(name);
+  await label(create, '기한 (선택)').fill(firstDay + 'T20:00');
+  await label(create, '메모 (선택)').fill('처음 입력한 메모');
   const replay = wide.waitForResponse(response => response.url() === address + planner + '/tasks'
     && response.request().method() === 'POST');
   await button(create, '저장').click();
@@ -80,9 +85,11 @@ export async function exercisePlanner({ page, signIn, address, output }) {
   assert.equal(recovered.status(), 200);
   assert.ok(firstKey);
   assert.equal(recovered.request().headers()['idempotency-key'], firstKey);
+  await create.waitFor({ state: 'hidden' });
+  await wide.getByText('날짜별 진행률 0 / 1 완료', { exact: true }).waitFor();
   await article(wide, name).waitFor();
   assert.equal(await article(wide, name).count(), 1);
-  await wide.getByText('날짜별 진행률 0 / 1 완료', { exact: true }).waitFor();
+  assert.equal((await readDay(desktop, firstDay)).tasks.length, 1);
   const completion = article(wide, name).getByRole('checkbox', { name: '완료' });
   await completion.click();
   await wide.getByText('날짜별 진행률 1 / 1 완료', { exact: true }).waitFor();
@@ -105,7 +112,11 @@ export async function exercisePlanner({ page, signIn, address, output }) {
   await wide.screenshot({ path: resolve(output, '42-conflict-desktop.png') });
   await button(edit, '내 변경 이어서 편집').click();
   assert.equal(await label(edit, '메모 (선택)').inputValue(), '다른 세션에 저장된 메모');
+  const updated = wide.waitForResponse(response => response.request().method() === 'PUT'
+    && response.url() === address + planner + '/tasks/' + previous.id);
   await button(edit, '저장').click();
+  assert.equal((await updated).status(), 200);
+  await edit.waitFor({ state: 'hidden' });
   await button(wide, '다음 날짜').click();
   await wide.waitForURL(address + today + '#date-' + nextDay);
   await article(wide, name).waitFor();
@@ -182,8 +193,26 @@ export async function exercisePlanner({ page, signIn, address, output }) {
   assert.equal(await list.getByRole('article').count(), 20);
   await more.scrollIntoViewIfNeeded();
   await wide.screenshot({ path: resolve(output, '71-unplanned-page.png') });
+  const initial = await (await mobile.tab.request.get(address + '/api/today?pagedUnplanned=true')).json();
+  const [changed] = initial.unplannedTasks;
+  const last = initial.unplannedTasks.at(-1);
+  await write(mobile, planner + '/tasks/' + last.id + '?expectedVersion=' + last.version, 'DELETE', undefined, 204);
+  await write(mobile, planner + '/tasks/' + changed.id, 'PUT', {
+    title: changed.title, memo: null, dueAt: null, plannedDate: null, isCompleted: true, expectedVersion: changed.version,
+  }, 200);
   await more.click();
   await list.getByRole('heading', { name: '날짜 미정 작업 22', exact: true }).waitFor();
   await more.waitFor({ state: 'hidden' });
+  // Keyset pagination can deliver the changed item twice. Display it once, and refresh to drop the deletion.
+  assert.equal(await list.getByRole('heading', { name: changed.title, exact: true }).count(), 1);
+  await wide.reload();
+  await more.click();
+  await more.waitFor({ state: 'hidden' });
+  const canonical = await (await desktop.tab.request.get(address + '/api/today')).json();
+  assert.equal(canonical.unplannedTasks.length, 21);
+  assert.equal(await list.getByRole('article').count(), 21);
+  for (const task of canonical.unplannedTasks)
+    assert.equal(await list.getByRole('heading', { name: task.title, exact: true }).count(), 1);
+  console.log('PASS E29 concurrent deletion, completion and refetch of 21 unique unplanned items');
   console.log('PASS AT-16 desktop/mobile dates, private schedule ordering, task progress, edits, deletes and save recovery');
 }

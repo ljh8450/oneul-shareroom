@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 @Testcontainers
+@org.springframework.test.annotation.DirtiesContext
 @SpringBootTest(properties="SHAREROOM_MASTER_EMAIL=master@example.org")
 class OperatorOverviewTest {
     @Container @ServiceConnection

@@ -67,13 +67,19 @@ class AiController {
         return jobs.get(accountId(user), id);
     }
 
+    @GetMapping("/api/ai/jobs/{id}/status")
+    Object status(@AuthenticationPrincipal AccountOidcUser user, @PathVariable UUID id) {
+        return jobs.status(accountId(user), id);
+    }
+
     @PostMapping("/api/ai/jobs/{id}/retry")
     @ResponseStatus(HttpStatus.ACCEPTED)
     Object retry(
             @AuthenticationPrincipal AccountOidcUser user,
             @PathVariable UUID id,
+            @RequestHeader(value = "Idempotency-Key", required = false) UUID key,
             @RequestBody JsonNode body) {
-        return jobs.retry(accountId(user), id, body);
+        return jobs.retry(accountId(user), id, body, key == null ? UUID.randomUUID() : key);
     }
 
     @DeleteMapping("/api/ai/jobs/{id}/result")

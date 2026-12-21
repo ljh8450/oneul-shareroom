@@ -5,7 +5,8 @@ import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
 import { SeoulDate } from '../../shared/ui/SeoulDate';
 import { RequestError } from '../../shared/ui/RequestError';
 import { hasErrorStatus, isUncertainWrite } from './meetingApi';
-import { readTeamFile } from '../../shared/api/http';
+import { readTeamFile, TeamApiError } from '../../shared/api/http';
+import { pendingWrite } from '../../shared/api/pendingWrite';
 import { meetingPath } from '../../teamEntry';
 import { useCatalog } from '../../shared/api/useCatalog';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
@@ -132,7 +133,7 @@ function UploadEditor({ source, meetingId, accountId, verified, checkSession, cl
   const [file, setFile] = useState<File | null>(null);
   const [kind, setKind] = useState<FileKind>(source?.kind ?? 'ATTACHMENT');
   const [invalid, setInvalid] = useState('');
-  const [stale, setStale] = useState(false);
+  const [stale, setStale] = useState('');
   const action = useTeamAction(checkSession);
   const pending = useRef<string | null>(null);
   const kindId = useId();
@@ -145,15 +146,27 @@ function UploadEditor({ source, meetingId, accountId, verified, checkSession, cl
       setInvalid(file.size === 0 ? '내용이 있는 파일을 선택해 주세요.' : '첨부 파일은 10 MiB까지 올릴 수 있어요.');
       return;
     }
-    pending.current ??= crypto.randomUUID();
-    const key = pending.current;
     void action.run(async signal => {
+      const target = source ? source.meetingId : meetingId;
+      const scope = JSON.stringify([target, source?.id, kind]);
+      const intent = await pendingWrite(accountId, 'files', scope, pending.current ?? crypto.randomUUID(), file);
+      if (signal.aborted) return;
+      const retry = intent.recovered || pending.current === intent.key;
+      pending.current = intent.key;
       try {
-        const saved = await uploadFile(file, source ? source.meetingId : meetingId, kind, source?.id ?? null, accountId, key, signal);
+        const saved = await uploadFile(file, target, kind, source?.id ?? null, accountId, intent.key, signal);
+        intent.complete();
         if (!signal.aborted) onSaved(saved);
       } catch (error) {
         if (!signal.aborted && hasErrorStatus(error, 409, 404)) {
-          setStale(true);
+          if (!source && retry && error instanceof TeamApiError && error.status === 404 && error.code === 'NOT_FOUND') {
+            // A revoked upload can never return its original result. Require an explicit new selection.
+            intent.complete();
+            pending.current = null;
+            setStale('이전 첨부를 확인할 수 없어 재시도를 중단했어요. 닫은 뒤 목록과 권한을 확인하고, 새로 올리려면 파일을 다시 선택해 주세요.');
+          } else {
+            setStale('최신 파일 목록에서 원본을 다시 선택해 주세요.');
+          }
           onStale();
         }
         throw error;
@@ -182,9 +195,9 @@ function UploadEditor({ source, meetingId, accountId, verified, checkSession, cl
         }} />
       <p className="team-meta">{capture ? 'PNG 또는 JPEG' : 'PDF, PNG, JPEG, WebP 또는 UTF-8 TXT·MD·CSV·JSON'} · 최대 10 MiB</p>
       {invalid && <p className="team-message team-error" role="alert">{invalid}</p>}
-      {stale && <p role="status">최신 파일 목록에서 원본을 다시 선택해 주세요.</p>}
+      {stale && <p role="status">{stale}</p>}
       <div className="team-actions">
-        <button className="team-primary" disabled={stale}>{action.busy ? '업로드 중'
+        <button className="team-primary" disabled={!!stale}>{action.busy ? '업로드 중'
           : action.error != null && isUncertainWrite(action.error) ? '다시 올리기' : '업로드'}</button>
         <button type="button" className="team-secondary" onClick={close}>닫기</button>
       </div>
