@@ -215,7 +215,10 @@ public class IncidentStore {
         return tx.execute(status -> {
             Instant now = clock.instant();
             var name = environment.name();
-            jdbc.update("INSERT INTO incident_relay_gate VALUES (?, ?) ON CONFLICT DO NOTHING", name, at(now));
+            // Only the initial gate is unrestricted. PostgreSQL rounds TIMESTAMPTZ to microseconds,
+            // so writing raw nanoseconds could make our own gate appear later than this first poll.
+            jdbc.update("INSERT INTO incident_relay_gate VALUES (?, ?) ON CONFLICT DO NOTHING",
+                    name, at(now.truncatedTo(java.time.temporal.ChronoUnit.MICROS)));
             Timestamp available = jdbc.queryForObject("SELECT not_before FROM incident_relay_gate WHERE environment = ? FOR UPDATE",
                     Timestamp.class, name);
             if (available != null && available.toInstant().isAfter(now)) return Optional.empty();

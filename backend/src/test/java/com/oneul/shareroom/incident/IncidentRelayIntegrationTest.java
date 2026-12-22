@@ -69,6 +69,35 @@ class IncidentRelayIntegrationTest {
     }
 
     @Test
+    void firstPollClaimsReadyWorkEvenWhenPostgresRoundsUpTheClock() {
+        detect(UUID.randomUUID());
+        var instant = NOW.plusNanos(999);
+        time.set(instant);
+        // Reproduce the old comparison independently, using this driver's actual timestamp encoding.
+        var roundTrip = jdbc.queryForObject("SELECT CAST(? AS timestamptz)", java.sql.Timestamp.class,
+                java.sql.Timestamp.from(instant));
+        assertThat(roundTrip.toInstant()).isEqualTo(NOW.plusNanos(1_000)).isAfter(instant);
+        var initial = store.claim(Environment.PILOT).orElseThrow();
+        assertThat(initial.incident().id()).isEqualTo(onlyIncident());
+        assertThat(initial.incident().attemptCount()).isOne();
+        assertThat(store.claim(Environment.PILOT)).isEmpty();
+    }
+
+    @Test
+    void existingGateDoesNotOpenEvenOneNanosecondBeforeTheDeadline() {
+        detect(UUID.randomUUID());
+        var until = NOW.plusSeconds(3);
+        jdbc.update("INSERT INTO incident_relay_gate VALUES (?, ?)", Environment.PILOT.name(),
+                java.sql.Timestamp.from(until));
+        time.set(until.minusNanos(1));
+        assertThat(store.claim(Environment.PILOT)).isEmpty();
+        assertThat(store.get(onlyIncident()).attemptCount()).isZero();
+        time.set(until);
+        assertThat(store.claim(Environment.PILOT)).isPresent();
+        assertThat(store.get(onlyIncident()).attemptCount()).isOne();
+    }
+
+    @Test
     void serializesReportsAndKeepsRecoverySeparateFromAnExistingIssue() throws Exception {
         var episodes = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
         try (var workers = Executors.newFixedThreadPool(4)) {

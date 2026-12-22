@@ -106,6 +106,8 @@
 
 ## 운영 확인
 
+[#211 격리 리허설](../../ops/metrics/README.md#친구-요청-한-건의-적체부터-해소까지)은 신규 친구 요청을 만든 뒤 실시간으로 300초 임계값과 2분 지속 조건을 기다린다. 같은 사건에서 로컬 담당자 할당 응답, 모의 푸시 접수, 적체 해소, 30초 경보 유지와 릴레이의 해소 통지 수신을 대조한다. 운영 인수 시에는 승인된 담당 채널의 실제 수신과 상세 확인, 복구 확인을 각각 기록하고 같은 사건인지 대조한다. 이슈 할당 성공만으로 사람의 수신을 판정하지 않는다.
+
 1. `metrics` 프로필에서 큐별 `shareroom_push_backlog`와 `shareroom_push_oldest_delay_seconds`를 확인한다. 상호작용이 5번째 큐다. AI 대기와 3분을 넘긴 임대는 `shareroom_ai_backlog`, `shareroom_ai_oldest_delay_seconds`로 구분한다. 상호작용과 AI의 기준은 DB 시각이다. 모임·개인·공지의 기준은 앱 시각이다. DB 실패 또는 갱신 두 주기 초과 시 값은 `NaN`이다.
 2. `shareroom_push_worker_last_success_seconds`는 마지막 정상 확인 시각이며 빈 큐 확인도 포함한다. `shareroom_push_worker_skips_total`과 `shareroom_push_worker_failures_total` 증분, `shareroom_push_results_total`의 큐별 결과를 대조한다. `shareroom_push_interaction_unconfirmed`에는 전송 중인 요청도 포함된다. `shareroom_push_interaction_no_device`는 24시간 이내 미열람 중 현재 가용 기기가 없는 수다. [경보 규칙과 복구 리허설](../../ops/metrics/README.md)에서 담당자 통지 시각과 실제 복구를 따로 기록한다.
 3. 저장 실패는 로그에 임의 요청 번호·배포 버전·경로 유형·오류 분류를 먼저 남긴다. 회차 실패의 로컬 스풀을 통해 DB로 옮긴다. `shareroom_incident_spool_failures_total`과 `shareroom_incident_relay_retries_total`, `shareroom_incident_relay_delay_seconds`를 확인한다. 마지막 값은 DB 기록까지의 지연이다. DB 중단과 같은 요청 재처리, 스풀 쓰기 실패, 로그의 합성 비밀 제외를 검증했다.
@@ -132,3 +134,9 @@ docker run --rm --pull=never --network=none --entrypoint /bin/promtool \
 ```
 
 각 실행 직후 JUnit XML 표준 출력에서 `DISPATCH`·`SCHEDULER`·`PERIODIC`·`SAVE`·`COLLECTOR`·`REPLACEMENT`·`EXPIRED` 접두사의 결과를 추출한다. 다음 실행 전 필요한 요약만 저장한다.
+
+## 릴레이 최초 선점과 시각 정밀도 · #235
+
+새 환경의 첫 처리에서 `incident_relay_gate.not_before`를 현재 시각으로 초기화한다. Java의 나노초를 그대로 쓰면 PostgreSQL에서 다음 마이크로초로 반올림돼 방금 생성한 제한보다 현재 시각이 이르다고 판단할 수 있다. 릴레이의 평시 확인 간격은 2초다. 최초 삽입 시각만 마이크로초로 내린다. 다른 작업자가 먼저 생성한 행, 공급자 대기 기한, 기존 잠금과 재시도 정책은 유지한다.
+
+`IncidentRelayIntegrationTest`는 원래 시각의 저장·재조회 결과가 1ns 미래가 되는 조건을 PostgreSQL에서 먼저 대조한다. 첫 선점 성공과 이중 선점 차단, 기존 제한 1ns 전의 거절과 정각 재개를 확인한다. 리허설은 수신기 기동·최초 선점·모의 수신·이슈 연결·경보 지속을 각각 다른 단계명으로 보고한다. 과거의 `assignment` 한 줄만으로 당시 실패 원인을 확정할 수 없다.

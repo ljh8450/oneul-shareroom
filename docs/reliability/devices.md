@@ -17,6 +17,45 @@
 
 **초기 실패와 재검증.** Chrome 동결 명령만 보낸 경우 20.7초 후 동기화가 200이었다. 활성 카메라 탭의 타이머가 멈췄는지 확인할 수 없었다. Playwright 시계를 멈추는 두 번째 시험은 정지 시각으로 시간을 전진할 때 마지막 동기화 한 건까지 포함해 실패했다. 이를 분리하고 마지막 동기화가 끝난 뒤 새로 21초를 재서 갱신 0건과 임대 만료를 확인했다. 실제 OS 절전은 미실행이다.
 
+### 12월 23일 · #221 독립 재현
+
+기준 `2c0398d`에 통화 전용 시험을 추가했다. 위 Windows Chrome 수치는 12월 22일의 이전 실행에서 얻었다. 아래 표는 새 실행의 판정 기준이다. 새 실행의 통과 수나 회수 시간으로 이전 수치를 사용하지 않는다.
+
+| 시험 | 확인할 결과 |
+| --- | --- |
+| [임대 경계](../../backend/src/test/java/com/oneul/shareroom/meeting/live/application/MeetingMediaLeaseBoundaryTest.java) | 입장 후 19,999,999µs에는 기존 키를 재사용하고 갱신한다. 20,000,000µs와 20,000,001µs에는 갱신을 거절하고 같은 키로 입장해도 새 연결을 준다. 각 시각의 종료 요청은 별도 세션에서 확인한다. 만료된 행은 활성 목록에서 빠지며 늦은 종료로 다른 연결을 삭제하지 않는다. |
+| 같은 방의 여러 로그인과 탭 | 같은 계정으로 각각 로그인한 Chrome 컨텍스트 두 개는 같은 입장 키를 써도 서로 다른 연결을 갖는다. 동시 공유는 204와 409 한 건씩이고 실제 발행자는 한 명이다. 같은 로그인에 속한 두 탭은 활성 키 재사용 후 새 키로 교체한다. 이전 신호가 읽히지 않고 양방향의 늦은 신호를 거절해야 한다. |
+| 타이머 정지와 네트워크 단절 | Chrome에서 가상 카메라를 켠 뒤 타이머를 21초 멈춘다. 갱신 0건과 실제 DB 만료를 대조한다. 별도로 카메라와 화면 공유 중에 오프라인으로 전환한다. 트랙 종료를 확인한 다음 온라인으로 돌아와 새 ID로 입장한다. |
+| 접근 권한과 재입장 | 팀 외부인의 입장을 거절한다. 팀장이 가상 음성·카메라·공유 화면의 수신 증가를 확인한 뒤 공유자를 제외한다. 송신 트랙 3개와 상대 연결이 종료되고, 기존 공유 화면이 사라지며, 제외된 사용자의 입장과 신호를 거절해야 한다. 재초대 후 멤버십 행의 ID는 같아도 이전 연결을 사용할 수 없다. |
+| 발행자 교대와 통화 종료 | 새 연결은 음성·카메라·공유가 꺼진 채 시작한다. 양방향으로 화면을 공유하고, 한 명이 공유 중인 동안 다른 발행 요청을 거절한다. 자발적 퇴장 뒤 재입장하고 카메라를 켠 상태에서 회차를 마무리하면 양쪽의 연결이 종료되고 동일 회차에 재입장할 수 없다. |
+
+DB 경계 시험은 폐기할 PostgreSQL 17.12에서 트랜잭션마다 설치된 활성 참가자 뷰의 SQL을 읽는다. 임시 뷰와 서비스 쿼리에서 동일한 고정 시각을 사용하도록 해당 트랜잭션의 함수 검색 경로만 설정한다. 매번 시각과 최초 20초 만료값을 대조하고 시험 종료 시 롤백한다. 관찰자, 갱신, 종료, 재입장용 세션을 분리해 한 동작이 다른 동작의 만료 시각을 바꾸지 않게 했다. 브라우저 시험은 독립 DB와 원래 시계를 사용한다.
+
+실행 환경은 Linux, Java 25, Docker, Node 24, Playwright Core와 Chrome이다. 아래 두 명령은 독립적으로 실행할 수 있다. 브라우저 시험에서는 먼저 저장소의 `frontend`에서 `npm ci`와 `npm run build`를 실행하고 `SHAREROOM_PLAYWRIGHT_MODULE`에 Playwright Core의 `index.mjs` 절대 경로를 지정한다. Chrome 실행 파일을 직접 지정하려면 `SHAREROOM_CHROME_PATH`를 설정한다.
+
+~~~bash
+# 저장소 루트 기준
+(cd backend && ./gradlew --no-daemon --rerun-tasks test \
+  --tests com.oneul.shareroom.meeting.live.application.MeetingMediaLeaseBoundaryTest)
+
+export SPRING_WEB_RESOURCES_STATIC_LOCATIONS="file:$PWD/frontend/dist/"
+export SHAREROOM_TEAM_BROWSER_SMOKE="$PWD/scripts/call-recovery-smoke.mjs"
+export SHAREROOM_MEDIA_SMOKE=1
+export SHAREROOM_MEDIA_STUN_URLS='' SHAREROOM_MEDIA_TURN_URLS='' SHAREROOM_MEDIA_TURN_SECRET=''
+export SHAREROOM_MEDIA_RELAY_ONLY=false SHAREROOM_AI_WORKER_ENABLED=false
+export SHAREROOM_AI_BASE_URL=http://127.0.0.1:1
+(cd backend && ./gradlew --no-daemon --rerun-tasks test \
+  --tests com.oneul.shareroom.auth.OidcSessionIntegrationTest.runsTeamAcceptanceInChromeWithMockOidcAndPostgres)
+~~~
+
+기본 시험 리소스의 `static/index.html`은 빈 문서다. 이 브라우저 시험에만 위 빌드 경로를 지정하고 모듈 스크립트가 실제로 로드되는지 확인한다. 격리 OIDC의 리디렉션 경로와 브라우저별 세션을 먼저 대조한다. 화면에 유지되는 실시간 연결이 있어 모든 네트워크 요청의 종료를 기다리는 대신 서버의 동기화 결과로 유효한 연결을 확인한다.
+
+두 실행에서 각각 JUnit 3건과 1건의 성공, 실패·제외 0건 및 집계 행을 모두 확인한다. 서버 시험은 `CALL_LEASE` 세 줄을 출력한다. [통화 전용 Chrome 시험](../../scripts/call-recovery-smoke.mjs)은 성공 시 `CALL_RECOVERY` 한 줄, 실패 시 `CALL_FAILED`와 단계명, 오류 분류와 스크립트 줄 번호만 출력한다. `SHAREROOM_CALL_SUMMARY_FILE`을 지정하면 같은 줄을 해당 파일에 추가한다. 실행마다 새 경로를 쓴다. 원시 로그, 세션, 참가자 ID, 공유 권한 토큰과 미디어 신호 본문은 공개하지 않는다.
+
+- `replacementMs`는 새 탭 입장 확인 후 이전 탭의 가상 트랙 종료를 확인할 때까지의 시간이다. `offlineStopMs`는 오프라인 전환 요청부터 해당 트랙 종료 확인까지의 시간이다.
+- `revokeStopMs`와 `observerRemovedMs`는 제외 요청 시작부터 각각 발행자 트랙 종료, 관찰자의 참가자·화면·연결 정리까지의 시간이다. CSRF 확인과 API 왕복, UI 관찰이 포함된다. `newMembership`은 새 초대 수락에 따른 권한 재획득을 뜻한다.
+- 두 컨텍스트는 한 컴퓨터의 분리된 로그인이다. 브라우저 오프라인 토글과 합성 화면은 실물 두 기기의 통신망 전환, 운영체제 절전, 카메라·마이크 표시등과 운영 중계망 검증을 대신할 수 없다. 실기기 시험은 아래 AT-37로 별도 판정한다.
+
 ## 27 · #222 · E21
 
 - **통과**. 필기 1획을 저장하고 다시 열어 캔버스와 만료 시각을 대조했다. 읽기만 해도 기한이 연장되는 동작은 없었다. QuotaExceededError와 SecurityError를 필기 저장에 주입했다. 각 경우 실패 안내가 표시됐고 이전 저장본은 그대로였다. 용량 부족 후 다시 열었을 때 기존 1획을 복원했다. 저장 권한 복구 후 명시적으로 다시 저장해 2획을 확인했다. 이 과정에서 서버 작업은 0건이었다.
