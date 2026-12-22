@@ -43,7 +43,19 @@ def objective(t):
                 window='outside' if low > RPO_US else 'within' if high <= RPO_US else 'uncertain')
 
 
+def cohort(lines, blocks):
+    # These workload fingerprints come from the two reference restores with seed 20261221.
+    profile = {1: ('restore-daily', 90, '04d05f529c6d550ab5b291e839a48319'),
+               10: ('restore-aged', 365, '016706f680133f61c1c36b55d15f0f02')}
+    mode, days, fingerprint = profile[blocks]
+    expected = (f'COHORT seed=20261221 mode={mode} days={days} fingerprint={fingerprint} '
+                'smallRollback=eccce32e62d07a5a0840e0c74fd7a853')
+    require([line for line in lines if line.startswith('COHORT ')] == [expected], 'Unexpected restore cohort')
+    return expected
+
+
 def restore(lines, blocks):
+    print(cohort(lines, blocks))
     [row] = evidence(lines, 'RECOVERY_BOUNDARY', 1)
     fixed = dict(schema=1, blocks=blocks, days=90 if blocks == 1 else 365, storage='separate-container',
                  detector='jdbc-55000', targets='unassessed', confirmed=2, retained=1, missing=1, freshRows=1,

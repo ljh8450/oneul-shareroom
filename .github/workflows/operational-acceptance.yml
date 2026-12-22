@@ -25,7 +25,8 @@ jobs:
       group: operational-${{ github.event_name }}-${{ github.ref }}-${{ matrix.drill }}
       cancel-in-progress: ${{ matrix.drill != 'delivery' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Include runner setup and seeding outside the 30-minute restore objective.
+    timeout-minutes: ${{ startsWith(matrix.drill, 'restore-') && 45 || 25 }}
     strategy:
       fail-fast: false
       matrix:
