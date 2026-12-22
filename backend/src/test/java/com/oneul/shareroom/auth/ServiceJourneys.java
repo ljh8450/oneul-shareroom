@@ -1,8 +1,8 @@
 package com.oneul.shareroom.auth;
 
 import java.util.*;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.JsonNode;
 
@@ -19,7 +19,7 @@ final class ServiceJourneys {
     private final List<Integer> owners = List.of(2,5,9,12,15,18,22,26,40,56,78,99);
     private final JdbcTemplate db;
     private final boolean hot;
-    private final AtomicBoolean delay;
+    private final AtomicReference<BurstObservation> nextProbe = new AtomicReference<>(BurstObservation.NONE);
     private final AtomicInteger created = new AtomicInteger(), chats = new AtomicInteger(),
             uploads = new AtomicInteger(), captures = new AtomicInteger(), generated = new AtomicInteger(),
             transfers = new AtomicInteger(), teamActions = new AtomicInteger(), focused = new AtomicInteger();
@@ -29,7 +29,7 @@ final class ServiceJourneys {
     ServiceJourneys(JdbcTemplate db, FixtureApi api, boolean hot, boolean recovery, List<Integer> fixed) throws Exception {
         this.db = db;
         this.hot = hot;
-        this.delay = new AtomicBoolean(recovery);
+        if (recovery) watchNext(BurstObservation.DELAY);
         baseTasks = size("personal_tasks");
         baseChats = size("team_chat_messages");
         baseFiles = size("file_assets");
@@ -63,6 +63,15 @@ final class ServiceJourneys {
 
     private int size(String table) {
         return db.queryForObject("SELECT count(*) FROM " + table,Integer.class);
+    }
+
+    void watchNext(BurstObservation observation) {
+        assertThat(observation.watchesSave()).isTrue();
+        assertThat(nextProbe.compareAndSet(BurstObservation.NONE, observation)).isTrue();
+    }
+
+    void verifyProbeConsumed() {
+        assertThat(nextProbe.get()).as("First text AI job in the event phase").isEqualTo(BurstObservation.NONE);
     }
 
     void verifyCommits() {
@@ -119,8 +128,9 @@ final class ServiceJourneys {
             teamJourney(serial,action,idempotency);
         } else if (card<98) {
             boolean voice = card==97;
-            boolean inject = !voice && delay.compareAndSet(true,false);
-            String memo = inject ? "응답 대기" : "synthetic";
+            var probe = voice ? BurstObservation.NONE : nextProbe.getAndSet(BurstObservation.NONE);
+            boolean delayed = probe == BurstObservation.DELAY || probe == BurstObservation.SMOKE;
+            String memo = delayed ? "응답 대기" : "synthetic";
             String body = voice ? """
                     {"kind":"PERSONAL_AUDIO","audio":"data:audio/webm;base64,AQID","externalConsent":true}
                     """ : "{\"kind\":\"PERSONAL_PLAN\",\"text\":\""+memo+"\",\"externalConsent\":true}";
@@ -131,16 +141,20 @@ final class ServiceJourneys {
             for (int i=0;i<90;i++) {
                 Thread.sleep(500);
                 String status=user.get("ai.status",path+"/status").get("status").asString();
-                if (inject && status.equals("RUNNING") && during==0) {
+                assertThat(status).isIn("PENDING","RUNNING","REVIEW");
+                // The undelayed control can already be in REVIEW at the first poll.
+                if (during==0 && (probe == BurstObservation.PROBE || (delayed && status.equals("RUNNING")))) {
                     during=editTask(user,n,4,serial,"probe.during");
-                    assertThat(user.get("ai.status",path+"/status").get("status").asString()).isEqualTo("RUNNING");
+                    if (delayed)
+                        assertThat(user.get("ai.status",path+"/status").get("status").asString()).isEqualTo("RUNNING");
                 }
                 if (status.equals("REVIEW")) {
-                    if (inject) {
+                    if (probe.watchesSave()) {
                         double wait=(System.nanoTime()-accepted)/1e6;
-                        assertThat(wait).isGreaterThanOrEqualTo(9000);
+                        if (delayed) assertThat(wait).isGreaterThanOrEqualTo(9000);
                         assertThat(during).isPositive();
                         double after=editTask(user,n,4,serial+1,"probe.after");
+                        assertThat(after).isPositive();
                         System.out.printf(Locale.ROOT,"RECOVERY waitMs=%.3f duringSaveReadMs=%.3f afterSaveReadMs=%.3f%n",
                                 wait,during,after);
                     }
@@ -148,7 +162,6 @@ final class ServiceJourneys {
                     transfers.addAndGet(voice ? 2 : 1);
                     return;
                 }
-                assertThat(status).isIn("PENDING","RUNNING");
             }
             throw new AssertionError("AI mock processing exceeded deadline");
         } else {

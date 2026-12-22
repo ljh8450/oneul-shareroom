@@ -1,0 +1,77 @@
+name: Synthetic recovery comparisons
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/reliability-recovery.yml'
+      - 'scripts/reliability/observe*.mjs'
+      - 'scripts/reliability/recovery*.py'
+      - 'scripts/reliability/qualify.mjs'
+      - 'backend/src/test/java/com/oneul/shareroom/auth/BurstObservation*.java'
+      - 'backend/src/test/java/com/oneul/shareroom/auth/ReliabilityLoad.java'
+      - 'backend/src/test/java/com/oneul/shareroom/auth/ServiceJourneys.java'
+      - 'backend/src/test/java/com/oneul/shareroom/auth/ServiceReliabilityTest.java'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recovery-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  baseline:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    name: ${{ matrix.trial }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 155 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: ${{ fromJSON(github.event_name == 'pull_request' && '["smoke"]' || '["baseline-1","baseline-2","baseline-3"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+      - name: Exercise the measurement gates
+        run: |
+          python3 -B scripts/reliability/recovery-test.py
+          node --test scripts/reliability/observe.test.mjs scripts/reliability/qualify.test.mjs
+      - name: Check a disposable database
+        env:
+          MODE: ${{ github.event_name == 'pull_request' && 'smoke' || 'baseline' }}
+        run: python3 -B scripts/reliability/recovery.py "$MODE"
+
+  compare:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: baseline
+    name: ${{ matrix.profile }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.profile == 'soak' && 155 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [soak, plain, surge, probe, delay]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+      - name: Capture and check an independent observation
+        env:
+          MODE: ${{ matrix.profile }}
+        run: python3 -B scripts/reliability/recovery.py "$MODE"

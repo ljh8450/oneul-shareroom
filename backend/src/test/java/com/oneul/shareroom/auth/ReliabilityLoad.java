@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 final class ReliabilityLoad {
     private static final int SECOND = 1_000_000_000;
     private final String mode;
+    private final BurstObservation observation;
     private final int rate;
     private final int clients;
     private final int measurement;
@@ -33,10 +34,11 @@ final class ReliabilityLoad {
     private final AtomicInteger counter = new AtomicInteger();
     private final Map<Integer,List<Integer>> decks = new ConcurrentHashMap<>();
 
-    ReliabilityLoad(String mode, JdbcTemplate db, FixtureApi api) {
+    ReliabilityLoad(String mode, JdbcTemplate db, FixtureApi api, BurstObservation observation) {
         this.db = db;
         this.api = api;
         this.mode = mode;
+        this.observation = observation;
         var env = System.getenv();
         String focus = env.getOrDefault("SR_FOCUS","spread");
         assertThat(focus).isIn("spread","hot");
@@ -64,8 +66,9 @@ final class ReliabilityLoad {
         String revision=System.getenv().getOrDefault("SR_REVISION",System.getenv().getOrDefault("GITHUB_SHA","unknown"));
         if (!revision.matches("[a-f0-9]{40}|[a-f0-9]{64}|unknown"))
             throw new IllegalArgumentException("Expected a source revision hash");
-        System.out.printf("LOAD start=%s mode=%s focus=%s clients=%d startsPerMin=%d revision=%s%n",
-                Instant.now(),mode,hot?"hot":"spread",clients,clients==0?rate:0,revision);
+        String variant = observation == BurstObservation.NONE ? "" : " observation=" + observation.name().toLowerCase(Locale.ROOT);
+        System.out.printf("LOAD start=%s mode=%s focus=%s clients=%d startsPerMin=%d revision=%s%s%n",
+                Instant.now(),mode,hot?"hot":"spread",clients,clients==0?rate:0,revision,variant);
         var journeys = new ServiceJourneys(db,api,hot,mode.equals("recovery"),deck.actors());
         try (var observer=DriverManager.getConnection(DB.getJdbcUrl(),DB.getUsername(),DB.getPassword())) {
             switch (mode) {
@@ -76,9 +79,11 @@ final class ReliabilityLoad {
                     }
                 }
                 case "burst" -> {
-                    phase(journeys,observer,"before",300,rate);
-                    phase(journeys,observer,"burst",60,rate==30?120:300);
-                    phase(journeys,observer,"after",300,rate);
+                    phase(journeys,observer,"before",observation.flankSeconds(),rate);
+                    if (observation.watchesSave()) journeys.watchNext(observation);
+                    phase(journeys,observer,"burst",observation.eventSeconds(),observation.eventRate(rate));
+                    journeys.verifyProbeConsumed();
+                    phase(journeys,observer,"after",observation.flankSeconds(),rate);
                 }
                 case "steady","soak","focused" -> {
                     phase(journeys,observer,"warmup",120,rate);
@@ -152,7 +157,7 @@ final class ReliabilityLoad {
                 } catch (Throwable e) {
                     failure.compareAndSet(null,e);
                 }
-            },0,10,TimeUnit.SECONDS);
+            },0,observation == BurstObservation.NONE ? 10 : 1,TimeUnit.SECONDS);
             if (clients>0) {
                 for (int i=0;i<clients;i++) {
                     int lane=i;
@@ -226,7 +231,7 @@ final class ReliabilityLoad {
         result.put("dropped",missed.get());
         result.put("lateOver100ms",delayed.get());
         result.put("journeys",new TreeMap<>(actions));
-        result.put("http",stats.report());
+        result.put("http",stats.report(observation != BurstObservation.NONE || mode.equals("steady") || mode.equals("soak")));
         result.put("scheduledSeconds",seconds);
         result.put("stop",failure.get()==null?"none":failure.get().getClass().getSimpleName());
         System.out.println("RESULT "+api.json.writeValueAsString(result));
@@ -272,7 +277,7 @@ final class ReliabilityLoad {
         }
     }
 
-    private static final class Stats implements FixtureApi.Observer {
+    static final class Stats implements FixtureApi.Observer {
         private final Map<String,List<Long>> durations=new TreeMap<>();
         private final Map<String,Long> bytes=new TreeMap<>();
         private final Map<String,Integer> responses=new TreeMap<>();
@@ -283,7 +288,7 @@ final class ReliabilityLoad {
             bytes.merge(route,(long)size,Long::sum);
             if(status>=200 && status<300) {
                 durations.computeIfAbsent(route,k->new ArrayList<>()).add(nanos);
-                if(route.startsWith("prep.")||route.equals("task.create")||route.equals("task.edit")) {
+                if (isSave(route)) {
                     saves.incrementAndGet();
                     if (nanos>SECOND) slow.incrementAndGet();
                 }
@@ -298,12 +303,18 @@ final class ReliabilityLoad {
             }
         }
 
-        synchronized Map<String,Object> report() {
+        private static boolean isSave(String route) {
+            return route.startsWith("prep.") || route.equals("task.create") || route.equals("task.edit");
+        }
+
+        synchronized Map<String,Object> report(boolean includeSaves) {
             var timings=new TreeMap<String,Object>();
             var groups=new TreeMap<String,List<Long>>(durations);
             durations.forEach((name,values) -> {
                 String aggregate=name.replaceFirst("\\.(hot|other|large|medium|ordinary)$","");
                 if (!name.equals(aggregate)) groups.computeIfAbsent(aggregate,k -> new ArrayList<>()).addAll(values);
+                // Pool raw 2xx samples once, excluding control probes and derived route groups.
+                if (includeSaves && isSave(name)) groups.computeIfAbsent("save",k -> new ArrayList<>()).addAll(values);
             });
             groups.forEach((name,values) -> {
                 values.sort(Long::compare);

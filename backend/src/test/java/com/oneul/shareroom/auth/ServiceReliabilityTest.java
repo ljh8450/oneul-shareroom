@@ -74,6 +74,7 @@ class ServiceReliabilityTest {
     @Test
     void verifySyntheticWorkload() throws Exception {
         String mode = System.getenv().getOrDefault("SHAREROOM_RELIABILITY", "small");
+        var observation = BurstObservation.from(System.getenv());
         assertThat(DB.getHost()).isIn("localhost","127.0.0.1");
         assertThat(db.queryForObject("SELECT current_database()",String.class)).isEqualTo("oneul_synthetic");
         try (var connection = db.getDataSource().getConnection()) {
@@ -102,7 +103,7 @@ class ServiceReliabilityTest {
             if (mode.equals("shape")) ReliabilityInbox.compare(db,api);
             if (mode.equals("daily")||mode.equals("aged")) RetentionComparison.run(db,tx,api,days);
             if (List.of("sanity","steady","burst","soak","recovery","streams","focused").contains(mode))
-                new ReliabilityLoad(mode,db,api).run();
+                new ReliabilityLoad(mode,db,api,observation).run();
             if (blocks>0) {
                 System.out.println("STORAGE " + json.writeValueAsString(db.queryForList("""
                         SELECT relname, n_live_tup, pg_table_size(relid) AS table_bytes,
