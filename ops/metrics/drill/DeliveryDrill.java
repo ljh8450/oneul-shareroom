@@ -109,13 +109,18 @@ public final class DeliveryDrill {
                     """) == 1);
             require(HealthMonitor.healthy(URI.create("http://app:8080/actuator/health"), client, json));
 
-            phase = "assignment";
+            phase = "receiver-start";
             try (var receiver = new LocalOnCall(incident, store, client, json, clock)) {
-                require(receiver.deliver() && receiver.assignments() == 1);
+                phase = "initial-claim";
+                require(receiver.deliver());
+                phase = "receiver-accepted";
+                require(receiver.assignments() == 1);
+                phase = "issue-link";
                 View linked = store.get(incident);
                 require(linked.state() == State.LINKED && linked.errorCode() == null && linked.githubNumber() == 77L
                         && linked.attemptCount() == 1 && linked.recoveredAt() == null);
                 record("assignedMs");
+                phase = "alert-still-firing";
                 require(query(BACKLOG) == 1 && query(FIRING) == 1 && confirmations.get() == 0);
                 phase = "mock-push";
                 int accepted = event.release();

@@ -134,3 +134,9 @@ docker run --rm --pull=never --network=none --entrypoint /bin/promtool \
 ```
 
 각 실행 직후 JUnit XML 표준 출력에서 `DISPATCH`·`SCHEDULER`·`PERIODIC`·`SAVE`·`COLLECTOR`·`REPLACEMENT`·`EXPIRED` 접두사의 결과를 추출한다. 다음 실행 전 필요한 요약만 저장한다.
+
+## 릴레이 최초 선점과 시각 정밀도 · #235
+
+새 환경의 첫 처리에서 `incident_relay_gate.not_before`를 현재 시각으로 초기화한다. Java의 나노초를 그대로 쓰면 PostgreSQL에서 다음 마이크로초로 반올림돼 방금 생성한 제한보다 현재 시각이 이르다고 판단할 수 있다. 릴레이의 평시 확인 간격은 2초다. 최초 삽입 시각만 마이크로초로 내린다. 다른 작업자가 먼저 생성한 행, 공급자 대기 기한, 기존 잠금과 재시도 정책은 유지한다.
+
+`IncidentRelayIntegrationTest`는 원래 시각의 저장·재조회 결과가 1ns 미래가 되는 조건을 PostgreSQL에서 먼저 대조한다. 첫 선점 성공과 이중 선점 차단, 기존 제한 1ns 전의 거절과 정각 재개를 확인한다. 리허설은 수신기 기동·최초 선점·모의 수신·이슈 연결·경보 지속을 각각 다른 단계명으로 보고한다. 과거의 `assignment` 한 줄만으로 당시 실패 원인을 확정할 수 없다.

@@ -13,6 +13,7 @@ on:
       - 'scripts/reliability/acceptance*.py'
       - 'ops/usage/**'
       - 'ops/metrics/**'
+      - 'backend/src/main/java/com/oneul/shareroom/incident/IncidentStore.java'
 
 permissions:
   contents: read
@@ -23,7 +24,7 @@ jobs:
     name: ${{ matrix.drill }}
     concurrency:
       group: operational-${{ github.event_name }}-${{ github.ref }}-${{ matrix.drill }}
-      cancel-in-progress: ${{ matrix.drill != 'delivery' }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     # Include runner setup and seeding outside the 30-minute restore objective.
     timeout-minutes: ${{ startsWith(matrix.drill, 'restore-') && 45 || 25 }}
