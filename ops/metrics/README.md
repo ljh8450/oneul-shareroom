@@ -49,7 +49,24 @@ Prometheus와 PostgreSQL은 Compose 내부망에 있고 호스트 포트를 게�
 | 발송 적체 | 대기 중인 발송의 최장 지연이 300초 이상이고 앱 수집이 정상인 상태가 2분 지속 | 30초 유지 구간 뒤 Alertmanager가 resolved를 전달한다. 릴레이는 모든 앱이 수집되고 각 앱의 다섯 큐가 유효하며 최장 지연이 300초 미만일 때에만 복구한다. |
 | 앱 중단 | 격리·일반 환경은 60초 간격으로 연속 3회 실패. 파일럿 기본값은 콜드 스타트 여유를 위해 연속 5회 실패 | `/actuator/health`의 `200 UP`을 연속 2회 확인한다. |
 
-리허설의 담당자 통지는 합성 GitHub 수신기에 보내 검증한다. 실제 환경에서 지정 담당자가 받은 시각과 장애 상세를 연 시각은 파일럿 운영 인수 때 별도로 기록한다. [Alertmanager 웹훅 설정](https://prometheus.io/docs/alerting/latest/configuration/#webhook_config) · [GitHub 장애 이슈 연동](../../docs/incident-relay.md)
+`verify-alerts.mjs`는 공지 적체와 앱 중단의 이력을 확인한다. GitHub 담당자 할당은 아래 별도 시험에서 확인한다. 실제 담당자가 받은 시각과 장애 상세를 연 시각은 운영 인수 때 별도로 기록한다. [Alertmanager 웹훅 설정](https://prometheus.io/docs/alerting/latest/configuration/#webhook_config) · [GitHub 장애 이슈 연동](../../docs/incident-relay.md)
+
+## 친구 요청 한 건의 적체부터 해소까지
+
+Linux의 로컬 Docker 소켓, Compose 2.24.4 이상, JDK 25와 Node.js 24에서 저장소 루트의 두 명령을 실행한다. Gradle 의존성과 기존 Compose에서 지정한 PostgreSQL, Temurin, Prometheus, Alertmanager 이미지가 필요하다. 실제 경보 시간을 기다리므로 빌드·다운로드 외에 약 10분이 걸린다.
+
+```sh
+node --test ops/metrics/drill.test.mjs
+node ops/metrics/drill.mjs
+```
+
+[실행기](drill.mjs)가 매번 별도 프로젝트와 임시 인증 파일을 만든다. [시험용 Compose 설정](compose.drill.yaml)으로 앱의 호스트 포트와 외부망을 제거하고 Grafana를 제외한다. DB와 릴레이는 내부망에서만 동작한다. 실제 수신 주소나 저장소, 운영 인증 파일을 지정하는 옵션은 없다. 종료 시 이 프로젝트의 컨테이너·볼륨과 임시 인증 파일을 정리한다.
+
+[검증 코드](drill/DeliveryDrill.java)는 V48 친구 요청 트리거가 만든 기기 대기 1건을 기존 15초 수집·평가 주기와 [발송 규칙](push.rules.yml)으로 관찰한다. Prometheus가 경보를 발령하면 Alertmanager가 인증한 웹훅으로 릴레이에 전달한다. 제품의 이슈 등록 코드가 [로컬 수신기](drill/LocalOnCall.java)에 같은 사건을 한 번 할당해야 한다. 그 뒤 [상호작용 작업자](drill/InteractionFixture.java)를 두 번 순회한다. Web Push 전송기는 메모리에서만 201을 응답하며 이때 한 번만 접수돼야 한다. 다섯 큐가 정상으로 관측된 뒤에도 잠시 경보가 유지되고, Alertmanager의 해소 통지가 도착하면 릴레이가 Prometheus에서 최신 상태를 확인하고 원래 사건에 복구를 기록한다.
+
+성공하면 `DELIVERY_DRILL` 뒤에 JSON 한 줄을 출력한다. `incidents`, `assignments`, `mockPushAccepted`, `resolved`는 모두 1이고 `sameIncident`는 참이어야 한다. `queuedMs`, `pendingMs`, `firingMs`, `detectedMs`, `assignedMs`, `acceptedMs`, `clearMs`, `resolvedMs`는 친구 요청을 넣기 직전부터 각 단계를 확인할 때까지의 누적 밀리초다. 2초 간격의 조회와 수집 주기가 포함된다. 응답 본문·ID·토큰은 출력하지 않는다. 실패하면 `DELIVERY_DRILL_FAILED`와 단계명으로 중단한다.
+
+`operatorReceived=false`는 실제 담당자 검수가 미실행임을 뜻한다. `resolved`는 Alertmanager에서 릴레이로 온 해소 통지와 DB 이력으로 판정한다. 이슈의 자동 종료나 담당자에게 복구 메시지가 전달됐다는 뜻은 없다. [기기 재등록과 운영 확인](../../docs/reliability/delivery.md#e12-개인-알림의-기기-재등록)을 별도로 따른다.
 
 ## 파일럿 운영
 

@@ -1,0 +1,90 @@
+name: Operational acceptance drills
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/operational-acceptance.yml'
+      - 'backend/src/test/**/IsolatedRecovery.java'
+      - 'backend/src/test/**/RecoveryTimeline*.java'
+      - 'backend/src/test/**/MeetingMediaLeaseBoundaryTest.java'
+      - 'backend/src/test/**/UsageObservationTest.java'
+      - 'scripts/call-recovery-smoke.mjs'
+      - 'scripts/reliability/acceptance.py'
+      - 'ops/usage/**'
+      - 'ops/metrics/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: operational-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drill:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    name: ${{ matrix.drill }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        drill: [delivery, restore-daily, restore-aged, calls, usage]
+    env:
+      DRILL: ${{ matrix.drill }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+      - name: Exercise the complete local alert route
+        if: matrix.drill == 'delivery'
+        run: |
+          node --test ops/metrics/drill.test.mjs
+          node ops/metrics/drill.mjs
+      - name: Prepare a local Chrome with synthetic media
+        if: matrix.drill == 'calls'
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          npm install --prefix "$RUNNER_TEMP/calls" --ignore-scripts --no-save --no-audit --no-fund playwright-core@1.65.1
+          echo "SHAREROOM_CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          echo "SHAREROOM_PLAYWRIGHT_MODULE=$RUNNER_TEMP/calls/node_modules/playwright-core/index.mjs" >> "$GITHUB_ENV"
+      - name: Recover from simultaneous tabs, stale leases and lost connectivity
+        if: matrix.drill == 'calls'
+        working-directory: backend
+        env:
+          SHAREROOM_TEAM_BROWSER_SMOKE: ${{ github.workspace }}/scripts/call-recovery-smoke.mjs
+          SHAREROOM_CALL_SUMMARY_FILE: ${{ runner.temp }}/calls.txt
+          SHAREROOM_MEDIA_SMOKE: '1'
+          SHAREROOM_MEDIA_STUN_URLS: ''
+          SHAREROOM_MEDIA_TURN_URLS: ''
+          SHAREROOM_MEDIA_TURN_SECRET: ''
+          SHAREROOM_MEDIA_RELAY_ONLY: 'false'
+          SHAREROOM_AI_WORKER_ENABLED: 'false'
+          SHAREROOM_AI_BASE_URL: 'http://127.0.0.1:1'
+        run: |
+          ./gradlew --no-daemon --console=plain --max-workers=1 -PfrontendDist="$GITHUB_WORKSPACE/frontend/dist" test \
+            --tests com.oneul.shareroom.meeting.live.application.MeetingMediaLeaseBoundaryTest \
+            --tests com.oneul.shareroom.auth.OidcSessionIntegrationTest.runsTeamAcceptanceInChromeWithMockOidcAndPostgres
+      - name: Recover into an independent disposable database
+        if: startsWith(matrix.drill, 'restore-')
+        working-directory: backend
+        env:
+          SHAREROOM_RELIABILITY: ${{ matrix.drill }}
+        run: ./gradlew --no-daemon --console=plain --max-workers=1 --rerun-tasks test --tests com.oneul.shareroom.auth.ServiceReliabilityTest
+      - name: Verify aggregate-only reporting against migrated PostgreSQL
+        if: matrix.drill == 'usage'
+        working-directory: backend
+        run: ./gradlew --no-daemon --console=plain --max-workers=1 test --tests com.oneul.shareroom.auth.UsageObservationTest
+      - name: Check the evidence and report only synthetic observations
+        if: always() && matrix.drill != 'delivery'
+        run: python3 -B scripts/reliability/acceptance.py "$DRILL" "$RUNNER_TEMP/calls.txt"

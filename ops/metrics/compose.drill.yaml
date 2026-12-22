@@ -1,0 +1,32 @@
+# Final overlay on compose.yaml + compose.alerts.yaml. No routes to the host or the internet.
+services:
+  app:
+    networks: !override [metrics]
+    ports: !reset []
+    environment:
+      SHAREROOM_AI_WORKER_ENABLED: "false"
+      SHAREROOM_AI_BASE_URL: http://127.0.0.1:1
+  grafana:
+    profiles: [unused]
+  relay:
+    command:
+      - java
+      - -Dloader.path=/drill/
+      - -Dloader.main=com.oneul.shareroom.incident.DeliveryDrill
+      - -cp
+      - /app/shareroom.jar
+      - org.springframework.boot.loader.launch.PropertiesLauncher
+    volumes:
+      - type: bind
+        source: ../../backend/build/delivery-drill
+        target: /drill
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      app:
+        condition: service_started
+      alertmanager:
+        condition: service_started
+      prometheus:
+        condition: service_started

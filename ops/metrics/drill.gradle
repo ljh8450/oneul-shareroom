@@ -1,0 +1,12 @@
+// Keep the isolated receiver and local transport outside the application JAR.
+allprojects {
+    plugins.withId('java') {
+        tasks.register('compileDeliveryDrill', JavaCompile) {
+            dependsOn 'classes'
+            source = fileTree('../ops/metrics/drill') { include '**/*.java' }
+            classpath = sourceSets.main.output + configurations.compileClasspath
+            destinationDirectory.set(layout.buildDirectory.dir('delivery-drill'))
+            options.encoding = 'UTF-8'
+        }
+    }
+}
