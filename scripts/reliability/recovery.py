@@ -43,7 +43,37 @@ def report(folder):
                      if line.strip().startswith(PREFIXES))
 
 
+def build_state(path, code):
+    """Report only fixed labels, never Gradle's text, dependency names, URLs or paths."""
+    task = signal = "unknown"
+    tasks = {"compileJava", "processResources", "classes", "compileTestJava",
+             "processTestResources", "testClasses", "test"}
+    signals = (("SocketTimeoutException", "timeout"), ("Read timed out", "timeout"),
+               ("Could not resolve all", "resolution"), ("Could not download", "download"),
+               (".java:", "compiler"), ("daemon disappeared unexpectedly", "daemon"),
+               ("OutOfMemoryError", "memory"))
+    if path.is_file():
+        with path.open(encoding="utf8", errors="replace") as stream:
+            for line in stream:
+                match = re.match(r"^> Task :([a-zA-Z]+)(?:\s|$)", line)
+                if match and match[1] in tasks:
+                    task = match[1]
+                if signal == "unknown":
+                    for marker, label in signals:
+                        if marker in line and (label != "compiler" or ": error:" in line):
+                            signal = label
+                            break
+    return {"lastTask": task, "signal": signal, "exitCode": code}
+
+
 def interrupted(folder):
+    try:
+        return partial_counts(folder)
+    except (ET.ParseError, OSError, ValueError, TypeError, AttributeError, LookupError):
+        return {"measurements": "unreadable"}
+
+
+def partial_counts(folder):
     """Keep partial, non-identifying counts when the normal success gate cannot run."""
     files = list(folder.glob("TEST-*.xml"))
     if len(files) != 1:
@@ -51,7 +81,7 @@ def interrupted(folder):
     suite = ET.parse(files[0]).getroot()
     summary = {"phases": [], "queue": "unmeasured"}
     trace = suite.findtext(".//failure", "")
-    found = re.search(r"(ServiceJourneys|ServiceReliabilityTest|ReliabilityLoad|FixtureApi)\.java:(\d+)", trace)
+    found = re.search(r"(ServiceJourneys|ServiceReliabilityTest|ReliabilityLoad|FixtureApi)\.java:([0-9]{1,5})\b", trace)
     if found:
         summary["location"] = found.group(1) + ":" + found.group(2)
     for line in suite.findtext("system-out", "").splitlines():
@@ -59,6 +89,8 @@ def interrupted(folder):
         if token not in ("RESULT", "BACKLOG"):
             continue
         row = json.loads(body)
+        if not isinstance(row, dict):
+            raise ValueError("Missing aggregate")
         if token == "RESULT":
             phase = {k: v for k, v in row.items() if k in
                      ("planned", "started", "completed", "unstarted", "dropped", "lateOver100ms")
@@ -99,31 +131,52 @@ def execute(env, path):
                     build.kill()
                     raise RuntimeError("Host memory below the trial floor")
     print("MIN_AVAILABLE_KIB", low, flush=True)
-    if code or not any(line.startswith("BUILD SUCCESSFUL") for line in path.read_text(
-            encoding="utf8", errors="replace").splitlines()):
-        raise RuntimeError("Gradle did not complete a successful trial")
+    return code
 
 
 def main(mode):
     sha = os.environ["GITHUB_SHA"]
     config = settings(mode, sha)
-    actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT,
+                                     stderr=subprocess.PIPE, text=True).strip()
     if actual != sha or any(key.startswith("SR_") for key in os.environ):
         raise ValueError("Revision mismatch or inherited test settings")
     with tempfile.TemporaryDirectory() as name:
         build = Path(name) / "build.log"
         folder = ROOT / "backend/build/test-results/test"
+        if any(folder.glob("TEST-*.xml")):
+            raise ValueError("Expected a clean runner")
+        code = None
+        stage = "gradle"
         try:
-            execute({**os.environ, **config}, build)
+            code = execute({**os.environ, **config}, build)
+            if code or not any(line.startswith("BUILD SUCCESSFUL") for line in build.read_text(
+                    encoding="utf8", errors="replace").splitlines()):
+                raise RuntimeError("Gradle did not complete a successful trial")
+            stage = "junit"
             body = report(folder)
-        except (RuntimeError, ValueError):
-            print("INTERRUPTED", json.dumps(interrupted(folder)), flush=True)
+            stage = "observation"
+            summary = Path(name) / "measurements.txt"
+            summary.write_text(body + "\nBUILD SUCCESSFUL\n", encoding="utf8")
+            subprocess.run(["node", "scripts/reliability/observe.mjs", mode, str(summary)],
+                           cwd=ROOT, check=True)
+        except (RuntimeError, ValueError, ET.ParseError, LookupError, OSError, subprocess.CalledProcessError):
+            record = interrupted(folder)
+            record["stage"] = stage
+            record["build"] = build_state(build, code)
+            print("INTERRUPTED", json.dumps(record), flush=True)
             raise
-        summary = Path(name) / "measurements.txt"
-        summary.write_text(body + "\nBUILD SUCCESSFUL\n", encoding="utf8")
-        subprocess.run(["node", "scripts/reliability/observe.mjs", mode, str(summary)],
-                       cwd=ROOT, check=True)
+
+
+def cli():
+    try:
+        main(sys.argv[1])
+    except Exception:
+        # Exception messages may contain raw XML, Git arguments or request data.
+        print("Isolated recovery trial failed", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    sys.exit(cli())
