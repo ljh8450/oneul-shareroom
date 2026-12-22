@@ -44,6 +44,23 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.22.3'
+      - name: Prepare dependencies with bounded backoff on Maven throttling
+        working-directory: backend
+        run: |
+          args=(testClasses bootJar)
+          if [[ "$DRILL" == delivery ]]; then
+            args=(-I ../ops/metrics/drill.gradle bootJar compileDeliveryDrill)
+          fi
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon --max-workers=1 --console=plain "${args[@]}" > "$RUNNER_TEMP/deps.log" 2>&1; then
+              break
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -q 'Received status code 429' "$RUNNER_TEMP/deps.log"; then
+              tail -n 50 "$RUNNER_TEMP/deps.log"
+              exit 1
+            fi
+            sleep "$((30 * attempt))"
+          done
       - name: Exercise the complete local alert route
         if: matrix.drill == 'delivery'
         run: |

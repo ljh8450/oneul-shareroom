@@ -23,15 +23,22 @@ async function exercise(browser, origin, oidc) {
     await context.addCookies([{ name: 'sr_analytics_v1', value: 'no', url: origin }]);
     await context.route(url => url.origin !== origin && url.origin !== oidc, route => route.abort());
     const page = await context.newPage();
-    await page.route(url => url.origin === oidc && url.pathname === '/authorize', route => {
-      const url = new URL(route.request().url());
-      if (url.searchParams.get('redirect_uri') !== origin + '/login/oauth2/code/google') return route.abort();
-      url.searchParams.set('fixture_account', account);
-      return route.continue({ url: url.href });
-    });
-    await page.goto(origin + '/teams');
-    await page.getByRole('link', { name: 'Google로 로그인' }).click();
-    await page.getByRole('heading', { name: '내 팀', exact: true }).waitFor();
+    // Use this context's real cookie jar. HTTP redirects are not guaranteed to trigger
+    // a second Playwright route. Select the synthetic account before following /authorize.
+    const redirect = async (url, expected, pathname) => {
+      const response = await context.request.get(url, { maxRedirects: 0 });
+      assert.equal(response.status(), 302);
+      const next = new URL(response.headers().location, url);
+      assert.equal(next.origin, expected);
+      assert.equal(next.pathname, pathname);
+      return next;
+    };
+    const authorize = await redirect(origin + '/oauth2/authorization/google', oidc, '/authorize');
+    assert.equal(authorize.searchParams.get('redirect_uri'), origin + '/login/oauth2/code/google');
+    authorize.searchParams.set('fixture_account', account);
+    const callback = await redirect(authorize.href, origin, '/login/oauth2/code/google');
+    await redirect(callback.href, origin, '/');
+    assert.equal((await context.request.get(origin + '/api/me', { maxRedirects: 0 })).status(), 200);
     return page;
   }
 
@@ -311,7 +318,11 @@ async function main() {
 let line;
 try {
   line = 'CALL_RECOVERY ' + JSON.stringify(await main());
-} catch {
+} catch (error) {
+  // Keep CI diagnostics independent of account names, requests, URLs, tokens and media.
+  const lineNumber = /call-recovery-smoke\.mjs:(\d+):/.exec(error.stack ?? '')?.[1] ?? '0';
+  const failure = error.name === 'TimeoutError' ? 'timeout' : error.code === 'ERR_ASSERTION' ? 'assertion' : 'other';
+  console.log('CALL_DIAGNOSTIC ' + failure + ' line=' + lineNumber);
   line = 'CALL_FAILED ' + JSON.stringify({ step });
   process.exitCode = 1;
 }
