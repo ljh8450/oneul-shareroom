@@ -25,6 +25,24 @@ def publish(prefix, row):
     print(prefix, json.dumps(row, separators=(',', ':')))
 
 
+# Internal objectives agreed before the scored rehearsal. These do not establish a production SLO.
+RTO_US = 30 * 60 * 1_000_000
+RPO_US = 5 * 60 * 1_000_000
+
+
+def objective(t):
+    # The last retained transaction committed between request start and its 201 response.
+    low = t['outage'] - t['keptAck']
+    high = t['outage'] - t['keptStart']
+    write = t['newAck'] - t['detected']
+    read = t['readBack'] - t['detected']
+    require(0 <= low <= high and 0 <= write <= read, 'Inconsistent recovery times')
+    return dict(scope='synthetic-markers', production='unassessed', targetWriteUs=RTO_US,
+                targetLossUs=RPO_US, writeUs=write, readBackUs=read, lowUs=low, highUs=high,
+                writeWithin=write <= RTO_US, readWithin=read <= RTO_US,
+                window='outside' if low > RPO_US else 'within' if high <= RPO_US else 'uncertain')
+
+
 def restore(lines, blocks):
     [row] = evidence(lines, 'RECOVERY_BOUNDARY', 1)
     fixed = dict(schema=1, blocks=blocks, days=90 if blocks == 1 else 365, storage='separate-container',
@@ -40,6 +58,10 @@ def restore(lines, blocks):
     require(all(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z', row['utc'][s])
                 for s in steps), 'Missing UTC observation')
     publish('RECOVERY_BOUNDARY', {**fixed, **{key: {s: row[key][s] for s in steps} for key in ['elapsedUs', 'utc']}})
+    result = objective(row['elapsedUs'])
+    publish('RECOVERY_OBJECTIVE', result)
+    require(result['writeWithin'] and result['readWithin'] and result['window'] == 'within',
+            'Synthetic marker interval exceeds or crosses an internal objective')
 
 
 def calls(lines, browser):

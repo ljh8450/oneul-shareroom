@@ -10,21 +10,20 @@ on:
       - 'backend/src/test/**/MeetingMediaLeaseBoundaryTest.java'
       - 'backend/src/test/**/UsageObservationTest.java'
       - 'scripts/call-recovery-smoke.mjs'
-      - 'scripts/reliability/acceptance.py'
+      - 'scripts/reliability/acceptance*.py'
       - 'ops/usage/**'
       - 'ops/metrics/**'
 
 permissions:
   contents: read
 
-concurrency:
-  group: operational-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   drill:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     name: ${{ matrix.drill }}
+    concurrency:
+      group: operational-${{ github.event_name }}-${{ github.ref }}-${{ matrix.drill }}
+      cancel-in-progress: ${{ matrix.drill != 'delivery' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -79,6 +78,8 @@ jobs:
         if: matrix.drill == 'calls'
         working-directory: backend
         env:
+          # Spring's test classpath has a stub static/index.html. Only this test serves the Vite build.
+          SPRING_WEB_RESOURCES_STATIC_LOCATIONS: file:${{ github.workspace }}/frontend/dist/
           SHAREROOM_TEAM_BROWSER_SMOKE: ${{ github.workspace }}/scripts/call-recovery-smoke.mjs
           SHAREROOM_CALL_SUMMARY_FILE: ${{ runner.temp }}/calls.txt
           SHAREROOM_MEDIA_SMOKE: '1'
@@ -89,9 +90,12 @@ jobs:
           SHAREROOM_AI_WORKER_ENABLED: 'false'
           SHAREROOM_AI_BASE_URL: 'http://127.0.0.1:1'
         run: |
-          ./gradlew --no-daemon --console=plain --max-workers=1 -PfrontendDist="$GITHUB_WORKSPACE/frontend/dist" test \
+          ./gradlew --no-daemon --console=plain --max-workers=1 test \
             --tests com.oneul.shareroom.meeting.live.application.MeetingMediaLeaseBoundaryTest \
             --tests com.oneul.shareroom.auth.OidcSessionIntegrationTest.runsTeamAcceptanceInChromeWithMockOidcAndPostgres
+      - name: Validate recovery time and commit boundaries before measurement
+        if: startsWith(matrix.drill, 'restore-')
+        run: python3 -B scripts/reliability/acceptance-test.py
       - name: Recover into an independent disposable database
         if: startsWith(matrix.drill, 'restore-')
         working-directory: backend

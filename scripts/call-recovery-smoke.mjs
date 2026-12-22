@@ -163,13 +163,17 @@ async function exercise(browser, origin, oidc) {
     await stopped(page);
   }
 
-  step = 'sleep';
   await first.clock.install();
   for (const page of [first, second, owner]) {
     await instrument(page, origin);
-    await page.goto(url);
+    step = 'document';
+    const document = await page.goto(url, { waitUntil: 'domcontentloaded' });
+    assert.equal(document.status(), 200);
+    assert.equal(await page.locator('script[type="module"][src]').count(), 1);
+    step = 'panel';
     await button(page, '통화 입장').waitFor();
   }
+  step = 'sleep';
   const asleep = await join(first);
   await enable(first, '카메라 켜기', '카메라 끄기');
   await watchCapture(first, 1);
@@ -178,7 +182,7 @@ async function exercise(browser, origin, oidc) {
   const count = req => { if (req.url().includes('/' + asleep.selfId + '/sync')) renewals++; };
   try {
     await delay(500);
-    await first.waitForLoadState('networkidle');
+    // LiveMeeting keeps an EventSource open. A fresh sync confirms the peer is still valid.
     await sync(second, asleep.selfId);
     first.on('request', count);
     await delay(21_000);

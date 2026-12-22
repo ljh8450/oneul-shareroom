@@ -38,16 +38,19 @@ DB 경계 시험은 폐기할 PostgreSQL 17.12에서 트랜잭션마다 설치�
 (cd backend && ./gradlew --no-daemon --rerun-tasks test \
   --tests com.oneul.shareroom.meeting.live.application.MeetingMediaLeaseBoundaryTest)
 
+export SPRING_WEB_RESOURCES_STATIC_LOCATIONS="file:$PWD/frontend/dist/"
 export SHAREROOM_TEAM_BROWSER_SMOKE="$PWD/scripts/call-recovery-smoke.mjs"
 export SHAREROOM_MEDIA_SMOKE=1
 export SHAREROOM_MEDIA_STUN_URLS='' SHAREROOM_MEDIA_TURN_URLS='' SHAREROOM_MEDIA_TURN_SECRET=''
 export SHAREROOM_MEDIA_RELAY_ONLY=false SHAREROOM_AI_WORKER_ENABLED=false
 export SHAREROOM_AI_BASE_URL=http://127.0.0.1:1
-(cd backend && ./gradlew --no-daemon --rerun-tasks -PfrontendDist="$PWD/../frontend/dist" test \
+(cd backend && ./gradlew --no-daemon --rerun-tasks test \
   --tests com.oneul.shareroom.auth.OidcSessionIntegrationTest.runsTeamAcceptanceInChromeWithMockOidcAndPostgres)
 ~~~
 
-두 실행에서 각각 JUnit 3건과 1건의 성공, 실패·제외 0건 및 집계 행을 모두 확인한다. 서버 시험은 `CALL_LEASE` 세 줄을 출력한다. [통화 전용 Chrome 시험](../../scripts/call-recovery-smoke.mjs)은 성공 시 `CALL_RECOVERY` 한 줄, 실패 시 `CALL_FAILED`와 단계명만 출력한다. `SHAREROOM_CALL_SUMMARY_FILE`을 지정하면 같은 줄을 해당 파일에 추가한다. 실행마다 새 경로를 쓴다. 원시 로그, 세션, 참가자 ID, 공유 권한 토큰과 미디어 신호 본문은 공개하지 않는다.
+기본 시험 리소스의 `static/index.html`은 빈 문서다. 이 브라우저 시험에만 위 빌드 경로를 지정하고 모듈 스크립트가 실제로 로드되는지 확인한다. 격리 OIDC의 리디렉션 경로와 브라우저별 세션을 먼저 대조한다. 화면에 유지되는 실시간 연결이 있어 모든 네트워크 요청의 종료를 기다리는 대신 서버의 동기화 결과로 유효한 연결을 확인한다.
+
+두 실행에서 각각 JUnit 3건과 1건의 성공, 실패·제외 0건 및 집계 행을 모두 확인한다. 서버 시험은 `CALL_LEASE` 세 줄을 출력한다. [통화 전용 Chrome 시험](../../scripts/call-recovery-smoke.mjs)은 성공 시 `CALL_RECOVERY` 한 줄, 실패 시 `CALL_FAILED`와 단계명, 오류 분류와 스크립트 줄 번호만 출력한다. `SHAREROOM_CALL_SUMMARY_FILE`을 지정하면 같은 줄을 해당 파일에 추가한다. 실행마다 새 경로를 쓴다. 원시 로그, 세션, 참가자 ID, 공유 권한 토큰과 미디어 신호 본문은 공개하지 않는다.
 
 - `replacementMs`는 새 탭 입장 확인 후 이전 탭의 가상 트랙 종료를 확인할 때까지의 시간이다. `offlineStopMs`는 오프라인 전환 요청부터 해당 트랙 종료 확인까지의 시간이다.
 - `revokeStopMs`와 `observerRemovedMs`는 제외 요청 시작부터 각각 발행자 트랙 종료, 관찰자의 참가자·화면·연결 정리까지의 시간이다. CSRF 확인과 API 왕복, UI 관찰이 포함된다. `newMembership`은 새 초대 수락에 따른 권한 재획득을 뜻한다.

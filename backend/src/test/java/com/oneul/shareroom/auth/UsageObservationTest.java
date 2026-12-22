@@ -49,7 +49,22 @@ class UsageObservationTest {
                     SELECT id,op,gen_random_uuid(),decode(repeat('00',32),'hex'),jsonb_build_array(id),
                            date_trunc('day',now(),'Asia/Seoul') + offset_seconds * interval '1 second'
                     FROM accounts JOIN fixture ON oidc_subject=who;
-                    INSERT INTO ai_api_days VALUES ((now() AT TIME ZONE 'Asia/Seoul')::date - 1,2);
+                    INSERT INTO file_assets(id,root_id,source_file_id,version,owner_id,kind,name,content_type,content,size,created_at)
+                    SELECT gen_random_uuid(),id,id,2,owner_id,kind,name,content_type,decode('0405','hex'),2,now()
+                    FROM file_assets WHERE version=1;
+                    INSERT INTO write_requests(actor_id,operation,request_key,request_hash,result_resource_ids,created_at)
+                    SELECT owner_id,'replaceFileVersion',gen_random_uuid(),decode(repeat('00',32),'hex'),
+                           jsonb_build_array(id),date_trunc('day',now(),'Asia/Seoul')-interval '1 second'
+                    FROM file_assets WHERE version=2;
+                    INSERT INTO friendships(id,sender,recipient,created_at,accepted_at)
+                    SELECT gen_random_uuid(),a.id,b.id,now()-interval '2 days',now()-interval '2 days'
+                    FROM accounts a CROSS JOIN accounts b WHERE a.oidc_subject='2' AND b.oidc_subject='1';
+                    INSERT INTO friend_chat_messages(id,friendship_id,author_id,body,created_at)
+                    SELECT sender,id,sender,'fixture',now()-interval '1 day' FROM friendships;
+                    INSERT INTO chat_attachments(file_id,friend_message_id,file_name,content_type,payload)
+                    SELECT gen_random_uuid(),id,'fixture','text/plain',decode('01020304','hex') FROM friend_chat_messages;
+                    UPDATE interaction_inbox SET happened_at=now()-interval '24 hours';
+                    INSERT INTO ai_api_days VALUES ((now() AT TIME ZONE 'Asia/Seoul')::date - 1,3);
                     INSERT INTO ai_api_features SELECT usage_day,'test','GENERATION',2 FROM ai_api_days;
                     INSERT INTO ai_call_attempts(id,usage_day,attempted_at,feature,operation,model,succeeded,input_tokens,output_tokens)
                     SELECT gen_random_uuid(),usage_day,now()-interval '24 hours','test','GENERATION','fixture',true,10,0
@@ -57,8 +72,13 @@ class UsageObservationTest {
                     INSERT INTO ai_call_attempts(id,usage_day,attempted_at,feature,operation,model)
                     SELECT gen_random_uuid(),usage_day,now()-interval '24 hours','test','GENERATION','fixture'
                     FROM ai_api_days;
+                    INSERT INTO ai_api_features SELECT usage_day,'test','TRANSCRIPTION',1 FROM ai_api_days;
+                    INSERT INTO ai_call_attempts(id,usage_day,attempted_at,feature,operation,model,succeeded,audio_seconds)
+                    SELECT gen_random_uuid(),usage_day,now()-interval '24 hours','test','TRANSCRIPTION','fixture',true,1.25
+                    FROM ai_api_days;
                     INSERT INTO interaction_inbox(account_id,kind,scope_id,event_id,happened_at)
-                    SELECT id,'FRIEND',id,gen_random_uuid(),now()-interval '24 hours' FROM accounts;
+                    SELECT id,'TEAM',gen_random_uuid(),gen_random_uuid(),now()-interval '24 hours'
+                    FROM accounts WHERE oidc_subject='2';
                     """);
             LocalDate today = db.queryForObject("SELECT (now() AT TIME ZONE 'Asia/Seoul')::date",LocalDate.class);
             connection.commit();
@@ -72,14 +92,16 @@ class UsageObservationTest {
             });
             check(rows,"ai_account_day",today.minusDays(7),1,2,2,2);
             check(rows,"chat_account_minute",today.minusDays(1),2,3,1,2);
-            check(rows,"file_account_minute_bytes",today.minusDays(1),1,3,3,3);
+            check(rows,"file_account_minute_bytes",today.minusDays(1),2,9,4,5);
             check(rows,"inbox_latest_recipient_minute",today.minusDays(1),2,2,1,1);
             var ai = read(db,"usage",today);
             assertThat(ai).hasSize(7);
             assertThat(ai.getFirst().get("tokens_out")).isNull();
-            for (String field : List.of("attempts","ledger_calls","feature_calls","generations"))
-                assertThat(count(ai.getLast(),field)).isEqualTo(2);
-            for (String field : List.of("incomplete","unknown_outcome"))
+            for (String field : List.of("attempts","ledger_calls","feature_calls"))
+                assertThat(count(ai.getLast(),field)).isEqualTo(3);
+            assertThat(count(ai.getLast(),"generations")).isEqualTo(2);
+            assertThat(ai.getLast().get("seconds")).isEqualTo(1.25);
+            for (String field : List.of("incomplete","unknown_outcome","transcriptions"))
                 assertThat(count(ai.getLast(),field)).isOne();
             assertThat(count(ai.getLast(),"tokens_out")).isZero();
             assertThat(count(ai.getLast(),"tokens_in")).isEqualTo(10);
