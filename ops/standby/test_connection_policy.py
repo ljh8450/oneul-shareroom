@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import connection_policy
+import offline_snapshot
 import subscribe
 
 
@@ -19,6 +20,42 @@ POOL = 'aws-0-ap-northeast-2.pooler.supabase.com'
 
 
 class ConnectionPolicyTest(unittest.TestCase):
+    def test_offline_owner_pins_target_and_authentication(self):
+        self.enterContext(patch('archive.windows_private'))
+        for host, role, auth, allowed in (
+            (B, 'postgres', 'scram-sha-256', True),
+            (POOL, 'postgres.'+REF_B, 'scram-sha-256', True),
+            (A, 'postgres', 'scram-sha-256', False),
+            (POOL, 'postgres.'+'c'*20, 'scram-sha-256', False),
+            (B, 'postgres', None, False),
+            (B, 'shareroom_migration', 'scram-sha-256', False),
+        ):
+            self.write_profile(self.profile(host=host,user=role,require_auth=auth))
+            if allowed:
+                env = offline_snapshot.profile_env(self.service,'lab',REF_A,REF_B)
+                self.assertNotIn('PGPASSWORD',env)
+            else:
+                with self.assertRaises((ValueError,offline_snapshot.archive.Refused)):
+                    offline_snapshot.profile_env(self.service,'lab',REF_A,REF_B)
+
+    def test_unconfirmed_rollback_cannot_start_stage(self):
+        env = {}
+        with (patch('offline_snapshot.profile_env', return_value=env),
+              patch('offline_snapshot.confirmed', side_effect=[True, False]),
+              patch('offline_snapshot.transfer', return_value='rolled-back') as execute):
+            with self.assertRaisesRegex(offline_snapshot.archive.Refused, 'rollback'):
+                offline_snapshot.sync_once(None,None,None,'lab',REF_A,REF_B,'example',
+                                           lambda _:None,apply=True)
+            execute.assert_called_once()
+            self.assertNotIn('PGPASSWORD',env)
+
+    def test_incomplete_or_unknown_data_is_rejected(self):
+        for contents in (b'', b'COPY shareroom_pilot.accounts (id) FROM stdin;\n1\n',
+                         b'COPY shareroom_pilot.unknown (id) FROM stdin;\n',
+                         b'COMMIT;\n', b'\\connect somewhere\n'):
+            with self.assertRaises(offline_snapshot.archive.Refused):
+                offline_snapshot.data_blocks(contents,b'fixture')
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
