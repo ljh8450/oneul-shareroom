@@ -17,6 +17,7 @@ DO $$
 DECLARE item record; floor_value bigint; observed bigint; sample jsonb; checked integer := 0;
 BEGIN
     IF current_setting('sr.fenced') <> 'on' OR current_setting('sr.reviewed') <> 'on' OR current_setting('sr.stopped') <> 'on'
+       OR sr_guard.b_fenced() IS NOT TRUE
        OR EXISTS (SELECT FROM pg_publication WHERE pubname='sr_v48_pub')
        OR NOT EXISTS (SELECT FROM pg_subscription s WHERE NOT s.subenabled AND s.subname='sr_v48_sub'
                       AND s.subdbid=(SELECT oid FROM pg_database WHERE datname=current_database())

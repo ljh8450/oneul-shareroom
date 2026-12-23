@@ -55,6 +55,11 @@ _standby_start() {
 _standby_migrations() {
     local root=backend/src/main/resources/db/migration version file
     local -a files
+    local -a versions=("$root"/V*.sql) repeatable=("$root"/R__*.sql)
+    if [[ ${#versions[@]} != 47 || ${#repeatable[@]} != 1 ]]; then
+        echo 'Review schema drift before running a V48-only standby rehearsal' >&2
+        return 1
+    fi
     # Matches ShareroomApplicationTest.appliesFlywayMigrationsToAnEmptyDatabase.
     # V19 was never part of this history. No synthetic Flyway ledger is created.
     for version in {1..18} {20..48}; do

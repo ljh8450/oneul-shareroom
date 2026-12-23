@@ -19,13 +19,19 @@
             printf 'ARCHIVE_DRILL {"status":"failed","step":"%s"}\n' "$step"
             exit 1
         fi
-        printf 'ARCHIVE_DRILL {"status":"ok","bytes":%s,"ledgerBytes":%s,"wrongKeyRejected":true,"tamperRejected":true,"restored":true,"productionAcceptance":"unassessed"}\n' "$bytes" "$ledger_bytes"
+        printf 'ARCHIVE_DRILL {"status":"ok","bytes":%s,"ledgerBytes":%s,"readOnlyFixture":true,"wrongKeyRejected":true,"tamperRejected":true,"restored":true,"productionAcceptance":"unassessed"}\n' "$bytes" "$ledger_bytes"
     }
     trap cleanup_archive EXIT
     [[ ${LAB_PASSWORD:-} =~ ^[0-9a-f]{64}$ && ${LAB_NET:-} =~ ^sr-lab-[0-9a-f]{20}-net$ ]]
     [[ $(docker network inspect -f '{{.Internal}}' "$LAB_NET") == true ]]
 
     # The build receives just this Dockerfile. No lab mounts, keys or database access.
+    step=reader
+    pga -c "CREATE ROLE sr_archive NOLOGIN; GRANT USAGE ON SCHEMA shareroom_pilot TO sr_archive"
+    pga -U shareroom_migration < ops/standby/backup-reader.sql
+    printf "ALTER ROLE sr_archive LOGIN PASSWORD '%s';\n" "$LAB_PASSWORD" | pga
+    pga -c "INSERT INTO data_export_revocations VALUES ('00000000-0000-4000-8000-000000000009',now())"
+    [[ $(pga -c "SELECT NOT has_table_privilege('sr_archive','personal_tasks','INSERT,UPDATE,DELETE')") == t ]]
     step=build
     image="sr-archive-$(openssl rand -hex 10)"
     docker build --quiet --tag "$image" - >/dev/null <<'DOCKERFILE'
@@ -59,11 +65,11 @@ DOCKERFILE
         docker exec -u postgres -i -w "$private" "$client" "$@"
     }
     # All connection files, identities, encrypted bundles and manifests stay in tmpfs.
-    printf 'primary:5432:shareroom:postgres:%s\n' "$LAB_PASSWORD" |
+    printf 'primary:5432:shareroom:sr_archive:%s\n' "$LAB_PASSWORD" |
         run_archive bash -ec 'umask 077; cat > pgpass'
     run_archive bash -euo pipefail -s <<'KEYS'
 umask 077
-printf '%s\n' '[lab]' host=primary port=5432 dbname=shareroom user=postgres sslmode=disable > service
+printf '%s\n' '[lab]' host=primary port=5432 dbname=shareroom user=sr_archive sslmode=disable > service
 mkdir vault
 age-keygen -o identity
 age-keygen -o unrelated
@@ -154,6 +160,7 @@ SET search_path = shareroom_pilot;
 SELECT current_database() = 'archive_restore'
    AND (SELECT count(*) = 1 FROM accounts)
    AND (SELECT count(*) = 1 FROM personal_tasks)
+   AND (SELECT count(*) = 1 FROM data_export_revocations)
    AND EXISTS (SELECT FROM accounts a JOIN personal_tasks t ON a.id=t.owner_id
                WHERE a.id='00000000-0000-4000-8000-000000000001'
                  AND t.id='00000000-0000-4000-8000-000000000002'

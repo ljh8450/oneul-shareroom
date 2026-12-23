@@ -53,6 +53,15 @@ expect_rejection 'wrong-side' sa -f /tmp/dr/subscriber.sql
 pgb -c 'CREATE TABLE shareroom_pilot.test_extra(id int PRIMARY KEY)'
 expect_rejection 'schema-change' sb -f /tmp/dr/subscriber.sql
 pgb -c 'DROP TABLE shareroom_pilot.test_extra'
+pgb -c "INSERT INTO data_export_revocations VALUES ('00000000-0000-4000-8000-000000000009',now())"
+expect_rejection 'nonempty-subscriber' sb -f /tmp/dr/subscriber.sql
+check "$(pgb -c 'SELECT count(*) FROM data_export_revocations')" 1 existing-preserved
+check "$(pgb -c 'SELECT count(*) FROM service_measurement')" 1 seed-preserved
+pgb -c "DELETE FROM data_export_revocations WHERE request_id='00000000-0000-4000-8000-000000000009'"
+pgb -c 'CREATE ROLE shareroom_runtime LOGIN'
+pgb -c 'GRANT USAGE ON SCHEMA shareroom_pilot TO shareroom_runtime; GRANT INSERT ON shareroom_pilot.personal_tasks TO shareroom_runtime'
+expect_rejection 'runtime-not-fenced' sb -f /tmp/dr/subscriber.sql
+pgb -c 'REVOKE INSERT ON shareroom_pilot.personal_tasks FROM shareroom_runtime; ALTER ROLE shareroom_runtime NOLOGIN'
 sb -f /tmp/dr/subscriber.sql
 pga -f /tmp/dr/admin-source.sql
 sa -f /tmp/dr/publisher.sql
@@ -69,7 +78,20 @@ check "$(pgb -c "SELECT title FROM personal_tasks")" standby-v1 initial-content
 check "$(pgb -c 'SELECT count(*) FROM service_measurement')" 1 singleton
 pulse_state() { sb -f /tmp/dr/status.sql | python3 -c 'import json,sys;print(json.load(sys.stdin)["state"])'; }
 check "$(pulse_state)" current heartbeat
-pga -f /tmp/dr/source-health.sql | python3 -c 'import sys,json;x=json.load(sys.stdin);assert x["active"] and not x["lost"] and x["slots"]==1 and x["publication_tables"]==117'
+pga -f /tmp/dr/source-health.sql | python3 -c 'import sys,json;x=json.load(sys.stdin);assert x["active"] and not x["lost"] and x["slots"]==1 and x["publication_tables"]==117 and x["publication_exact"]'
+# A heartbeat can advance even when deletes are excluded. Evaluate both sides.
+sa -c "ALTER PUBLICATION sr_v48_pub SET (publish='insert, update')"
+pga -f /tmp/dr/source-health.sql | python3 -c 'import sys,json;assert json.load(sys.stdin)["publication_exact"] is False'
+sa -c "ALTER PUBLICATION sr_v48_pub SET (publish='insert, update, delete, truncate')"
+# Test five stale thresholds by changing the publisher clock sample in the lab only.
+for sample in "75 delayed" "130 warning" "190 alert" "250 critical" "310 overdue" "-90 unverified"; do
+    read -r delta expected <<< "$sample"
+    rev=$(pga -c "UPDATE sr_guard.pulse SET tick=tick+1,sampled_at=clock_timestamp()-($delta * interval '1 second') RETURNING tick")
+    until_true "SELECT tick=$rev FROM sr_guard.pulse" late-marker
+    check "$(pulse_state)" "$expected" "marker-$expected"
+done
+tick
+until_true "SELECT tick=8 FROM sr_guard.pulse" fresh-marker
 align() {
     sb "$@" -v original_fenced=on -v reviewed_recovery_point=on -v external_workers_stopped=on -f /tmp/dr/align-sequences.sql
 }
@@ -89,7 +111,7 @@ SELECT setval('team_notice_generation',101,true);
 SELECT sr_guard.beat();
 COMMIT;
 SQL
-until_true 'SELECT tick>=2 FROM sr_guard.pulse' transaction
+until_true 'SELECT tick=9 FROM sr_guard.pulse' transaction
 check "$(pgb -c "SELECT title='standby-v1' AND (SELECT count(*)=1 FROM data_request_events) AND (SELECT count(*)=1 FROM data_export_revocations) FROM personal_tasks")" t rollback
 # Test one committed write during a simulated delivery outage, then resume.
 sb -c 'ALTER SUBSCRIPTION sr_v48_sub DISABLE'
@@ -107,7 +129,7 @@ SQL
 check "$(pgb -c 'SELECT title FROM personal_tasks')" standby-v1 paused
 resume_ms=$(now_ms)
 sb -c 'ALTER SUBSCRIPTION sr_v48_sub ENABLE'
-until_true 'SELECT tick>=3 FROM sr_guard.pulse' resumed
+until_true 'SELECT tick=10 FROM sr_guard.pulse' resumed
 catchup_ms=$(( $(now_ms) - resume_ms ))
 check "$(pgb -c "SELECT count(*)=2 AND (SELECT count(*)=2 FROM data_request_events) FROM personal_tasks")" t catchup
 # A sequence allocation beyond the latest pulse must be covered by the table maximum.
@@ -118,7 +140,7 @@ SELECT sr_guard.beat();
 INSERT INTO data_request_events(request_id,state,occurred_at) SELECT id,'REVOKED',now() FROM data_requests;
 COMMIT;
 SQL
-until_true 'SELECT tick>=4 FROM sr_guard.pulse' before-fence
+until_true 'SELECT tick=11 FROM sr_guard.pulse' before-fence
 check "$(pgb -c "SELECT count(*)=1 AND min(title)='standby-v2' FROM personal_tasks")" t delete
 check "$(pulse_state)" current pre-stop
 # Stopping the publisher is allowed only in this internal synthetic lab.
@@ -142,4 +164,4 @@ check "$(pgb -c "INSERT INTO data_request_events(request_id,state,occurred_at) S
 check "$(pgb -c "SELECT count(*) FROM data_request_events")" 4 readback
 elapsed_ms=$(( $(now_ms) - fenced_ms ))
 [[ "$age_ms" =~ ^[0-9]+$ && "$age_ms" -le 300000 && $elapsed_ms -le 1800000 ]]
-printf 'STANDBY_DRILL {"relations":116,"ready":117,"unloggedExcluded":3,"aligned":13,"reviewedApplyErrors":%s,"initialMs":%s,"resumeMs":%s,"fencedToSqlReadMs":%s,"sampleAgeAfterStopMs":%s,"rollback":true,"delete":true,"rejoined":true,"productionAcceptance":"unassessed"}\n' "$errors" "$initial_ms" "$catchup_ms" "$elapsed_ms" "$age_ms"
+printf 'STANDBY_DRILL {"relations":116,"ready":117,"unloggedExcluded":3,"aligned":13,"reviewedApplyErrors":%s,"initialMs":%s,"resumeMs":%s,"fencedToSqlReadMs":%s,"sampleAgeAfterStopMs":%s,"rollback":true,"delete":true,"lagCases":6,"misconfiguredSourceRejected":true,"occupiedTargetRejected":true,"writableTargetRejected":true,"rejoined":true,"productionAcceptance":"unassessed"}\n' "$errors" "$initial_ms" "$catchup_ms" "$elapsed_ms" "$age_ms"

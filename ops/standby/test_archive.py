@@ -173,6 +173,14 @@ class ArchiveTest(unittest.TestCase):
         self.assertEqual(len(list(self.store.glob('backup-*'))),2)
         self.assertEqual((first / archive.CHECKSUM).read_bytes(),old)
 
+    def test_native_hybrid_shape(self):
+        public = self.file('hybrid-public', 'age1pq1' + 'a'*1952)
+        key = self.file('hybrid-private', '# fixture\nAGE-SECRET-KEY-PQ-1' + 'A'*58)
+        self.assertEqual(archive.keyfile(public, self.store), public)
+        self.assertEqual(archive.keyfile(key, self.store, True), key)
+        with self.assertRaises(archive.Refused):
+            archive.keyfile(self.file('cut', 'age1pq1' + 'a'*1951), self.store)
+
     def test_path_and_recipient_safety(self):
         for path in [Path('relative'),archive.ROOT]:
             with self.assertRaises(archive.Refused):

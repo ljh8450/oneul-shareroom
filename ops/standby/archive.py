@@ -113,7 +113,10 @@ def keyfile(path, store, secret=False):
     require(path.stat().st_size <= 4096, 'key')
     lines = [s.strip() for s in path.read_text(encoding='ascii').splitlines()
              if s.strip() and not s.startswith('#')]
-    pattern = r'AGE-SECRET-KEY-1[A-Z0-9]{58}' if secret else r'age1[a-z0-9]{58}'
+    # Only native recipients. age 1.4 enables hybrid native keys by default.
+    # age performs the final format, checksum and authentication checks.
+    pattern = (r'AGE-SECRET-KEY-(?:PQ-)?1[A-Z0-9]{58}' if secret
+               else r'age1(?:[a-z0-9]{58}|pq1[a-z0-9]{1952})')
     require(len(lines) == 1 and re.fullmatch(pattern, lines[0]), 'key')
     return path
 

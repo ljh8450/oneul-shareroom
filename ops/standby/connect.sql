@@ -5,7 +5,7 @@
 \getenv source_host SR_SOURCE_HOST
 \getenv stream_password SR_STREAM_PASSWORD
 SELECT (:'source_host' ~ '^db[.][a-z0-9]{20}[.]supabase[.]co$'
-    AND :'stream_password' ~ '^[A-Za-z0-9_-]{32,128}$'
+    AND sr_guard.b_fenced() IS TRUE
     AND NOT EXISTS (SELECT FROM pg_publication WHERE pubname='sr_v48_pub')
     AND NOT EXISTS (SELECT FROM pg_stat_subscription WHERE subname='sr_v48_sub')
     AND NOT EXISTS (SELECT FROM sr_guard.pulse)

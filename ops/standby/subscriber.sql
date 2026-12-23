@@ -2,10 +2,13 @@
 -- Prepare only a new, never-served V48 database B. Do not reuse an existing application.
 BEGIN;
 \ir layout.sql
+\ir b-fenced.sql
 DO $$
 DECLARE app_table name; occupied boolean;
 BEGIN
     IF NOT pg_has_role('pg_create_subscription','USAGE') OR NOT has_database_privilege(current_database(),'CREATE')
+       OR sr_guard.b_fenced() IS NOT TRUE
+       OR EXISTS (SELECT FROM pg_subscription WHERE subdbid=(SELECT oid FROM pg_database WHERE datname=current_database()))
        OR EXISTS (SELECT FROM pg_publication WHERE pubname='sr_v48_pub')
        OR NOT EXISTS (SELECT FROM shareroom_pilot.service_measurement WHERE singleton)
     THEN RAISE EXCEPTION 'Not an eligible empty subscriber'; END IF;
