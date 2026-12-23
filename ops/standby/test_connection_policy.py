@@ -31,10 +31,13 @@ class ConnectionPolicyTest(unittest.TestCase):
         fields = dict(self.fields, **changes)
         return '[lab]\n' + ''.join(f'{k}={v}\n' for k, v in fields.items() if v is not None)
 
-    def validate(self, content, *, source=None, name='lab'):
+    def write_profile(self, content):
         self.service.write_bytes(content.encode('utf8'))
         if os.name == 'posix':
             self.service.chmod(0o600)
+
+    def validate(self, content, *, source=None, name='lab'):
+        self.write_profile(content)
         connection_policy.validate(self.service, name, subscriber_source=source)
 
     def reject(self, content, **kwargs):
@@ -60,6 +63,43 @@ class ConnectionPolicyTest(unittest.TestCase):
         self.reject(self.profile(host=POOL))
         self.reject(self.profile(host=POOL, user='sr_archive.' + REF_A + '.extra'))
         self.reject(self.profile(user='sr_archive.' + REF_A))
+
+    def test_stage_accepts_only_dedicated_direct_and_session_profiles(self):
+        for host, user in ((B, 'sr_stage_load'), (POOL, 'sr_stage_load.' + REF_B)):
+            content = self.profile(host=host, user=user)
+            self.write_profile(content)
+            connection_policy.validate_stage(self.service, 'lab', REF_A, REF_B)
+            self.reject(content)
+            self.reject(content, source=A)
+
+    def test_stage_rejects_invalid_or_equal_project_references(self):
+        self.write_profile(self.profile(host=B, user='sr_stage_load'))
+        for other in ('', None, 'a' * 19, 'a' * 21, 'A' * 20, 'a' * 19 + '_', REF_A + '\n', A, REF_B):
+            with self.assertRaisesRegex(ValueError, '^connection-policy$'):
+                connection_policy.validate_stage(self.service, 'lab', other, REF_B)
+            with self.assertRaisesRegex(ValueError, '^connection-policy$'):
+                connection_policy.validate_stage(self.service, 'lab', REF_B, other)
+
+    def test_stage_pins_the_destination_and_rejects_privileged_roles(self):
+        other = 'c' * 20
+        for host, suffix in ((A, ''), (f'db.{other}.supabase.co', ''), (POOL, '.' + other),
+                             (POOL, '.' + REF_A), (POOL, ''), (B, '.' + REF_B)):
+            self.write_profile(self.profile(host=host, user='sr_stage_load' + suffix))
+            with self.assertRaisesRegex(ValueError, '^connection-policy$'):
+                connection_policy.validate_stage(self.service, 'lab', REF_A, REF_B)
+        for role in ('postgres', 'shareroom_migration', 'sr_archive', 'sr_stream'):
+            for host, user in ((B, role), (POOL, role + '.' + REF_B)):
+                self.write_profile(self.profile(host=host, user=user))
+                with self.assertRaisesRegex(ValueError, '^connection-policy$'):
+                    connection_policy.validate_stage(self.service, 'lab', REF_A, REF_B)
+
+    def test_stage_preserves_tls_and_credential_isolation(self):
+        for change in (dict(sslmode='require'), dict(sslrootcert='relative.crt'),
+                       dict(port='6543'), dict(password='private-field'),
+                       dict(passfile='private-field'), dict(hostaddr='127.0.0.1')):
+            self.write_profile(self.profile(host=B, user='sr_stage_load', **change))
+            with self.assertRaisesRegex(ValueError, '^connection-policy$'):
+                connection_policy.validate_stage(self.service, 'lab', REF_A, REF_B)
 
     def test_unsafe_connection_parameters(self):
         for key in self.fields:
