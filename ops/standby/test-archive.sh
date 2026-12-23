@@ -31,10 +31,36 @@
     # only. Never treat it as evidence of Flyway migration or checksum validation.
     pga -U shareroom_migration -c 'CREATE TABLE flyway_schema_history(lab_only boolean)'
     pga -c "CREATE ROLE sr_archive NOLOGIN; GRANT USAGE ON SCHEMA shareroom_pilot TO sr_archive"
+    refuse_reader() {
+        if pga -U shareroom_migration < ops/standby/backup-reader.sql; then exit 1; fi
+        [[ $(pga -c "SELECT NOT has_table_privilege('sr_archive','personal_tasks','SELECT')") == t ]]
+    }
+    pga -U shareroom_migration -c 'ALTER TABLE write_requests RENAME TO other_requests'
+    refuse_reader
+    pga -U shareroom_migration -c 'ALTER TABLE other_requests RENAME TO write_requests'
+    pga -U shareroom_migration -c 'CREATE SEQUENCE unrelated_seq'
+    refuse_reader
+    pga -U shareroom_migration -c 'DROP SEQUENCE unrelated_seq'
+    pga -U shareroom_migration -c 'GRANT SELECT ON accounts TO sr_archive WITH GRANT OPTION'
+    refuse_reader
+    pga -U shareroom_migration -c 'REVOKE SELECT ON accounts FROM sr_archive'
+    fn='sync_pilot_web_incident(uuid,timestamptz,timestamptz,bigint,boolean)'
+    pga -U shareroom_migration -c "GRANT EXECUTE ON FUNCTION $fn TO sr_archive"
+    refuse_reader
+    pga -U shareroom_migration -c "REVOKE EXECUTE ON FUNCTION $fn FROM sr_archive"
     pga -U shareroom_migration -c 'GRANT USAGE ON SEQUENCE team_notice_generation TO sr_archive'
-    if pga -U shareroom_migration < ops/standby/backup-reader.sql; then exit 1; fi
+    refuse_reader
     pga -U shareroom_migration -c 'REVOKE USAGE ON SEQUENCE team_notice_generation FROM sr_archive'
+    pga -U shareroom_migration -c 'GRANT UPDATE ON personal_tasks TO sr_archive'
+    refuse_reader
+    pga -U shareroom_migration -c 'REVOKE UPDATE ON personal_tasks FROM sr_archive'
+    if pga < ops/standby/backup-reader.sql; then exit 1; fi
     pga -U shareroom_migration < ops/standby/backup-reader.sql
+    reads=$(pga -c "SELECT count(*) FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace
+        AND CASE relkind WHEN 'r' THEN has_table_privilege('sr_archive',oid,'SELECT')
+                         WHEN 'S' THEN has_sequence_privilege('sr_archive',oid,'SELECT') ELSE false END")
+    [[ $reads == 134 ]]
+    printf 'READER_CHECK {"refused":7,"selectObjects":%s}\n' "$reads"
     printf "ALTER ROLE sr_archive LOGIN PASSWORD '%s';\n" "$LAB_PASSWORD" | pga
     pga -c "INSERT INTO data_export_revocations VALUES ('00000000-0000-4000-8000-000000000009',now())"
     [[ $(pga -c "SELECT NOT has_table_privilege('sr_archive','personal_tasks','INSERT,UPDATE,DELETE')") == t ]]

@@ -1,5 +1,6 @@
 """Local stream and failure tests. No database, network or installed age required."""
 import contextlib
+import hashlib
 import io
 import os
 import shutil
@@ -62,6 +63,16 @@ if tool == failure:
 
 
 class ArchiveTest(unittest.TestCase):
+    def test_reader_inventory_matches_backup(self):
+        inventory = archive.expected_records(False)
+        sections = ((b'TABLE', b'TABLE DATA', b'r'), (b'SEQUENCE', b'SEQUENCE SET', b'S'))
+        rows = sorted((name, kind, b'p' if name in inventory[saved] else b'u')
+                      for section, saved, kind in sections for name in inventory[section])
+        self.assertEqual(len(rows), 134)
+        fingerprint = hashlib.sha256(b'\n'.join(b':'.join(row) for row in rows)).hexdigest()
+        reader = Path(__file__).with_name('backup-reader.sql').read_text(encoding='utf8')
+        self.assertIn(f"inventory IS DISTINCT FROM '{fingerprint}'", reader)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
