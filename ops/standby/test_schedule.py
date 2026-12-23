@@ -1,5 +1,6 @@
 """Exercise durable scheduling with synthetic time, storage and no network."""
 import datetime as dt
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -44,8 +45,61 @@ class ScheduleTest(unittest.TestCase):
         path = store / (archive.prefix(ledger) + stamp + '-' + 'a' * 24)
         path.mkdir(mode=0o700)
         (path / archive.CIPHER).write_bytes(b'fixture')
-        (path / archive.CHECKSUM).write_bytes(b'fixture')
+        checksum = hashlib.sha256(b'fixture').hexdigest() + '  archive.age\n'
+        (path / archive.CHECKSUM).write_bytes(checksum.encode('ascii'))
         return 7, path
+
+    def test_same_size_corruption_in_both_stores(self):
+        self.assertEqual(self.tick()['status'], 'ok')
+        for name, filename in [('ledger', archive.CIPHER), ('full', archive.CHECKSUM)]:
+            item, = Path(self.settings[name + '_store']).glob('*/' + filename)
+            original = item.read_bytes()
+            item.write_bytes(b'!' + original[1:])
+            report = self.tick('status')
+            self.assertEqual(report['status'], 'attention')
+            self.assertEqual(report['after'][name]['freshness'], 'invalid')
+            item.write_bytes(original)
+        self.assertEqual(self.create.call_count, 2)
+
+    def test_bad_publication_is_not_accepted_as_success(self):
+        def damaged(*args):
+            size, path = self.publish(*args)
+            (path / archive.CIPHER).write_bytes(b'changed')
+            return size, path
+        self.create.side_effect = damaged
+        report = self.tick()
+        self.assertEqual(report['status'], 'failed')
+        self.assertEqual(report['after']['full']['lastAttempt'], 'failed')
+        self.assertIsNone(report['after']['ledger']['ageSeconds'])
+        self.assertEqual(self.tick()['remainingReservedBudgetBytes'], 780)
+        self.assertEqual(self.create.call_count, 2)
+
+    def test_reservation_floor_and_exact_exhaustion(self):
+        self.configure(allocated_bytes=300, ledger_reserve_bytes=100)
+        self.assertEqual(self.tick()['remainingReservedBudgetBytes'], 0)
+        self.now.return_value += 300
+        self.assertEqual(self.tick()['after']['ledger']['lastAttempt'], 'budget')
+        self.assertEqual(self.create.call_count, 2)
+
+    def test_floor_cannot_reduce_existing_charge(self):
+        for value in (False, 0, -1, '256', None):
+            self.configure(ledger_reserve_bytes=value)
+            with self.assertRaises(archive.Refused):
+                self.tick()
+        self.create.assert_not_called()
+        self.configure(ledger_reserve_bytes=1)
+        self.assertEqual(self.tick()['remainingReservedBudgetBytes'], 780)
+
+    def test_month_rollover_stops_between_ledger_and_full(self):
+        self.now.return_value = int(dt.datetime(2026, 12, 31, 23, 59, 58, tzinfo=dt.UTC).timestamp())
+        def at_midnight(*args):
+            self.now.return_value += 2
+            return self.publish(*args)
+        self.create.side_effect = at_midnight
+        with self.assertRaisesRegex(archive.Refused, 'review-month'):
+            self.tick()
+        self.assertEqual(self.create.call_count, 1)
+        self.assertEqual(json.loads((self.root/'schedule-state.json').read_text())['reserved'], 20)
 
     def test_missing_bundle_even_with_recent_success(self):
         self.tick()

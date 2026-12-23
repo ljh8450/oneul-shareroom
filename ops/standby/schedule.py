@@ -36,17 +36,27 @@ def month(now):
     return dt.datetime.fromtimestamp(now, dt.UTC).strftime('%Y-%m')
 
 
-def present(store, bundle, ledger):
+def integrity(store, bundle, ledger):
+    """Check local ciphertext only. Never give the recurring job a decryption key."""
     require(re.fullmatch(archive.prefix(ledger) + r'[0-9]{8}T[0-9]{6}Z-[a-f0-9]{24}', bundle), 'state')
     try:
         path = archive.external(store / bundle)
-        for filename in (archive.CIPHER, archive.CHECKSUM):
-            file = archive.external(path / filename)
-            if not file.is_file() or not file.stat().st_size:
-                return False
+        data = archive.external(path / archive.CIPHER)
+        manifest = archive.external(path / archive.CHECKSUM)
+        if not data.is_file() or not manifest.is_file() or not data.stat().st_size:
+            return 'invalid'
+        if os.name == 'nt':
+            archive.windows_private(path, data, manifest)
+        else:
+            archive.private(path)
+        with data.open('rb') as source:
+            _, expected = archive.digest(source, data.stat().st_size)
+        with manifest.open('rb') as source:
+            if source.read(len(expected) + 1) != expected:
+                return 'invalid'
     except FileNotFoundError:
-        return False
-    return True
+        return 'missing'
+    return 'ok'
 
 
 def tick(config, action):
@@ -71,6 +81,7 @@ def tick(config, action):
     minutes = positive(cfg.get('ledger_minutes', 5))
     require(minutes >= 5 and 1440 % minutes == 0, 'interval')
     budget = positive(cfg['allocated_bytes'])
+    ledger_floor = positive(cfg.get('ledger_reserve_bytes', 1))
     jobs = {'ledger': (ledger, minutes * 60, positive(cfg['ledger_max_bytes'])),
             'full': (full, 86400, positive(cfg['full_max_bytes']))}
     with archive.publishing(root):
@@ -98,9 +109,8 @@ def tick(config, action):
                 record = state['jobs'][name]
                 at = record['success']
                 require(0 <= at <= record['attempt'] <= state['seen'], 'state')
-                if not at or not present(store, record['bundle'], name == 'ledger'):
-                    freshness = 'missing'
-                else:
+                freshness = integrity(store, record['bundle'], name == 'ledger') if at else 'missing'
+                if freshness == 'ok':
                     freshness = 'stale' if now - at > period else 'recent'
                 report[name] = dict(freshness=freshness, ageSeconds=now - at if at else None,
                                     lastAttempt=record['result'])
@@ -115,13 +125,14 @@ def tick(config, action):
                     continue
                 # Record intent and retain the entire reservation even after an ambiguous failure.
                 record.update(attempt=now, result='budget')
-                charge = 2 * limit
+                charge = max(2 * limit, ledger_floor) if name == 'ledger' else 2 * limit
                 if charge <= budget - state['reserved']:
                     state['reserved'] += charge
                     record['result'] = 'unknown'
                     save(path, state)
                     try:
                         _, target = archive.publish(store, recipient, limit, name == 'ledger')
+                        require(integrity(store, target.name, name == 'ledger') == 'ok', 'checksum')
                     except Exception:
                         record['result'] = 'failed'
                     else:
