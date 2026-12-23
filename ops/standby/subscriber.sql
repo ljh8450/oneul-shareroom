@@ -1,5 +1,6 @@
 \set ON_ERROR_STOP on
 -- Prepare only a new, never-served V48 database B. Do not reuse an existing application.
+\ir check-logs.sql
 BEGIN;
 \ir layout.sql
 \ir b-fenced.sql
