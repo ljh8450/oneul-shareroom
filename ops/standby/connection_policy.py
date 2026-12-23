@@ -6,6 +6,7 @@ import stat
 
 
 DIRECT = re.compile(r'db\.([a-z0-9]{20})\.supabase\.co')
+PROJECT = re.compile(r'[a-z0-9]{20}')
 POOLER = re.compile(r'aws-[0-9]+-[a-z]{2}(?:-[a-z]+){1,3}-[0-9]+\.pooler\.supabase\.com')
 REQUIRED = {'host', 'port', 'user', 'dbname', 'sslmode', 'sslrootcert'}
 OPTIONAL = {'connect_timeout', 'require_auth', 'gssencmode'}
@@ -56,7 +57,17 @@ def _read_profile(path, service):
 
 def validate(path: Path, service: str, *, subscriber_source: str | None = None) -> None:
     """Call after checking private file and parent permissions. No database I/O."""
+    _validate(path, service, subscriber_source=subscriber_source)
+
+
+def validate_stage(path: Path, service: str, source_project: str, target_project: str) -> None:
+    """Only allow the dedicated loader on the independently approved destination."""
+    _validate(path, service, stage=(source_project, target_project))
+
+
+def _validate(path, service, *, subscriber_source=None, stage=None):
     try:
+        _require(isinstance(path, Path))
         fields = _read_profile(path, service)
         _require(fields['port'] == '5432' and fields['dbname'] == 'postgres'
                  and fields['sslmode'] == 'verify-full'
@@ -70,8 +81,13 @@ def validate(path: Path, service: str, *, subscriber_source: str | None = None) 
         else:
             _require(POOLER.fullmatch(fields['host']))
             role, _, project = fields['user'].partition('.')
-            _require(re.fullmatch('[a-z0-9]{20}', project))
-        if subscriber_source is None:
+            _require(PROJECT.fullmatch(project))
+        if stage is not None:
+            source_project, target_project = stage
+            _require(PROJECT.fullmatch(source_project) and PROJECT.fullmatch(target_project)
+                     and source_project != target_project and project == target_project
+                     and role == 'sr_stage_load')
+        elif subscriber_source is None:
             _require(role == 'sr_archive')
         else:
             source = DIRECT.fullmatch(subscriber_source)

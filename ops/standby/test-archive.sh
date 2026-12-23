@@ -27,9 +27,10 @@
 
     # The build receives just this Dockerfile. No lab mounts, keys or database access.
     step=reader
-    # The lab applies SQL directly. Use a table stub to exercise archive inventory
-    # only. Never treat it as evidence of Flyway migration or checksum validation.
-    pga -U shareroom_migration -c 'CREATE TABLE flyway_schema_history(lab_only boolean)'
+    # The lab applies SQL directly. The stub exercises inventory and the V48
+    # marker, not Flyway execution, full history or checksum validation.
+    pga -U shareroom_migration -c "CREATE TABLE flyway_schema_history(version varchar(50), success boolean NOT NULL);
+        INSERT INTO flyway_schema_history VALUES ('48',true)"
     pga -c "CREATE ROLE sr_archive NOLOGIN; GRANT USAGE ON SCHEMA shareroom_pilot TO sr_archive"
     refuse_reader() {
         if pga -U shareroom_migration < ops/standby/backup-reader.sql; then exit 1; fi
@@ -76,8 +77,11 @@ DOCKERFILE
     client=$(POSTGRES_PASSWORD="$(openssl rand -hex 32)" docker create \
         --network "$LAB_NET" --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 \
         --mount "type=bind,source=$PWD/ops/standby/archive.py,target=/lab/ops/standby/archive.py,readonly" \
+        --mount "type=bind,source=$PWD/ops/standby/stage_snapshot.py,target=/lab/ops/standby/stage_snapshot.py,readonly" \
         --mount "type=bind,source=$PWD/ops/standby/layout.sql,target=/lab/ops/standby/layout.sql,readonly" \
         --mount "type=bind,source=$PWD/ops/standby/connection_policy.py,target=/lab/ops/standby/connection_policy.py,readonly" \
+        --mount "type=bind,source=$PWD/ops/standby/stage-start.sql,target=/lab/ops/standby/stage-start.sql,readonly" \
+        --mount "type=bind,source=$PWD/ops/standby/stage-finish.sql,target=/lab/ops/standby/stage-finish.sql,readonly" \
         --env POSTGRES_DB=archive_restore --env POSTGRES_PASSWORD \
         --env POSTGRES_HOST_AUTH_METHOD=scram-sha-256 \
         --env 'POSTGRES_INITDB_ARGS=--auth-local=trust --auth-host=scram-sha-256' \
@@ -244,12 +248,13 @@ RESTORE
     apply_guard archive_restore
     [[ $(restore_query "$probe") == f ]]
     printf 'RESTORE_ACL_CHECK {"defaultExecute":true,"refused":4,"rollback":true,"reapplied":true,"probeExecute":false}\n'
-    step=sample
-    restored=$(run_archive psql -X -qAt -v ON_ERROR_STOP=1 -h /var/run/postgresql \
-        -U postgres -d archive_restore <<'SQL'
+    check_sample() {
+        local restored
+        restored=$(run_archive "${restore_psql[@]}" -d "$1" -v expected_db="$1" <<'SQL'
 SET search_path = shareroom_pilot;
-SELECT current_database() = 'archive_restore'
+SELECT current_database() = :'expected_db'
    AND (SELECT count(*) = 120 FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace AND relkind='r')
+   AND (SELECT count(*) = 1 FROM flyway_schema_history WHERE version='48' AND success)
    AND (SELECT count(*) = 1 FROM accounts)
    AND (SELECT count(*) = 1 FROM personal_tasks)
    AND (SELECT count(*) = 1 FROM data_export_revocations)
@@ -261,7 +266,81 @@ SELECT current_database() = 'archive_restore'
                    AND tgname='notify_friendship' AND tgenabled='O')
    AND NOT EXISTS (SELECT FROM native_screen_grants);
 SQL
-    )
-    [[ $restored == t ]]
+        )
+        [[ $restored == t ]]
+    }
+    step=sample
+    check_sample archive_restore
+
+    # A separate target in the same network-disconnected client. The loader
+    # never receives a database CREATE grant or access to the primary.
+    step=stage-setup
+    restore_query 'CREATE ROLE sr_stage_load LOGIN NOINHERIT CONNECTION LIMIT 1'
+    restore_query 'CREATE DATABASE standby_trial'
+    trial_query() {
+        run_archive "${restore_psql[@]}" -d standby_trial -c "$1"
+    }
+    trial_query 'CREATE SCHEMA shareroom_pilot AUTHORIZATION sr_stage_load;
+                 REVOKE ALL ON SCHEMA shareroom_pilot FROM PUBLIC'
+    stage_psql() {
+        run_archive psql -X -w -qAt -v ON_ERROR_STOP=1 -h /var/run/postgresql \
+            -U "$1" -d standby_trial -v sr_target_db="$2" -f /lab/ops/standby/stage-start.sql "${@:3}"
+    }
+    # ON_ERROR_STOP returns 3 for script errors. Never count a connection or
+    # missing-file failure as a successful rejection.
+    expect_stage_refusal() {
+        local rc=0
+        "$@" >/dev/null || rc=$?
+        [[ $rc == 3 ]]
+    }
+    step=stage-role
+    expect_stage_refusal stage_psql postgres standby_trial
+    step=stage-database
+    expect_stage_refusal stage_psql sr_stage_load archive_restore
+    step=stage-grant
+    trial_query 'GRANT USAGE ON SCHEMA shareroom_pilot TO restore_probe'
+    expect_stage_refusal stage_psql sr_stage_load standby_trial
+    trial_query 'REVOKE USAGE ON SCHEMA shareroom_pilot FROM restore_probe'
+    step=stage-occupied
+    trial_query 'SET ROLE sr_stage_load; CREATE TABLE shareroom_pilot.occupied(id integer)'
+    expect_stage_refusal stage_psql sr_stage_load standby_trial
+    trial_query 'SET ROLE sr_stage_load; DROP TABLE shareroom_pilot.occupied'
+    step=stage-eof
+    partial='CREATE TABLE shareroom_pilot.partial_load(id integer)'
+    absent="SELECT to_regclass('shareroom_pilot.partial_load') IS NULL"
+    # psql exits successfully at EOF. Check that DDL was visible inside the
+    # transaction and rolled back when the client exited before the trailer.
+    in_session=$(stage_psql sr_stage_load standby_trial -c "$partial" -c "$absent" | tail -n 1)
+    [[ $in_session == f && $(trial_query "$absent") == t ]]
+    step=stage-incomplete
+    expect_stage_refusal stage_psql sr_stage_load standby_trial -c "$partial" \
+        -f /lab/ops/standby/stage-finish.sql
+    [[ $(trial_query "$absent") == t ]]
+
+    stage_transfer() {
+        run_archive timeout 75 python3 -I -B - "$1" <<'STAGE'
+from pathlib import Path
+import sys
+sys.path.insert(0,'/lab/ops/standby')
+import archive, stage_snapshot
+bundle = Path(Path('verified').read_text()).parent
+identity = Path.cwd() / 'identity'
+archive.verify(bundle, identity)
+env = dict(archive.clean_env(), PGUSER='sr_stage_load', PGHOST='/var/run/postgresql')
+stage_snapshot.transfer(bundle, identity, env, 'standby_trial', apply=sys.argv[1]=='stage')
+STAGE
+    }
+    step=stage-rehearse
+    stage_transfer rehearse
+    [[ $(trial_query "SELECT to_regclass('shareroom_pilot.accounts') IS NULL") == t ]]
+    step=stage-restore
+    stage_transfer stage
+    step=stage-sample
+    check_sample standby_trial
+    [[ $(trial_query "$probe") == f ]]
+    step=stage-replay
+    expect_stage_refusal stage_psql sr_stage_load standby_trial
+    check_sample standby_trial
+    printf 'STAGE_CHECK {"refused":6,"eofRollback":true,"incompleteRollback":true,"rehearsalRollback":true,"probeExecute":false,"restored":true,"replayRejected":true,"productionAcceptance":"unassessed"}\n'
     step=cleanup
 ) 2>/dev/null
