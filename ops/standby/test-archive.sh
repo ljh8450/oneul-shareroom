@@ -82,6 +82,9 @@ DOCKERFILE
         --mount "type=bind,source=$PWD/ops/standby/connection_policy.py,target=/lab/ops/standby/connection_policy.py,readonly" \
         --mount "type=bind,source=$PWD/ops/standby/stage-start.sql,target=/lab/ops/standby/stage-start.sql,readonly" \
         --mount "type=bind,source=$PWD/ops/standby/stage-finish.sql,target=/lab/ops/standby/stage-finish.sql,readonly" \
+        --mount "type=bind,source=$PWD/ops/standby/offline-start.sql,target=/lab/ops/standby/offline-start.sql,readonly" \
+        --mount "type=bind,source=$PWD/ops/standby/offline-finish.sql,target=/lab/ops/standby/offline-finish.sql,readonly" \
+        --mount "type=bind,source=$PWD/ops/standby/offline_snapshot.py,target=/lab/ops/standby/offline_snapshot.py,readonly" \
         --env POSTGRES_DB=archive_restore --env POSTGRES_PASSWORD \
         --env POSTGRES_HOST_AUTH_METHOD=scram-sha-256 \
         --env 'POSTGRES_INITDB_ARGS=--auth-local=trust --auth-host=scram-sha-256' \
@@ -342,5 +345,78 @@ STAGE
     expect_stage_refusal stage_psql sr_stage_load standby_trial
     check_sample standby_trial
     printf 'STAGE_CHECK {"refused":6,"eofRollback":true,"incompleteRollback":true,"rehearsalRollback":true,"probeExecute":false,"restored":true,"replayRejected":true,"productionAcceptance":"unassessed"}\n'
+
+    # The offline transfer creates both owner and schema inside its transaction.
+    # Use a non-superuser on a separate DB owned by postgres, still disconnected.
+    step=offline-setup
+    restore_query 'CREATE ROLE sr_trial_admin LOGIN NOSUPERUSER CREATEROLE'
+    restore_query 'CREATE DATABASE offline_trial OWNER postgres'
+    restore_query 'GRANT CREATE ON DATABASE offline_trial TO sr_trial_admin'
+    offline_query() {
+        run_archive "${restore_psql[@]}" -d offline_trial -c "$1"
+    }
+    offline_psql() {
+        run_archive psql -X -w -qAt -v ON_ERROR_STOP=1 -h /var/run/postgresql \
+            -U "$1" -d offline_trial -v sr_target_db="$2" -f /lab/ops/standby/offline-start.sql "${@:3}"
+    }
+    check_offline_empty() {
+        [[ $(offline_query "SELECT to_regnamespace('shareroom_pilot') IS NULL
+                                   AND to_regrole('sr_snapshot_owner') IS NULL") == t ]]
+    }
+    step=offline-role
+    expect_stage_refusal offline_psql sr_stage_load offline_trial
+    step=offline-database
+    expect_stage_refusal offline_psql sr_trial_admin standby_trial
+    step=offline-existing-schema
+    offline_query 'CREATE SCHEMA shareroom_pilot'
+    expect_stage_refusal offline_psql sr_trial_admin offline_trial
+    offline_query 'DROP SCHEMA shareroom_pilot'
+    step=offline-existing-role
+    offline_query 'CREATE ROLE sr_snapshot_owner NOLOGIN'
+    expect_stage_refusal offline_psql sr_trial_admin offline_trial
+    offline_query 'DROP ROLE sr_snapshot_owner'
+    step=offline-eof
+    in_session=$(offline_psql sr_trial_admin offline_trial -c "$partial" \
+        -c "SELECT current_user='sr_snapshot_owner' AND to_regclass('shareroom_pilot.partial_load') IS NOT NULL" | tail -n 1)
+    [[ $in_session == t ]]
+    check_offline_empty
+    step=offline-incomplete
+    expect_stage_refusal offline_psql sr_trial_admin offline_trial -v sr_apply=1 -c "$partial" \
+        -f /lab/ops/standby/offline-finish.sql
+    check_offline_empty
+
+    offline_transfer() {
+        run_archive timeout 100 python3 -I -B - "$1" <<'OFFLINE'
+from pathlib import Path
+import sys
+sys.path.insert(0, '/lab/ops/standby')
+import archive, offline_snapshot
+bundle = Path(Path('verified').read_text()).parent
+identity = Path.cwd() / 'identity'
+archive.verify(bundle, identity)
+env = dict(archive.clean_env(), PGUSER='sr_trial_admin', PGHOST='/var/run/postgresql')
+offline_snapshot.transfer(bundle, identity, env, 'offline_trial', apply=sys.argv[1]=='stage')
+OFFLINE
+    }
+    step=offline-rehearse
+    offline_transfer rehearse
+    check_offline_empty
+    step=offline-restore
+    offline_transfer stage
+    step=offline-owner
+    # CREATEROLE can retain ADMIN OPTION. It must not confer SET or inherited access.
+    [[ $(offline_query "SELECT NOT r.rolcanlogin AND n.nspowner=r.oid
+        AND NOT pg_has_role('sr_trial_admin',r.oid,'SET')
+        AND NOT pg_has_role('sr_trial_admin',r.oid,'USAGE')
+        AND NOT has_schema_privilege('sr_trial_admin',n.oid,'USAGE,CREATE')
+        FROM pg_roles r, pg_namespace n
+        WHERE r.rolname='sr_snapshot_owner' AND n.nspname='shareroom_pilot'") == t ]]
+    step=offline-sample
+    check_sample offline_trial
+    [[ $(offline_query "$probe") == f ]]
+    step=offline-replay
+    expect_stage_refusal offline_psql sr_trial_admin offline_trial
+    check_sample offline_trial
+    printf 'OFFLINE_CHECK {"refused":6,"eofRollback":true,"incompleteRollback":true,"rehearsalRollback":true,"ownerNoLogin":true,"adminSetOrInherit":false,"probeExecute":false,"restored":true,"replayRejected":true,"productionAcceptance":"unassessed"}\n'
     step=cleanup
 ) 2>/dev/null
