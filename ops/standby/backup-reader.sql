@@ -13,11 +13,13 @@ BEGIN
     THEN RAISE EXCEPTION 'Dedicated archive role required'; END IF;
     IF (SELECT count(*) FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace
             AND relkind='r' AND relpersistence='p' AND relname<>'flyway_schema_history')<>116
-       OR EXISTS (SELECT FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace AND relkind='S'
-           AND has_sequence_privilege('sr_archive',oid,'USAGE,UPDATE'))
-       OR EXISTS (SELECT FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace AND relkind='r'
-           AND (relrowsecurity OR has_table_privilege('sr_archive',oid,'INSERT,UPDATE,DELETE,TRUNCATE')
-             OR has_any_column_privilege('sr_archive',oid,'INSERT,UPDATE')))
+       -- The planner can reorder WHERE predicates. Never run a sequence check on another relation.
+       OR EXISTS (SELECT FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace
+           AND CASE relkind
+               WHEN 'S' THEN has_sequence_privilege('sr_archive',oid,'USAGE,UPDATE')
+               WHEN 'r' THEN relrowsecurity OR has_table_privilege('sr_archive',oid,'INSERT,UPDATE,DELETE,TRUNCATE')
+                            OR has_any_column_privilege('sr_archive',oid,'INSERT,UPDATE')
+               ELSE false END)
     THEN RAISE EXCEPTION 'Check archive schema and existing grants'; END IF;
     SELECT string_agg(format('shareroom_pilot.%I',relname),', ' ORDER BY relname) INTO targets
     FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace AND relkind='r';
