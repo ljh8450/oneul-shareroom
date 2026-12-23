@@ -19,7 +19,7 @@
             printf 'ARCHIVE_DRILL {"status":"failed","step":"%s"}\n' "$step"
             exit 1
         fi
-        printf 'ARCHIVE_DRILL {"status":"ok","bytes":%s,"ledgerBytes":%s,"readOnlyFixture":true,"wrongKeyRejected":true,"tamperRejected":true,"restored":true,"productionAcceptance":"unassessed"}\n' "$bytes" "$ledger_bytes"
+        printf 'ARCHIVE_DRILL {"status":"ok","bytes":%s,"ledgerBytes":%s,"readOnlyFixture":true,"wrongKeyRejected":true,"tamperRejected":true,"incompleteRejected":true,"restored":true,"productionAcceptance":"unassessed"}\n' "$bytes" "$ledger_bytes"
     }
     trap cleanup_archive EXIT
     [[ ${LAB_PASSWORD:-} =~ ^[0-9a-f]{64}$ && ${LAB_NET:-} =~ ^sr-lab-[0-9a-f]{20}-net$ ]]
@@ -27,7 +27,13 @@
 
     # The build receives just this Dockerfile. No lab mounts, keys or database access.
     step=reader
+    # The lab applies SQL directly. Use a table stub to exercise archive inventory
+    # only. Never treat it as evidence of Flyway migration or checksum validation.
+    pga -U shareroom_migration -c 'CREATE TABLE flyway_schema_history(lab_only boolean)'
     pga -c "CREATE ROLE sr_archive NOLOGIN; GRANT USAGE ON SCHEMA shareroom_pilot TO sr_archive"
+    pga -U shareroom_migration -c 'GRANT USAGE ON SEQUENCE team_notice_generation TO sr_archive'
+    if pga -U shareroom_migration < ops/standby/backup-reader.sql; then exit 1; fi
+    pga -U shareroom_migration -c 'REVOKE USAGE ON SEQUENCE team_notice_generation FROM sr_archive'
     pga -U shareroom_migration < ops/standby/backup-reader.sql
     printf "ALTER ROLE sr_archive LOGIN PASSWORD '%s';\n" "$LAB_PASSWORD" | pga
     pga -c "INSERT INTO data_export_revocations VALUES ('00000000-0000-4000-8000-000000000009',now())"
@@ -44,6 +50,8 @@ DOCKERFILE
     client=$(POSTGRES_PASSWORD="$(openssl rand -hex 32)" docker create \
         --network "$LAB_NET" --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 \
         --mount "type=bind,source=$PWD/ops/standby/archive.py,target=/lab/ops/standby/archive.py,readonly" \
+        --mount "type=bind,source=$PWD/ops/standby/layout.sql,target=/lab/ops/standby/layout.sql,readonly" \
+        --mount "type=bind,source=$PWD/ops/standby/connection_policy.py,target=/lab/ops/standby/connection_policy.py,readonly" \
         --env POSTGRES_DB=archive_restore --env POSTGRES_PASSWORD \
         --env POSTGRES_HOST_AUTH_METHOD=scram-sha-256 \
         --env 'POSTGRES_INITDB_ARGS=--auth-local=trust --auth-host=scram-sha-256' \
@@ -81,11 +89,35 @@ KEYS
 umask 077
 export PGSERVICE=lab PGSERVICEFILE="$PWD/service" PGPASSFILE="$PWD/pgpass"
 create() {
-    python3 -I -B /lab/ops/standby/archive.py create --store "$PWD/vault" \
-        --recipient-file "$PWD/recipient" --max-bytes 16777216 "$@"
+    # The disposable internal Docker network has no Supabase endpoint. Replace
+    # just the profile validator here. Production has no test mode.
+    python3 -I -B - create --store "$PWD/vault" \
+        --recipient-file "$PWD/recipient" --max-bytes 16777216 "$@" <<'PY'
+import sys
+from unittest.mock import patch
+sys.path.insert(0, '/lab/ops/standby')
+import archive
+
+def local_only(path, service):
+    if service != 'lab' or path.read_bytes() != (
+            b'[lab]\nhost=primary\nport=5432\ndbname=shareroom\nuser=sr_archive\nsslmode=disable\n'):
+        raise ValueError()
+
+with patch('connection_policy.validate', side_effect=local_only) as validator:
+    result = archive.main()
+    validator.assert_called_once()
+    sys.exit(result)
+PY
 }
 create > full.json
 create --ledgers-only > ledgers.json
+# This is a parsable, encrypted custom dump with a matching digest. Its
+# personal_tasks definition is present but the data section is absent.
+mkdir vault/backup-incomplete
+pg_dump -w -Fc -B -n shareroom_pilot --no-unlogged-table-data --no-privileges \
+    --exclude-table-data=shareroom_pilot.personal_tasks |
+    age -R recipient > vault/backup-incomplete/archive.age
+(cd vault/backup-incomplete && sha256sum archive.age > SHA256SUMS)
 unlink pgpass
 unlink service
 CREATE
@@ -104,7 +136,8 @@ import sys
 
 root = Path.cwd()
 store = root / 'vault'
-full, = store.glob('backup-*')
+incomplete = store / 'backup-incomplete'
+full, = set(store.glob('backup-*')) - {incomplete}
 ledger, = store.glob('ledgers-*')
 
 def verify(bundle, key='identity', reject=False):
@@ -127,6 +160,7 @@ for name, bundle in [('full', full), ('ledgers', ledger)]:
     assert created['bytes'] == len(cipher) == verify(bundle)['bytes']
     (root / (name + '.size')).write_text(str(len(cipher)), encoding='ascii')
 
+assert verify(incomplete, reject=True)['reason'] == 'table-list'
 assert verify(full, 'unrelated', reject=True)['reason'] in {'table-list', 'age', 'pg_restore'}
 # Keep the good bundle intact. Also reject a changed last byte when the outer
 # checksum has been recomputed, so a checksum mismatch cannot mask a broken decrypt.
@@ -158,6 +192,7 @@ RESTORE
         -U postgres -d archive_restore <<'SQL'
 SET search_path = shareroom_pilot;
 SELECT current_database() = 'archive_restore'
+   AND (SELECT count(*) = 120 FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace AND relkind='r')
    AND (SELECT count(*) = 1 FROM accounts)
    AND (SELECT count(*) = 1 FROM personal_tasks)
    AND (SELECT count(*) = 1 FROM data_export_revocations)

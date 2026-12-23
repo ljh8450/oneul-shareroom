@@ -152,11 +152,22 @@ def executable(name):
 
 
 def source_env(store):
+    import connection_policy
+
     service = os.environ.get('PGSERVICE', '')
     require(re.fullmatch('[a-zA-Z0-9_.-]{1,80}', service), 'service')
-    env = dict(clean_env(), PGSERVICE=service, PGCONNECT_TIMEOUT='10')
+    env = dict(clean_env(), PGSERVICE=service, PGCONNECT_TIMEOUT='10', PGGSSENCMODE='disable')
     for key in ('PGSERVICEFILE', 'PGPASSFILE'):
         env[key] = str(material(Path(os.environ.get(key, '')), store, key == 'PGPASSFILE'))
+    profile = Path(env['PGSERVICEFILE'])
+    require(not profile.samefile(env['PGPASSFILE']), 'connection-policy')
+    if os.name == 'posix':
+        private(profile)
+        private(profile.parent)
+    try:
+        connection_policy.validate(profile, service)
+    except ValueError:
+        raise Refused('connection-policy') from None
     return env
 
 
@@ -282,22 +293,48 @@ def publish(store, recipient, limit, ledgers_only=False):
                 stage.rmdir()
 
 
+def expected_records(ledgers_only):
+    if ledgers_only:
+        return {b'TABLE DATA': {table.encode('ascii') for table in LEDGERS}}
+    # Reuse the pinned publication inventory. No database or source credentials during verification.
+    layout = Path(__file__).with_name('layout.sql').read_bytes()
+    block = re.findall(rb'INSERT INTO sr_guard.layout SELECT unnest\(ARRAY\[(.*?)\]::name\[\]\);',
+                       layout, re.DOTALL)
+    require(len(block) == 1, 'layout')
+    names = re.findall(rb"'([a-z_0-9]+)'", block[0])
+    require(len(names) == len(set(names)) == 116, 'layout')
+    data = set(names) | {b'flyway_schema_history'}
+    unlogged = {b'meeting_media_peers', b'meeting_media_signals', b'native_screen_grants'}
+    sequences = {
+        b'data_request_events_id_seq', b'delivery_status_events_id_seq',
+        b'friend_chat_messages_sequence_seq', b'incident_actions_id_seq',
+        b'meeting_chat_messages_sequence_seq', b'meeting_events_id_seq',
+        b'meeting_feedback_sequence_seq', b'meeting_schedule_events_id_seq',
+        b'notice_dispatches_sequence_seq', b'notice_recipients_sequence_seq',
+        b'operator_audit_events_id_seq', b'team_chat_messages_sequence_seq',
+        b'team_notice_generation',
+    }
+    return {b'SCHEMA': {SCHEMA.encode('ascii')}, b'TABLE': data | unlogged, b'TABLE DATA': data,
+            b'SEQUENCE': sequences | {b'meeting_media_signals_sequence_seq'}, b'SEQUENCE SET': sequences}
+
+
 def check_list(output, ledgers_only):
-    found_table = False
-    remaining = {table.encode('ascii') for table in LEDGERS}
+    remaining = expected_records(ledgers_only)
     for row in output:
         if row.startswith(b';') or not row.strip():
             continue
-        entry = re.match(rb'^\d+;\s+\d+\s+\d+\s+(.+)', row)
+        entry = re.fullmatch(rb'\d+;\s+\d+\s+\d+\s+([A-Z ]+)\s+(\S+)\s+(.+)', row.rstrip())
         require(entry, 'table-list')
-        record = entry[1].split()
-        if ledgers_only:
-            require(len(record) >= 4 and record[:3] == [b'TABLE', b'DATA', b'shareroom_pilot']
-                    and record[3] in remaining, 'ledger-list')
-            remaining.remove(record[3])
-        elif record[:2] == [b'TABLE', b'shareroom_pilot']:
-            found_table = True
-    require(not remaining if ledgers_only else found_table, 'table-list')
+        kind, schema, description = entry.groups()
+        require(schema == (b'-' if kind == b'SCHEMA' else SCHEMA.encode('ascii')), 'table-list')
+        if not ledgers_only and kind in (b'CONSTRAINT', b'FK CONSTRAINT', b'FUNCTION', b'INDEX',
+                                         b'TRIGGER', b'VIEW'):
+            continue
+        # All V48 table/sequence names and owner roles are simple identifiers.
+        fields = description.split()
+        require(kind in remaining and len(fields) == 2 and fields[0] in remaining[kind], 'table-list')
+        remaining[kind].remove(fields[0])
+    require(not any(remaining.values()), 'table-list')
 
 
 def inspect(ciphertext, identity, listing, ledgers_only):
