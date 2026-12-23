@@ -207,12 +207,43 @@ VERIFY
     ledger_bytes=$(run_archive cat ledgers.size)
     [[ $bytes =~ ^[1-9][0-9]*$ && $ledger_bytes =~ ^[1-9][0-9]*$ ]]
 
+    step=restore-owner
+    restore_psql=(psql -X -w -qAt -v ON_ERROR_STOP=1 -h /var/run/postgresql -U postgres)
+    restore_query() {
+        run_archive "${restore_psql[@]}" -d archive_restore -c "$1"
+    }
+    apply_guard() {
+        run_archive "${restore_psql[@]}" -d "$1" -c 'SET ROLE restore_owner' -f - \
+            < ops/standby/restore-privileges.sql
+    }
+    restore_query 'CREATE ROLE restore_owner NOLOGIN; CREATE ROLE restore_probe NOLOGIN;
+                   GRANT CREATE ON DATABASE archive_restore TO restore_owner'
     step=restore
     run_archive bash -euo pipefail -s <<'RESTORE'
 age -d -i identity "$(cat verified)" |
     pg_restore --no-password --no-owner --no-privileges --exit-on-error --single-transaction \
-        -h /var/run/postgresql -U postgres -d archive_restore
+        -h /var/run/postgresql -U postgres --role=restore_owner -d archive_restore
 RESTORE
+    step=restore-default
+    target="shareroom_pilot.$fn"
+    probe="SELECT has_function_privilege('restore_probe','$target','EXECUTE')"
+    [[ $(restore_query "$probe") == t ]]
+    step=restore-refuse
+    if apply_guard postgres; then exit 1; fi
+    if run_archive "${restore_psql[@]}" -d archive_restore -f - < ops/standby/restore-privileges.sql; then exit 1; fi
+    restore_query "SET ROLE restore_owner; ALTER FUNCTION $target RESET search_path"
+    if apply_guard archive_restore; then exit 1; fi
+    restore_query "SET ROLE restore_owner;
+        ALTER FUNCTION $target SET search_path TO pg_catalog, shareroom_pilot, pg_temp;
+        GRANT EXECUTE ON FUNCTION $target TO restore_probe"
+    if apply_guard archive_restore; then exit 1; fi
+    restore_query "SET ROLE restore_owner; REVOKE EXECUTE ON FUNCTION $target FROM restore_probe"
+    [[ $(restore_query "$probe") == t ]]  # unexpected grant rolled back the PUBLIC revoke
+    step=restore-restrict
+    apply_guard archive_restore
+    apply_guard archive_restore
+    [[ $(restore_query "$probe") == f ]]
+    printf 'RESTORE_ACL_CHECK {"defaultExecute":true,"refused":4,"rollback":true,"reapplied":true,"probeExecute":false}\n'
     step=sample
     restored=$(run_archive psql -X -qAt -v ON_ERROR_STOP=1 -h /var/run/postgresql \
         -U postgres -d archive_restore <<'SQL'
