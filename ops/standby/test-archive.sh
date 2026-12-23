@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Source after bootstrap-test.sh and pga < ops/standby/fixtures.sql in Ubuntu CI.
+# This subshell owns its disposable third server and leaves the A/B EXIT trap intact.
+(
+    set +x
+    set -euo pipefail
+    step=setup
+    image=''
+    client=''
+    cleanup_archive() {
+        local status=$?
+        if [[ -n $client ]]; then
+            docker rm -fv "$client" >/dev/null || status=1
+        fi
+        if [[ -n $image ]]; then
+            docker image rm "$image" >/dev/null || status=1
+        fi
+        if (( status != 0 )); then
+            printf 'ARCHIVE_DRILL {"status":"failed","step":"%s"}\n' "$step"
+            exit 1
+        fi
+        printf 'ARCHIVE_DRILL {"status":"ok","bytes":%s,"ledgerBytes":%s,"readOnlyFixture":true,"wrongKeyRejected":true,"tamperRejected":true,"restored":true,"productionAcceptance":"unassessed"}\n' "$bytes" "$ledger_bytes"
+    }
+    trap cleanup_archive EXIT
+    [[ ${LAB_PASSWORD:-} =~ ^[0-9a-f]{64}$ && ${LAB_NET:-} =~ ^sr-lab-[0-9a-f]{20}-net$ ]]
+    [[ $(docker network inspect -f '{{.Internal}}' "$LAB_NET") == true ]]
+
+    # The build receives just this Dockerfile. No lab mounts, keys or database access.
+    step=reader
+    pga -c "CREATE ROLE sr_archive NOLOGIN; GRANT USAGE ON SCHEMA shareroom_pilot TO sr_archive"
+    pga -U shareroom_migration < ops/standby/backup-reader.sql
+    printf "ALTER ROLE sr_archive LOGIN PASSWORD '%s';\n" "$LAB_PASSWORD" | pga
+    pga -c "INSERT INTO data_export_revocations VALUES ('00000000-0000-4000-8000-000000000009',now())"
+    [[ $(pga -c "SELECT NOT has_table_privilege('sr_archive','personal_tasks','INSERT,UPDATE,DELETE')") == t ]]
+    step=build
+    image="sr-archive-$(openssl rand -hex 10)"
+    docker build --quiet --tag "$image" - >/dev/null <<'DOCKERFILE'
+FROM postgres:17.12
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 age && apt-get clean
+DOCKERFILE
+
+    # No published ports. Only the new server's own loopback accepts TCP.
+    step=server
+    client=$(POSTGRES_PASSWORD="$(openssl rand -hex 32)" docker create \
+        --network "$LAB_NET" --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 \
+        --mount "type=bind,source=$PWD/ops/standby/archive.py,target=/lab/ops/standby/archive.py,readonly" \
+        --env POSTGRES_DB=archive_restore --env POSTGRES_PASSWORD \
+        --env POSTGRES_HOST_AUTH_METHOD=scram-sha-256 \
+        --env 'POSTGRES_INITDB_ARGS=--auth-local=trust --auth-host=scram-sha-256' \
+        "$image" -c listen_addresses=127.0.0.1 -c log_min_error_statement=panic)
+    docker start "$client" >/dev/null
+    ready=0
+    for attempt in {1..60}; do
+        if docker exec "$client" pg_isready -q -h 127.0.0.1 -U postgres -d archive_restore; then
+            ready=1
+            break
+        fi
+        sleep 1
+    done
+    [[ $ready == 1 ]]
+
+    step=keys
+    private=$(docker exec -u postgres "$client" mktemp -d /tmp/archive.XXXXXXXX)
+    run_archive() {
+        docker exec -u postgres -i -w "$private" "$client" "$@"
+    }
+    # All connection files, identities, encrypted bundles and manifests stay in tmpfs.
+    printf 'primary:5432:shareroom:sr_archive:%s\n' "$LAB_PASSWORD" |
+        run_archive bash -ec 'umask 077; cat > pgpass'
+    run_archive bash -euo pipefail -s <<'KEYS'
+umask 077
+printf '%s\n' '[lab]' host=primary port=5432 dbname=shareroom user=sr_archive sslmode=disable > service
+mkdir vault
+age-keygen -o identity
+age-keygen -o unrelated
+age-keygen -y identity > recipient
+KEYS
+
+    step=create
+    run_archive bash -euo pipefail -s <<'CREATE'
+umask 077
+export PGSERVICE=lab PGSERVICEFILE="$PWD/service" PGPASSFILE="$PWD/pgpass"
+create() {
+    python3 -I -B /lab/ops/standby/archive.py create --store "$PWD/vault" \
+        --recipient-file "$PWD/recipient" --max-bytes 16777216 "$@"
+}
+create > full.json
+create --ledgers-only > ledgers.json
+unlink pgpass
+unlink service
+CREATE
+
+    # No access to either A or B while inspecting and restoring the bundles.
+    step=isolate
+    docker network disconnect "$LAB_NET" "$client"
+    [[ $(docker inspect -f '{{len .NetworkSettings.Networks}}' "$client") == 0 ]]
+    step=verify
+    run_archive python3 -I -B - <<'VERIFY'
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+root = Path.cwd()
+store = root / 'vault'
+full, = store.glob('backup-*')
+ledger, = store.glob('ledgers-*')
+
+def verify(bundle, key='identity', reject=False):
+    command = [sys.executable, '-I', '-B', '/lab/ops/standby/archive.py', 'verify',
+               '--bundle', str(bundle), '--identity', str(root / key)]
+    if bundle == ledger:
+        command.append('--ledgers-only')
+    result = subprocess.run(command, capture_output=True, timeout=90)
+    assert result.returncode == (1 if reject else 0)
+    info = json.loads(result.stderr if reject else result.stdout)
+    assert info['action'] == 'verify' and info['status'] == ('failed' if reject else 'ok')
+    return info
+
+for name, bundle in [('full', full), ('ledgers', ledger)]:
+    created = json.loads((root / (name + '.json')).read_bytes())
+    assert created['action'] == 'create' and created['status'] == 'ok'
+    assert {p.name for p in bundle.iterdir()} == {'archive.age', 'SHA256SUMS'}
+    cipher = (bundle / 'archive.age').read_bytes()
+    assert cipher.startswith(b'age-encryption.org/v1\n') and b'standby-v1' not in cipher
+    assert created['bytes'] == len(cipher) == verify(bundle)['bytes']
+    (root / (name + '.size')).write_text(str(len(cipher)), encoding='ascii')
+
+assert verify(full, 'unrelated', reject=True)['reason'] in {'table-list', 'age', 'pg_restore'}
+# Keep the good bundle intact. Also reject a changed last byte when the outer
+# checksum has been recomputed, so a checksum mismatch cannot mask a broken decrypt.
+copy = store / 'backup-damaged'
+copy.mkdir(mode=0o700)
+bad = bytearray((full / 'archive.age').read_bytes())
+bad[-1] ^= 1
+(copy / 'archive.age').write_bytes(bad)
+manifest = copy / 'SHA256SUMS'
+manifest.write_bytes((full / 'SHA256SUMS').read_bytes())
+assert verify(copy, reject=True)['reason'] == 'checksum'
+manifest.write_text(hashlib.sha256(bad).hexdigest() + '  archive.age\n', encoding='ascii')
+assert verify(copy, reject=True)['reason'] in {'table-list', 'age', 'pg_restore'}
+assert verify(full)['bytes'] == len(bad)
+(root / 'verified').write_text(str(full / 'archive.age'), encoding='ascii')
+VERIFY
+    bytes=$(run_archive cat full.size)
+    ledger_bytes=$(run_archive cat ledgers.size)
+    [[ $bytes =~ ^[1-9][0-9]*$ && $ledger_bytes =~ ^[1-9][0-9]*$ ]]
+
+    step=restore
+    run_archive bash -euo pipefail -s <<'RESTORE'
+age -d -i identity "$(cat verified)" |
+    pg_restore --no-password --no-owner --no-privileges --exit-on-error --single-transaction \
+        -h /var/run/postgresql -U postgres -d archive_restore
+RESTORE
+    step=sample
+    restored=$(run_archive psql -X -qAt -v ON_ERROR_STOP=1 -h /var/run/postgresql \
+        -U postgres -d archive_restore <<'SQL'
+SET search_path = shareroom_pilot;
+SELECT current_database() = 'archive_restore'
+   AND (SELECT count(*) = 1 FROM accounts)
+   AND (SELECT count(*) = 1 FROM personal_tasks)
+   AND (SELECT count(*) = 1 FROM data_export_revocations)
+   AND EXISTS (SELECT FROM accounts a JOIN personal_tasks t ON a.id=t.owner_id
+               WHERE a.id='00000000-0000-4000-8000-000000000001'
+                 AND t.id='00000000-0000-4000-8000-000000000002'
+                 AND t.title='standby-v1' AND t.version=1)
+   AND EXISTS (SELECT FROM pg_trigger WHERE tgrelid='friendships'::regclass
+                   AND tgname='notify_friendship' AND tgenabled='O')
+   AND NOT EXISTS (SELECT FROM native_screen_grants);
+SQL
+    )
+    [[ $restored == t ]]
+    step=cleanup
+) 2>/dev/null
