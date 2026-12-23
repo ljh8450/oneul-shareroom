@@ -13,10 +13,20 @@ from types import SimpleNamespace
 
 import archive
 
+PROFILE = ('[fixture]\nhost=db.aaaaaaaaaaaaaaaaaaaa.supabase.co\nport=5432\ndbname=postgres\n'
+           'user=sr_archive\nsslmode=verify-full\nsslrootcert=system\n')
+
+
+def full_listing():
+    for kind, names in archive.expected_records(False).items():
+        schema = b'-' if kind == b'SCHEMA' else b'shareroom_pilot'
+        for name in sorted(names):
+            yield b'42; 1259 1000 ' + b' '.join([kind, schema, name, b'synthetic\n'])
+
 # Stand-ins exercise actual pipe lifetime, including an early TOC reader and late failures.
 TOOLS = r"""
 import sys
-tool, failure, *options = sys.argv[1:]
+tool, failure, listing, *options = sys.argv[1:]
 src, dst = sys.stdin.buffer, sys.stdout.buffer
 if tool == 'pg_dump':
     dst.write((b'LEDGR' if '--data-only' in options else b'PGDMP') + b'test-row' * 40000)
@@ -37,7 +47,9 @@ elif tool == 'pg_restore':
             dst.write(b'12; 0 1001 TABLE DATA shareroom_pilot account_deletion_ledger synthetic\n')
             dst.write(b'13; 0 1002 TABLE DATA shareroom_pilot data_export_revocations synthetic\n')
         else:
-            dst.write(b'42; 1259 1000 TABLE ' + (b'public' if failure=='wrong-schema' else b'shareroom_pilot') + b' records synthetic\n')
+            with open(listing, 'rb') as table_list:
+                data = table_list.read()
+            dst.write(data.replace(b'shareroom_pilot', b'public', 1) if failure=='wrong-schema' else data)
     else:
         assert src.read().endswith(b'test-row')
         tool = 'payload'
@@ -60,14 +72,17 @@ class ArchiveTest(unittest.TestCase):
         self.identity = self.file('identity', '# fixture\nAGE-SECRET-KEY-1' + 'A'*58)
         self.commands = []
         self.fail = ''
+        listing = self.base / 'listing'
+        listing.write_bytes(b''.join(full_listing()))
         popen = subprocess.Popen
 
         def substitute(args, **kwargs):
             self.commands.append((args, kwargs['env']))
-            return popen([sys.executable, '-I', '-B', '-c', TOOLS, args[0], self.fail, *args[1:]], **kwargs)
+            return popen([sys.executable, '-I', '-B', '-c', TOOLS, args[0], self.fail, str(listing),
+                          *args[1:]], **kwargs)
 
         self.enterContext(patch.dict(os.environ, {
-            'PGSERVICE': 'fixture', 'PGSERVICEFILE': str(self.file('service', 'fixture')),
+            'PGSERVICE': 'fixture', 'PGSERVICEFILE': str(self.file('service', PROFILE)),
             'PGPASSFILE': str(self.file('pass', 'fixture')), 'PGPASSWORD': 'must-not-pass',
             'PGHOST': 'ignored.invalid', 'PGOPTIONS': 'must-not-pass'}))
         self.check_version = archive.version
@@ -98,7 +113,9 @@ class ArchiveTest(unittest.TestCase):
         self.assertIn('--schema=shareroom_pilot', dump)
         self.assertIn('--no-unlogged-table-data', dump)
         self.assertIn('-B', dump)
-        self.assertEqual({k for k in env if k.startswith('PG')}, {'PGSERVICE','PGSERVICEFILE','PGPASSFILE','PGCONNECT_TIMEOUT'})
+        self.assertEqual({k for k in env if k.startswith('PG')},
+                         {'PGSERVICE','PGSERVICEFILE','PGPASSFILE','PGCONNECT_TIMEOUT','PGGSSENCMODE'})
+        self.assertEqual(env['PGGSSENCMODE'], 'disable')
         for args, env in self.commands[1:]:
             self.assertFalse(any(k.startswith('PG') for k in env))
             if args[0] == 'pg_restore':
@@ -138,6 +155,40 @@ class ArchiveTest(unittest.TestCase):
                     first+second.replace(b'shareroom_pilot',b'public')):
             with self.assertRaises(archive.Refused):
                 archive.check_list(io.BytesIO(toc),True)
+
+    def test_complete_inventory_and_exclusions(self):
+        counts = {key: len(names) for key, names in archive.expected_records(False).items()}
+        self.assertEqual(counts, {b'SCHEMA': 1, b'TABLE': 120, b'TABLE DATA': 117,
+                                  b'SEQUENCE': 14, b'SEQUENCE SET': 13})
+        valid = b''.join(full_listing())
+        archive.check_list(io.BytesIO(valid), False)
+        for row in full_listing():
+            for invalid in (valid.replace(row, b''), valid + row):
+                with self.assertRaisesRegex(archive.Refused, 'table-list'):
+                    archive.check_list(io.BytesIO(invalid), False)
+        for invalid in (
+            b'1; 1259 843 TABLE shareroom_pilot accounts owner\n',
+            valid.replace(b'TABLE DATA shareroom_pilot accounts ', b'TABLE DATA shareroom_pilot other '),
+            valid.replace(b'SEQUENCE SET shareroom_pilot team_notice_generation ', b'SEQUENCE SET public x '),
+            valid + b'1; 0 1 TABLE DATA shareroom_pilot meeting_media_signals owner\n',
+            valid + b'1; 0 1 TABLE DATA public accounts owner\n',
+            valid + b'1; 0 1 FUNCTION public unrelated() owner\n',
+            valid + b'1; 0 1 BLOB - 1234 owner\n',
+        ):
+            with self.assertRaisesRegex(archive.Refused, 'table-list'):
+                archive.check_list(io.BytesIO(invalid), False)
+
+    def test_refuse_unverified_service_before_launch(self):
+        for invalid in ('require', 'disable'):
+            self.file('service', PROFILE.replace('verify-full', invalid))
+            with self.assertRaisesRegex(archive.Refused, 'connection-policy'):
+                self.make()
+            self.assertEqual(self.commands, [])
+            self.assertEqual(list(self.store.iterdir()), [])
+        with patch.dict(os.environ, {'PGPASSFILE': os.environ['PGSERVICEFILE']}), \
+                self.assertRaisesRegex(archive.Refused, 'connection-policy'):
+            self.make()
+        self.assertEqual(self.commands, [])
 
     def test_wrong_client_version_or_missing_option(self):
         for version, help_text in ((b'16.9',b'--no-unlogged-table-data'),(b'17.12',b'--other')):

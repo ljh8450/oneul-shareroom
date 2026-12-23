@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import archive
+import connection_policy
 
 
 def make_env(host, password, target):
@@ -20,7 +21,10 @@ def make_env(host, password, target):
         archive.private(file)
         archive.private(file.parent)
         env[option] = str(file)
-    return dict(env, PGSERVICE=target, PGSSLMODE='verify-full', PGCONNECT_TIMEOUT='10',
+    profile = Path(env['PGSERVICEFILE'])
+    archive.require(not profile.samefile(env['PGPASSFILE']), 'connection-files')
+    connection_policy.validate(profile, target, subscriber_source=host)
+    return dict(env, PGSERVICE=target, PGSSLMODE='verify-full', PGGSSENCMODE='disable', PGCONNECT_TIMEOUT='10',
                 SR_SOURCE_HOST=host, SR_STREAM_PASSWORD=password)
 
 

@@ -29,7 +29,8 @@ BEGIN
       FROM pg_sequences s JOIN pg_namespace n ON n.nspname=s.schemaname
       JOIN pg_class c ON c.relnamespace=n.oid AND c.relname=s.sequencename
      WHERE s.schemaname='shareroom_pilot' AND c.relpersistence='p' AND c.relkind='S'
-       AND s.increment_by=1 AND NOT s.cycle AND has_sequence_privilege(c.oid,'SELECT');
+       AND s.increment_by=1 AND NOT s.cycle
+       AND CASE WHEN c.relkind='S' THEN has_sequence_privilege(c.oid,'SELECT') ELSE false END;
     IF snapshot IS NULL OR (SELECT count(*) FROM jsonb_object_keys(snapshot)) <> 13 THEN
         RAISE EXCEPTION 'Incomplete sequence sample'; END IF;
     INSERT INTO sr_guard.pulse AS p VALUES (true,1,clock_timestamp(),snapshot)

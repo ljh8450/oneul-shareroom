@@ -33,6 +33,7 @@ jobs:
         if: matrix.mode == 'archive'
         run: |
           python3 -B ops/standby/test_archive.py
+          python3 -B ops/standby/test_connection_policy.py
           python3 -B ops/standby/test_schedule.py
       - name: Exercise initial and incremental copy, disconnect and isolated SQL cutover
         if: matrix.mode == 'replicate'
