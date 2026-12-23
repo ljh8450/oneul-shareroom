@@ -3,7 +3,6 @@
 -- psql on B via a secured direct session. Supply SR_SOURCE_HOST and SR_STREAM_PASSWORD via the local launcher.
 -- Never run via a dashboard or put the password in psql command arguments.
 \getenv source_host SR_SOURCE_HOST
-\getenv stream_password SR_STREAM_PASSWORD
 SELECT (:'source_host' ~ '^db[.][a-z0-9]{20}[.]supabase[.]co$'
     AND sr_guard.b_fenced() IS TRUE
     AND NOT EXISTS (SELECT FROM pg_publication WHERE pubname='sr_v48_pub')
@@ -18,7 +17,10 @@ SELECT (:'source_host' ~ '^db[.][a-z0-9]{20}[.]supabase[.]co$'
   \echo 'Refusing subscription. Check target, TLS, role and input.'
   SELECT 1/0;
 \endif
--- Server-side catalog access must be restricted. Do not feed this session to a SQL statement logger.
+-- Do not even import the password into psql variables until the final same-session check.
+-- Server-side catalog access and external logging still require independent review.
+\ir check-logs.sql
+\getenv stream_password SR_STREAM_PASSWORD
 \set stream 'host=' :source_host ' dbname=postgres user=sr_stream port=5432 sslmode=verify-full sslrootcert=system connect_timeout=10 password=' :stream_password
 \unset stream_password
 CREATE SUBSCRIPTION sr_v48_sub CONNECTION :'stream' PUBLICATION sr_v48_pub

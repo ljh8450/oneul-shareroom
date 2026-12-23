@@ -48,6 +48,45 @@ assert a['replication']['logical_wal'] and a['replication']['max_slots']==5
 assert b['access']['subscriber_create_prerequisites']
 PY
 
+# Check managed-service prerequisites before creating any subscription or slot.
+sb -f /tmp/dr/connection-check.sql | python3 -c '
+import json, sys
+x = json.load(sys.stdin)
+assert x["pg17"] and x["app_schema"] and x["core_log_safe"] and x["session_clear"]
+assert x["clients"] == x["hidden"] == x["prepared"] == 0
+assert x["log_statement"] == "none" and x["log_min_error_statement"] == "panic"
+assert x["external_review_required"] is True
+'
+sb -d postgres -f /tmp/dr/connection-check.sql |
+    python3 -c 'import json,sys; assert json.load(sys.stdin)["app_schema"] is False'
+sb -f /tmp/dr/check-logs.sql
+pgb -f /tmp/dr/check-logs.sql
+expect_rejection 'ddl-logging' pgb -c "SET log_statement='ddl'" -f /tmp/dr/check-logs.sql
+expect_rejection 'error-logging' pgb -c "SET log_min_error_statement='error'" -f /tmp/dr/check-logs.sql
+
+# Keep a second role connected until the observation completes, independent of CI speed.
+coproc MANAGED { pgb; }
+managed_pid=$MANAGED_PID
+managed_input=${MANAGED[1]}
+printf "SET application_name='sr_fixture_managed';\n" >&"$managed_input"
+until_true "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database()
+            AND application_name='sr_fixture_managed' AND state='idle')" managed-client
+pgb -f /tmp/dr/connection-check.sql | python3 -c '
+import json, sys
+x = json.load(sys.stdin)
+assert x["clients"] > 0 and x["session_clear"] is False
+'
+sb -f /tmp/dr/connection-check.sql | python3 -c '
+import json, sys
+x = json.load(sys.stdin)
+assert x["hidden"] > 0 and x["session_clear"] is False
+'
+exec {managed_input}>&-
+wait "$managed_pid"
+sb -f /tmp/dr/connection-check.sql |
+    python3 -c 'import json,sys; assert json.load(sys.stdin)["session_clear"] is True'
+echo 'MANAGED_CHECK {"emptySchemaChecked":true,"unsafeLogCases":2,"hiddenClientRejected":true,"released":true}'
+
 # Guard against reversed, nonempty and structurally incompatible targets.
 expect_rejection 'wrong-side' sa -f /tmp/dr/subscriber.sql
 pgb -c 'CREATE TABLE shareroom_pilot.test_extra(id int PRIMARY KEY)'
