@@ -190,7 +190,7 @@ async function prior(dest, state, mac) {
     return inv.hash;
   }
   insist(
-    inv.n === 118 && inv.size <= 2 * ceil && valid(state.root) &&
+    inv.n === 181 && inv.size <= 2 * ceil && valid(state.root) &&
       await rootPin(mac, state.root, inv.hash, state.ms) === state.pin,
     "integrity",
   );
@@ -226,27 +226,67 @@ async function collect(src, dest, state, aes, started, stamp, keys) {
         "schema",
       );
     }
-    meta.v = 1;
+    meta.v = 2;
     meta.root = s.root;
     meta.sizes = old?.sizes || {};
     meta.parts = old?.parts || {};
     const changed = tables.filter((t) => !old || old.data[t] !== meta.data[t]);
-    const cap = state.counter ? 262144 : 6291456;
+    const ai = changed.includes("ai_jobs");
+    const cap = state.counter ? (ai ? 1048576 : 262144) : 6291456;
     if (state.counter) {
       const step = await dest.unsafe(
         `UPDATE sr_cloud.state SET used=used+$1 WHERE id=1
         AND last_nonce=$2 AND active AND expires>clock_timestamp() AND budget-used >= $1 RETURNING id`,
-        [cap + 65536, String(stamp)],
+        [cap + 98304, String(stamp)],
       );
       insist(step.length === 1, "budget");
+    }
+    // A stable UUID bucket survives deletes, input edits and row reordering.
+    // The full table digest is still validated independently during replay.
+    const chunksToCopy = changed.filter((t) => t !== "ai_jobs").map((t) => ({
+      name: t,
+      table: t,
+      filter: "",
+    }));
+    meta.jobs = old?.jobs || {};
+    if (ai) {
+      const bucket = "get_byte(sha256(uuid_send(r.id)),0)%64";
+      const buckets = await tx.unsafe(
+        "SELECT b,encode(sha256(string_agg(h,''::bytea ORDER BY h)),'hex') h FROM (SELECT " +
+          bucket +
+          " b,sha256(record_send(r)) h FROM shareroom_pilot.ai_jobs r) d GROUP BY b",
+      );
+      const current = new Map(buckets.map((row) => [row.b, row.h]));
+      const next = {};
+      for (let i = 0; i < 64; i++) {
+        const name = "ai_jobs_" + String(i).padStart(2, "0");
+        const digest = current.get(i) ?? null;
+        insist(digest === null || valid(digest), "table");
+        next[name] = digest;
+        if (!old || old.jobs[name] !== digest) {
+          if (digest === null) {
+            const blob = await seal(aes, name, new Uint8Array());
+            meta.parts[name] = await sha(blob);
+            meta.sizes[name] = 0;
+            changes.push([name, blob]);
+          } else {
+            chunksToCopy.push({
+              name,
+              table: "ai_jobs",
+              filter: " WHERE " + bucket + "=" + i,
+            });
+          }
+        }
+      }
+      meta.jobs = next;
     }
     // Account for text escaping and NULL markers on the source before opening COPY.
     // record_out already doubles backslashes. Count controls separately and allow
     // two additional bytes per column for NULL. Keep the stream guard as well.
-    if (changed.length) {
-      const estimate = changed.map((t) =>
+    if (chunksToCopy.length) {
+      const estimate = chunksToCopy.map(({ table: t, filter }) =>
         "SELECT COALESCE(sum(2*octet_length(r::text)-octet_length(translate(r::text,E'\\t\\n\\r\\b\\f\\013',''))+2*(SELECT relnatts FROM pg_class WHERE oid='" +
-        schema + t + "'::regclass)),0) n FROM " + schema + t + " r"
+        schema + t + "'::regclass)),0) n FROM " + schema + t + " r" + filter
       ).join(" UNION ALL ");
       const [size] = await tx.unsafe(
         "SELECT sum(n)::text n FROM (" + estimate + ") v",
@@ -254,17 +294,32 @@ async function collect(src, dest, state, aes, started, stamp, keys) {
       insist(Number(size.n) <= cap, "transfer");
     }
     let transferred = 0;
-    for (const t of changed) {
-      insist(valid(meta.data[t]), "table");
-      const stream = await tx.unsafe("COPY " + schema + t + " TO STDOUT")
-        .readable();
-      const chunks = [];
-      for await (const chunk of stream) {
-        transferred += chunk.length;
-        insist(transferred <= cap, "transfer");
-        chunks.push(chunk);
-      }
-      const raw = new Uint8Array(await new Blob(chunks).arrayBuffer());
+    for (const { name: t, table, filter } of chunksToCopy) {
+      insist(valid(meta.data[table]), "table");
+      // Read raw protocol text to avoid node:stream stalls on large COPY frames.
+      // No timestamp, JSON, floating-point or 64-bit conversion through JavaScript.
+      const rows = await tx.unsafe(
+        "SELECT r.* FROM " + schema + table + " r" + filter,
+      ).raw();
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+      const escape = {
+        "\\": "\\\\",
+        "\n": "\\n",
+        "\t": "\\t",
+        "\r": "\\r",
+        "\b": "\\b",
+        "\v": "\\v",
+        "\f": "\\f",
+      };
+      const field = (x) =>
+        x === null
+          ? "\\N"
+          : text.decode(x).replace(/[\\\n\t\r\b\v\f]/g, (c) => escape[c]);
+      const raw = bytes(
+        rows.map((row) => row.map(field).join("\t") + "\n").join(""),
+      );
+      transferred += raw.length;
+      insist(transferred <= cap, "transfer");
       const blob = await seal(aes, t, raw);
       meta.parts[t] = await sha(blob);
       meta.sizes[t] = raw.length;
@@ -272,7 +327,7 @@ async function collect(src, dest, state, aes, started, stamp, keys) {
       insist(performance.now() - started < 39500, "deadline");
     }
     insist(
-      sum(meta.sizes) <= limit && Object.keys(meta.parts).length === 117,
+      sum(meta.sizes) <= limit && Object.keys(meta.parts).length === 180,
       "size",
     );
     changes.push(["_head", await seal(aes, "_head", encode(meta))]);
@@ -284,7 +339,14 @@ async function collect(src, dest, state, aes, started, stamp, keys) {
         ),
       ),
     );
-    return { ...s, changes, transferred, inventory };
+    return {
+      ...s,
+      changes,
+      transferred,
+      inventory,
+      cap,
+      changedTables: changed.length,
+    };
   });
 }
 async function write(dest, state, oldHash, now, stamp, mac, started) {
@@ -313,11 +375,11 @@ async function write(dest, state, oldHash, now, stamp, mac, started) {
       }
     }
     const inv = now.changes.length ? (await tx.unsafe(invSql))[0] : before;
-    insist(inv.n === 118 && inv.size <= 2 * ceil, "size");
+    insist(inv.n === 181 && inv.size <= 2 * ceil, "size");
     insist(inv.hash === (now.inventory ?? oldHash), "conflict");
     const pin = await rootPin(mac, now.root, inv.hash, now.ms);
     const refund = state.counter && now.changes.length
-      ? 262144 - now.transferred
+      ? now.cap - now.transferred
       : 0;
     insist(performance.now() - started < 45000, "deadline");
     const ok = await tx.unsafe(
@@ -327,7 +389,7 @@ async function write(dest, state, oldHash, now, stamp, mac, started) {
       runs=runs+1,changed=$5,failures=0 WHERE id=1 AND active AND expires>clock_timestamp()
       AND clock_timestamp()-to_timestamp($4::bigint/1000.0) BETWEEN interval '-5 seconds' AND interval '60 seconds'
       RETURNING runs,changed`,
-      [refund, now.root, pin, now.ms, Math.max(0, now.changes.length - 1)],
+      [refund, now.root, pin, now.ms, now.changedTables ?? 0],
     );
     insist(ok.length === 1, "expired");
     return ok[0];

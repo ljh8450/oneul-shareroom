@@ -27,7 +27,8 @@ def read_cloud(db, keys, expected_ms=None):
         ms, root, pin = db.execute("""SELECT (extract(epoch FROM snapshot)*1000)::bigint,root,pin
             FROM sr_cloud.state WHERE id=1 AND runs>0""").fetchone()
         require(expected_ms is None or ms >= expected_ms, 'stale')
-        names = [*cipher_sync.TABLES, '_head']
+        jobs = [f'ai_jobs_{n:02d}' for n in range(64)]
+        names = [t for t in cipher_sync.TABLES if t != 'ai_jobs'] + jobs + ['_head']
         sizes = dict(db.execute("SELECT name,octet_length(payload) FROM sr_cloud.parts"))
         require(sorted(names) == sorted(sizes) and sum(sizes.values()) <= 33554432, 'inventory')
         parts = dict(db.execute("SELECT name,payload FROM sr_cloud.parts", binary=True))
@@ -40,8 +41,8 @@ def read_cloud(db, keys, expected_ms=None):
     key = AESGCM(bytes.fromhex(keys['encryption']))
     meta = json.loads(unpack(key, '_head', parts.pop('_head')))
     del hashes['_head']
-    require(meta['v']==1 and meta['root']==root and meta['parts']==hashes
-            and sorted(meta['sizes'])==cipher_sync.TABLES
+    require(meta['v']==2 and meta['root']==root and meta['parts']==hashes
+            and sorted(meta['sizes'])==sorted(hashes) and sorted(meta['jobs'])==jobs
             and sorted(meta['data'])==cipher_sync.TABLES
             and sorted(meta['seq'])==cipher_sync.SEQUENCES, 'metadata')
     tables = {}
@@ -51,6 +52,8 @@ def read_cloud(db, keys, expected_ms=None):
         total += len(data)
         require(len(data)==meta['sizes'][name] and total<=cipher_sync.MAX_CLEAR, 'size')
         tables[name]=data
+    tables['ai_jobs'] = b''.join(tables.pop(name) for name in jobs)
+    require(sorted(tables)==cipher_sync.TABLES, 'tables')
     for val in meta['seq'].values():
         require(isinstance(val[0],str) and isinstance(val[1],bool), 'sequence')
         val[0]=int(val[0])

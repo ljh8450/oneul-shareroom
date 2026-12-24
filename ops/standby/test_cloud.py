@@ -1,5 +1,7 @@
 """Loopback only, V48 migration fixture. No cloud profiles, DB secrets or network in tests."""
 from pathlib import Path
+from uuid import UUID
+import hashlib
 import sys
 import time
 import secrets
@@ -29,10 +31,12 @@ def test(binaries, deno, parent):
         with cipher_sync.transaction(a,read=True):
             keys.update(shape=cipher_sync.catalog(a),history=cipher_sync.fingerprint(a)['flyway_schema_history'])
         secret=secrets.token_hex(32)
-        start=int(time.time())-12
+        stamps={}
         cfg.update(keys=keys,secret=secret,tables=cipher_sync.TABLES,sequences=cipher_sync.SEQUENCES)
         def call(n):
-            stamp=start+n
+            # Reuse the exact signed time only for deliberate replays. Allow a slow
+            # lab restore between calls without aging the remaining proofs.
+            stamp=stamps.setdefault(n,max(int(time.time())-1,max(stamps.values(),default=0)+1))
             request=dict(cfg,stamp=stamp,mac=hmac.new(secret.encode(),f'oneul-cloud-v1|{stamp}'.encode(),'sha256').hexdigest())
             env={k:v for k,v in os.environ.items() if k.upper() in ('PATH','SYSTEMROOT','WINDIR','DENO_DIR','TMP','TEMP','HOME','USERPROFILE','LOCALAPPDATA','APPDATA')}
             env['DENO_NO_UPDATE_CHECK']='1'
@@ -52,19 +56,64 @@ def test(binaries, deno, parent):
 
         def state():
             return b.execute('SELECT runs,snapshot,pin FROM sr_cloud.state').fetchone()
+
+        def inventory():
+            return dict(b.execute('SELECT name,sha256(payload) FROM sr_cloud.parts',binary=True))
+
+        def ai_piece(job):
+            return f'ai_jobs_{hashlib.sha256(job.bytes).digest()[0] % 64:02d}'
+
+        def check_ai_delta(before,job):
+            after=inventory()
+            check(before.keys()==after.keys() and
+                  {n for n in after if after[n]!=before[n]}=={'_head',ai_piece(job)},'AI delta scope')
+            return after
+
+        # The 448 KiB row has its own bucket. Jobs 3 and 5 share a different
+        # bucket, so deleting just one must preserve the other on restore.
+        large,removed=UUID(int=9),UUID(int=3)
+        a.execute("""
+            INSERT INTO shareroom_pilot.ai_jobs(id,owner_id,kind,input,status)
+            SELECT lpad(to_hex(n),32,'0')::uuid, '00000000-0000-4000-8000-000000000001',
+                   'PERSONAL_TASK', jsonb_build_object('text',
+                       repeat('a',1024*CASE WHEN n=9 THEN 448 ELSE 128 END)), 'CANCELED'
+            FROM generate_series(1,14) AS jobs(n)
+        """)
+        check(a.execute("""SELECT count(*)=14 AND sum(octet_length(input::text))>1572864
+                                  AND max(octet_length(input::text))>409600
+                           FROM shareroom_pilot.ai_jobs""").fetchone()==(True,),'AI fixture size')
         check(call(1)==dict(runs=1,changed=117),'initial')
         check(call(1).get('error')=='replay','duplicate')
         check(call(2)==dict(runs=2,changed=0),'pulse')
         with a.transaction():
-            a.execute("UPDATE shareroom_pilot.personal_tasks SET title='새로운 업무'||chr(9)||chr(10)")
+            a.execute("""UPDATE shareroom_pilot.personal_tasks
+                SET title=chr(65279)||'새로운 업무'||chr(9)||chr(10)||chr(13)||chr(8)||
+                          chr(11)||chr(12)||chr(92)||'N'""")
             a.execute("SELECT setval('shareroom_pilot.team_notice_generation',9007199254740993,true)")
         check(call(3)==dict(runs=3,changed=1),'update')
         mt,rows=cloud_restore.read_cloud(b,keys)
         check(mt['seq']['team_notice_generation']==[9007199254740993,True],'int64')
         check('새로운 업무'.encode() in rows['personal_tasks'],'utf8')
+        with cipher_sync.transaction(a,read=True):
+            with a.cursor().copy('COPY shareroom_pilot.personal_tasks TO STDOUT') as stream:
+                check(b''.join(stream)==rows['personal_tasks'],'COPY text escaping')
+        before=inventory()
+        check({n for n in before if n.startswith('ai_jobs_')}==
+              {f'ai_jobs_{i:02d}' for i in range(64)},'AI inventory')
+        check(a.execute("""UPDATE shareroom_pilot.ai_jobs
+                           SET input=jsonb_build_object('text',repeat('b',448*1024))
+                           WHERE id=%s""",(large,)).rowcount==1,'AI source update')
+        check(call(4)==dict(runs=4,changed=1),'AI update')
+        before=check_ai_delta(before,large)
+        mt,rows=cloud_restore.read_cloud(b,keys,round(mt['at']*1000))
+        check(b'b'*(448*1024) in rows['ai_jobs'],'AI large row')
         print('CLOUD_REPLAY',json.dumps(cloud_lab.replay((mt,rows),binaries,parent)),flush=True)
+        check(a.execute('DELETE FROM shareroom_pilot.ai_jobs WHERE id=%s',(removed,)).rowcount==1,
+              'AI source delete')
+        check(call(5)==dict(runs=5,changed=1),'AI delete')
+        check_ai_delta(before,removed)
         a.execute('DELETE FROM shareroom_pilot.personal_tasks')
-        check(call(4)==dict(runs=4,changed=1),'delete')
+        check(call(6)==dict(runs=6,changed=1),'delete')
         meta,rows=cloud_restore.read_cloud(b,keys,round(mt['at']*1000))
         check(rows['personal_tasks']==b'','empty')
         with cipher_sync.transaction(a,read=True):
@@ -72,17 +121,30 @@ def test(binaries, deno, parent):
                   and meta['seq']==cipher_sync.sequences(a),'source')
             for name in cipher_sync.TABLES:
                 with a.cursor().copy('COPY shareroom_pilot.'+name+' TO STDOUT') as stream:
-                    check(b''.join(stream)==rows[name],'binary round trip')
+                    source=b''.join(stream)
+                    if name=='ai_jobs':
+                        # COPY text escapes embedded newlines. Preserve multiplicity
+                        # and the terminal newline while ignoring only bucket order.
+                        check(sorted(source.split(b'\n'))==sorted(rows[name].split(b'\n')),
+                              'AI partition round trip')
+                    else:
+                        check(source==rows[name],'binary round trip')
         stable=state()
         keep=keys['encryption']
         keys['encryption']=secrets.token_hex(32)
-        check(call(5).get('error')=='integrity' and stable==state(),'key mismatch on unchanged tick')
+        check(call(7).get('error')=='integrity' and stable==state(),'key mismatch on unchanged tick')
         keys['encryption']=keep
         a.execute('ALTER TABLE shareroom_pilot.accounts ADD COLUMN drift int')
-        check(call(6).get('error')=='schema' and stable==state(),'drift')
+        check(call(8).get('error')=='schema' and stable==state(),'drift')
         a.execute('ALTER TABLE shareroom_pilot.accounts DROP COLUMN drift')
+        before=inventory()
+        check(a.execute("""UPDATE shareroom_pilot.ai_jobs
+                           SET input=jsonb_build_object('text',repeat('c',1048577))
+                           WHERE id=%s""",(large,)).rowcount==1,'AI oversize fixture')
+        check(call(9).get('error')=='transfer' and stable==state() and before==inventory(),
+              'AI oversize snapshot preservation')
         b.execute("UPDATE sr_cloud.parts SET payload='x' WHERE name='accounts'")
-        check(call(7).get('error')=='integrity' and stable==state(),'tamper')
+        check(call(10).get('error')=='integrity' and stable==state(),'tamper')
         try:
             cloud_restore.read_cloud(b,keys)
         except archive.Refused:
@@ -90,12 +152,14 @@ def test(binaries, deno, parent):
         else:
             raise AssertionError('restore')
         b.execute('UPDATE sr_cloud.state SET budget=used')
-        check(call(8).get('error')=='budget' and stable==state(),'budget')
+        check(call(11).get('error')=='budget' and stable==state(),'budget')
         b.execute('UPDATE sr_cloud.state SET active=false')
-        check(call(9).get('error')=='paused' and stable==state(),'stopped')
+        check(call(12).get('error')=='paused' and stable==state(),'stopped')
         print('CLOUD_SYNC_CHECK',json.dumps(dict(initial=117,unchanged=0,modified=1,deleted=1,seq=13,
               authenticated=True,staleRejected=True,duplicateRejected=True,tamperRejected=True,budgetRejected=True,
               unchangedWrongKeyRejected=True,copyRoundTrip=True,
+              aiPartitions=64,aiSinglePieceUpdate=True,aiSinglePieceDelete=True,
+              aiPartitionReplay=True,aiOversizeRejected=True,aiSnapshotPreserved=True,
               disabled=True,schemaDriftRejected=True,productionAcceptance='unassessed')))
 
 
