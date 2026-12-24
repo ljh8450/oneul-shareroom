@@ -118,6 +118,38 @@ class AiConsentReadTest {
 
     record Reads(int calls, int locks) {}
 
+    @Test
+    void recordingTickReadsFreshAccountAndSessionWithExactlyOneStatement() {
+        write(leader, true);
+        var revision = write(member, true).epoch();
+        var viewer = sources.recorder(team, meeting, leader);
+        String session = UUID.randomUUID().toString(), primary = UUID.randomUUID().toString();
+        db.update("""
+                INSERT INTO spring_session(primary_id, session_id, creation_time, last_access_time,
+                    max_inactive_interval, expiry_time, principal_name)
+                VALUES (?,?,0,0,120,?,?)
+                """, primary, session, System.currentTimeMillis()+120_000, leader.toString());
+        assertThat(sources.stillRecording(viewer, session, revision)).isFalse();
+        db.update("INSERT INTO spring_session_attributes VALUES (?,'SPRING_SECURITY_CONTEXT',?)",
+                primary, new byte[] {1});
+        db.execute("SELECT pg_stat_statements_reset()");
+        assertThat(sources.stillRecording(viewer, session, revision)).isTrue();
+        assertThat(reads()).isEqualTo(new Reads(1,0));
+        assertThat(sources.stillRecording(viewer, UUID.randomUUID().toString(), revision)).isFalse();
+        db.update("UPDATE spring_session SET expiry_time=0 WHERE primary_id=?", primary);
+        assertThat(sources.stillRecording(viewer, session, revision)).isFalse();
+        db.update("UPDATE spring_session SET expiry_time=?,push_logout_started=true WHERE primary_id=?",
+                System.currentTimeMillis()+120_000, primary);
+        assertThat(sources.stillRecording(viewer, session, revision)).isFalse();
+        db.update("UPDATE spring_session SET push_logout_started=false WHERE primary_id=?", primary);
+        assertThat(sources.stillRecording(viewer, session, revision)).isTrue();
+        db.update("""
+                INSERT INTO account_deletion_ledger(account_id,identity_hash,request_id,deleted_at)
+                VALUES(?,?,?,now())
+                """, leader, new byte[32], UUID.randomUUID());
+        assertThat(sources.stillRecording(viewer, session, revision)).isFalse();
+    }
+
     private Reads reads() {
         return db.queryForObject("""
                 SELECT sum(calls), sum(calls) FILTER (WHERE query ILIKE '%FOR UPDATE%')

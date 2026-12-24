@@ -56,18 +56,62 @@ public class AiSources {
             r.getBoolean(1), r.getBoolean(2), POLICY, r.getString(3),
             r.getTimestamp(4) == null ? null : r.getTimestamp(4).toInstant());
 
-    // A display-only GET checks membership, meeting visibility and consent in one snapshot.
-    // Writes and recording checks still lock the team first and never use a prior GET.
+    // Status reads use one statement snapshot. Writes and submissions keep their locks.
     public Consent consentStatus(UUID team, UUID meeting, UUID actor) {
+        return readStatus(team, meeting, actor, false);
+    }
+
+    public Consent recorderStatus(UUID team, UUID meeting, UUID actor) {
+        return readStatus(team, meeting, actor, true);
+    }
+
+    private Consent readStatus(UUID team, UUID meeting, UUID actor, boolean leader) {
         return db.query("""
                 WITH viewer AS (
                     SELECT m.id FROM memberships m
                     JOIN visible_team_meetings v ON v.team_id=m.team_id AND v.id=?
-                    WHERE m.team_id=? AND m.account_id=? AND m.revoked_at IS NULL
+                    WHERE m.team_id=? AND m.account_id=? AND m.revoked_at IS NULL %s
                 )
-                """ + CONSENT.formatted("(SELECT id FROM viewer)") + " HAVING EXISTS (SELECT 1 FROM viewer)",
+                """.formatted(leader ? "AND m.role='LEADER'" : "")
+                + CONSENT.formatted("(SELECT id FROM viewer)") + " HAVING EXISTS (SELECT 1 FROM viewer)",
                 CONSENT_ROW, meeting, team, actor, team, meeting, POLICY, team)
                 .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+    }
+
+    public record Recorder(UUID actor, UUID team, UUID meeting, UUID membership, java.time.Instant joined) {}
+
+    public Recorder recorder(UUID team, UUID meeting, UUID actor) {
+        return db.query("""
+                SELECT m.id, m.joined_at FROM memberships m
+                JOIN visible_team_meetings v ON v.team_id=m.team_id AND v.id=?
+                WHERE m.team_id=? AND m.account_id=? AND m.revoked_at IS NULL AND m.role='LEADER'
+                """, (r,i) -> new Recorder(actor, team, meeting, r.getObject(1, UUID.class),
+                        r.getTimestamp(2).toInstant()), meeting, team, actor)
+                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+    }
+
+    // Check the same consent epoch as the HTTP reads, including changes by other
+    // processes. Only a boolean leaves the DB. An upgrade never authorizes a tick.
+    public boolean stillRecording(Recorder viewer, String session, String epoch) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+                WITH viewer AS (
+                    SELECT m.id FROM memberships m
+                    JOIN visible_team_meetings v ON v.team_id=m.team_id AND v.id=?
+                    JOIN accounts a ON a.id=m.account_id AND a.deleted_at IS NULL
+                    JOIN spring_session s ON s.session_id=? AND s.principal_name=a.id::text
+                         AND s.expiry_time>? AND NOT s.push_logout_started
+                    WHERE m.id=? AND m.team_id=? AND m.account_id=? AND m.joined_at=?
+                      AND m.revoked_at IS NULL AND m.role='LEADER'
+                      AND NOT EXISTS (SELECT 1 FROM account_deletion_ledger d WHERE d.account_id=a.id)
+                      AND EXISTS (SELECT 1 FROM spring_session_attributes auth
+                          WHERE auth.session_primary_id=s.primary_id AND auth.attribute_name='SPRING_SECURITY_CONTEXT')
+                ), state(allowed,ready,revision,updated) AS (
+                """ + CONSENT.formatted("(SELECT id FROM viewer)") + """
+                )
+                SELECT allowed AND ready AND revision=? FROM state
+                """, Boolean.class, viewer.meeting(), session, System.currentTimeMillis(), viewer.membership(),
+                viewer.team(), viewer.actor(), java.sql.Timestamp.from(viewer.joined()), viewer.team(),
+                viewer.meeting(), POLICY, viewer.team(), epoch));
     }
 
     @Transactional

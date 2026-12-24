@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
+import { recordingWatch, type RecordingCheck } from './recordingWatch';
 import { MobileIcon } from '../../MobileIcon';
 
 import { empty, persistSketch, restoreSketch, type Area, type Point } from './sketchStorage';
@@ -110,7 +111,8 @@ const recordingTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'au
 
 type CaptureState = 'idle' | 'preparing' | 'recording' | 'finishing';
 
-export function AudioCapture({ check, onAudio, meeting, onCapturing, dictation, hasAudio }: {
+export function AudioCapture({ check, onAudio, meeting, onCapturing, dictation, hasAudio, watch }: {
+  watch?: { path: string; viewer: string; current: { current: RecordingCheck | null } };
   onCapturing?:(active:boolean)=>void; check: () => Promise<string>; onAudio:(data:string,epoch:string)=>void;
   meeting:boolean; dictation?:boolean; hasAudio?:boolean;
 }) {
@@ -121,7 +123,23 @@ export function AudioCapture({ check, onAudio, meeting, onCapturing, dictation, 
   const generation=useRef(0);
   const active=useRef(false);
   const checkRef=useRef(check);checkRef.current=check;
-  useEffect(()=>()=>{generation.current++;stop.current?.(false);},[]);
+  const preparing=useRef<MediaStream|null>(null);
+  useEffect(()=>{
+    function abandon() {
+      generation.current++;
+      stop.current?.(false);
+      stop.current=null;
+      preparing.current?.getTracks().forEach(track=>track.stop());
+      preparing.current=null;
+    }
+    function leave() {
+      if (!active.current) return;
+      abandon();
+      done('녹음을 취소했어요.');
+    }
+    if(meeting) window.addEventListener('pagehide',leave);
+    return ()=>{window.removeEventListener('pagehide',leave);abandon();};
+  },[meeting]);
   function done(notice:string) {
     active.current=false;
     setPhase('idle');
@@ -133,6 +151,8 @@ export function AudioCapture({ check, onAudio, meeting, onCapturing, dictation, 
     if(stop.current) {stop.current(false);return;}
     // A pending browser prompt may still grant access after cancellation.
     generation.current++;
+    preparing.current?.getTracks().forEach(track=>track.stop());
+    preparing.current=null;
     done('녹음 준비를 취소했어요.');
   }
   async function record() {
@@ -150,7 +170,9 @@ export function AudioCapture({ check, onAudio, meeting, onCapturing, dictation, 
       const epoch=await checkRef.current();
       if(serial!==generation.current) return;
       mic=await navigator.mediaDevices.getUserMedia({audio:true});
-      if(serial!==generation.current || (await checkRef.current())!==epoch) throw Error();
+      if(serial!==generation.current) throw Error();
+      preparing.current=mic;
+      if((await checkRef.current())!==epoch || serial!==generation.current) throw Error();
       let stream=mic;
       let syncRemote=()=>{};
       if(meeting) {
@@ -167,31 +189,53 @@ export function AudioCapture({ check, onAudio, meeting, onCapturing, dictation, 
         stream=destination.stream;await mixer.resume();
       }
       if(serial!==generation.current) throw Error();
-      const rec=new MediaRecorder(stream, { mimeType });const chunks:Blob[]=[];let keep=false;let checking=false;
+      const rec=new MediaRecorder(stream, { mimeType });const chunks:Blob[]=[];let keep=false;
+      let checking: Promise<void> | undefined;
+      let monitor: ReturnType<typeof recordingWatch> | undefined;
+      const live: RecordingCheck = {epoch,last:performance.now(),stop:()=>finish(false)};
       let cancelled=false;
       const finish=(save:boolean)=>{
-        if(!save) keep=false;
+        if(monitor && performance.now()-live.last>=1900) save=false;
+        if (!save) { keep=false; monitor?.close(); }
+        if (watch?.current.current===live) watch.current.current=null;
         if(rec.state==='inactive') return;
         keep=save;
         rec.stop();
         mic?.getTracks().forEach(t=>t.stop());
       };
       rec.start();
+      preparing.current=null;
       const started=performance.now();
       stop.current=save=>{cancelled=!save;finish(save);};
+      if (meeting && watch) {
+        monitor=recordingWatch(watch.path,watch.viewer,epoch,()=>checkRef.current(),live.stop);
+        watch.current.current=live;
+      }
       const timer=window.setTimeout(()=>finish(true),60000);
       const poll=window.setInterval(async()=>{
         if(dictation) setElapsed(Math.min(60,Math.floor((performance.now()-started)/1000)));
-        if(checking) return;
-        checking=true;
+        if (rec.state==='inactive') return;
+        if (monitor && (checking || performance.now()-live.last>=1900)) return finish(false);
+        if (checking) return;
         try {
-          if(await checkRef.current()!==epoch) finish(false);else syncRemote();
-        }catch {finish(false);}finally{checking=false;}
+          if (monitor) {
+            checking=monitor.check();
+            await checking;
+            live.last=performance.now();
+          } else if (await checkRef.current()!==epoch) return finish(false);
+          if (rec.state==='recording') syncRemote();
+        }catch {finish(false);}finally{checking=undefined;}
       },1000);
       rec.ondataavailable=e=>{if(e.data.size) chunks.push(e.data);};
       rec.onstop=async()=>{
-        clearInterval(poll);clearTimeout(timer);stop.current=null;mic?.getTracks().forEach(t=>t.stop());void mixer?.close();
+        clearInterval(poll);clearTimeout(timer);mic?.getTracks().forEach(t=>t.stop());void mixer?.close();
+        if(watch?.current.current===live) watch.current.current=null;
+        if (keep && checking) {
+          try { await checking; } catch { keep=false; }
+        }
+        monitor?.close();
         if(serial!==generation.current) return;
+        stop.current=null;
         if(!keep){
           done(!dictation || cancelled ? '녹음을 취소했어요.' : '녹음이 중단됐어요. 다시 시작해 주세요.');
           return;
@@ -212,6 +256,7 @@ export function AudioCapture({ check, onAudio, meeting, onCapturing, dictation, 
     } catch (error) {
       mic?.getTracks().forEach(t=>t.stop());void mixer?.close();
       if(serial===generation.current) {
+        preparing.current=null;
         if(dictation && error instanceof DOMException && error.name==='NotAllowedError') {
           done('사이트 설정에서 마이크를 허용한 뒤 다시 시도하거나 직접 입력해 주세요.');
         } else {
@@ -243,5 +288,6 @@ export function AudioCapture({ check, onAudio, meeting, onCapturing, dictation, 
   </div>;
   return <fieldset><legend>{meeting?'회의 녹음':'음성 메모'} · 최대 1분</legend>
     {recording?<><button type="button" onClick={()=>stop.current?.(true)}>녹음 마치기</button> <button type="button" onClick={()=>stop.current?.(false)}>녹음 취소</button></>
-      :<button type="button" onClick={()=>void record()}>녹음 시작</button>}{message && <p role="status">{message}</p>}</fieldset>;
+      :phase==='preparing' ? <button type="button" onClick={cancelPreparation}>녹음 준비 취소</button>
+      :<button type="button" disabled={phase==='finishing'} onClick={()=>void record()}>녹음 시작</button>}{message && <p role="status">{message}</p>}</fieldset>;
 }

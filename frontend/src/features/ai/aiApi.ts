@@ -43,8 +43,8 @@ export function getCurrentTarget(id: string, signal: AbortSignal) {
   return readTeamJson<Record<string, unknown>>(jobsPath + '/' + id + '/current', signal);
 }
 
-export function getConsent(path: string, signal: AbortSignal) {
-  return readTeamJson<Consent>(path, signal);
+export function getConsent(path: string, signal: AbortSignal, expectedAccount?: string) {
+  return readTeamJson<Consent>(path, signal, expectedAccount);
 }
 
 export function createAiWriter(accountId: string) {

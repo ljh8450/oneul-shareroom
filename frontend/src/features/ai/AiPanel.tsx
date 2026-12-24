@@ -3,6 +3,7 @@ import type { ConsentStream } from '../meeting/live/consentStream';
 import { SeoulDate, fromInputTime, toInputTime } from '../../shared/ui/SeoulDate';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { AudioCapture, InkCapture } from './AiCapture';
+import type { RecordingCheck } from './recordingWatch';
 import { sketchKey } from './sketchStorage';
 import type { InkInput } from './AiCapture';
 import type { ReadFileEntry } from '../meeting/attachmentEntry';
@@ -103,6 +104,7 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
   const [transcript,setTranscript]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const life=useRef(new AbortController()), activeJob=useRef('');
   const consentEpoch=useRef('');
+  const recording=useRef<RecordingCheck|null>(null);
   const writeRequest = useMemo(() => createAiWriter(accountId), [accountId]);
   const agreement = recordingConsentPath(teamId, meetingId);
   const inkKey=sketchKey(accountId,memberId,meetingId);
@@ -131,6 +133,7 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
     setCurrent(null); setApproved(false); setPage('create');
   }
   function updateConsent(value: Consent | null) {
+    if (recording.current && (!value?.ready || value.epoch!==recording.current.epoch)) recording.current.stop();
     setConsent(value);
     const changed = consentEpoch.current && consentEpoch.current !== value?.epoch;
     consentEpoch.current = value?.epoch ?? '';
@@ -145,6 +148,7 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
   const snapshot = consentStream?.snapshot ?? noStream;
   const hint = useSyncExternalStore(consentStream?.subscribe ?? noEvents, snapshot);
   const [checked,setChecked] = useState(hint);
+  const lastRead = useRef(hint);
   const pendingConsent = checked!==hint;
   const passive = !accessLost && !audio && kind!=='MEETING_TRANSCRIPT' && job?.kind!=='MEETING_TRANSCRIPT';
   const idle = passive && !consentFocused && !job;
@@ -158,8 +162,14 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
       return;
     }
     return pollVisible(delay, async signal => {
+      const live=recording.current;
+      // Only the periodic display read can be redundant. Stream invalidations,
+      // opt-ins, reviews and the recorder's own checks always read fresh state.
+      if (live && lastRead.current===hint && job?.kind!=='MEETING_TRANSCRIPT'
+          && performance.now()-live.last<1900) return;
       const value = await getConsent(agreement,signal);
       if (!signal.aborted && hint===snapshot()) {
+        lastRead.current=hint;
         setChecked(hint);
         setRefreshConsent(false);
         setAccessLost(false);
@@ -319,10 +329,14 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
     {kind==='INK_OR_SKETCH' && <>{teamId && <label>스케치 용도 <select value={sketchTarget} onChange={e=>setSketchTarget(e.target.value)}>
       <option value="TEAM_SLIDES">발표</option>{leader && <option value="TEAM_MINUTES">회의록</option>}</select></label>}
       <InkCapture key={inkKey} storageKey={inkKey} onInput={setInk}/></>}
-    {visible && page==='create' && (kind==='PERSONAL_AUDIO' || kind==='MEETING_TRANSCRIPT') && <>
-      <AudioCapture key={kind} meeting={kind==='MEETING_TRANSCRIPT'} check={async()=>{
+    {visible && page==='create' && (kind==='PERSONAL_AUDIO' || (leader && kind==='MEETING_TRANSCRIPT')) && <>
+      <AudioCapture key={kind} meeting={kind==='MEETING_TRANSCRIPT'}
+        watch={kind==='MEETING_TRANSCRIPT'?{path:agreement,viewer:accountId,current:recording}:undefined} check={async()=>{
         if(kind==='PERSONAL_AUDIO') return '';
-        const c=await getConsent(agreement,life.current.signal);if(!c.ready) throw Error();return c.epoch;
+        if (!leader) throw Error();
+        const c=await getConsent(agreement+'?record=1',life.current.signal,accountId);
+        if(!c.ready || !c.allowed || !c.epoch) throw Error();
+        return c.epoch;
       }} onAudio={(data,epoch)=>setAudio({data,epoch})}/>
       {audio && !pendingConsent && <><audio controls src={audio.data}/><button onClick={()=>setAudio(null)}>녹음 원본 버리기</button></>}</>}
     <label>원문 · 정리할 내용
