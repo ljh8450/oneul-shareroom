@@ -35,32 +35,27 @@ public class TodayService {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private final PlannerRepository repository;
     private final TeamService teams;
-    private final PersonalEvents events;
     private final WriteRequests writes;
     private final Clock clock;
     private final UsageMetrics metrics;
 
-    TodayService(PlannerRepository repository, TeamService teams, PersonalEvents events, WriteRequests writes, Clock clock,
+    TodayService(PlannerRepository repository, TeamService teams, WriteRequests writes, Clock clock,
             UsageMetrics metrics) {
         this.repository = repository;
         this.teams = teams;
-        this.events = events;
         this.writes = writes;
         this.clock = clock;
         this.metrics = metrics;
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PlannerDay get(UUID ownerId, boolean pagedUnplanned) {
         return readDay(ownerId, LocalDate.ofInstant(clock.instant(), SEOUL), true, pagedUnplanned);
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PlannerDay day(UUID ownerId, LocalDate date) {
         return readDay(ownerId, date, false, true);
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PlannerDay day(UUID ownerId, LocalDate date, boolean pagedUnplanned) {
         return readDay(ownerId, date, false, pagedUnplanned);
     }
@@ -74,15 +69,12 @@ public class TodayService {
         Timestamp start = Timestamp.from(date.atStartOfDay(SEOUL).toInstant());
         Timestamp end = Timestamp.from(date.plusDays(1).atStartOfDay(SEOUL).toInstant());
 
-        var meetings = repository.meetings(ownerId, start, end);
-        var tasks = repository.tasksForDay(ownerId, date, start, end, includeOpenPreparations);
-        var page = pagedUnplanned ? unplannedPage(ownerId, null) : null;
-        var unplanned = page != null ? page.items() : repository.allUnplanned(ownerId);
-        var planned = tasks.stream().filter(task -> date.equals(task.plannedDate())
+        var day = repository.dayRows(ownerId, date, start, end, includeOpenPreparations, pagedUnplanned);
+        var planned = day.tasks().stream().filter(task -> date.equals(task.plannedDate())
                 || (task.dueAt() != null && date.equals(LocalDate.ofInstant(task.dueAt(), SEOUL)))).toList();
-        return new PlannerDay(date, SEOUL.getId(), meetings, tasks, events.list(ownerId, start, end), unplanned,
+        return new PlannerDay(date, SEOUL.getId(), day.meetings(), day.tasks(), day.events(), day.unplanned().items(),
                 new Progress(planned.size(), planned.stream().filter(task -> task.completedAt() != null).count()),
-                page == null ? null : page.nextCursor());
+                day.unplanned().nextCursor());
     }
 
     @Transactional(readOnly = true)
@@ -90,7 +82,7 @@ public class TodayService {
         return repository.unplannedPage(owner, cursor);
     }
 
-    @Transactional(readOnly = true)
+    // The cursor and all rows come from the same statement, including the extra row.
     public TaskList listTasks(UUID ownerId, UUID cursor, int limit, TaskState state) {
         return repository.listTasks(ownerId, cursor, limit, state);
     }

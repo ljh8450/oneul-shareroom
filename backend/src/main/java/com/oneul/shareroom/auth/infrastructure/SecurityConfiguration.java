@@ -75,7 +75,16 @@ class SecurityConfiguration {
                                 errors.loginRequired(response);
                                 return;
                             }
-                            if ("GET".equals(request.getMethod()) && request.getRequestURI().equals(api + "friends/entry")) {
+                            if ("GET".equals(request.getMethod()) && request.getRequestURI().equals(api + "me")) {
+                                // The same active and deletion-ledger checks are part of this one profile read.
+                                var profile = accounts.profile(actor);
+                                if (profile.isEmpty()) {
+                                    errors.loginRequired(response);
+                                    return;
+                                }
+                                request.setAttribute(AccountService.VerifiedProfile.class.getName(),
+                                        new AccountService.VerifiedProfile(actor, profile.get()));
+                            } else if ("GET".equals(request.getMethod()) && request.getRequestURI().equals(api + "friends/entry")) {
                                 // The profile query checks both deletion markers in the same snapshot as the list.
                                 var entry = accounts.friendEntry(actor);
                                 if (entry.isEmpty()) {

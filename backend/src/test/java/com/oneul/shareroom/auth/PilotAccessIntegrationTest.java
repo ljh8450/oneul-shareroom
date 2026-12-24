@@ -31,13 +31,16 @@ class PilotAccessIntegrationTest extends PilotSignInSupport {
         var permitted = signIn("pilot-member");
         assertThat(location(permitted)).isEqualTo("/");
         var cookie = sessionCookie(permitted).split(";", 2)[0];
+        clearInvocations(accounts);
         assertThat(get("/api/me", cookie).statusCode()).isEqualTo(200);
-        verify(accounts).isActive(any());
+        verify(accounts).profile(any());
+        verify(accounts, never()).isActive(any());
         clearInvocations(accounts);
         assertThat(get("/api/friends/entry", cookie).statusCode()).isEqualTo(200);
         verify(accounts).friendEntry(any());
         verify(accounts, never()).isActive(any());
         assertThat(get("/api/today", cookie).statusCode()).isEqualTo(200);
+        verify(accounts).isActive(any());
         assertThat(get("/actuator/health/db", cookie).statusCode()).isEqualTo(403);
         assertThat(get("/api/operator/tickets", cookie).statusCode()).isEqualTo(403);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session WHERE principal_name IS NOT NULL",

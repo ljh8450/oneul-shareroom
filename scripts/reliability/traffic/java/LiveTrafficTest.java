@@ -8,6 +8,7 @@ import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPInputStream;
 
 import org.junit.jupiter.api.Test;
@@ -38,6 +39,9 @@ class LiveTrafficTest extends ServiceReliabilityTest {
     private final List<Long> delivery = new CopyOnWriteArrayList<>();
     private final LongAdder body = new LongAdder(), headers = new LongAdder(), frames = new LongAdder();
     private static final String BADGE="/api/inbox/unread-count";
+    private final boolean profileEntry = "true".equals(System.getenv("SR_ENTRY_TIMINGS"));
+    private final Map<String,List<Long>> entryTimes = new ConcurrentHashMap<>();
+    private volatile boolean entering;
 
     private String room(int i) { return "/api/friends/"+key("live-pair",i/2)+"/chat"; }
 
@@ -46,6 +50,11 @@ class LiveTrafficTest extends ServiceReliabilityTest {
         assertThat(DB.getHost()).isIn("localhost","127.0.0.1");
         assertThat(db.queryForObject("SELECT current_database()",String.class)).isEqualTo("oneul_synthetic");
         assertThat(provider.origin()).startsWith("http://127.0.0.1:");
+        if (profileEntry) {
+            assertThat(live).as("Both builds require the #283 live protocol").isTrue();
+            assertThat(System.getenv("SHAREROOM_RELIABILITY")).isEqualTo("streams");
+            db.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
+        }
         tx.execute(status -> seed(Instant.parse("2026-12-25T00:00:00Z"),0,7));
         db.update("""
                 INSERT INTO accounts(id,oidc_issuer,oidc_subject,display_name,created_at)
@@ -83,7 +92,7 @@ class LiveTrafficTest extends ServiceReliabilityTest {
             }
             for (int count:List.of(10,30,50,100)) {
                 try {
-                    measure(count,"entry",0,i->{
+                    entry(count,i->{
                         read(i,"/api/me");
                         read(i,"/api/today?pagedUnplanned=true");
                         read(i,"/api/planner/tasks");
@@ -237,7 +246,15 @@ class LiveTrafficTest extends ServiceReliabilityTest {
     private byte[] exchange(HttpRequest req,int status) throws Exception {
         long start=System.nanoTime();
         var res=api.client.send(req,HttpResponse.BodyHandlers.ofByteArray());
-        apiTimes.add(System.nanoTime()-start);
+        long elapsed=System.nanoTime()-start;
+        apiTimes.add(elapsed);
+        if (entering) record(switch (req.uri().getPath()) {
+            case "/api/me" -> "me";
+            case "/api/today" -> "today";
+            case "/api/planner/tasks" -> "tasks";
+            case "/api/csrf" -> "csrf";
+            default -> req.uri().getRawQuery()==null ? "history" : "delta";
+        },elapsed);
         assertThat(res.statusCode()).as(req.method()+" "+status).isEqualTo(status);
         if (req.headers().firstValue("X-Inbox-Count").isPresent()) {
             assertThat(res.headers().firstValue("X-Inbox-Count").orElseThrow()).isEqualTo("0");
@@ -259,11 +276,13 @@ class LiveTrafficTest extends ServiceReliabilityTest {
         WebSocket ws;
         Feed(int i){this.i=i;}
         void open() throws Exception {
+            long started=System.nanoTime();
             var cookie=users.get(i).authenticated(room(i)).build().headers().firstValue("Cookie").orElseThrow();
             ws=api.client.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10))
                     .header("Origin","http://localhost:5174").header("Cookie",cookie)
                     .buildAsync(URI.create("ws://127.0.0.1:"+port+room(i)+"/live"),this).get(15,TimeUnit.SECONDS);
             ready.get(10,TimeUnit.SECONDS);
+            if(entering) record("socket",System.nanoTime()-started);
         }
         @Override public CompletionStage<?> onText(WebSocket socket,CharSequence part,boolean last){
             buffer.append(part);
@@ -291,6 +310,59 @@ class LiveTrafficTest extends ServiceReliabilityTest {
         void close(){ if(ws!=null)ws.abort(); }
     }
     interface Action {void execute(int i) throws Exception;}
+    private void record(String key,long elapsed) {
+        entryTimes.computeIfAbsent(key, k -> new CopyOnWriteArrayList<>()).add(elapsed);
+    }
+
+    // Measurements outside the DAU byte window. No IDs, SQL text or per-user logs.
+    private void entry(int count, Action action) throws Exception {
+        if (!profileEntry) {
+            measure(count,"entry",0,action);
+            return;
+        }
+        var pool = db.getDataSource().unwrap(com.zaxxer.hikari.HikariDataSource.class);
+        assertThat(pool.getMaximumPoolSize()).isEqualTo(4);
+        var state = pool.getHikariPoolMXBean();
+        var waiters = new AtomicInteger();
+        var active = new AtomicInteger();
+        entryTimes.clear();
+        db.execute("SELECT pg_stat_statements_reset()");
+        entering = true;
+        try(var sampler = Executors.newSingleThreadScheduledExecutor()) {
+            sampler.scheduleAtFixedRate(() -> {
+                waiters.accumulateAndGet(state.getThreadsAwaitingConnection(), Math::max);
+                active.accumulateAndGet(state.getActiveConnections(), Math::max);
+            },0,10,TimeUnit.MILLISECONDS);
+            measure(count,"entry",0,i -> {
+                long start=System.nanoTime();
+                action.execute(i);
+                record("whole", System.nanoTime()-start);
+            });
+        } finally { entering=false; }
+        assertThat(entryTimes).hasSize(8);
+        Map<String,Object> out = new TreeMap<>();
+        out.put("count", count);
+        out.put("active", active.get()); out.put("waiters", waiters.get());
+        entryTimes.forEach((name,times) -> {
+            assertThat(times).hasSize(count);
+            out.put(name+"95us",centile(times,95));
+        });
+        out.put("db",db.queryForMap("""
+                SELECT sum(calls)::bigint calls, sum(rows)::bigint rows,
+                    sum(shared_blks_hit)::bigint hits, sum(shared_blks_read)::bigint reads,
+                    round(sum(total_exec_time)*1000)::bigint execus,
+                    coalesce(sum(calls) FILTER (WHERE query ILIKE 'SELECT%spring_session%'),0)::bigint sessionreads,
+                    coalesce(sum(calls) FILTER (WHERE query ILIKE 'UPDATE%spring_session%'),0)::bigint sessionwrites,
+                    coalesce(sum(shared_blks_hit) FILTER (WHERE query ILIKE '%friend_chat_messages%'),0)::bigint chathits,
+                    coalesce(sum(shared_blks_hit) FILTER (WHERE query ILIKE '%personal_tasks%'),0)::bigint taskhits,
+                    coalesce(sum(shared_blks_hit) FILTER (WHERE query ILIKE '%spring_session%'),0)::bigint sessionhits,
+                    coalesce(sum(calls) FILTER (WHERE query ILIKE 'SET %' OR query ILIKE 'SHOW %'),0)::bigint settings,
+                    coalesce(sum(calls) FILTER (WHERE query ILIKE '%spring_session%'),0)::bigint sessions
+                FROM pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
+                  AND query NOT ILIKE '%pg_stat_statements%'
+                """));
+        System.out.println("ADMISSION "+json.writeValueAsString(out));
+    }
     private static long centile(List<Long> samples,int pct){
         if(samples.isEmpty())return 0;
         return samples.stream().sorted().toList().get((samples.size()*pct+99)/100-1)/1000;

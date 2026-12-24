@@ -56,11 +56,16 @@ class SessionController {
     }
 
     @GetMapping("/me")
-    ResponseEntity<Me> me(@AuthenticationPrincipal AccountOidcUser user, HttpServletResponse response)
+    ResponseEntity<Me> me(@AuthenticationPrincipal AccountOidcUser user, HttpServletRequest request,
+            HttpServletResponse response)
             throws IOException {
         if (user == null) {
             errors.loginRequired(response);
             return null;
+        }
+        var snapshot = request.getAttribute(AccountService.VerifiedProfile.class.getName());
+        if (snapshot instanceof AccountService.VerifiedProfile verified && user.getAccountId().equals(verified.viewer())) {
+            return privateData(currentAccount(user, verified.profile()));
         }
         var profile = accountService.profile(user.getAccountId());
         if (profile.isEmpty()) {

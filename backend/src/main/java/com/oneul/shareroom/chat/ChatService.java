@@ -144,10 +144,10 @@ public class ChatService {
                 .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public History directHistory(UUID actor, UUID friendship, long before, long after) {
-        requireFriend(actor, friendship, false);
-        return history(actor, db.query("""
+        return authorizedHistory(actor, """
+                SELECT page.* FROM friendships room
+                LEFT JOIN LATERAL (
                 SELECT c.id, c.sequence, c.author_id = ?, a.display_name,
                        CASE WHEN i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?
                             THEN t.name || ' 팀에 초대했어요.' ELSE c.body END, c.created_at,
@@ -159,22 +159,32 @@ public class ChatService {
                 LEFT JOIN chat_attachments f ON f.friend_message_id = c.id
                 LEFT JOIN invitations i ON i.id = c.id AND i.created_by = c.author_id
                 LEFT JOIN teams t ON t.id = i.team_id
-                WHERE c.friendship_id = ? AND c.sequence < ? AND c.sequence > ? ORDER BY c.sequence DESC LIMIT ?
-                """, this::message, actor, now(), now(), friendship, before, after, PAGE + 1));
+                WHERE c.friendship_id = room.id AND c.sequence < ? AND c.sequence > ?
+                ORDER BY c.sequence DESC LIMIT ?
+                ) page ON true
+                WHERE room.id = ? AND (room.sender = ? OR room.recipient = ?)
+                    AND room.accepted_at IS NOT NULL AND room.ended_at IS NULL
+                ORDER BY page.sequence DESC
+                """, actor, now(), now(), before, after, PAGE + 1, friendship, actor, actor);
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public History teamHistory(UUID actor, UUID team, long before, long after) {
-        teams.requireMember(team, actor);
-        return history(actor, db.query("""
+        return authorizedHistory(actor, """
+                SELECT page.* FROM teams room
+                LEFT JOIN LATERAL (
                 SELECT c.id, c.sequence, m.account_id = ?, a.display_name, c.body, c.created_at,
                        f.file_name, f.content_type, f.byte_count, NULL AS invitation_status
                 FROM team_chat_messages c
                 LEFT JOIN chat_attachments f ON f.team_message_id = c.id
                 JOIN memberships m ON m.team_id = c.team_id AND m.id = c.author_membership_id
                 JOIN accounts a ON a.id = m.account_id
-                WHERE c.team_id = ? AND c.sequence < ? AND c.sequence > ? ORDER BY c.sequence DESC LIMIT ?
-                """, this::message, actor, team, before, after, PAGE + 1));
+                WHERE c.team_id = room.id AND c.sequence < ? AND c.sequence > ?
+                ORDER BY c.sequence DESC LIMIT ?
+                ) page ON true
+                WHERE room.id = ? AND EXISTS (SELECT 1 FROM memberships member
+                   WHERE member.team_id = room.id AND member.account_id = ? AND member.revoked_at IS NULL)
+                ORDER BY page.sequence DESC
+                """, actor, before, after, PAGE + 1, team, actor);
     }
 
     @Transactional
@@ -243,12 +253,22 @@ public class ChatService {
         return true;
     }
 
-    private History history(UUID actor, List<Message> messages) {
+    // A single statement snapshot covers both the grant and the page. No grant yields
+    // zero rows. A granted room without matching messages has one NULL lateral row.
+    private History authorizedHistory(UUID actor, String query, Object... args) {
+        List<Message> messages = db.query(query, rs -> {
+            if (!rs.next()) throw new ApiFailure(NOT_FOUND);
+            var result = new java.util.ArrayList<Message>();
+            do {
+                if (rs.getObject(1) != null) result.add(message(rs));
+            } while (rs.next());
+            return result;
+        }, args);
         var page = CatalogPage.of(messages, PAGE, message -> Long.toString(message.sequence()));
         return new History(actor, page.items(), page.nextCursor());
     }
 
-    private Message message(ResultSet rs, int index) throws SQLException {
+    private Message message(ResultSet rs) throws SQLException {
         return new Message(rs.getObject(1, UUID.class), rs.getLong(2), rs.getBoolean(3), rs.getString(4),
                 rs.getString(5), rs.getTimestamp(6).toInstant(), ChatFile.metadata(rs), rs.getString("invitation_status"));
     }
