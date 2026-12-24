@@ -3,11 +3,13 @@ import { clearFriendInvite, friendFragment, friendInvite } from '../../teamEntry
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { TeamApiError, teamErrorMessage, write } from '../../shared/api/http';
-import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
+import { usePageQuery, useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 import { PageHeading } from '../../shared/ui/PageHeading';
 import { RequestError } from '../../shared/ui/RequestError';
 import { refreshInbox } from '../notice/InboxBadge';
 import { ChatDock, readForViewer, Room } from './Chat';
+import { FriendCheer } from './FriendCheer';
+import { CheerIcon } from '../../shared/ui/CheerChoices';
 
 type Friend = { id: string; displayName: string; note: string | null; status: 'FRIEND' | 'RECEIVED' | 'SENT' };
 type Props = { accountId: string; checkSession: () => void };
@@ -80,7 +82,7 @@ function AddFriend({ accountId, checkSession, close, sent, token }: Props & {
   </dialog>;
 }
 
-export function FriendsPage({ accountId, checkSession }: Props) {
+export function FriendsPage({ accountId, checkSession, verified }: Props & { verified: boolean }) {
   const [mobile, setMobile] = useState(phone.matches);
   const token = friendInvite();
   const [adding, add] = useState(!!token);
@@ -96,27 +98,39 @@ export function FriendsPage({ accountId, checkSession }: Props) {
   const linkedRequest = useRef<HTMLDivElement>(null);
   const opened = useRef('');
   const [removing, remove] = useState('');
+  const [cheering, cheer] = useState('');
+  const [sentTo, setSentTo] = useState('');
   const [notice, notify] = useState('');
   const [tick, refresh] = useState(0);
   const read = useCallback((signal: AbortSignal) =>
     readForViewer<{ items: Friend[] }>('/api/friends', accountId, signal), [accountId]);
-  const query = useTeamQuery(read, true, checkSession, true, tick);
+  const query = usePageQuery(read, verified, checkSession, true, tick);
   const action = useTeamAction(checkSession);
   const people = query.result.kind === 'ready' ? query.result.data.items : [];
   const contacts = people.filter(p => p.status === 'FRIEND');
   const requests = people.filter(p => p.status !== 'FRIEND');
   const active = contacts.find(p => p.id === selected);
+  const recipient = contacts.find(p => p.id === cheering);
+  useEffect(() => {
+    if (!sentTo) return;
+    const timer = window.setTimeout(() => setSentTo(''), 3000);
+    return () => clearTimeout(timer);
+  }, [sentTo]);
   const failure = query.result.kind === 'error' ? query.result.error :
     query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
   useEffect(() => {
+    if (!verified) return;
     const resize = () => setMobile(phone.matches);
     phone.addEventListener('change', resize);
     const timer = window.setInterval(() => { if (!document.hidden) refresh(v => v + 1); }, 12000);
     return () => { window.clearInterval(timer); phone.removeEventListener('change', resize); };
-  }, []);
+  }, [verified]);
   useEffect(() => {
     if (selected && !active && query.result.kind === 'ready') { select(''); notify('친구 목록이 변경됐어요.'); }
   }, [selected, active, query.result.kind]);
+  useEffect(() => {
+    if (cheering && !recipient && query.result.kind === 'ready') { cheer(''); notify('친구 목록이 변경됐어요.'); }
+  }, [cheering, recipient, query.result.kind]);
   useEffect(() => {
     if (!requested || opened.current === requested || query.result.kind !== 'ready' || query.checking || failure) return;
     opened.current = requested;
@@ -143,20 +157,21 @@ export function FriendsPage({ accountId, checkSession }: Props) {
     });
   }
 
+  if (!verified) return null;
   const close = () => select('');
   const room = active && <Room space="친구 채팅" title={active.displayName}
     audience={active.note ? '내 메모 · ' + active.note : '두 사람만 볼 수 있어요'}
     path={'/api/friends/' + active.id + '/chat'} {...{ accountId, checkSession, close }} />;
   return <>
     <div className="team-page-heading chat-heading">
-      <PageHeading>친구 채팅</PageHeading>
+      <PageHeading>친구</PageHeading>
       <button className="chat-launch" type="button" onClick={() => add(true)}><MobileIcon name="plus"/>친구 추가</button>
     </div>
     {notice && <p role="status" className="team-message">{notice}</p>}
     <RequestError error={action.error ?? failure}/>
     <div className="friends-grid">
       <section className="friend-list" aria-label="친구 목록">
-        <header><h2>친구 <span>{contacts.length}</span></h2>
+        <header><h2>내 친구 <span>{contacts.length}</span></h2>
           <button type="button" className="chat-link" onClick={query.reload} disabled={query.checking}>새로고침</button></header>
         {query.result.kind === 'loading' && <p role="status">친구를 불러오는 중이에요.</p>}
         {requests.length > 0 && <div className="friend-requests">
@@ -178,9 +193,14 @@ export function FriendsPage({ accountId, checkSession }: Props) {
           <p>친구 추가에서 링크나 QR 코드로 친구를 초대하세요.</p>}
         {contacts.map(p => <div className="friend-row" key={p.id}>
           <button type="button" className="friend-contact" aria-pressed={active?.id === p.id}
+            title={p.displayName + ' 님과 채팅'}
             onClick={() => {select(p.id);notify('');remove('');}}>
             <span className="chat-avatar" aria-hidden="true">{[...p.displayName][0]}</span>
             <span>{p.displayName}{p.note && <small>{p.note}</small>}</span>
+          </button>
+          <button type="button" className="friend-cheer" data-sent={sentTo === p.id || undefined} aria-label={p.displayName + ' 님에게 응원'}
+            aria-haspopup="dialog" disabled={action.busy} onClick={() => { remove(''); notify(''); setSentTo(''); cheer(p.id); }}>
+            <CheerIcon name={sentTo === p.id ? 'check' : 'spark'} />응원
           </button>
           <button className="friend-manage" type="button" aria-expanded={removing === p.id}
             aria-label={p.displayName+' 친구 관리'} onClick={() => { setConfirm(false); setNote(p.note ?? ''); remove(removing === p.id ? '' : p.id); }}>관리</button>
@@ -211,9 +231,12 @@ export function FriendsPage({ accountId, checkSession }: Props) {
       {room ? <ChatDock label="친구 채팅" close={close} inline={!mobile}>{room}</ChatDock>
         : !mobile && <div className="friend-conversation"><div className="friend-placeholder">
           <span className="chat-symbol"><MobileIcon name="chat"/></span><h2>둘만의 대화</h2>
-          <p>{contacts.length ? '왼쪽에서 대화할 친구를 선택하세요.' : '친구 요청이 수락되면 여기서 대화할 수 있어요.'}</p>
+          <p>{contacts.length ? '친구 이름을 눌러 대화하거나 응원을 보내세요.' : '친구 요청이 수락되면 여기서 대화할 수 있어요.'}</p>
         </div></div>}
     </div>
+    {recipient && <FriendCheer key={recipient.id} friend={recipient} {...{accountId,checkSession}}
+      close={() => cheer('')} sent={() => { cheer(''); setSentTo(recipient.id); notify(recipient.displayName + ' 님에게 응원을 보냈어요.'); }}
+      unavailable={() => { cheer(''); notify('더 이상 이 친구에게 응원을 보낼 수 없어요.'); query.reload(); }} />}
     {adding && <AddFriend key={token ?? 'create'} {...{accountId,checkSession,token}} close={closeInvite}
       sent={() => { closeInvite(); notify('친구 요청을 보냈어요.'); query.reload(); }}/>}
   </>;

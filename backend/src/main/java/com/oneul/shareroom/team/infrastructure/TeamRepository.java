@@ -4,18 +4,21 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.team.domain.Team;
+import com.oneul.shareroom.team.domain.Team.Invitee;
 import com.oneul.shareroom.team.domain.Team.Member;
 import com.oneul.shareroom.team.domain.Team.Role;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
+import static com.oneul.shareroom.api.ApiRequest.sha256;
 
 @Repository
 public class TeamRepository {
@@ -52,11 +55,74 @@ public class TeamRepository {
                 row.getString("display_name"), Role.valueOf(row.getString("role")), row.getString("position_label")), teamId);
     }
 
-    public UUID activeInvitation(UUID teamId, Instant now) {
+    public record ActiveInvitation(UUID id, UUID friendshipId, String friendName) {}
+
+    // A private invitation has no bearer token. ':' is outside the link token alphabet.
+    // The marker survives account erasure, which cascades through private conversations.
+    public static byte[] friendMarker(UUID invitationId) {
+        return sha256("friend:" + invitationId);
+    }
+
+    public Optional<ActiveInvitation> activeInvitation(UUID teamId, Instant now) {
+        return jdbc.query("""
+                SELECT i.id, c.friendship_id, a.display_name, i.token_digest
+                FROM invitations i
+                LEFT JOIN friend_chat_messages c ON c.id = i.id AND c.author_id = i.created_by
+                LEFT JOIN friendships f ON f.id = c.friendship_id
+                LEFT JOIN accounts a ON a.id = CASE WHEN f.sender = i.created_by THEN f.recipient ELSE f.sender END
+                WHERE i.team_id = ? AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?
+                """, (rs, n) -> {
+                    UUID id = rs.getObject(1, UUID.class);
+                    UUID friendship = rs.getObject(2, UUID.class);
+                    if (friendship == null && Arrays.equals(rs.getBytes(4), friendMarker(id))) return Optional.<ActiveInvitation>empty();
+                    return Optional.of(new ActiveInvitation(id, friendship, rs.getString(3)));
+                }, teamId, Timestamp.from(now)).stream().findFirst().orElse(Optional.empty());
+    }
+
+    public List<Invitee> invitees(UUID teamId, UUID actor) {
+        return jdbc.query("""
+                SELECT f.id, a.display_name, CASE WHEN f.sender = ? THEN f.sender_note ELSE f.recipient_note END,
+                       m.id IS NOT NULL
+                FROM friendships f
+                JOIN accounts a ON a.id = CASE WHEN f.sender = ? THEN f.recipient ELSE f.sender END
+                LEFT JOIN memberships m ON m.team_id = ? AND m.account_id = a.id AND m.revoked_at IS NULL
+                WHERE ? IN (f.sender, f.recipient) AND f.ended_at IS NULL AND f.accepted_at IS NOT NULL
+                  AND a.deleted_at IS NULL
+                ORDER BY m.id IS NOT NULL, a.display_name, f.id
+                """, (rs, n) -> new Invitee(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                rs.getBoolean(4)), actor, actor, teamId, actor);
+    }
+
+    public UUID lockFriend(UUID actor, UUID friendshipId) {
         return jdbc.queryForList("""
-                SELECT id FROM invitations
-                WHERE team_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?
-                """, UUID.class, teamId, Timestamp.from(now)).stream().findFirst().orElse(null);
+                SELECT CASE WHEN sender = ? THEN recipient ELSE sender END
+                FROM friendships WHERE id = ? AND ? IN (sender, recipient)
+                  AND accepted_at IS NOT NULL AND ended_at IS NULL FOR UPDATE
+                """, UUID.class, actor, friendshipId, actor).stream().findFirst()
+                .orElseThrow(() -> new ApiFailure(NOT_FOUND));
+    }
+
+    // Only this server-side insert can pair an invitation and its private message.
+    // The message contains only display text and no credentials.
+    public void sendFriendInvitation(UUID id, UUID friendshipId, UUID actor, String teamName, Instant now) {
+        jdbc.update("""
+                INSERT INTO friend_chat_messages (id, friendship_id, author_id, body, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """, id, friendshipId, actor, teamName + " 팀에 초대했어요.", Timestamp.from(now));
+    }
+
+    public record FriendInvitation(UUID teamId, UUID friendshipId, UUID sender) {}
+
+    public FriendInvitation friendInvitation(UUID id, UUID actor) {
+        return jdbc.query("""
+                SELECT i.team_id, c.friendship_id, i.created_by
+                FROM invitations i
+                JOIN friend_chat_messages c ON c.id = i.id AND c.author_id = i.created_by
+                JOIN friendships f ON f.id = c.friendship_id
+                WHERE i.id = ? AND ? IN (f.sender, f.recipient) AND i.created_by <> ?
+                """, (rs, n) -> new FriendInvitation(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                rs.getObject(3, UUID.class)), id, actor, actor).stream().findFirst()
+                .orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }
 
     public void changePosition(UUID teamId, UUID memberId, String position) {
@@ -83,6 +149,12 @@ public class TeamRepository {
     }
 
     public void transferRole(UUID previous, UUID targetId) {
+        jdbc.update("""
+                UPDATE invitations i SET revoked_at = CURRENT_TIMESTAMP
+                FROM memberships m, friend_chat_messages c
+                WHERE m.id = ? AND m.team_id = i.team_id AND i.id = c.id
+                  AND i.accepted_at IS NULL AND i.revoked_at IS NULL
+                """, previous);
         // Demote first to satisfy the unique active-leader index. Both changes commit together.
         jdbc.update("UPDATE memberships SET role = 'MEMBER' WHERE id = ?", previous);
         jdbc.update("UPDATE memberships SET role = 'LEADER' WHERE id = ?", targetId);
@@ -115,10 +187,12 @@ public class TeamRepository {
 
     public InvitationTarget invitationTarget(byte[] digest) {
         return jdbc.query("""
-                SELECT id, team_id FROM invitations WHERE token_digest = ?
+                SELECT id, team_id FROM invitations i WHERE token_digest = ?
+                  AND NOT EXISTS (SELECT 1 FROM friend_chat_messages WHERE id = i.id)
                 """, (row, index) -> new InvitationTarget(row.getObject("id", UUID.class),
                 row.getObject("team_id", UUID.class)), digest)
-                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+                .stream().filter(target -> !Arrays.equals(digest, friendMarker(target.id())))
+                .findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }
 
     public void activateMembership(UUID teamId, UUID actor, Instant now) {

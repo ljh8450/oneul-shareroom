@@ -11,7 +11,7 @@ import { getInbox, markNoticeRead } from './noticeApi';
 import type { InboxNotice } from './noticeApi';
 import { meetingPath, navigateTo, notificationsPath, supportPath, teamPath } from '../../teamEntry';
 import { TeamApiError } from '../../shared/api/http';
-import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
+import { usePageQuery, useTeamAction } from '../../shared/api/useTeamRequests';
 import './inbox.css';
 
 async function readPage(cursor: string | null, signal: AbortSignal) {
@@ -27,7 +27,7 @@ export function NoticeInbox({ accountId, active, checkSession }: {
   const tick = useInboxRefresh(active, 20000);
   const interactions = useInteractions(accountId, active, checkSession, tick);
   const deliveries = useInboxRefresh(active, 0);
-  const query = useTeamQuery(read, active, checkSession, true, deliveries);
+  const query = usePageQuery(read, active, checkSession, true, deliveries);
   const action = useTeamAction(checkSession);
   const data = query.result.kind === 'ready' && !query.result.refreshFailure ? query.result.data : null;
   const error = query.result.kind === 'error' ? query.result.error

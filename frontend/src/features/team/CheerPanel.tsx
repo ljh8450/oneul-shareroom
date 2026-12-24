@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { TeamApiError } from '../../shared/api/http';
 import { ChoiceBar } from '../../shared/ui/ChoiceBar';
+import { CheerChoices, CheerIcon as Icon, CheerSymbol } from '../../shared/ui/CheerChoices';
+import { MobileIcon } from '../../MobileIcon';
 import { RequestError } from '../../shared/ui/RequestError';
 import { toInputTime } from '../../shared/ui/SeoulDate';
 import './cheers.css';
@@ -18,18 +20,6 @@ type Props = {
   notice: string; error: unknown; busy: boolean; clear: () => void;
   submit: (body: object, message: string) => void;
 };
-
-const phrases = ['응원해요', '달성을 축하해요'];
-const icons = {
-  spark: 'M10 4l2.4 6.6L19 13l-6.6 2.4L10 22l-2.4-6.6L1 13l6.6-2.4L10 4ZM19 2v6m-3-3h6',
-  trophy: 'M6 3h12v6a6 6 0 0 1-12 0V3Zm0 2H2v2q0 5 5 5m11-7h4v2q0 5-5 5m-5 3v6m-5 0h10',
-  send: 'M21 3 3 10l7 4 4 7 7-18Zm-11 11L21 3',
-  heart: 'M12 21C8 17.5 2 13 2 8a5.5 5.5 0 0 1 10-3 5.5 5.5 0 0 1 10 3c0 5-6 9.5-10 13Z',
-};
-function Icon({ name }: { name: keyof typeof icons }) {
-  return <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={icons[name]} /></svg>;
-}
 
 function CheerTime({ cheer, today }: { cheer: Cheer; today: string }) {
   const local = toInputTime(cheer.sentAt);
@@ -83,15 +73,17 @@ export function CheerPanel({ today, me, name, cheers, sentCheers = [], linkedChe
     const from = outgoing ? '나' : cheer.partner ?? person(cheer.author);
     const to = outgoing ? cheer.partner : cheer.target ? person(cheer.target) : '우리 팀';
     const highlighted = linked && cheer.id === linked.id;
-    const symbol = cheer.phrase === '달성을 축하해요' ? 'trophy' : cheer.phrase === '응원해요' ? 'spark' : 'heart';
     const count = cheer.reactionCount ?? 0;
     const status = '하트 ' + count + '개';
     return <article className="cheer-row" key={cheer.id} tabIndex={highlighted ? -1 : undefined}
       data-linked-cheer={highlighted || undefined} aria-label={from + ' → ' + to + ' · ' + cheer.phrase}>
-      <span className={'cheer-symbol ' + symbol}><Icon name={symbol} /></span>
+      <CheerSymbol phrase={cheer.phrase} />
       <div className="cheer-details">
-        <div className="cheer-heading"><strong>{cheer.phrase}</strong><CheerTime cheer={cheer} today={today} /></div>
-        <div className="cheer-people">{from} → <span className={cheer.target === me ? 'cheer-me' : undefined}>{to}</span></div>
+        <strong>{cheer.phrase}</strong>
+        <div className="cheer-meta">
+          <span className="cheer-people">{from} → <span className={cheer.target === me ? 'cheer-me' : undefined}>{to}</span></span>
+          <CheerTime cheer={cheer} today={today} />
+        </div>
       </div>
       {cheer.canReact ? <button className="cheer-heart" type="button" aria-pressed={cheer.reacted}
         aria-label={from + ' → ' + to + ' · ' + toInputTime(cheer.sentAt).replace('T', ' ') + ' · ' + status + (cheer.reacted ? ' · 하트 취소' : ' · 하트 보내기')}
@@ -112,16 +104,15 @@ export function CheerPanel({ today, me, name, cheers, sentCheers = [], linkedChe
     <div className="cheer-compose" role="group" tabIndex={-1}
       aria-label={recipient ? recipient.label + ' · ' + phrase : '응원 작성'}>
       {recipients.length ? <>
-        <label>받는 사람 또는 팀<select value={recipient?.id ?? ''}
+        <label className="cheer-recipient">받는 사람<select aria-label="받는 사람 또는 팀" value={recipient?.id ?? ''}
           onChange={event => { choose(event.target.value); clear(); }}>
-          <option value="" disabled>대상 선택</option>
+          <option value="" disabled>팀원 또는 팀 선택</option>
           {recipients.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
         </select></label>
-        <div className="choice-bar cheer-choices" role="group" aria-label="응원 문구">
-          {phrases.map((p, index) => <button key={p} type="button" aria-pressed={p === phrase}
-            onClick={() => { say(p); clear(); }}><Icon name={index ? 'trophy' : 'spark'} />{p}</button>)}
+        <CheerChoices phrase={phrase} say={p => { say(p); clear(); }} />
+        <div className="cheer-hint"><MobileIcon name="team" />
+          {external ? '상대 팀에는 우리 팀 이름으로 보여요.' : '우리 팀 모두에게 보여요.'}
         </div>
-        <div className="cheer-hint">{external ? '상대 팀에는 우리 팀 이름으로 보여요.' : '우리 팀 모두에게 보여요.'} 같은 대상에게는 3초 뒤 다시 보낼 수 있어요.</div>
         <button className="team-primary" type="button" disabled={!recipient || !!until} onClick={event => {
           if (!recipient) return;
           setReactionId(undefined);
@@ -133,7 +124,7 @@ export function CheerPanel({ today, me, name, cheers, sentCheers = [], linkedChe
         {!reactionId && (error instanceof TeamApiError && error.code === 'VERSION_CONFLICT'
           ? <div className="team-error" role="alert">방금 응원을 보냈어요. 3초 뒤 다시 시도해 주세요.</div>
           : <RequestError error={error} />)}
-      </> : <div>함께할 팀원이 생기면 응원을 보낼 수 있어요.</div>}
+      </> : <div className="cheer-empty"><Icon name="spark" />함께할 팀원이 생기면 응원을 보낼 수 있어요.</div>}
     </div>
     <div className="cheer-feed">
       {cheerId && !linked && <div tabIndex={-1} data-linked-cheer role="status">알림의 응원을 찾을 수 없어요. 최근 30일 이내에 받은 응원만 열 수 있어요.</div>}
@@ -147,6 +138,7 @@ export function CheerPanel({ today, me, name, cheers, sentCheers = [], linkedChe
         { id: 'sent', label: '보낸 응원', count: sent.length },
       ]} />
       {visible.length ? visible.map(row) : <div className="cheer-empty">
+        <Icon name="heart" />
         {filter === 'received' ? '이번 주에 나와 우리 팀 앞으로 온 응원이 없어요.'
           : filter === 'sent' ? '이번 주에 보낸 응원이 없어요.' : '이번 주 첫 응원을 기다리고 있어요.'}
       </div>}

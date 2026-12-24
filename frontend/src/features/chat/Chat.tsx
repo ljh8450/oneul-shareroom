@@ -10,10 +10,12 @@ import { FieldReview } from '../ai/FieldAssistant';
 import { refreshInbox } from '../notice/InboxBadge';
 import { RichText } from '../RichText';
 import { NoticeBubble } from './NoticeBubble';
+import { TeamInvitationCard, type InvitationStatus } from '../team/FriendInvites';
 import { ChatExtras, ChatFileCard, type SharedFile } from './ChatFiles';
 
 type Space = '친구 채팅' | '팀 채팅' | '통화 채팅';
-type Message = { id: string; sequence: number; mine: boolean; name: string; body: string; createdAt: string; file?: SharedFile | null };
+type Message = { id: string; sequence: number; mine: boolean; name: string; body: string; createdAt: string;
+  file?: SharedFile | null; invitationStatus?: InvitationStatus | null };
 type ThreadProps = {
   space: Space; title: string; audience: string; checkSession: () => void;
   read: (cursor: string | null, signal: AbortSignal) => Promise<CatalogPage<Message>>;
@@ -336,7 +338,10 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
             {newDay && <span className="chat-date">{day.format(date)}</span>}
             {!item.mine && <strong className="chat-author">{item.name}</strong>}
             <div className="chat-message" ref={incoming === item.id ? visibleMessage : undefined}>
-              {noticeAction
+              {space === '친구 채팅' && item.invitationStatus
+                ? <TeamInvitationCard {...{accountId, checkSession}} id={item.id} body={item.body} mine={item.mine}
+                    status={item.invitationStatus} />
+                : noticeAction
                 ? <NoticeBubble text={item.body} disabled={noticeAction.disabled} select={() => noticeAction.select(item.id)}>{content}</NoticeBubble>
                 : <div className="chat-bubble">{content}</div>}
               <div className="chat-meta">
@@ -349,7 +354,6 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
       {unread && <button className="chat-unread" type="button" onClick={bottom}>새 메시지 ↓</button>}
     </div>
     {notice && <div className="chat-notice">{notice}</div>}
-    {action.busy && <div className="chat-count" role="status">보내는 중…</div>}
     {recovered && pending.current && !readOnly && !closed && <div className="chat-retry" role="group" aria-label="같은 메시지 확인">
       <span>{recovered === 'same' ? '같은 내용의 전송 결과를 확인하지 못했어요.' : '이전 요청의 재시도 시간이 지났어요.'}</span>
       <span>{pending.current.file?.name || pending.current.text}</span>
@@ -398,7 +402,10 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
             e.preventDefault();
             submit();
           }}/>
-        {hasDraft
+        <span className="chat-send-status" role="status">{action.busy && '메시지 보내는 중'}</span>
+        {action.busy
+          ? <span className="chat-sending" aria-hidden="true"><span className="spinner" /></span>
+          : hasDraft
           ? <button type="submit" disabled={disabled || tooLong} aria-label="채팅 보내기" title="채팅 보내기" className="chat-send">
               <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" strokeWidth="2"
                 strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 3 3 10l7.5 3.5L14 21 21 3Zm0 0L10.5 13.5"/></svg>

@@ -1,7 +1,7 @@
 import { teamLabels } from '../team/teamLabels';
 import { useCallback, useRef } from 'react';
 import { TeamApiError } from '../../shared/api/http';
-import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
+import { usePageQuery, useTeamAction } from '../../shared/api/useTeamRequests';
 import { getPersonalTask, getPlannerDay, getToday, getUnplannedPage } from './todayApi';
 
 async function readOutsideToday(id: string, signal: AbortSignal) {
@@ -29,7 +29,7 @@ export function useTodayPage(date: string | null, taskId: string | null, active:
     revision: number) {
   const editingIds = useRef(new Set<string>());
   const read = useCallback((signal: AbortSignal) => readTodayPage(date, taskId, editingIds.current, signal), [date, taskId]);
-  const query = useTeamQuery(read, active, checkSession, true, revision);
+  const query = usePageQuery(read, active, checkSession, true, revision);
   const data = query.result.kind === 'ready' ? query.result.data : null;
   const error = query.result.kind === 'error' ? query.result.error :
     query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;

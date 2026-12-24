@@ -1,0 +1,16 @@
+.friend-picker { border-bottom:1px solid var(--team-line); padding-bottom:1rem; margin:.8rem 0 1rem; }
+.invite-summary { display:block; word-break:keep-all; text-wrap:balance; margin-bottom:.45rem; }
+.invite-confirm-note { display:block; margin:.45rem 0; color:var(--team-muted); }
+.friend-picker > .team-secondary { width:100%; gap:.45rem; }
+.friend-picker ul { padding:0; margin:.5rem 0 0; max-height:18rem; overflow-y:auto; }
+.friend-picker li { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:.65rem; align-items:center; min-height:3.6rem; padding:.3rem; }
+.friend-picker li + li { border-top:1px solid var(--team-line); }
+.friend-picker li span { overflow-wrap:anywhere; }
+.friend-picker small, .chat-invitation small { display:block; color:var(--team-muted); }
+.chat-invitation {
+  display:grid; gap:.5rem; min-width:0; width:min(16rem,78%); padding:.85rem;
+  background:var(--team-surface); color:var(--team-ink); border:1px solid var(--team-line);
+  border-radius:1rem; overflow-wrap:anywhere; line-height:1.45;
+}
+.chat-invitation > span { display:flex; align-items:center; gap:.4rem; font-size:.85rem; color:var(--team-primary); }
+.chat-invitation .team-primary { white-space:normal; }

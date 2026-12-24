@@ -26,7 +26,8 @@ import static com.oneul.shareroom.api.ApiRequest.sha256;
 @Service
 public class ChatService {
     public record Friend(UUID id, String displayName, String note, String status) {}
-    public record Message(UUID id, long sequence, boolean mine, String name, String body, Instant createdAt, ChatFile file) {}
+    public record Message(UUID id, long sequence, boolean mine, String name, String body, Instant createdAt,
+                          ChatFile file, String invitationStatus) {}
     public record Inbox(UUID viewer, List<Friend> items) {}
     public record History(UUID viewer, List<Message> items, String nextCursor) {}
 
@@ -131,6 +132,11 @@ public class ChatService {
                 WHERE id = ? AND (sender = ? OR recipient = ?) AND ended_at IS NULL
                   AND (accepted_at IS NOT NULL) = ?
                 """, now(), id, actor, actor, accepted) != 1) throw new ApiFailure(NOT_FOUND);
+        if (accepted) db.update("""
+                UPDATE invitations i SET revoked_at = ?
+                FROM friend_chat_messages c
+                WHERE c.friendship_id = ? AND i.id = c.id AND i.accepted_at IS NULL AND i.revoked_at IS NULL
+                """, now(), id);
     }
 
     private void requireFriend(UUID actor, UUID id, boolean lock) {
@@ -146,12 +152,19 @@ public class ChatService {
     public History directHistory(UUID actor, UUID friendship, long before) {
         requireFriend(actor, friendship, false);
         return history(actor, db.query("""
-                SELECT c.id, c.sequence, c.author_id = ?, a.display_name, c.body, c.created_at,
-                       f.file_name, f.content_type, f.byte_count
+                SELECT c.id, c.sequence, c.author_id = ?, a.display_name,
+                       CASE WHEN i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?
+                            THEN t.name || ' 팀에 초대했어요.' ELSE c.body END, c.created_at,
+                       f.file_name, f.content_type, f.byte_count,
+                       CASE WHEN i.id IS NULL THEN NULL WHEN i.accepted_at IS NOT NULL THEN 'ACCEPTED'
+                            WHEN i.revoked_at IS NOT NULL THEN 'REVOKED'
+                            WHEN i.expires_at <= ? THEN 'EXPIRED' ELSE 'PENDING' END AS invitation_status
                 FROM friend_chat_messages c JOIN accounts a ON a.id = c.author_id
                 LEFT JOIN chat_attachments f ON f.friend_message_id = c.id
+                LEFT JOIN invitations i ON i.id = c.id AND i.created_by = c.author_id
+                LEFT JOIN teams t ON t.id = i.team_id
                 WHERE c.friendship_id = ? AND c.sequence < ? ORDER BY c.sequence DESC LIMIT ?
-                """, this::message, actor, friendship, before, PAGE + 1));
+                """, this::message, actor, now(), now(), friendship, before, PAGE + 1));
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -159,7 +172,7 @@ public class ChatService {
         teams.requireMember(team, actor);
         return history(actor, db.query("""
                 SELECT c.id, c.sequence, m.account_id = ?, a.display_name, c.body, c.created_at,
-                       f.file_name, f.content_type, f.byte_count
+                       f.file_name, f.content_type, f.byte_count, NULL AS invitation_status
                 FROM team_chat_messages c
                 LEFT JOIN chat_attachments f ON f.team_message_id = c.id
                 JOIN memberships m ON m.team_id = c.team_id AND m.id = c.author_membership_id
@@ -221,7 +234,7 @@ public class ChatService {
 
     private Message message(ResultSet rs, int index) throws SQLException {
         return new Message(rs.getObject(1, UUID.class), rs.getLong(2), rs.getBoolean(3), rs.getString(4),
-                rs.getString(5), rs.getTimestamp(6).toInstant(), ChatFile.metadata(rs));
+                rs.getString(5), rs.getTimestamp(6).toInstant(), ChatFile.metadata(rs), rs.getString("invitation_status"));
     }
 
     private Timestamp now() {

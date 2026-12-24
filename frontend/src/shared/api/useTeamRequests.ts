@@ -6,7 +6,23 @@ type Result<T> =
   | { kind: 'ready'; data: T; refreshFailure?: { error: unknown } }
   | { kind: 'error'; error: unknown };
 
-export const WorkspaceRefresh = createContext({ workspaceRevision: 0, checkingSession: false });
+export const WorkspaceRefresh = createContext({ workspaceRevision: 0, checkingSession: false, navigating: false });
+
+// Only for a destination's first read-only queries. Start alongside /api/me, but
+// publish nothing until the same account's workspace becomes active. A different
+// account remounts the workspace, and a failed check discards the provisional read.
+export function usePageQuery<T>(read: (signal: AbortSignal) => Promise<T>, active: boolean, checkSession: () => void,
+    keepReadyOnRefresh = false, dataRevision = 0) {
+  const { navigating } = useContext(WorkspaceRefresh);
+  // Keep existing drafts through a connection failure on an already verified page.
+  // An interrupted navigation has no such content to restore on retry.
+  const [verified, setVerified] = useState(active);
+  const enabled = active || navigating;
+  if (enabled && verified !== active) setVerified(active);
+  const query = useTeamQuery(read, enabled, checkSession, keepReadyOnRefresh && (enabled || verified), dataRevision);
+  return navigating || (!active && !verified)
+    ? { ...query, result: { kind: 'loading' as const }, checking: true, loading: true } : query;
+}
 
 export function useTeamQuery<T>(read: (signal: AbortSignal) => Promise<T>, active: boolean, checkSession: () => void,
     keepReadyOnRefresh = false, dataRevision = 0) {

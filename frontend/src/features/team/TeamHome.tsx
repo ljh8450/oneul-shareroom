@@ -1,13 +1,14 @@
 import { InstantCall } from '../meeting/live/InstantCall';
 import { QRCodeCanvas } from 'qrcode.react';
 import { TeamBoard } from './TeamBoard';
+import { FriendPicker } from './FriendInvites';
 import { ChatButton, ChatDock, Room } from '../chat/Chat';
 import { useMobileViews } from '../../shared/ui/useMobileViews';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { changePosition, changeTeamName, getTeam, issueInvite, revokeInvite, revokeMember, transferTeamLeader } from './teamApi';
+import { changePosition, changeTeamName, getTeam, inviteFriend, issueInvite, revokeInvite, revokeMember, transferTeamLeader } from './teamApi';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import type { IssuedInvite, TeamMember } from './teamApi';
-import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
+import { usePageQuery, useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 import { cheersFragment, navigateTo } from '../../teamEntry';
 import { MeetingOverview } from '../meeting/MeetingOverview';
 import { AttachmentPanel } from '../meeting/AttachmentPanel';
@@ -22,15 +23,17 @@ import { TeamBillingPanel } from '../billing/TeamBillingPanel';
 import { RequestError } from '../../shared/ui/RequestError';
 
 type Confirmation =
-  | { kind: 'replace' }
+  | { kind: 'replace'; replacing: string }
+  | { kind: 'friend'; friendshipId: string; name: string; note: string | null; replacing: string | null; key: string }
   | { kind: 'revoke'; inviteId: string }
   | { kind: 'remove'; member: TeamMember }
   | { kind: 'leave'; member: TeamMember }
   | { kind: 'transfer'; member: TeamMember; key: string };
 
 const confirmationCopy = {
-  replace: { title: '새 초대 링크를 만들까요?', description: '이전 QR 코드와 링크는 취소되고 새 초대가 생겨요.', button: '새 링크 발급' },
-  revoke: { title: '초대 링크를 취소할까요?', description: '이 QR 코드와 링크로 팀에 참여할 수 없게 돼요.', button: '초대 취소' },
+  replace: { title: '새 초대 링크를 만들까요?', description: '기존 초대는 취소되고 새 링크와 QR 코드가 생겨요.', button: '새 링크 발급' },
+  friend: { title: '친구에게 초대장을 보낼까요?', description: '친구 채팅에서 24시간 안에 수락할 수 있어요.', button: '초대장 보내기' },
+  revoke: { title: '초대를 취소할까요?', description: '이 초대로 팀에 참여할 수 없게 돼요.', button: '초대 취소' },
   remove: { title: '팀에서 멤버를 제외할까요?', description: '이 멤버는 팀을 더 이상 열 수 없어요.', button: '멤버 제외' },
   leave: { title: '이 팀에서 탈퇴할까요?', description: '다시 참여하려면 팀장의 새 초대가 필요해요.', button: '팀 탈퇴' },
   transfer: { title: '팀장을 위임할까요?', description: '선택한 멤버가 팀장이 되고, 나는 일반 멤버로 남아요.', button: '팀장 위임 확정' },
@@ -72,7 +75,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   checkSession: () => void;
 }) {
   const read = useCallback((signal: AbortSignal) => getTeam(teamId, signal), [teamId]);
-  const { result, checking, loading, update, reload } = useTeamQuery(read, active, checkSession, true);
+  const { result, checking, loading, update, reload } = usePageQuery(read, active, checkSession, true);
   const action = useTeamAction(checkSession);
   const [issued, setIssued] = useState<IssuedInvite | null>(null);
   const [chatOpen, setChatOpen] = useState(location.hash === '#team-chat');
@@ -134,13 +137,13 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
     return () => window.clearTimeout(timeout);
   }, [issued, reload]);
 
-  function issue() {
+  function issue(replacing: string | null) {
     return action.run(async signal => {
       try {
-        const invitation = await issueInvite(accountId, teamId, signal);
+        const invitation = await issueInvite(accountId, teamId, replacing, signal);
         if (signal.aborted) return;
         setIssued(invitation);
-        update(team => ({ ...team, activeInvitationId: invitation.id }));
+        update(team => ({ ...team, activeInvitationId: invitation.id, invitedFriendshipId: null, invitedFriendName: null }));
         reload();
         setConfirmation(null);
         setStatus('새 초대 링크를 만들었어요.');
@@ -157,16 +160,22 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   function confirm() {
     if (!confirmation || !dialogAvailable) return;
     if (confirmation.kind === 'replace') {
-      void issue();
+      void issue(confirmation.replacing);
       return;
     }
     void action.run(async signal => {
       try {
-        if (confirmation.kind === 'revoke') {
+        if (confirmation.kind === 'friend') {
+          await inviteFriend(accountId, teamId, confirmation.friendshipId, confirmation.replacing, confirmation.key, signal);
+          if (signal.aborted) return;
+          setIssued(null);
+          setStatus(confirmation.name + ' 님에게 팀 초대장을 보냈어요.');
+          reload();
+        } else if (confirmation.kind === 'revoke') {
           await revokeInvite(accountId, teamId, confirmation.inviteId, signal);
           if (signal.aborted) return;
-          update(team => ({ ...team, activeInvitationId: null }));
-          setStatus('초대 링크를 취소했어요.');
+          update(team => ({ ...team, activeInvitationId: null, invitedFriendName: null, invitedFriendshipId: null }));
+          setStatus(result.kind === 'ready' && result.data.invitedFriendName ? '친구 초대를 취소했어요.' : '초대 링크를 취소했어요.');
         } else if (confirmation.kind === 'transfer') {
           const saved = await transferTeamLeader(accountId, teamId, confirmation.member.membershipId, confirmation.key, signal);
           if (signal.aborted) return;
@@ -228,7 +237,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
     return <TeamLoadError error={result.error} retry={reload} />;
   }
 
-  const { team, members, activeInvitationId } = result.data;
+  const { team, members, activeInvitationId, invitedFriendshipId, invitedFriendName } = result.data;
   const invite = issued && issued.id === activeInvitationId ? issued : null;
   const self = members.find(member => member.accountId === accountId);
   const eligible = members.filter(member => member.role === 'MEMBER');
@@ -357,7 +366,13 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         </section>
         {team.role === 'LEADER' && (
           <section className="team-card" {...views.panel('초대')} aria-labelledby="team-invites">
-            <h2 id="team-invites">QR 코드로 팀 초대</h2>
+            <h2 id="team-invites">팀 초대</h2>
+            {invitedFriendName && <p className="team-message">{invitedFriendName} 님이 초대를 수락하면 팀에 참여해요.</p>}
+            <FriendPicker key={teamId + activeInvitationId + members.length} {...{ accountId, checkSession, teamId }}
+              pending={invitedFriendshipId} disabled={checking || action.busy}
+              choose={friend => ask({ kind: 'friend', friendshipId: friend.id, name: friend.displayName, note: friend.note,
+                replacing: activeInvitationId, key: crypto.randomUUID() })} />
+            <h3>QR 코드와 링크</h3>
             <p>QR 코드를 스캔하거나 링크를 열면 24시간 안에 한 명이 참여할 수 있어요.</p>
             {invite ? (
               <div className="team-invite-field">
@@ -372,11 +387,11 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
                 </div>
                 <p className="team-meta">서울 기준 <time dateTime={invite.expiresAt}>{inviteTime.format(new Date(invite.expiresAt))}</time>까지</p>
               </div>
-            ) : activeInvitationId && <p className="team-meta">발급된 초대가 있어요. 링크가 필요하면 새로 발급하세요.</p>}
+            ) : activeInvitationId && !invitedFriendshipId && <p className="team-meta">발급된 초대가 있어요. 링크가 필요하면 새로 발급하세요.</p>}
             <div className="team-actions">
-              <button className="team-primary" type="button" disabled={action.busy}
-                onClick={() => activeInvitationId ? ask({ kind: 'replace' }) : void issue()}>
-                {activeInvitationId ? '새 링크 발급 · QR 교체' : '초대 링크 발급 · QR 보기'}
+              <button className="team-primary" type="button" disabled={action.busy || checking}
+                onClick={() => activeInvitationId ? ask({ kind: 'replace', replacing: activeInvitationId }) : void issue(null)}>
+                {invitedFriendshipId ? '링크 초대로 변경' : activeInvitationId ? '새 링크 발급 · QR 교체' : '초대 링크 발급 · QR 보기'}
               </button>
               {activeInvitationId && (
                 <button className="team-secondary" type="button" disabled={action.busy}
@@ -442,6 +457,12 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
           <h2 id="team-confirmation">{dialog.title}</h2>
           <p id="team-confirmation-description">
             {confirmation?.kind === 'remove' && <strong>{memberLabel(confirmation.member)} 님. </strong>}
+            {confirmation?.kind === 'friend' && <>
+              <strong className="invite-summary">{confirmation.name} 님을 ‘{team.name}’에 초대해요. </strong>
+              {confirmation.note && <small className="invite-confirm-note">나만 보는 메모 · {confirmation.note}</small>}
+              {confirmation.replacing && <strong>{invitedFriendName
+                ? invitedFriendName + ' 님에게 보낸 초대는 취소돼요. ' : '기존 QR 코드와 링크는 취소돼요. '}</strong>}
+            </>}
             {transferTarget && <strong>{memberLabel(transferTarget)} 님에게 위임합니다. </strong>}
             {dialog.description}
           </p>
@@ -449,7 +470,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
           <div className="team-actions">
             <button className="team-secondary" type="button" disabled={action.busy} autoFocus
               onClick={() => setConfirmation(null)}>돌아가기</button>
-            <button className={confirmation?.kind === 'replace' ? 'team-primary' : 'team-danger'} type="button"
+            <button className={confirmation?.kind === 'replace' || confirmation?.kind === 'friend' ? 'team-primary' : 'team-danger'} type="button"
               disabled={action.busy} onClick={confirm}>{action.busy ? '처리 중' : dialog.button}</button>
           </div>
         </dialog>

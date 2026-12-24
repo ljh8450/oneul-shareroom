@@ -24,6 +24,7 @@ export function App() {
   const active = state.kind === 'signed-in';
   const account = 'account' in state ? state.account : undefined;
   const checkingWorkspace = state.kind === 'checking' && Boolean(account);
+  const navigating = state.kind === 'checking' && !!state.navigating;
   const checkSession = useCallback(() => { void refresh(); }, [refresh]);
   const [entry, setEntry] = useState(readTeamEntry);
 
@@ -36,7 +37,7 @@ export function App() {
       setEntry(readTeamEntry());
       if (path !== window.location.pathname) {
         path = window.location.pathname;
-        checkSession();
+        void refresh({ navigation: true });
       }
     }
     window.addEventListener('hashchange', updateEntry);
@@ -47,7 +48,7 @@ export function App() {
       window.removeEventListener('popstate', updateEntry);
       window.removeEventListener(teamNavigation, updateEntry);
     };
-  }, [checkSession]);
+  }, [refresh]);
 
   async function leaveAccount() {
     if (!account) return;
@@ -135,8 +136,8 @@ export function App() {
         </main>
       </div>}
       {account && (
-        <div hidden={!active && !checkingWorkspace} inert={!active}>
-          <WorkspaceRefresh.Provider value={{ workspaceRevision, checkingSession }}>
+        <div hidden={!active && !checkingWorkspace} inert={!active && !navigating}>
+          <WorkspaceRefresh.Provider value={{ workspaceRevision, checkingSession, navigating }}>
             <TeamWorkspace key={account.id} account={account} active={active} entry={entry} checkSession={checkSession}
               logoutFailed={state.kind === 'signed-in' && state.logoutFailed} signOut={() => void leaveAccount()}
               accountDeleted={() => {
