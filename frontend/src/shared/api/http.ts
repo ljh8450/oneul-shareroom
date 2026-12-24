@@ -67,8 +67,9 @@ export async function write(path: string, accountId: string, signal: AbortSignal
   return checked(response);
 }
 
-export async function readTeamJson<T>(path: string, signal: AbortSignal): Promise<T> {
-  return (await checked(await sessionRequest(path, signal))).json();
+export async function readTeamJson<T>(path: string, signal: AbortSignal, expectedAccount?: string): Promise<T> {
+  const options = expectedAccount ? { headers: { 'X-Expected-Account': expectedAccount } } : undefined;
+  return (await checked(await sessionRequest(path, signal, options))).json();
 }
 
 export async function readTeamFile(path: string, signal: AbortSignal, tag?: string) {

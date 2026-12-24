@@ -6,6 +6,7 @@ import { ChoiceBar } from '../../shared/ui/ChoiceBar';
 import { DayTime } from '../../shared/ui/SeoulDate';
 import { recordUsage } from '../entitlement/entitlementApi';
 import { AttachmentPanel } from '../meeting/AttachmentPanel';
+import { useFileEntry } from '../meeting/useFileEntry';
 import { TodayLiveStages } from '../meeting/live/LiveMeeting';
 import { PlannerEditor } from './PlannerEditor';
 import { PlannerCalendar } from './PlannerCalendar';
@@ -70,6 +71,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   accountId: string; accountToday: string; active: boolean; checkSession: () => void; taskId: string | null; date: string | null;
 }) {
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const fileEntry = useFileEntry(accountId);
   const singlePanel = useSyncExternalStore(subscribeLayout, () => mobile.matches);
   const calendarFocus = useRef<{ date: string; headingId: string } | null>(null);
   const [aiRevision, setAiRevision] = useState(0);
@@ -445,12 +447,12 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         <WeeklyStats key={data.date} date={data.date} checkSession={checkSession} revision={reflectionRevision} />
       </div>
       <div className="view-panel" {...views.panel('AI 초안')}>
-        {visible && <AiPanel selectedView={views.current === 'AI 초안' && !calendarOpen} key={accountId} accountId={accountId} date={data.date} dataRevision={reflectionRevision} targets={[
+        {visible && <AiPanel fileEntry={fileEntry.read} selectedView={views.current === 'AI 초안' && !calendarOpen} key={accountId} accountId={accountId} date={data.date} dataRevision={reflectionRevision} targets={[
           ...[...data.tasks,...data.unplannedTasks].filter((t,i,a)=>!t.source && a.findIndex(x=>x.id===t.id)===i).map(t=>({...t,resource:'TASK' as const})),
           ...data.events.map(e=>({...e,resource:'EVENT' as const}))]} onApplied={()=>{setAiRevision(v=>v+1);refreshReflection();}}/>}
       </div>
       <div className="view-panel" {...views.panel('내 파일')}>
-        <AttachmentPanel context={{ kind: 'personal' }} accountId={accountId} verified={visible && !query.checking}
+        <AttachmentPanel fileEntry={fileEntry} context={{ kind: 'personal' }} accountId={accountId} verified={visible && !query.checking}
           checkSession={checkSession} />
       </div>
     </div>}

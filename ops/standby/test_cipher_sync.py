@@ -77,6 +77,32 @@ def test(binaries, parent):
             unchanged = cycle(one['head'])
             assert one['changed'] == 117 and unchanged['changed'] == 0
             pin = unchanged['head']
+            assert pin != one['head'] and unchanged['snapshot'] > one['snapshot']
+            with sync.transaction(a_reader, read=True):
+                assert sync.packed_fingerprint(a_reader) == sync.fingerprint(a_reader)
+            initial_inventory = sync.inventory(writer)
+            assert sync.inventory_stamp(writer) == sync.expected_stamp(initial_inventory)
+            for query in ("SELECT 'x'::bytea WHERE %s::text[] IS NOT NULL",
+                          sync.PACKED.replace("SELECT 'accounts',", "SELECT 'wrong',", 1)):
+                with patch.object(sync, 'PACKED', query):
+                    refused(lambda: cycle(pin), 'tables')
+            b.execute("INSERT INTO sr_cipher.parts VALUES ('extra', 'x'::bytea)")
+            refused(lambda: cycle(pin), 'inventory')
+            b.execute("DELETE FROM sr_cipher.parts WHERE name='extra'")
+            b.execute("UPDATE sr_cipher.parts SET name='renamed' WHERE name='accounts'")
+            refused(lambda: cycle(pin), 'inventory')
+            account = b.execute("DELETE FROM sr_cipher.parts WHERE name='renamed' RETURNING payload").fetchone()[0]
+            refused(lambda: cycle(pin), 'inventory')
+            b.execute("INSERT INTO sr_cipher.parts VALUES ('accounts', %s)", (account,))
+            for name, tag in (('accounts', 'inventory'), (sync.HEAD, 'unexpected-head')):
+                flip = "UPDATE sr_cipher.parts SET payload=set_byte(payload,0,get_byte(payload,0)#1) WHERE name=%s"
+                b.execute(flip, (name,))
+                refused(lambda: cycle(pin), tag)
+                b.execute(flip, (name,))
+            with patch.object(sync, 'inventory_stamp',
+                              side_effect=[sync.inventory_stamp(writer), (118, bytes(32))]):
+                refused(lambda: cycle(pin), 'write-check')
+            assert sync.inventory(writer) == initial_inventory
             refused(lambda: cycle(one['head']), 'unexpected-head')
             admin.execute("""DELETE FROM shareroom_pilot.personal_tasks;
                 UPDATE shareroom_pilot.accounts SET k=9;
@@ -152,7 +178,7 @@ def test(binaries, parent):
             refused(lambda: sync.replay(local, meta, data), 'empty')
             result = switch_trial.run(admin, b)
             print('CIPHER_SYNC_CHECK', json.dumps(dict(initial=117, unchanged=0, delta=3, replay=True,
-                                                        refusals=12, rejectedBeforeCopy=3,
+                                                        refusals=20, wireRefusals=8, rejectedBeforeCopy=3,
                                                         copyFloor=floor, copyBytes=actual, switch=result)))
 
 

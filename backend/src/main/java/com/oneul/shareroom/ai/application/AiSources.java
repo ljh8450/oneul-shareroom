@@ -9,6 +9,7 @@ import com.oneul.shareroom.entitlement.application.TeamEntitlements;
 import com.oneul.shareroom.team.application.TeamService;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,6 +44,32 @@ public class AiSources {
             String epoch,
             java.time.Instant updatedAt) {}
 
+    // Only the viewer ID expression differs. A locked operation already resolved it.
+    private static final String CONSENT = """
+            SELECT coalesce(bool_or(c.allowed) FILTER(WHERE m.id=%1$s),false),bool_and(coalesce(c.allowed,false)),
+                md5(coalesce((SELECT epoch::text FROM ai_team_roster_epochs WHERE team_id=?),'0') || ':' || string_agg(m.id::text || ':' || coalesce(c.updated_at::text,'-'),',' ORDER BY m.id)),
+                max(c.updated_at) FILTER(WHERE m.id=%1$s)
+            FROM memberships m LEFT JOIN recording_consents c ON c.membership_id=m.id AND c.meeting_id=? AND c.policy_version=?
+            WHERE m.team_id=? AND m.revoked_at IS NULL
+            """;
+    private static final RowMapper<Consent> CONSENT_ROW = (r, n) -> new Consent(
+            r.getBoolean(1), r.getBoolean(2), POLICY, r.getString(3),
+            r.getTimestamp(4) == null ? null : r.getTimestamp(4).toInstant());
+
+    // A display-only GET checks membership, meeting visibility and consent in one snapshot.
+    // Writes and recording checks still lock the team first and never use a prior GET.
+    public Consent consentStatus(UUID team, UUID meeting, UUID actor) {
+        return db.query("""
+                WITH viewer AS (
+                    SELECT m.id FROM memberships m
+                    JOIN visible_team_meetings v ON v.team_id=m.team_id AND v.id=?
+                    WHERE m.team_id=? AND m.account_id=? AND m.revoked_at IS NULL
+                )
+                """ + CONSENT.formatted("(SELECT id FROM viewer)") + " HAVING EXISTS (SELECT 1 FROM viewer)",
+                CONSENT_ROW, meeting, team, actor, team, meeting, POLICY, team)
+                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+    }
+
     @Transactional
     public Consent consent(UUID team, UUID meeting, UUID actor, JsonNode write) {
         UUID member = member(team, meeting, actor);
@@ -61,27 +88,7 @@ public class AiSources {
                     write.path("allowed").asBoolean(),
                     POLICY);
         }
-        return db.queryForObject(
-                """
-                SELECT coalesce(bool_or(c.allowed) FILTER(WHERE m.id=?),false),bool_and(coalesce(c.allowed,false)),
-                    md5(coalesce((SELECT epoch::text FROM ai_team_roster_epochs WHERE team_id=?),'0') || ':' || string_agg(m.id::text || ':' || coalesce(c.updated_at::text,'-'),',' ORDER BY m.id)),
-                    max(c.updated_at) FILTER(WHERE m.id=?)
-                FROM memberships m LEFT JOIN recording_consents c ON c.membership_id=m.id AND c.meeting_id=? AND c.policy_version=?
-                WHERE m.team_id=? AND m.revoked_at IS NULL
-                """,
-                (r, n) ->
-                        new Consent(
-                                r.getBoolean(1),
-                                r.getBoolean(2),
-                                POLICY,
-                                r.getString(3),
-                                r.getTimestamp(4) == null ? null : r.getTimestamp(4).toInstant()),
-                member,
-                team,
-                member,
-                meeting,
-                POLICY,
-                team);
+        return db.queryForObject(CONSENT.formatted("?"), CONSENT_ROW, member, team, member, meeting, POLICY, team);
     }
 
     List<Map<String, Object>> resolve(

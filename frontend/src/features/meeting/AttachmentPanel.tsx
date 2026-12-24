@@ -1,6 +1,7 @@
 import { useCallback, useId, useRef, useState } from 'react';
 import { fileContent, getAttachments, getLatestTeamFiles, revokeFile, selectFile, uploadFile } from './catalogApi';
 import type { FileAsset, FileKind } from './catalogApi';
+import type { useFileEntry } from './useFileEntry';
 import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
 import { SeoulDate } from '../../shared/ui/SeoulDate';
 import { RequestError } from '../../shared/ui/RequestError';
@@ -41,7 +42,8 @@ type AttachmentContext =
   | { kind: 'team'; teamId: string }
   | { kind: 'meeting'; teamId: string; meetingId: string; canUpload: boolean; canSelect: boolean };
 
-export function AttachmentPanel({ revision = 0, context, accountId, verified, checkSession }: {
+export function AttachmentPanel({ revision = 0, context, accountId, verified, checkSession, fileEntry }: {
+  fileEntry?: ReturnType<typeof useFileEntry>;
   revision?: number; context: AttachmentContext; accountId: string; verified: boolean; checkSession: () => void;
 }) {
   const teamId = context.kind === 'personal' ? null : context.teamId;
@@ -53,10 +55,13 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, ch
   const [asking, setAsking] = useState<FileAsset | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [notice, setNotice] = useState('');
-  const read = useCallback((cursor: string | null, signal: AbortSignal) =>
-    library && teamId ? getLatestTeamFiles(teamId, cursor, signal) : getAttachments(meetingId, cursor, signal),
-    [library, teamId, meetingId]);
-  const catalog = useCatalog(read, true, checkSession, revision);
+  const read = useCallback((cursor: string | null, signal: AbortSignal) => {
+    if (library && teamId) return getLatestTeamFiles(teamId, cursor, signal);
+    if (!cursor && fileEntry) return fileEntry.read('attachments', signal);
+    return getAttachments(meetingId, cursor, signal, accountId);
+  }, [library, teamId, meetingId, accountId, fileEntry]);
+  const local = useCatalog(read, true, checkSession, revision);
+  const catalog = fileEntry ? { ...local, reload: fileEntry.reload } : local;
   const enabled = verified && !catalog.checking && !action.busy;
   const canUpload = context.kind === 'personal' || (context.kind === 'meeting' && context.canUpload);
 

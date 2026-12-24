@@ -22,11 +22,14 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(name = "shareroom.session.compact", matchIfMissing = true)
 @SuppressWarnings({"deprecation", "removal"})
 final class SessionAttributeReads implements SessionRepositoryCustomizer<JdbcIndexedSessionRepository> {
+    // A typical sign-in carries 47, 205 and 3795 byte values. Keep tiny values inline
+    // and verify the current digest even for the medium-sized CSRF attribute. Two
+    // cache entries per warm session fit the same bounded cache as the large one.
     private static final String LOOKUP = """
             SELECT s.primary_id, s.session_id, s.creation_time, s.last_access_time, s.max_inactive_interval,
                    a.attribute_name,
-                   CASE WHEN octet_length(a.attribute_bytes) <= 256 THEN a.attribute_bytes END AS attribute_bytes,
-                   CASE WHEN octet_length(a.attribute_bytes) > 256 THEN sha256(a.attribute_bytes) END AS fingerprint
+                   CASE WHEN octet_length(a.attribute_bytes) <= 64 THEN a.attribute_bytes END AS attribute_bytes,
+                   CASE WHEN octet_length(a.attribute_bytes) > 64 THEN sha256(a.attribute_bytes) END AS fingerprint
             FROM %TABLE_NAME% s LEFT JOIN %TABLE_NAME%_ATTRIBUTES a ON a.session_primary_id = s.primary_id
             WHERE s.session_id = ?
             """;

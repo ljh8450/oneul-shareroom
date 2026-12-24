@@ -633,6 +633,41 @@ class ShareroomApplicationTest {
     }
 
     @Test
+    void rechecksSmallAndMediumAttributeBytesAfterChangeRemovalAndSessionRotation() {
+        checkBytes(sessions);
+    }
+
+    private <S extends Session> void checkBytes(SessionRepository<S> store) {
+        S first = store.createSession();
+        for (int size : new int[]{64, 65, 205, 256, 257}) {
+            // Java's serialization stream header and a short ASCII string take 7 bytes.
+            first.setAttribute("attr" + size, "a".repeat(size - 7));
+        }
+        store.save(first);
+        String old = first.getId();
+        assertThat(jdbc.queryForList("""
+                SELECT octet_length(a.attribute_bytes) FROM spring_session_attributes a
+                JOIN spring_session s ON s.primary_id = a.session_primary_id
+                WHERE s.session_id = ? ORDER BY 1
+                """, Integer.class, old)).containsExactly(64, 65, 205, 256, 257);
+        var warm = store.findById(old);
+        for (int size : new int[]{64, 65, 205, 256, 257}) {
+            assertThat(warm.<String>getAttribute("attr" + size)).isEqualTo("a".repeat(size - 7));
+        }
+        warm.setAttribute("attr65", "b".repeat(58));
+        warm.removeAttribute("attr205");
+        String current = warm.changeSessionId();
+        store.save(warm);
+        assertThat(store.findById(old)).isNull();
+        var refreshed = store.findById(current);
+        assertThat(refreshed.<String>getAttribute("attr65")).isEqualTo("b".repeat(58));
+        assertThat(refreshed.<String>getAttribute("attr205")).isNull();
+        assertThat(refreshed.<String>getAttribute("attr256")).isEqualTo("a".repeat(249));
+        store.deleteById(current);
+        assertThat(store.findById(current)).isNull();
+    }
+
+    @Test
     void overlappingRequestsCanBothSaveTheSameNewSessionAttribute() {
         saveOverlappingAttributes(sessions);
     }

@@ -19,6 +19,7 @@ import { MeetingPreparationChanges } from './MeetingPreparationChanges';
 import { MeetingAttendance, MeetingAvailability } from './MeetingCoordination';
 import { MeetingMinutes } from './MeetingMinutes';
 import { AttachmentPanel } from './AttachmentPanel';
+import { useFileEntry } from './useFileEntry';
 import { MeetingTemplates } from './TeamTemplates';
 import { MeetingDraftPanel } from './MeetingDraftPanel';
 import { LiveMeeting } from './live/LiveMeeting';
@@ -146,6 +147,7 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
   const open = isOpenMeeting(meeting);
   const canAddMaterial = open || (leader && meeting.status === 'COMPLETED');
   const myMembership = team.members.find(member => member.accountId === accountId);
+  const fileEntry = useFileEntry(accountId, teamId, id, myMembership?.membershipId);
   const [chatOpen, setChatOpen] = useState(location.hash === '#meeting-chat');
   const [scheduleEdit, setScheduleEdit] = useState<{ candidate: string | null } | null>(null);
   const [coordinationRevision, setCoordinationRevision] = useState(0);
@@ -335,7 +337,7 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
       </div>
     </div>}
     <div className="view-panel" {...views.panel('AI')}>
-        {verified && myMembership && meeting.status !== 'CANCELED' && <AiPanel selectedView={views.current === 'AI'} key={accountId+id} accountId={accountId} teamId={teamId} meetingId={id} memberId={myMembership.membershipId} previousMeetingId={meeting.previousMeetingId} leader={leader} materials={materials}
+        {verified && myMembership && meeting.status !== 'CANCELED' && <AiPanel fileEntry={fileEntry.read} selectedView={views.current === 'AI'} key={accountId+id} accountId={accountId} teamId={teamId} meetingId={id} memberId={myMembership.membershipId} previousMeetingId={meeting.previousMeetingId} leader={leader} materials={materials}
         openExamples={() => {
           views.select('초안');
           requestAnimationFrame(() => {
@@ -395,7 +397,7 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
       <div id="room-files" className="view-panel" {...views.panel('첨부')}>
         {myMembership && <button type="button" className="team-text-button"
           onClick={() => setChatOpen(true)}>통화 채팅으로</button>}
-        <AttachmentPanel revision={views.current === '첨부' ? 1 : 0} context={{ kind: 'meeting', teamId, meetingId: id, canUpload: canAddMaterial,
+        <AttachmentPanel fileEntry={fileEntry} revision={views.current === '첨부' ? 1 : 0} context={{ kind: 'meeting', teamId, meetingId: id, canUpload: canAddMaterial,
         canSelect: leader && meeting.status !== 'CANCELED' }} accountId={accountId} verified={verified} checkSession={checkSession} />
       </div>
     <div className="view-panel" {...views.panel('자료')}>
