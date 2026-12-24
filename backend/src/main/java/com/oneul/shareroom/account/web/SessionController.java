@@ -42,7 +42,7 @@ import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 @RequestMapping("/api")
 class SessionController {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
-    private static final String INCLUDE_TODAY = "X-Include-Today";
+    private static final String INCLUDE_TODAY = AccountService.VerifiedToday.HEADER;
     private final AccountService accountService;
     private final TodayService today;
     private final ApiSecurityErrors errors;
@@ -80,9 +80,10 @@ class SessionController {
     @GetMapping(value = "/me", headers = INCLUDE_TODAY + "=1")
     ResponseEntity<TodayEntry> todayEntry(@AuthenticationPrincipal AccountOidcUser user, HttpServletRequest request) {
         var actor = ApiRequest.accountId(user);
-        var profile = profile(actor, request).orElseThrow(() -> new ApiFailure(ApiFailure.Reason.AUTH_REQUIRED));
-        var day = today.get(actor, true);
-        return sessionData(new TodayEntry(currentAccount(user, profile, day.date()), actor, day));
+        var snapshot = request.getAttribute(AccountService.VerifiedToday.class.getName());
+        var entry = snapshot instanceof AccountService.VerifiedToday verified && actor.equals(verified.viewer())
+                ? verified : today.entry(actor).orElseThrow(() -> new ApiFailure(ApiFailure.Reason.AUTH_REQUIRED));
+        return sessionData(new TodayEntry(currentAccount(user, entry.profile(), entry.day().date()), actor, entry.day()));
     }
 
     private Optional<AccountService.Profile> profile(UUID actor, HttpServletRequest request) {

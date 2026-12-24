@@ -4,6 +4,7 @@ import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.auth.ApiSecurityErrors;
 import com.oneul.shareroom.account.application.AccountService;
 import com.oneul.shareroom.support.ServicePerformance;
+import com.oneul.shareroom.today.application.TodayService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,7 +32,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 class SecurityConfiguration {
     @Bean
     SecurityFilterChain applicationSecurity(HttpSecurity http, ApiSecurityErrors errors,
-            ObjectProvider<ClientRegistrationRepository> registrations, AccountService accounts,
+            ObjectProvider<ClientRegistrationRepository> registrations, AccountService accounts, TodayService today,
             ObjectProvider<PilotAccounts> pilotAccounts, ServicePerformance performance) {
         var trustResolver = new AuthenticationTrustResolverImpl();
         var pilot = pilotAccounts.getIfAvailable();
@@ -75,7 +76,15 @@ class SecurityConfiguration {
                                 errors.loginRequired(response);
                                 return;
                             }
-                            if ("GET".equals(request.getMethod()) && request.getRequestURI().equals(api + "me")) {
+                            boolean me = "GET".equals(request.getMethod()) && request.getRequestURI().equals(api + "me");
+                            if (me && "1".equals(request.getHeader(AccountService.VerifiedToday.HEADER))) {
+                                var entry = today.entry(actor);
+                                if (entry.isEmpty()) {
+                                    errors.loginRequired(response);
+                                    return;
+                                }
+                                request.setAttribute(AccountService.VerifiedToday.class.getName(), entry.get());
+                            } else if (me) {
                                 // The same active and deletion-ledger checks are part of this one profile read.
                                 var profile = accounts.profile(actor);
                                 if (profile.isEmpty()) {

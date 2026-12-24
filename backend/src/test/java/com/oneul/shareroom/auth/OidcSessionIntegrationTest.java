@@ -541,6 +541,32 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void todayEntryKeepsAnEmptyDayButNeverReusesPriorRightsOrIgnoresTheLedger() throws Exception {
+        var user = signIn("today-entry-rights", "나래");
+        UUID id = accountId(user);
+        jdbc.update("INSERT INTO ai_usage_readers (account_id) VALUES (?)", id);
+        jdbc.update("INSERT INTO incident_operators (account_id) VALUES (?)", id);
+        var first = user.todayEntry();
+        assertThat(first.statusCode()).isEqualTo(200);
+        var body = json.readTree(first.body());
+        assertThat(body.path("account")).isEqualTo(json.readTree(user.get("/api/me").body()));
+        assertThat(body.path("account").path("aiUsage").asBoolean()).isTrue();
+        assertThat(body.path("account").path("incidentOperator").asBoolean()).isTrue();
+        assertThat(body.path("day")).isEqualTo(json.readTree(user.get("/api/today?pagedUnplanned=true").body()));
+        jdbc.update("DELETE FROM ai_usage_readers WHERE account_id = ?", id);
+        jdbc.update("UPDATE incident_operators SET revoked_at = now() WHERE account_id = ?", id);
+        var revoked = user.todayEntry();
+        assertThat(revoked.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(revoked.body()).path("account")).isEqualTo(json.readTree(user.get("/api/me").body()));
+        jdbc.update("""
+                INSERT INTO account_deletion_ledger (account_id, identity_hash, request_id, deleted_at)
+                SELECT id, account_identity_hash(oidc_issuer, oidc_subject), gen_random_uuid(), now()
+                FROM accounts WHERE id = ?
+                """, id);
+        assertError(user.todayEntry(), 401, "AUTH_REQUIRED");
+    }
+
+    @Test
     void todayEntryMatchesThePagedDayAndNeverSharesItBetweenViewers() throws Exception {
         var owner = signIn("today-entry-owner", "가람");
         var other = signIn("today-entry-other", "다온");
@@ -5793,7 +5819,15 @@ class OidcSessionIntegrationTest {
 
         String nextMeeting = team + "/meetings/" + nextId;
         assertError(member.write(nextMeeting + "/files/" + latestId, "PUT", memberCsrf, null), 403, "FORBIDDEN");
-        assertThat(leader.write(nextMeeting + "/files/" + latestId, "PUT", leadCsrf, null).statusCode()).isEqualTo(204);
+        String totals = "SELECT count(*) AS versions, sum(octet_length(content)) AS bytes FROM file_assets WHERE team_id = ?";
+        UUID owningTeam = UUID.fromString(team.substring(team.lastIndexOf('/') + 1));
+        var beforeLink = jdbc.queryForMap(totals, owningTeam);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThat(leader.write(nextMeeting + "/files/" + latestId, "PUT", leadCsrf, null).statusCode()).isEqualTo(204);
+            assertThat(jdbc.queryForMap(totals, owningTeam)).isEqualTo(beforeLink);
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM meeting_file_versions WHERE meeting_id = ? AND file_id = ?",
+                Long.class, UUID.fromString(nextId), UUID.fromString(latestId))).isEqualTo(1L);
         assertThat(json.readTree(member.get(files + "?meetingId=" + meetingId).body()).get("items"))
                 .singleElement().satisfies(item -> assertThat(item.get("id").asString()).isEqualTo(originalId));
         assertThat(json.readTree(member.get(files + "?meetingId=" + nextId).body()).get("items"))

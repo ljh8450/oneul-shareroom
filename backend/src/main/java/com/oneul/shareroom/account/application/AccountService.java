@@ -9,6 +9,7 @@ import com.oneul.shareroom.account.infrastructure.AccountRepository;
 import com.oneul.shareroom.account.infrastructure.SessionProfiles;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.chat.ChatService;
+import com.oneul.shareroom.today.domain.PlannerDay;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +32,9 @@ public class AccountService {
                           boolean incidentOperator) {}
 
     public record VerifiedProfile(UUID viewer, Profile profile) {}
+    public record VerifiedToday(UUID viewer, Profile profile, PlannerDay day) {
+        public static final String HEADER = "X-Include-Today";
+    }
 
     public Optional<Profile> profile(UUID accountId) {
         return profiles.profile(accountId);

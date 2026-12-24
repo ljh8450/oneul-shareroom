@@ -1,13 +1,14 @@
 package com.oneul.shareroom.today.application;
 
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
+import com.oneul.shareroom.account.application.AccountService.VerifiedToday;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.entitlement.application.UsageMetrics;
@@ -52,6 +53,12 @@ public class TodayService {
         return readDay(ownerId, LocalDate.ofInstant(clock.instant(), SEOUL), true, pagedUnplanned);
     }
 
+    public Optional<VerifiedToday> entry(UUID ownerId) {
+        var date = LocalDate.ofInstant(clock.instant(), SEOUL);
+        return repository.entry(ownerId, date)
+                .map(row -> new VerifiedToday(ownerId, row.profile(), assemble(date, row.day())));
+    }
+
     public PlannerDay day(UUID ownerId, LocalDate date) {
         return readDay(ownerId, date, false, true);
     }
@@ -66,10 +73,10 @@ public class TodayService {
     }
 
     private PlannerDay readDay(UUID ownerId, LocalDate date, boolean includeOpenPreparations, boolean pagedUnplanned) {
-        Timestamp start = Timestamp.from(date.atStartOfDay(SEOUL).toInstant());
-        Timestamp end = Timestamp.from(date.plusDays(1).atStartOfDay(SEOUL).toInstant());
+        return assemble(date, repository.dayRows(ownerId, date, includeOpenPreparations, pagedUnplanned));
+    }
 
-        var day = repository.dayRows(ownerId, date, start, end, includeOpenPreparations, pagedUnplanned);
+    private static PlannerDay assemble(LocalDate date, PlannerRepository.DayRows day) {
         var planned = day.tasks().stream().filter(task -> date.equals(task.plannedDate())
                 || (task.dueAt() != null && date.equals(LocalDate.ofInstant(task.dueAt(), SEOUL)))).toList();
         return new PlannerDay(date, SEOUL.getId(), day.meetings(), day.tasks(), day.events(), day.unplanned().items(),
