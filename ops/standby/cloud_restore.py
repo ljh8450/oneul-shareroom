@@ -17,6 +17,10 @@ from archive import require
 # COPY FROM without a column list accepts identity columns but recomputes
 # stored generated columns. These positions exclude dropped attributes.
 GENERATED = {'chat_attachments': (8, 8), 'reminder_jobs': (15, 9)}
+SERIES = {'write_requests', 'friend_chat_messages', 'team_chat_messages', 'meeting_chat_messages'}
+MAX_SLOTS = 192
+MAX_CIPHER_V4 = 160 * 1024 * 1024
+MAX_CLEAR_V4 = 288 * 1024 * 1024
 
 
 def copy_input(name, data):
@@ -55,7 +59,10 @@ def _digest(value):
 
 def _row_tables(meta):
     version = meta['v']
-    require(type(version) is int and version in (2, 3), 'version')
+    require(type(version) is int and version in (2, 3, 4), 'version')
+    require(('segments' in meta) == (version == 4), 'version')
+    if version == 4 and 'rows' not in meta:
+        return {}
     if version == 2:
         require('rows' not in meta, 'version')
         return {}
@@ -118,6 +125,57 @@ def _row_table(key, name, payload, buckets, size, fingerprint):
     return bytes(output)
 
 
+def _day(key, name, day, blob, length, size):
+    require(_positive(length) and length <= 131072 and length < len(blob)
+            and 0 < size <= 32 * 1024 * 1024, 'day-size')
+    entries = json.loads(unpack(key, f'{name}:dir:{day}', blob[:length], 192 * 1024))
+    require(isinstance(entries, list) and 0 < len(entries) <= 1440, 'minutes')
+    result = bytearray()
+    offset, last = length, -1
+    for item in entries:
+        require(isinstance(item, list) and len(item) == 4, 'minute-entry')
+        minute, digest, plain, encrypted = item
+        require(type(minute) is int and last < minute < 1440 and _digest(digest)
+                and _positive(plain) and plain <= size - len(result)
+                and _positive(encrypted) and 28 <= encrypted <= len(blob) - offset, 'minute-size')
+        piece = unpack(key, f'{name}:minute:{day}:{minute}:{digest}',
+                       blob[offset:offset+encrypted], plain)
+        require(len(piece) == plain and piece.endswith(b'\n') and b'\r' not in piece, 'minute-record')
+        result.extend(piece)
+        offset += encrypted
+        last = minute
+    require(len(result) == size and offset == len(blob), 'day-end')
+    return result
+
+
+def _assemble_segments(key, meta, parts, extras):
+    directory = meta['segments']
+    require(isinstance(directory, dict) and directory and set(directory) <= SERIES
+            and not set(directory).intersection(meta.get('rows', {})), 'series')
+    remaining = set(extras)
+    tables = {}
+    for table, days in directory.items():
+        require(isinstance(days, dict) and len(days) <= MAX_SLOTS and meta['sizes'][table] == 0
+                and unpack(key, table, parts.pop(table), 0) == b'', 'series-placeholder')
+        slots = {name for name in remaining if name.startswith('v4_' + table + '_')}
+        require(slots == {f'v4_{table}_{i}' for i in range(len(slots))}, 'slot-gap')
+        remaining -= slots
+        data = bytearray()
+        for day, entry in days.items():
+            require(re.fullmatch('-?(?:0|[1-9][0-9]{0,8})', day) and str(int(day)) == day
+                    and isinstance(entry, list) and len(entry) == 3, 'day')
+            i, digest, length = entry
+            name = f'v4_{table}_{i}'
+            require(type(i) is int and name in slots and _digest(digest), 'slot')
+            slots.remove(name)
+            data.extend(_day(key, name, day, parts.pop(name), length, meta['sizes'][name]))
+        for name in slots:
+            require(meta['sizes'][name] == 0 and unpack(key, name, parts.pop(name), 0) == b'', 'retired-slot')
+        tables[table] = bytes(data)
+    require(not remaining, 'unrecognized-slots')
+    return tables
+
+
 def read_cloud(db, keys, expected_ms=None):
     """One read-only snapshot. Caller pins the project and checks freshness/rollback independently."""
     with cipher_sync.transaction(db, read=True):
@@ -127,8 +185,27 @@ def read_cloud(db, keys, expected_ms=None):
         jobs = [f'ai_jobs_{n:02d}' for n in range(64)]
         names = [t for t in cipher_sync.TABLES if t != 'ai_jobs'] + jobs + ['_head']
         sizes = dict(db.execute("SELECT name,octet_length(payload) FROM sr_cloud.parts"))
-        require(sorted(names) == sorted(sizes) and sum(sizes.values()) <= 33554432, 'inventory')
-        parts = dict(db.execute("SELECT name,payload FROM sr_cloud.parts", binary=True))
+        extras = set(sizes) - set(names)
+        require(set(names) <= set(sizes) and sizes['_head'] <= 65536 and len(extras) <= MAX_SLOTS
+                and all(re.fullmatch(r'v4_[a-z_]+_[0-9]{1,3}', name) for name in extras)
+                and all(28 <= n <= cipher_sync.MAX_PART for n in sizes.values())
+                and sum(sizes.values()) <= (MAX_CIPHER_V4 if extras else cipher_sync.MAX_TOTAL), 'inventory')
+        names.extend(extras)
+        # Stay in this repeatable-read snapshot. Avoid one 160 MiB query on a
+        # remote connection with a short per-statement timeout.
+        parts = {}
+        pending, nbytes = [], 0
+        def fetch():
+            parts.update(db.execute("SELECT name,payload FROM sr_cloud.parts WHERE name=ANY(%s::text[])",
+                                    (pending,), binary=True))
+        for name in sorted(sizes):
+            if pending and nbytes + sizes[name] > 8 * 1024 * 1024:
+                fetch()
+                pending, nbytes = [], 0
+            pending.append(name)
+            nbytes += sizes[name]
+        fetch()
+        require({n: len(b) for n, b in parts.items()} == sizes, 'inventory')
     hashes = {n: hashlib.sha256(parts[n]).hexdigest() for n in sorted(names)}
     aggregate = hashlib.sha256(','.join(f'{n}:{h}' for n,h in hashes.items()).encode()).hexdigest()
     message = f'oneul-cloud-state|{root}|{aggregate}|{ms}'.encode()
@@ -136,24 +213,29 @@ def read_cloud(db, keys, expected_ms=None):
     expected = hmac.new(bound.encode(), message, 'sha256').hexdigest()
     require(hmac.compare_digest(expected, pin), 'integrity')
     key = AESGCM(bytes.fromhex(keys['encryption']))
-    meta = json.loads(unpack(key, '_head', parts.pop('_head')))
+    meta = json.loads(unpack(key, '_head', parts.pop('_head'), 4 * 1024 * 1024))
     del hashes['_head']
     require(meta['root']==root and meta['parts']==hashes
             and sorted(meta['sizes'])==sorted(hashes) and sorted(meta['jobs'])==jobs
             and sorted(meta['data'])==cipher_sync.TABLES
             and sorted(meta['seq'])==cipher_sync.SEQUENCES, 'metadata')
     row_tables = _row_tables(meta)
-    tables = {}
-    total = 0
+    v4 = meta['v'] == 4
+    require(v4 or not extras, 'version')
+    ceiling = MAX_CLEAR_V4 if v4 else cipher_sync.MAX_CLEAR
+    require(all(type(n) is int and 0 <= n <= cipher_sync.MAX_CLEAR for n in meta['sizes'].values())
+            and sum(meta['sizes'].values()) <= ceiling, 'size')
+    tables = _assemble_segments(key, meta, parts, extras) if v4 else {}
+    total = sum(map(len, tables.values()))
     for name,blob in parts.items():
         size = meta['sizes'][name]
-        require(type(size) is int and 0 <= size <= cipher_sync.MAX_CLEAR - total, 'size')
+        require(type(size) is int and 0 <= size <= ceiling - total, 'size')
         if name in row_tables:
             data = _row_table(key, name, blob, row_tables[name], size, meta['data'][name])
         else:
             data = unpack(key, name, blob, size)
         total += len(data)
-        require(len(data)==meta['sizes'][name] and total<=cipher_sync.MAX_CLEAR, 'size')
+        require(len(data)==meta['sizes'][name] and total<=ceiling, 'size')
         tables[name]=copy_input(name, data)
     tables['ai_jobs'] = b''.join(tables.pop(name) for name in jobs)
     require(sorted(tables)==cipher_sync.TABLES, 'tables')

@@ -12,6 +12,33 @@ def _check(ok, step):
 
 
 def check_pacing(db, fixture_state, tick):
+    result = _check_policy(db, fixture_state, tick)
+    with db.transaction(force_rollback=True):
+        prior = Path(__file__).with_name('cloud-pacing.sql').read_text(encoding='utf8')
+        optional = Path(__file__).with_name('cloud-segment-pacing.sql').read_text(encoding='utf8')
+        # The optional patch must reject unpaced dispatch and an unexpected body.
+        for stage in ('unpaced', 'modified'):
+            try:
+                with db.transaction(force_rollback=True):
+                    if stage == 'modified':
+                        db.execute(prior, prepare=False)
+                        body, = db.execute("""
+                            SELECT pg_get_functiondef('sr_cloud_clock.dispatch()'::regprocedure)
+                        """).fetchone()
+                        db.execute(body.replace('61440', '61441'), prepare=False)
+                    db.execute(optional, prepare=False)
+            except psycopg.errors.RaiseException:
+                pass
+            else:
+                raise AssertionError('segment-pace-' + stage)
+        db.execute(prior, prepare=False)
+        result['segments'] = _check_policy(db, fixture_state, tick, segmented=True)
+        from test_segment_day import exercise
+        result['segmentDay'] = exercise(db)
+    return result
+
+
+def _check_policy(db, fixture_state, tick, segmented=False):
     _check(db.info.server_version // 10000 == 17 and db.execute("""
         SELECT current_database()='offline_trial' AND current_user='sr_trial_admin'
            AND current_user=session_user AND inet_server_addr()=inet '127.0.0.1'
@@ -19,7 +46,8 @@ def check_pacing(db, fixture_state, tick):
            AND NOT EXISTS (SELECT FROM pg_extension
                             WHERE extname IN ('pg_cron','pg_net','supabase_vault'))
     """).fetchone() == (True,), 'lab')
-    patch = Path(__file__).with_name('cloud-pacing.sql').read_text(encoding='utf8')
+    name = 'cloud-segment-pacing.sql' if segmented else 'cloud-pacing.sql'
+    patch = Path(__file__).with_name(name).read_text(encoding='utf8')
 
     def identity():
         return db.execute("""
@@ -47,7 +75,8 @@ def check_pacing(db, fixture_state, tick):
             pass
         else:
             raise AssertionError('pace-reapply')
-        db.execute("SET LOCAL sr.pace_guard='restore'")
+        db.execute("SET LOCAL sr.segment_pace_guard='restore'" if segmented else
+                   "SET LOCAL sr.pace_guard='restore'")
         db.execute(patch, prepare=False)
         _check(identity() == original, 'restore')
     with db.transaction(force_rollback=True):
@@ -80,7 +109,7 @@ def check_pacing(db, fixture_state, tick):
             last_nonce=(SELECT floor(extract(epoch FROM queued_at)) FROM sr_cloud_clock.status),
             runs=10,changed=2,reason='ok',failures=0,prior_age_ms=59000
         """)
-        reserve, cost = 1163264, 61440
+        reserve, cost = 1163264, (16384 if segmented else 61440)
 
         def run(seconds, expected, level='ok'):
             at = start + timedelta(seconds=seconds)
@@ -110,10 +139,14 @@ def check_pacing(db, fixture_state, tick):
             if expected == 'paced':
                 _check(sample[3:] == (10,start-timedelta(seconds=59),204,False), 'paced-sample')
 
-        for changed, slots, delta, delay in [
+        thresholds = [
+            (0,12,0,2), (0,6,0,2), (0,6,-1,3),
+            (1,12,0,3), (2,6,0,3), (2,6,-1,3)
+        ] if segmented else [
             (2,12,0,1), (2,12,-1,2), (2,6,0,2), (2,6,-1,3),
             (0,4,0,1), (0,4,-1,3)
-        ]:
+        ]
+        for changed, slots, delta, delay in thresholds:
             with db.transaction(force_rollback=True):
                 fixture_state(f'changed={changed},budget=used+{reserve+slots*cost+delta}')
                 for minute in range(delay):
@@ -175,5 +208,5 @@ def check_pacing(db, fixture_state, tick):
             _check(db.execute('SELECT count(*) FROM sr_cloud_clock.samples').fetchone() == (0,)
                    and status() == frozen, 'stop')
     _check(identity() == original and status() == previous and snapshot() == initial, 'rollback')
-    return dict(cadence=[1,2,3], thresholds=6, gates=len(gates)+1, levels=len(levels), stale=True,
+    return dict(cadence=[2,3] if segmented else [1,2,3], thresholds=len(thresholds), gates=len(gates)+1, levels=len(levels), stale=True,
                 retained=True, stopped=True, restored=True, reapplyRejected=True, rollback=True)

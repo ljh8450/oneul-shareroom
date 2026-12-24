@@ -134,6 +134,39 @@ def head(db, key, pinned):
     return v
 
 
+def copy_floor(src, names):
+    """Lower bound for PG17 COPY text, in the caller's UTF-8 read snapshot."""
+    if not names:
+        return 0
+    from psycopg import sql
+    # COPY table TO STDOUT skips generated columns. Only fetch a projection
+    # for relations that have them. Keep column names quoted as identifiers.
+    projected = dict(src.execute("""
+        SELECT c.relname, array_agg(a.attname::text ORDER BY a.attnum)
+                             FILTER (WHERE a.attgenerated = '')
+        FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+        WHERE c.relnamespace = 'shareroom_pilot'::regnamespace
+          AND c.relname::text = ANY(%s::text[]) AND a.attnum > 0 AND NOT a.attisdropped
+        GROUP BY c.relname HAVING bool_or(a.attgenerated <> '')
+    """, (names,)))
+    # record_out uses the same type output functions as COPY. Removing every
+    # quote and backslash drops any record quoting/escaping and sometimes real
+    # data. Commas cost one byte like tabs, the two parentheses cost one byte
+    # more than the final newline. COPY additionally escapes controls and NULL.
+    scans = []
+    for table in names:
+        columns = (sql.SQL(',').join(sql.Identifier('r', col) for col in projected[table])
+                   if table in projected else sql.SQL('r.*'))
+        scans.append(sql.SQL("""
+            SELECT sum(octet_length(convert_to(
+                translate(ROW({})::text, chr(34) || chr(92), ''), 'UTF8')) - 1) AS n
+            FROM {} r
+        """).format(columns, sql.Identifier('shareroom_pilot', table)))
+    query = sql.SQL('SELECT coalesce(sum(n), 0)::bigint FROM ({}) s').format(
+        sql.SQL(' UNION ALL ').join(scans))
+    return src.execute(query, binary=True).fetchone()[0]
+
+
 def capture(src, dest, key, pinned, limit, *, max_seconds=95):
     """Compare a single snapshot and publish one transaction. Pin only after COMMIT."""
     begin = time.monotonic()
@@ -158,9 +191,13 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95):
                 require(stamp > previous['at'] and shape == previous['shape']
                         and state['flyway_schema_history'] == previous['data']['flyway_schema_history'],
                         'schema-clock')
-            for name in TABLES:
-                if previous and previous['data'][name] == state[name]:
-                    continue
+            pending = [name for name in TABLES if not previous or previous['data'][name] != state[name]]
+            minimum = copy_floor(src, pending)
+            require(minimum <= limit, 'transfer-limit')
+            require(minimum + sum(n for name, n in sizes.items() if name not in pending)
+                    <= MAX_CLEAR, 'aggregate-limit')
+            require(time.monotonic()-begin < max_seconds, 'deadline')
+            for name in pending:
                 data = bytearray()
                 with src.cursor().copy(f'COPY {NS}{name} TO STDOUT') as copy:
                     for row in copy:

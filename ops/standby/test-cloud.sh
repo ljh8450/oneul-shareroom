@@ -5,6 +5,11 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 mounts=()
 args=()
+month=0
+if [[ ${1:-} == --month ]]; then
+  month=1
+  shift
+fi
 if [[ $# == 1 && "$1" == --service ]]; then
   test -x "${JAVA_HOME:?Specify JDK 25}/bin/javac"
   (cd backend && ./gradlew --no-daemon --console=plain bootJar)
@@ -28,6 +33,7 @@ RUN deno cache --no-config --node-modules-dir=none npm:postgres@3.4.8 && chown -
 DOCKERFILE
 trap 'docker image rm "$image" >/dev/null' EXIT
 docker run --rm --network none --user postgres --entrypoint bash \
+  --env "LAB_MONTH=$month" \
   "${mounts[@]}" \
   --mount "type=bind,source=$PWD/ops/standby,target=/lab/ops/standby,readonly" \
   --mount "type=bind,source=$PWD/backend/src/main/resources/db/migration,target=/lab/backend/src/main/resources/db/migration,readonly" \
@@ -38,4 +44,8 @@ docker run --rm --network none --user postgres --entrypoint bash \
     deno test --no-config --cached-only ops/standby/test_monitor.mjs
     deno check --no-config --cached-only --node-modules-dir=none supabase/functions/oneul-cloud-sync/index.ts
     python3 -B ops/standby/test_cloud.py /usr/lib/postgresql/17/bin /usr/local/bin/deno "$@"
+    python3 -B ops/standby/test_cloud_segments.py /usr/lib/postgresql/17/bin /usr/local/bin/deno "$@"
+    if [[ $LAB_MONTH == 1 ]]; then
+      python3 -B ops/standby/test_segment_month.py /usr/lib/postgresql/17/bin /usr/local/bin/deno "$@"
+    fi
   ' lab "${args[@]}"

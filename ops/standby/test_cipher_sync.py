@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from unittest.mock import patch
 from cryptography.exceptions import InvalidTag
 from psycopg import sql
 import archive
@@ -27,6 +28,10 @@ def fixture(db):
     for table in sync.TABLES:
         if table == 'flyway_schema_history':
             definition = 'version text, success boolean'
+        elif table == 'routine_days':
+            definition = 'k int, data text, raw bytea, observed_at timestamptz, flag boolean'
+        elif table == 'team_goals':
+            definition = "k int, data text, derived text GENERATED ALWAYS AS (repeat('z',1000)) STORED"
         else:
             definition = ('k int, data text, raw bytea, '
                           'derived int GENERATED ALWAYS AS (k+10) STORED')
@@ -77,22 +82,48 @@ def test(binaries, parent):
                 UPDATE shareroom_pilot.accounts SET k=9;
                 INSERT INTO shareroom_pilot.write_requests VALUES (2, null, decode('00ff','hex'));
                 SELECT nextval('shareroom_pilot.team_notice_generation')""")
-            refused(lambda: cycle(pin, limit=1), 'transfer-limit')
+            def before_copy(limit, reason):
+                with patch.object(type(a_reader.cursor()), 'copy',
+                                  side_effect=AssertionError('unexpected COPY')):
+                    refused(lambda: cycle(pin, limit=limit), reason)
+                assert sync.inventory(writer)[sync.HEAD][0] == pin
+
+            before_copy(1, 'transfer-limit')
             # A small change can still make the complete restore exceed its limit.
             original_limit = sync.MAX_CLEAR
             admin.execute("INSERT INTO shareroom_pilot.routine_days (k,data) VALUES (9,repeat('x',18000))")
+            admin.execute("""INSERT INTO shareroom_pilot.routine_days
+                VALUES (0,'한글,' || chr(34) || chr(92) || chr(9) || chr(10) || chr(13),
+                        decode('00ff','hex'),now(),false),(1,'',null,null,true)""")
             admin.execute("INSERT INTO shareroom_pilot.team_goals (k,data) VALUES (9,repeat('x',18000))")
+            with sync.transaction(a_reader, read=True):
+                assert sync.copy_floor(a_reader, []) == 0
+                assert sync.copy_floor(a_reader, ['personal_tasks']) == 0
+                assert sync.copy_floor(a_reader, ['flyway_schema_history']) == len(b'48\tt\n')
+                assert sync.copy_floor(a_reader, ['team_goals']) == 18003
             try:
                 sync.MAX_CLEAR = 32000
-                refused(lambda: cycle(pin, limit=32000), 'transfer-limit')
+                # Neither new table alone exceeds 32,000. The sum must stop all COPY streams.
+                before_copy(32000, 'transfer-limit')
                 sync.MAX_CLEAR = original_limit
                 admin.execute("TRUNCATE shareroom_pilot.team_goals")
-                with_extra = cycle(pin)
+                changed = ['accounts', 'personal_tasks', 'routine_days', 'write_requests']
+                with sync.transaction(a_reader, read=True):
+                    floor = sync.copy_floor(a_reader, changed)
+                    actual = 0
+                    for table in changed:
+                        with a_reader.cursor().copy(f'COPY {sync.NS}{table} TO STDOUT') as cp:
+                            actual += sum(len(row) for row in cp)
+                assert 18000 <= floor < actual
+                # Escaped text and NULLs can leave the floor below the actual size.
+                refused(lambda: cycle(pin, limit=actual-1), 'transfer-limit')
+                with_extra = cycle(pin, limit=actual)
+                assert with_extra['clearBytes'] == actual
                 assert with_extra['changed'] == 4
                 pin = with_extra['head']
                 admin.execute("INSERT INTO shareroom_pilot.team_goals (k,data) VALUES (9,repeat('x',18000))")
                 sync.MAX_CLEAR = 32000
-                refused(lambda: cycle(pin, limit=32000), 'aggregate-limit')
+                before_copy(32000, 'aggregate-limit')
             finally:
                 sync.MAX_CLEAR = original_limit
             admin.execute("TRUNCATE shareroom_pilot.routine_days, shareroom_pilot.team_goals")
@@ -121,7 +152,8 @@ def test(binaries, parent):
             refused(lambda: sync.replay(local, meta, data), 'empty')
             result = switch_trial.run(admin, b)
             print('CIPHER_SYNC_CHECK', json.dumps(dict(initial=117, unchanged=0, delta=3, replay=True,
-                                                        refusals=11, switch=result)))
+                                                        refusals=12, rejectedBeforeCopy=3,
+                                                        copyFloor=floor, copyBytes=actual, switch=result)))
 
 
 if __name__ == '__main__':
