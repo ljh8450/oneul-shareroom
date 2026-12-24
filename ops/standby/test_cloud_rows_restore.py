@@ -40,7 +40,7 @@ class _Receipt:
     def transaction(self):
         return nullcontext()
 
-    def execute(self, query, **kwargs):
+    def execute(self, query, params=None, **kwargs):
         if query.startswith('SET'):
             return None
         if 'FROM sr_cloud.state' in query:
@@ -48,7 +48,7 @@ class _Receipt:
         if 'octet_length' in query:
             return [(k, len(v)) for k, v in self.parts.items()]
         _check('SELECT name,payload' in query and kwargs.get('binary'))
-        return list(self.parts.items())
+        return [(k,self.parts[k]) for k in params[0]]
 
 
 def exercise():
@@ -152,7 +152,27 @@ def exercise():
     _check(decode(*assemble(full)) == row*4096)
     refuse(decode, *assemble(full + [(4, 1)]))
     refuse(decode, *assemble([(0, 1025)]))
-    return dict(v2=True, v3=True, duplicateRows=2, empty=True, generated=True,
+    legacy_denied = denied
+    slot = 'v4_write_requests_0'
+    msg = seal(slot+':minute:10:1439:'+fp(0), row)
+    entry = [1439,fp(0),len(row),len(msg)]
+
+    def minute(entries, tail=msg, day='10'):
+        directory = seal(slot+':dir:10', json.dumps(entries).encode())
+        return cloud_restore._day(key,slot,day,directory+tail,len(directory),len(row))
+
+    _check(minute([entry]) == row)
+    for i,x in [(0,-1),(0,1440),(0,False),(1,fp(1)),(1,'A'*64),(2,False),
+                (2,len(row)-1),(3,27),(3,len(msg)+1)]:
+        altered=entry.copy()
+        altered[i]=x
+        refuse(minute,[altered])
+    refuse(minute,[])
+    refuse(minute,[entry,entry])
+    refuse(minute,[entry],msg+b'x')
+    refuse(minute,[entry],msg,'11')
+    return dict(v2=True, v3=True, v4MinuteRejections=denied-legacy_denied,
+                duplicateRows=2, empty=True, generated=True,
                 tableLimit=4096, bucketLimit=1024, rejected=denied)
 
 

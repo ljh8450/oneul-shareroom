@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import types
 import unittest
 from unittest.mock import patch
 
@@ -174,6 +175,58 @@ class ScheduleTest(unittest.TestCase):
         self.now.return_value += 600
         self.tick()
         self.assertEqual(self.create.call_count, 2)
+
+    def test_segmented_is_opt_in_and_keeps_the_ledger_and_original_budget(self):
+        from unittest.mock import Mock
+        def publish(store, recipient, cfg, limit, previous):
+            self.assertEqual(limit, 2_000_000)
+            now = int(self.now.return_value)
+            stamp = dt.datetime.fromtimestamp(now, dt.UTC).strftime('%Y%m%dT%H%M%SZ')
+            path = store / ('segments-' + stamp + '-' + 'a' * 24)
+            path.mkdir(mode=0o700)
+            fixture = str(now).encode()
+            pin = hashlib.sha256(fixture).hexdigest()
+            (path/'segments.zip').write_bytes(fixture)
+            (path/archive.CHECKSUM).write_text(pin+'  segments.zip\n', encoding='ascii', newline='')
+            return path, pin, dict(plannedCopyBytes=1_600_000, copyBytes=1_500_000, allCopyBytes=3_000_000,
+                                   storedBytes=len(fixture))
+        pk = Mock(side_effect=publish)
+        self.enterContext(patch.dict('sys.modules', {'daily_segments': types.SimpleNamespace(
+            MAX_TOTAL=10_000_000, publish=pk)}))
+        self.configure(allocated_bytes=20_000_000, full_max_bytes=2_000_000,
+                       segments={'max_snapshot_bytes': 7_000_000})
+        status = self.tick()
+        self.assertEqual(status['remainingReservedBudgetBytes'], 15_999_980)
+        self.assertTrue(status['after']['full']['capacityWarning'])
+        self.assertEqual(status['status'], 'attention')
+        self.assertIsNone(pk.call_args.args[-1])
+        self.now.return_value += 86_400
+        self.tick()
+        self.assertEqual(len(pk.call_args.args[-1][1]),64)
+        prior_bundle, prior_pin = pk.call_args.args[-1]
+        self.assertEqual((self.root / (prior_bundle + '.sha256')).read_text().strip(), prior_pin)
+        self.assertEqual(len(list(self.root.glob('segments-*.sha256'))), 2)
+        with self.assertRaises(FileExistsError):
+            schedule.keep_daily_pin(self.root, prior_bundle, '0' * 64)
+        self.assertEqual(pk.call_count, 2)
+        self.assertEqual([c.args[-1] for c in self.create.call_args_list], [True,True])
+        state = json.loads((self.root/'schedule-state.json').read_text())
+        path = Path(self.settings['full_store']) / state['jobs']['full']['bundle']
+        (path/'segments.zip').write_bytes(b'wrong')
+        altered = hashlib.sha256(b'wrong').hexdigest()
+        (path/archive.CHECKSUM).write_bytes((altered+'  segments.zip\n').encode('ascii'))
+        self.assertEqual(self.tick('status')['after']['full']['freshness'], 'invalid')
+        self.now.return_value += 86_400
+        status = self.tick()
+        self.assertEqual(status['status'],'failed')
+        self.assertEqual(status['after']['ledger']['lastAttempt'], 'ok')
+        self.assertEqual(pk.call_count, 2)
+        self.assertEqual(self.create.call_count, 3)
+        self.settings.pop('segments')
+        self.configure()
+        self.now.return_value += 86_400
+        self.assertEqual(self.tick()['status'], 'ok')
+        self.assertEqual(self.create.call_count, 5)
 
 
 if __name__ == '__main__':

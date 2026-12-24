@@ -1,5 +1,12 @@
 // Single-snapshot, authenticated V48 restore images. Never forward PG errors or row text.
 import { sequences, tables } from "./layout.mjs";
+import {
+  maxEncrypted,
+  maxPlain,
+  maxSlots,
+  segmentPatch,
+  series,
+} from "./segments.mjs";
 const te = new TextEncoder(), td = new TextDecoder("utf-8", { fatal: true });
 const bytes = (s) => te.encode(s);
 const hex = (data) =>
@@ -185,7 +192,7 @@ async function reserve(dest, stamp) {
     return { ...state, charge };
   });
 }
-async function prior(dest, state, mac) {
+async function prior(dest, state, mac, segments) {
   const [inv] = await dest.unsafe(invSql);
   if (!state.counter) {
     insist(
@@ -195,7 +202,9 @@ async function prior(dest, state, mac) {
     return inv.hash;
   }
   insist(
-    inv.n === 181 && inv.size <= 2 * ceil && valid(state.root) &&
+    inv.n >= 181 && inv.n <= 181 + (segments ? maxSlots : 0) &&
+      inv.size <= (segments && inv.n > 181 ? maxEncrypted : 2 * ceil) &&
+      valid(state.root) &&
       await rootPin(mac, state.root, inv.hash, state.ms) === state.pin,
     "integrity",
   );
@@ -256,6 +265,9 @@ function meter(state, cap, overhead) {
     );
   }
   return {
+    reserve(n) {
+      check(n);
+    },
     add(n) {
       overhead += n;
       check();
@@ -271,6 +283,7 @@ function meter(state, cap, overhead) {
       check();
     },
     finish() {
+      check();
       return { transferred: used, overhead };
     },
   };
@@ -441,6 +454,10 @@ async function rowPatch(tx, dest, aes, meta, name, count, costs, started) {
   meta.rows[name] = next;
   meta.sizes[name] = plain;
   const added = new Uint8Array(await new Blob(blobs).arrayBuffer());
+  return rebuild(meta, name, added, slices, total);
+}
+
+function rebuild(meta, name, added, slices, total) {
   return async (writer) => {
     // Reconstruct entirely inside B. This is executed under the same state
     // lock and preimage check as the regular parts, before signing the head.
@@ -458,6 +475,7 @@ async function rowPatch(tx, dest, aes, meta, name, count, costs, started) {
 }
 
 async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
+  const segments = keys.segments === true;
   return src.begin("isolation level repeatable read read only", async (tx) => {
     await Promise.all(settings.map((q) => tx.unsafe(q)));
     const [s] = await tx.unsafe(scan, [state.root]);
@@ -468,7 +486,7 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
       "clock",
     );
     const changes = [];
-    if (!s.detail) return { ...s, changes, transferred: 0 };
+    if (!s.detail) return { ...s, changes, transferred: 0, segments };
     const meta = metadata(s.detail);
     insist(
       meta.shape === keys.shape &&
@@ -501,11 +519,14 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
       );
     }
     insist(
-      !old || (old.v === 2 && !old.rows) || (old.v === 3 && old.rows),
+      !old || (old.v === 2 && !old.rows && !old.segments) ||
+        (old.v === 3 && old.rows && !old.segments) ||
+        (segments && old.v === 4 && old.segments),
       "integrity",
     );
     meta.v = old?.v ?? 2;
     if (old?.rows) meta.rows = old.rows;
+    if (old?.segments) meta.segments = old.segments;
     meta.root = s.root;
     meta.sizes = old?.sizes || {};
     meta.parts = old?.parts || {};
@@ -529,7 +550,10 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
     }
     // A stable UUID bucket survives deletes, input edits and row reordering.
     // The full table digest is still validated independently during replay.
-    const chunksToCopy = changed.filter((t) => t !== "ai_jobs").map((t) => ({
+    const streams = changed.filter((t) => segments && series.has(t));
+    const chunksToCopy = changed.filter((t) =>
+      t !== "ai_jobs" && !streams.includes(t)
+    ).map((t) => ({
       name: t,
       table: t,
       filter: "",
@@ -571,6 +595,35 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
     // record_out already doubles backslashes. Count controls separately and allow
     // two additional bytes per column for NULL. Keep the stream guard as well.
     const costs = meter(state, cap, overhead), patches = [];
+    const helpers = {
+      insist,
+      valid,
+      sha,
+      seal,
+      unseal,
+      decode: (data) => JSON.parse(td.decode(data)),
+      encode,
+      from64,
+      bytes,
+      hex,
+      copyRow,
+      framePlan,
+      rebuild,
+    };
+    for (const table of streams) {
+      meta.segments ??= {};
+      await segmentPatch({
+        tx,
+        dest,
+        meta,
+        aes,
+        started,
+        costs,
+        changes,
+        patches,
+        helpers,
+      }, table);
+    }
     if (chunksToCopy.length) {
       const estimate = chunksToCopy.map(({ table, filter }, i) =>
         "SELECT " + i + " idx,v.* FROM (" + framePlan(table, filter) + ") v"
@@ -670,12 +723,22 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
       insist(performance.now() - started < 39500, "deadline");
     }
     const { transferred, overhead: charged } = costs.finish();
+    if (meta.segments) {
+      meta.v = 4;
+      if (meta.rows && !Object.keys(meta.rows).length) delete meta.rows;
+    }
     insist(
-      sum(meta.sizes) <= limit && Object.keys(meta.parts).length === 180,
+      sum(meta.sizes) <= (meta.v === 4 ? maxPlain : limit) &&
+        Object.keys(meta.sizes).length >= 180 &&
+        Object.keys(meta.sizes).length <= 180 + (meta.v === 4 ? maxSlots : 0),
       "size",
     );
     async function finish(writer) {
       for (const patch of patches) await patch(writer);
+      insist(
+        Object.keys(meta.parts).length === Object.keys(meta.sizes).length,
+        "size",
+      );
       const head = await seal(aes, "_head", encode(meta));
       insist(head.length <= 65536, "size");
       changes.push(["_head", head]);
@@ -690,6 +753,7 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
     }
     return {
       ...s,
+      segments,
       changes,
       transferred,
       finish,
@@ -729,12 +793,17 @@ async function write(dest, state, oldHash, now, stamp, mac, started) {
       }
     }
     const inv = now.changes.length ? (await tx.unsafe(invSql))[0] : before;
-    insist(inv.n === 181 && inv.size <= 2 * ceil, "size");
+    insist(
+      inv.n >= 181 && inv.n <= 181 + (now.segments ? maxSlots : 0) &&
+        inv.size <= (now.segments && inv.n > 181 ? maxEncrypted : 2 * ceil),
+      "size",
+    );
     insist(inv.hash === inventory, "conflict");
     const pin = await rootPin(mac, now.root, inv.hash, now.ms);
     const refund = state.counter && now.changes.length
       ? now.cap - now.transferred + overheadLimit - now.overhead
       : 0;
+    insist(Number.isSafeInteger(refund) && refund >= 0, "transfer");
     insist(performance.now() - started < 45000, "deadline");
     const ok = await tx.unsafe(
       `UPDATE sr_cloud.state SET used=used-$1, root=$2,pin=$3,
@@ -780,7 +849,7 @@ export async function capture(
   );
   const state = await reserve(dest, stamp);
   try {
-    const oldHash = await prior(dest, state, mac);
+    const oldHash = await prior(dest, state, mac, keys.segments === true);
     const now = await collect(
       src,
       dest,

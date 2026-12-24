@@ -1,0 +1,81 @@
+{
+  "dateKst": "2026-12-25",
+  "environment": "Windows / local PG17 / V48 / temporary SCRAM / loopback / TLS disabled",
+  "model": {
+    "dailyActors": 100,
+    "friendPairs": 50,
+    "bodyUtf8Bytes": 40,
+    "messagesPerDay": 14400,
+    "writeRequestsPerDay": 14400,
+    "activeHours": 3
+  },
+  "baseline": "Sum of uncompressed COPY text sizes in full daily snapshots. No pg_dump wire baseline.",
+  "dbResponsesExcludes": [
+    "TLS",
+    "network headers",
+    "DDL seed",
+    "separate ledgers",
+    "admin probes",
+    "retries",
+    "offline replay"
+  ],
+  "month": {
+    "connections": 1,
+    "copyLimitBytes": 10000000,
+    "sourceSizes": "unmeasured",
+    "days": 31,
+    "messages": 446400,
+    "copyBytes": 182310079,
+    "repeatedCopyBytes": 2905165633,
+    "dbResponses": 187165645,
+    "reusedParts": 1080,
+    "quietCopy": 0,
+    "changedOldParts": 2,
+    "restoreSeconds": 61.97,
+    "matchedTables": 117,
+    "matchedSequences": 13,
+    "totalSeconds": 344.41,
+    "production": "unassessed"
+  },
+  "retest": {
+    "connections": 3,
+    "copyLimitBytes": 8388608,
+    "days": 3,
+    "messages": 43200,
+    "copyBytes": 17617806,
+    "repeatedCopyBytes": 35175668,
+    "dbResponses": 18084786,
+    "reusedParts": 16,
+    "quietCopy": 0,
+    "peakPlanned": 6579259,
+    "peakDbResponse": 6035397,
+    "peakStored": 6080520,
+    "slowest": 3.81,
+    "sourceSizes": {
+      "0": {
+        "databaseBytes": 13571763,
+        "tablesIncludingIndexes": 2981888,
+        "messages": 24576,
+        "writes": 16384
+      },
+      "1": {
+        "databaseBytes": 23967411,
+        "tablesIncludingIndexes": 13377536,
+        "messages": 3506176,
+        "writes": 3653632
+      },
+      "3": {
+        "databaseBytes": 45119155,
+        "tablesIncludingIndexes": 34529280,
+        "messages": 10993664,
+        "writes": 11427840
+      }
+    },
+    "changedOldParts": 2,
+    "restoreSeconds": 24.11,
+    "matchedTables": 117,
+    "matchedSequences": 13,
+    "totalSeconds": 69.31,
+    "production": "unassessed"
+  }
+}

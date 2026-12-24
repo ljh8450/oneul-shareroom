@@ -1,5 +1,7 @@
 # PC가 꺼진 동안 보존할 복원 사본
 
+V2·V3가 기본 형식이다. [선택형 V4의 복원·전환 조건](cloud-segments.md), [2~3분 예약 시험](cloud-segment-pacing.md), [별도 PC 백업](daily-segments.md)을 각각 검증한 뒤 적용 여부를 정한다.
+
 [운영 검증 #226](https://github.com/ljh8450/oneul-shareroom/issues/226) · [구현 #254](https://github.com/ljh8450/oneul-shareroom/issues/254)
 
 A는 읽기 전용 원본이다. 서울 B의 [Cron과 pg_net](https://supabase.com/docs/guides/functions/schedule-functions)이 매분 같은 프로젝트의 Edge Function을 호출한다. 데이터와 신규 키를 다루는 주체는 이 함수 한 개다. B에 다른 함수 배포 권한을 가진 사람도 프로젝트 비밀에 접근할 수 있어 배포자를 제한한다. 운영 트래픽은 계속 A로 보낸다.
