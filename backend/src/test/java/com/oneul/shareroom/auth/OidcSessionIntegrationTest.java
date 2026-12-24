@@ -540,13 +540,17 @@ class OidcSessionIntegrationTest {
             }
             browser = signIn(room.subject, "녹음 팀장");
         }
+        var deletion = UUID.randomUUID();
         try (var reader = room.connect(browser, room.owner)) {
             assertThat(jdbc.update("""
                     INSERT INTO account_deletion_ledger (account_id, identity_hash, request_id, deleted_at)
-                    SELECT id, account_identity_hash(oidc_issuer, oidc_subject), gen_random_uuid(), now()
+                    SELECT id, account_identity_hash(oidc_issuer, oidc_subject), ?, now()
                     FROM accounts WHERE id=?
-                    """, room.owner)).isOne();
+                    """, deletion, room.owner)).isOne();
             assertThat(reader.request("1:" + room.epoch)).isEqualTo("close:1008");
+        } finally {
+            // The archive replay test restores all deletion requests, including synthetic team leaders.
+            jdbc.update("DELETE FROM account_deletion_ledger WHERE account_id=? AND request_id=?", room.owner, deletion);
         }
     }
 
