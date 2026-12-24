@@ -82,8 +82,12 @@ class AiPauseIntegrationTest {
             var startKey = UUID.randomUUID();
             var retryKey = UUID.randomUUID();
             var id = active.start(owner, startKey, command).id();
+            assertThat(paused.hasClaimable()).isFalse();
+            assertThat(active.hasClaimable()).isTrue();
             run.process();
+            assertThat(active.hasClaimable()).isFalse();
             active.retry(owner, id, json.createObjectNode(), retryKey);
+            assertThat(active.hasClaimable()).isTrue();
             run.process();
             assertThat(active.get(owner, id).status()).isEqualTo("REVIEW");
             assertThat(sent).hasSize(2);
@@ -92,7 +96,9 @@ class AiPauseIntegrationTest {
             var stranded = active.start(owner, UUID.randomUUID(), command).id();
             var lease = active.claim();
             assertThat(lease.job().id()).isEqualTo(stranded);
+            assertThat(active.hasClaimable()).isFalse();
             db.update("UPDATE ai_jobs SET leased_at=NULL WHERE id=?", stranded);
+            assertThat(active.hasClaimable()).isTrue();
             var legacy = active.start(owner, UUID.randomUUID(), command).id();
             db.update("UPDATE ai_jobs SET status='RUNNING',leased_at=now()-interval '4 minutes' WHERE id=?", legacy);
             var pending = active.start(owner, UUID.randomUUID(), command).id();

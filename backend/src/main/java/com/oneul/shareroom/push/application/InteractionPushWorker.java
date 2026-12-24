@@ -51,8 +51,14 @@ public class InteractionPushWorker implements PushBatch {
             WHERE i.read_at IS NULL AND i.happened_at > now() - interval '1 day'
             """;
 
+    private static final String READY = "p.pending AND p.ready_at<=now() AND p.attempts < 4";
+
     @Override
     public void runBatch(BooleanSupplier running, Consumer<WebPushSender.Result> observe) throws InterruptedException {
+        // A short probe also avoids sending the large join on a cold connection
+        // or a pooler without prepared statements. Never reuse a negative result.
+        if (!db.query("SELECT 1 FROM interaction_push p WHERE " + READY + " LIMIT 1",
+                ps -> {}, rows -> { return rows.next(); })) return;
         // A snapshot of candidates only. A slow first provider cannot consume the other devices' attempts.
         // Classify by server-owned IDs and fixed choices. Never load names or chat text into a push.
         var batch = db.query("""
@@ -64,10 +70,9 @@ public class InteractionPushWorker implements PushBatch {
                              AND t.phrase='달성을 축하해요'
                        ) AS congratulations
                 FROM interaction_push p
-                """.formatted(InteractionQueries.FRIEND_INVITATION) + ACTIVE + """
-                  AND p.pending AND p.ready_at<=now() AND p.attempts < 4
-                ORDER BY p.ready_at,p.notice_id,p.subscription_id LIMIT 12
-                """, (r,n) -> new Delivery(r.getObject(1,UUID.class),r.getObject(2,UUID.class),
+                """.formatted(InteractionQueries.FRIEND_INVITATION) + ACTIVE + " AND " + READY
+                + " ORDER BY p.ready_at,p.notice_id,p.subscription_id LIMIT 12",
+                ps -> {}, (r,n) -> new Delivery(r.getObject(1,UUID.class),r.getObject(2,UUID.class),
                 r.getObject(3,UUID.class),r.getInt(8),r.getTimestamp(4).toInstant(),
                 new WebPushSender.Subscription(r.getString(5),r.getString(6),r.getString(7)),
                 message(r.getString("kind"),r.getObject("friendship_id",UUID.class),r.getObject("scope_id",UUID.class),

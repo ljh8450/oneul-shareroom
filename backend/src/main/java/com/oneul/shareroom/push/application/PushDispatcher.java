@@ -41,17 +41,20 @@ class PushDispatcher {
         this.interaction = new Lane("interaction", interaction);
     }
 
-    @Scheduled(fixedDelay = 1000)
-    void meetings() { meeting.tick(); }
+    void dispatch(boolean meetingsDue, boolean noticesDue) {
+        meeting.tick(meetingsDue);
+        notice.tick(noticesDue);
+    }
+
+    void publicationsReady() {
+        notice.tick(true);
+    }
 
     @Scheduled(fixedDelay = 5000)
-    void personal() { personal.tick(); }
-
-    @Scheduled(fixedDelay = 1000)
-    void notices() { notice.tick(); }
+    void personal() { personal.tick(true); }
 
     @Scheduled(fixedDelay = 2000)
-    void interactions() { interaction.tick(); }
+    void interactions() { interaction.tick(true); }
 
     private boolean running() {
         return !executor.isShutdown() && !Thread.currentThread().isInterrupted();
@@ -83,11 +86,20 @@ class PushDispatcher {
                     .register(registry);
         }
 
-        void tick() {
+        void tick(boolean hasWork) {
             if (!running()) return;
             // At most one task per queue, four total. Coalesce ticks instead of accumulating work.
             if (!busy.compareAndSet(false, true)) {
                 registry.counter("shareroom.push.worker.skips", "queue", queue).increment();
+                return;
+            }
+            // An empty database poll is a heartbeat unless a provider is still in flight.
+            if (!hasWork) {
+                try {
+                    lastSuccess = clock.instant().getEpochSecond();
+                } finally {
+                    busy.set(false);
+                }
                 return;
             }
             try {

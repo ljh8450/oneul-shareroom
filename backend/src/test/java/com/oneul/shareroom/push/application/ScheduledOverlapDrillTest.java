@@ -142,6 +142,8 @@ class ScheduledOverlapDrillTest {
     void compareSharedSchedulerAndDispatcherOnTheSameJobs() throws Exception {
         assertThat(PG.getHost()).isIn("localhost","127.0.0.1");
         assertThat(timer.intervals).containsEntry("PushDispatcher.personal",Duration.ofSeconds(5))
+                .containsEntry("DeliverySchedule.tick",Duration.ofSeconds(1))
+                .containsEntry("PushDispatcher.interactions",Duration.ofSeconds(2))
                 .containsEntry("RoutineReminderWorker.prepareToday",Duration.ofSeconds(30))
                 .containsEntry("ApiTraffic.persist",Duration.ofSeconds(10))
                 .containsEntry("AiWorker.poll",Duration.ofMillis(1500));
