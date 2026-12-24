@@ -2,7 +2,8 @@ import { useMobileViews } from '../../shared/ui/useMobileViews';
 import { ChatButton } from '../chat/Chat';
 import { Welcome } from '../account/RoleHelp';
 import { AiPanel } from '../ai/AiPanel';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ConsentStream } from './live/consentStream';
 import type { DeviceKind } from '../push/devicePush';
 import { meetingStatus, cancelMeeting, getMaterials, getMeeting, hasErrorStatus, isOpenMeeting, isUncertainWrite, revokeMaterial, updateSchedule } from './meetingApi';
 import type { Material, Meeting, MeetingDetail } from './meetingApi';
@@ -27,7 +28,7 @@ import { getTeam } from '../team/teamApi';
 import type { TeamDetail } from '../team/teamApi';
 import { meetingPath, minutesFragment, navigateTo, teamPath } from '../../teamEntry';
 import { capturePreparation } from '../today/todayApi';
-import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
+import { WorkspaceRefresh, useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 import { getShares, revokeTaskShare } from '../today/taskShareApi';
 import type { SharedTask } from '../today/taskShareApi';
 import { SharedTaskList } from '../today/SharedTaskList';
@@ -147,6 +148,9 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
   const open = isOpenMeeting(meeting);
   const canAddMaterial = open || (leader && meeting.status === 'COMPLETED');
   const myMembership = team.members.find(member => member.accountId === accountId);
+  const {workspaceRevision} = useContext(WorkspaceRefresh);
+  const consentStream = useMemo(() => new ConsentStream(),
+    [accountId, teamId, id, myMembership?.membershipId, workspaceRevision, checkSession]);
   const fileEntry = useFileEntry(accountId, teamId, id, myMembership?.membershipId);
   const [chatOpen, setChatOpen] = useState(location.hash === '#meeting-chat');
   const [scheduleEdit, setScheduleEdit] = useState<{ candidate: string | null } | null>(null);
@@ -337,7 +341,7 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
       </div>
     </div>}
     <div className="view-panel" {...views.panel('AI')}>
-        {verified && myMembership && meeting.status !== 'CANCELED' && <AiPanel fileEntry={fileEntry.read} selectedView={views.current === 'AI'} key={accountId+id} accountId={accountId} teamId={teamId} meetingId={id} memberId={myMembership.membershipId} previousMeetingId={meeting.previousMeetingId} leader={leader} materials={materials}
+        {verified && myMembership && meeting.status !== 'CANCELED' && <AiPanel consentStream={consentStream} fileEntry={fileEntry.read} selectedView={views.current === 'AI'} key={accountId+id} accountId={accountId} teamId={teamId} meetingId={id} memberId={myMembership.membershipId} previousMeetingId={meeting.previousMeetingId} leader={leader} materials={materials}
         openExamples={() => {
           views.select('초안');
           requestAnimationFrame(() => {
@@ -353,7 +357,7 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
         canWrite={meeting.status !== 'CANCELED'} linkedMaterials={materials} />}
     </div>
     <div className="view-panel" {...views.panel('실시간', '피드백')}>
-      {myMembership && <LiveMeeting chatOpen={chatOpen && visible} setChatOpen={setChatOpen} openFiles={() => {
+      {myMembership && <LiveMeeting consentStream={consentStream} chatOpen={chatOpen && visible} setChatOpen={setChatOpen} openFiles={() => {
         setChatOpen(false);
         views.select('첨부');
         requestAnimationFrame(() => matchMedia('(max-width:640px)').matches ? window.scrollTo(0,0) : document.getElementById('room-files')?.scrollIntoView({ block:'center' }));

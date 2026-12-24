@@ -9,7 +9,7 @@ export function exceedsAiLimit(value: string) {
 
 // A slow request owns the next tick. Hiding the document invalidates late responses
 // and returning schedules one fresh read, even if a canceled read is still settling.
-export function pollVisible(delay: number, check: (signal: AbortSignal) => Promise<void>,
+export function pollVisible(delay: number, check: (signal: AbortSignal) => Promise<void | number>,
                             failed: (error: unknown) => void) {
   let timer: number | undefined;
   let request: AbortController | undefined;
@@ -18,13 +18,17 @@ export function pollVisible(delay: number, check: (signal: AbortSignal) => Promi
     if (stopped || document.hidden || request) return;
     const ctrl = new AbortController();
     request = ctrl;
+    let next = delay;
     try {
-      await check(ctrl.signal);
+      // The reply can select the next interval without restarting the effect
+      // and immediately issuing the exact same request twice.
+      const requested = await check(ctrl.signal);
+      if (typeof requested === 'number') next = requested;
     } catch (error) {
       if (!ctrl.signal.aborted) failed(error);
     } finally {
       request = undefined;
-      if (!stopped && !document.hidden) timer = window.setTimeout(tick,ctrl.signal.aborted ? 0 : delay);
+      if (!stopped && !document.hidden) timer = window.setTimeout(tick,ctrl.signal.aborted ? 0 : next);
     }
   }
   function visibility() {
