@@ -43,6 +43,13 @@ public class SessionProfiles {
         return db.query(PROFILE, (rs, i) -> readProfile(rs), actor).stream().findFirst();
     }
 
+    public boolean active(UUID actor) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM accounts a WHERE a.id = ? AND a.deleted_at IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM account_deletion_ledger d WHERE d.account_id = a.id))
+                """, Boolean.class, actor));
+    }
+
     public Optional<FriendEntry> friendEntry(UUID actor) {
         return db.query(ENTRY, rs -> {
             if (!rs.next()) return Optional.empty();

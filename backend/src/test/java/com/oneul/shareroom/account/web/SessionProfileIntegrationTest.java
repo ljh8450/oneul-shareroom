@@ -17,7 +17,10 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
+import org.springframework.session.Session;
+import org.springframework.session.SessionRepository;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -39,6 +42,36 @@ class SessionProfileIntegrationTest {
     @Autowired AccountService accounts;
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
+    @Autowired TransactionTemplate business;
+    @Autowired SessionRepository<?> sessions;
+
+    @Test
+    void sessionSaveAndRevocationRemainIndependentOfBusinessRollback() {
+        verifyRollback(sessions);
+    }
+
+    private <S extends Session> void verifyRollback(SessionRepository<S> repository) {
+        UUID owner = account().getAccountId();
+        S session = repository.createSession();
+        session.setAttribute("fixture", "current");
+        business.executeWithoutResult(status -> {
+            assertThat(db.update("UPDATE accounts SET display_name = 'save' WHERE id = ?", owner)).isOne();
+            repository.save(session);
+            status.setRollbackOnly();
+        });
+        assertThat(db.queryForObject("SELECT display_name FROM accounts WHERE id = ?", String.class, owner))
+                .isEqualTo("테스트");
+        String saved = repository.findById(session.getId()).getAttribute("fixture");
+        assertThat(saved).isEqualTo("current");
+        business.executeWithoutResult(status -> {
+            assertThat(db.update("UPDATE accounts SET display_name = 'delete' WHERE id = ?", owner)).isOne();
+            repository.deleteById(session.getId());
+            status.setRollbackOnly();
+        });
+        assertThat(db.queryForObject("SELECT display_name FROM accounts WHERE id = ?", String.class, owner))
+                .isEqualTo("테스트");
+        assertThat(repository.findById(session.getId())).isNull();
+    }
 
     @Test
     void oneProfileReadIncludesCurrentRightsAndMatchesTheUpdateResponse() throws IOException {
@@ -101,6 +134,20 @@ class SessionProfileIntegrationTest {
     }
 
     @Test
+    void neverReuseAnEarlierViewersProfileWhenReadingMe() throws Exception {
+        var previous = account();
+        var current = account();
+        accounts.updateDisplayName(previous.getAccountId(), "이전 사용자");
+        var request = new MockHttpServletRequest("GET", "/api/me");
+        request.setAttribute(AccountService.VerifiedProfile.class.getName(),
+                new AccountService.VerifiedProfile(previous.getAccountId(),
+                        accounts.profile(previous.getAccountId()).orElseThrow()));
+        JsonNode result = json.valueToTree(controller.me(current, request, new MockHttpServletResponse()).getBody());
+        assertThat(result.path("id").asString()).isEqualTo(current.getAccountId().toString());
+        assertThat(result.path("displayName").asString()).isEqualTo("테스트");
+    }
+
+    @Test
     void masterAndAiAccessStillRequireVerifiedGoogleIdentityWithoutADatabaseGrant() throws IOException {
         UUID id = account().getAccountId();
         var verified = principal(id, "master@example.org", true);
@@ -122,8 +169,9 @@ class SessionProfileIntegrationTest {
                 FROM accounts WHERE id = ?
                 """, pending.getAccountId());
         for (var user : java.util.List.of(deleted, pending)) {
+            assertThat(accounts.isActive(user.getAccountId())).isFalse();
             var response = new MockHttpServletResponse();
-            controller.me(user, response);
+            controller.me(user, new MockHttpServletRequest(), response);
             assertThat(response.getStatus()).isEqualTo(401);
             assertThatThrownBy(() -> controller.friendEntry(user, new MockHttpServletRequest())).isInstanceOf(ApiFailure.class);
             assertThatThrownBy(() -> controller.updateProfile(user, json.createObjectNode().put("displayName", "변경")))
@@ -149,7 +197,7 @@ class SessionProfileIntegrationTest {
     }
 
     private JsonNode profile(AccountOidcUser user) throws IOException {
-        ResponseEntity<?> response = controller.me(user, new MockHttpServletResponse());
+        ResponseEntity<?> response = controller.me(user, new MockHttpServletRequest(), new MockHttpServletResponse());
         assertThat(response.getHeaders().getCacheControl()).contains("private", "no-store");
         return json.valueToTree(response.getBody());
     }

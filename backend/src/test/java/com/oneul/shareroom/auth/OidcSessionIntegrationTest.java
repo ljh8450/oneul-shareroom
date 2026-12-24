@@ -1129,6 +1129,13 @@ class OidcSessionIntegrationTest {
         assertThat(b.acceptInvitation(issue(a, team + "/invitations", ca).token(), cb).statusCode()).isEqualTo(200);
         String meeting = createMeetingPath(a, ca, team, UNSCHEDULED_MEETING);
         String teamRoom = team + "/chat", call = meeting + "/chat";
+        var emptyRoom = b.get(teamRoom);
+        assertThat(emptyRoom.statusCode()).isEqualTo(200);
+        var emptyItems = json.readTree(emptyRoom.body()).path("items");
+        assertThat(emptyItems.isArray()).isTrue();
+        assertThat(emptyItems.size()).isZero();
+        assertError(c.get(teamRoom), 404, "NOT_FOUND");
+        assertError(b.get(another + "/chat"), 404, "NOT_FOUND");
         assertThat(a.postWithKey(teamRoom, key, ca, "{\"body\":\"평소 팀 대화\"}").statusCode()).isEqualTo(204);
         assertThat(a.postWithKey(call, key, ca, "{\"body\":\"통화 중 대화\"}").statusCode()).isEqualTo(201);
         assertThat(b.get(teamRoom).body()).contains("평소 팀 대화").doesNotContain("친구만 보는 내용", "통화 중 대화");

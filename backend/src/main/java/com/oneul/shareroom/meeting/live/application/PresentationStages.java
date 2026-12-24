@@ -78,7 +78,7 @@ public class PresentationStages {
         return CatalogPage.of(rows, limit, item -> item.id().toString());
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    // One statement snapshot checks membership and reads the associated presentation.
     public LiveStages today(UUID actor) {
         var cards = jdbc.query(SELECT_STAGE + """
                 JOIN memberships member ON member.team_id = s.team_id

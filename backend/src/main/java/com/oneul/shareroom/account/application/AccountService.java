@@ -30,6 +30,8 @@ public class AccountService {
     public record Profile(String displayName, boolean guidePending, boolean operator, boolean aiReader,
                           boolean incidentOperator) {}
 
+    public record VerifiedProfile(UUID viewer, Profile profile) {}
+
     public Optional<Profile> profile(UUID accountId) {
         return profiles.profile(accountId);
     }
@@ -46,7 +48,7 @@ public class AccountService {
     }
 
     public boolean isActive(UUID accountId) {
-        return accounts.isActive(accountId);
+        return profiles.active(accountId);
     }
 
     public record LinkedAccount(UUID id, boolean created) {}

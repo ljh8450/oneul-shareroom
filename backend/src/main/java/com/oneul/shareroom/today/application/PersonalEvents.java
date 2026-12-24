@@ -4,7 +4,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.util.List;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
@@ -28,11 +27,6 @@ public class PersonalEvents {
     PersonalEvents(JdbcTemplate jdbc, WriteRequests writes) {
         this.jdbc = jdbc;
         this.writes = writes;
-    }
-
-    List<Event> list(UUID owner, Timestamp start, Timestamp end) {
-        return jdbc.query(SELECT + "WHERE owner_id = ? AND starts_at < ? AND (starts_at >= ? OR ends_at > ?) ORDER BY starts_at, id",
-                PersonalEvents::event, owner, end, start, start);
     }
 
     public Event get(UUID id, UUID owner) {

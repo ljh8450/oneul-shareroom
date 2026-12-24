@@ -6,6 +6,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -15,6 +16,7 @@ import com.oneul.shareroom.today.domain.PlannerChanges.TaskPatch;
 import com.oneul.shareroom.today.domain.PlannerChanges.TaskPlan;
 import com.oneul.shareroom.today.domain.PlannerChanges.TaskUpdate;
 import com.oneul.shareroom.today.domain.PlannerDay.CalendarDay;
+import com.oneul.shareroom.today.domain.PlannerDay.Event;
 import com.oneul.shareroom.today.domain.PlannerDay.PersonalTask;
 import com.oneul.shareroom.today.domain.PlannerDay.TaskList;
 import com.oneul.shareroom.today.domain.PlannerDay.TaskSource;
@@ -81,49 +83,85 @@ public class PlannerRepository {
                         row.getLong("entry_count"), row.getString("first_title"))).list();
     }
 
-    public List<TodayMeeting> meetings(UUID ownerId, Timestamp start, Timestamp end) {
-        return jdbc.query("""
-                SELECT m.id, m.team_id, m.title, m.starts_at
-                FROM visible_team_meetings m
-                JOIN memberships member ON member.team_id = m.team_id
-                WHERE member.account_id = ? AND member.revoked_at IS NULL AND m.status = 'SCHEDULED'
-                    AND m.starts_at >= ? AND m.starts_at < ?
-                ORDER BY m.starts_at, m.id
-                """, (row, index) -> new TodayMeeting(row.getObject("id", UUID.class),
-                row.getObject("team_id", UUID.class), row.getString("title"), row.getTimestamp("starts_at").toInstant()),
-                ownerId, start, end);
-    }
+    private static final String UNPLANNED = SELECT_PERSONAL_TASK + """
+            WHERE t.owner_id=:owner AND t.deleted_at IS NULL AND t.planned_date IS NULL AND t.due_at IS NULL
+            """;
+    private static final String UNPLANNED_ORDER = " ORDER BY (t.completed_at IS NOT NULL),t.created_at,t.id";
 
-    public List<PersonalTask> tasksForDay(UUID ownerId, LocalDate date, Timestamp start, Timestamp end,
-            boolean includeOpenPreparations) {
-        return queries.sql(SELECT_PERSONAL_TASK + """
+    // Keep all four sections on one PostgreSQL statement snapshot. A capture can belong in
+    // both task lists. Use UNION ALL so it appears in each, with the original sort keys.
+    private static final String DAY = """
+            WITH tasks AS (
+                %s
                 WHERE t.owner_id = :owner AND t.deleted_at IS NULL AND (
-                    t.planned_date = :date OR (%1$s >= :start AND %1$s < :end)
+                    t.planned_date = :date OR (%s >= :start AND %s < :end)
                     OR (:includeOpen AND t.preparation_id IS NOT NULL
                         AND (t.completed_at IS NULL OR (t.completed_at >= :start AND t.completed_at < :end))))
-                ORDER BY (t.completed_at IS NOT NULL), t.created_at, t.id
-                """.formatted(TASK_DUE)).param("owner", ownerId).param("date", date)
-                .param("start", start).param("end", end).param("includeOpen", includeOpenPreparations)
-                .query(PlannerRepository::personalTask).list();
-    }
+            ), waiting AS (
+                %s LIMIT :pageLimit
+            ), agenda AS (
+                SELECT 'task' AS section, tasks.*, NULL::timestamptz AS ends_at FROM tasks
+                UNION ALL
+                SELECT 'waiting', waiting.*, NULL FROM waiting
+                UNION ALL
+                SELECT 'meeting', m.id, m.title, m.starts_at, NULL, NULL, NULL, NULL, NULL,
+                    m.team_id, NULL, NULL, NULL, NULL, NULL
+                FROM visible_team_meetings m
+                JOIN memberships member ON member.team_id = m.team_id
+                WHERE member.account_id = :owner AND member.revoked_at IS NULL AND m.status = 'SCHEDULED'
+                    AND m.starts_at >= :start AND m.starts_at < :end
+                UNION ALL
+                SELECT 'event', id, title, starts_at, NULL, NULL, memo, version, NULL,
+                    NULL, NULL, NULL, NULL, NULL, ends_at
+                FROM personal_events
+                WHERE owner_id = :owner AND starts_at < :end AND (starts_at >= :start OR ends_at > :start)
+            )
+            SELECT * FROM agenda ORDER BY section, (completed_at IS NOT NULL), created_at, id
+            """.formatted(SELECT_PERSONAL_TASK, TASK_DUE, TASK_DUE, UNPLANNED + UNPLANNED_ORDER);
 
-    public List<PersonalTask> allUnplanned(UUID ownerId) {
-        return jdbc.query(SELECT_PERSONAL_TASK + """
-                WHERE t.owner_id = ? AND t.deleted_at IS NULL AND t.planned_date IS NULL AND t.due_at IS NULL
-                ORDER BY (t.completed_at IS NOT NULL), t.created_at, t.id
-                """, PlannerRepository::personalTask, ownerId);
+    public record DayRows(List<TodayMeeting> meetings, List<PersonalTask> tasks, List<Event> events,
+                          UnplannedPage unplanned) {}
+
+    public DayRows dayRows(UUID ownerId, LocalDate date, Timestamp start, Timestamp end,
+                           boolean includeOpenPreparations, boolean paged) {
+        return queries.sql(DAY).param("owner", ownerId).param("date", date)
+                .param("start", start).param("end", end).param("includeOpen", includeOpenPreparations)
+                .param("pageLimit", paged ? 21 : null, java.sql.Types.INTEGER)
+                .query(rs -> {
+                    var meetings = new ArrayList<TodayMeeting>();
+                    var tasks = new ArrayList<PersonalTask>();
+                    var events = new ArrayList<Event>();
+                    var waiting = new ArrayList<UnplannedRow>();
+                    while (rs.next()) {
+                        var created = rs.getTimestamp("created_at").toInstant();
+                        switch (rs.getString("section")) {
+                            case "task" -> tasks.add(personalTask(rs, 0));
+                            case "waiting" -> waiting.add(new UnplannedRow(personalTask(rs, 0), created));
+                            case "meeting" -> meetings.add(new TodayMeeting(rs.getObject("id", UUID.class),
+                                    rs.getObject("team_id", UUID.class), rs.getString("title"), created));
+                            case "event" -> events.add(new Event(rs.getObject("id", UUID.class), rs.getString("title"),
+                                    created, readTime(rs, "ends_at"), rs.getString("memo"), rs.getInt("version")));
+                            default -> throw new SQLException("Unexpected planner section");
+                        }
+                    }
+                    return new DayRows(meetings, tasks, events, paged ? page(waiting) :
+                            new UnplannedPage(waiting.stream().map(UnplannedRow::task).toList(), null));
+                });
     }
 
     public UnplannedPage unplannedPage(UUID owner, String cursor) {
-        var sql = queries.sql(SELECT_PERSONAL_TASK + """
-                WHERE t.owner_id=:owner AND t.deleted_at IS NULL AND t.planned_date IS NULL AND t.due_at IS NULL
-                """ + (cursor == null ? "" : " AND ((t.completed_at IS NOT NULL),t.created_at,t.id) > (:done,:created,:id)")
-                + " ORDER BY (t.completed_at IS NOT NULL),t.created_at,t.id LIMIT 21").param("owner", owner);
+        var sql = queries.sql(UNPLANNED
+                + (cursor == null ? "" : " AND ((t.completed_at IS NOT NULL),t.created_at,t.id) > (:done,:created,:id)")
+                + UNPLANNED_ORDER + " LIMIT 21").param("owner", owner);
         if (cursor != null) {
             var after = UnplannedCursor.parse(cursor);
             sql = sql.param("done", after.done()).param("created", Timestamp.from(after.created())).param("id", after.id());
         }
         var rows = sql.query((r,n) -> new UnplannedRow(personalTask(r,n), r.getTimestamp("created_at").toInstant())).list();
+        return page(rows);
+    }
+
+    private static UnplannedPage page(List<UnplannedRow> rows) {
         var items = rows.stream().limit(20).map(UnplannedRow::task).toList();
         String next = null;
         if (rows.size() > 20) {
