@@ -45,17 +45,10 @@ class LiveTrafficTest extends ServiceReliabilityTest {
 
     private String room(int i) { return "/api/friends/"+key("live-pair",i/2)+"/chat"; }
 
-    @Override @Test
-    void verifySyntheticWorkload() throws Exception {
-        assertThat(DB.getHost()).isIn("localhost","127.0.0.1");
-        assertThat(db.queryForObject("SELECT current_database()",String.class)).isEqualTo("oneul_synthetic");
-        assertThat(provider.origin()).startsWith("http://127.0.0.1:");
-        if (profileEntry) {
-            assertThat(live).as("Both builds require the #283 live protocol").isTrue();
-            assertThat(System.getenv("SHAREROOM_RELIABILITY")).isEqualTo("streams");
-            db.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
-        }
-        tx.execute(status -> seed(Instant.parse("2026-12-25T00:00:00Z"),0,7));
+    // Both loopback labs start with the same 50 friend pairs and message history.
+    static void seedChats(ServiceReliabilityTest fixture) {
+        var db = fixture.db;
+        fixture.tx.execute(status -> fixture.seed(Instant.parse("2026-12-25T00:00:00Z"),0,7));
         db.update("""
                 INSERT INTO accounts(id,oidc_issuer,oidc_subject,display_name,created_at)
                 SELECT synthetic.key('user',n),issuer,'load-'||n,'synthetic '||n,anchor-interval '7 days'
@@ -79,6 +72,19 @@ class LiveTrafficTest extends ServiceReliabilityTest {
                 FROM generate_series(0,49) n, generate_series(1,35) k ORDER BY n,k
                 """);
         db.execute("ANALYZE");
+    }
+
+    @Override @Test
+    void verifySyntheticWorkload() throws Exception {
+        assertThat(DB.getHost()).isIn("localhost","127.0.0.1");
+        assertThat(db.queryForObject("SELECT current_database()",String.class)).isEqualTo("oneul_synthetic");
+        assertThat(provider.origin()).startsWith("http://127.0.0.1:");
+        if (profileEntry) {
+            assertThat(live).as("Both builds require the #283 live protocol").isTrue();
+            assertThat(System.getenv("SHAREROOM_RELIABILITY")).isEqualTo("streams");
+            db.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
+        }
+        seedChats(this);
         try (var fixture = new FixtureApi(port,json,provider)) {
             api=fixture;
             for(int i=0;i<100;i++) {

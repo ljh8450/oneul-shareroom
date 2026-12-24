@@ -1,9 +1,10 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { readTeamJson, TeamApiError } from '../../shared/api/http';
 import { useQuietPoll } from '../../shared/api/useQuietPoll';
 import { withTimeout } from '../../shared/api/session';
 import { usePageQuery, WorkspaceRefresh } from '../../shared/api/useTeamRequests';
+import { requestLiveBadge } from '../chat/liveBadge';
 
 type Counts = { viewer: string; notices: number; interactions: number };
 export function refreshInbox(manual = false) {
@@ -41,10 +42,11 @@ function readReceipt(read: PlannedRead) {
 // window (a continuous stream must not starve the final read), then wait for
 // any in-flight request instead of repeatedly aborting slow connections.
 export function useChangeRefresh(eventName: 'inbox-changed' | 'friends-changed', active: boolean,
-    checking: boolean, refresh: Dispatch<SetStateAction<number>>, badgeViewer?: string, accept?: (receipt: Receipt) => boolean) {
+    checking: boolean, refresh: Dispatch<SetStateAction<number>>, badgeViewer?: string,
+    accept?: (receipt: Receipt) => boolean, tryPush?: () => boolean) {
   const apply = useRef(accept);
   useEffect(() => { apply.current = accept; }, [accept]);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<'push' | 'http' | null>(null);
   const listening = useContext(WorkspaceRefresh).navigating || active;
   useEffect(() => {
     if (!listening) return;
@@ -59,11 +61,13 @@ export function useChangeRefresh(eventName: 'inbox-changed' | 'friends-changed',
     }
     function reset() {
       clearTimer();
-      setPending(false);
+      setPending(null);
     }
     function requestCount() {
+      const push = !!latestPush;
       clearTimer();
-      if (!document.hidden) setPending(true);
+      // A push cannot downgrade a pending local refresh to a socket request.
+      if (!document.hidden) setPending(previous => push && previous !== 'http' ? 'push' : 'http');
     }
     function checkPush() {
       // Keep the original 500ms path for unseen messages and item lists.
@@ -110,9 +114,9 @@ export function useChangeRefresh(eventName: 'inbox-changed' | 'friends-changed',
   }, [listening, eventName, refresh, badgeViewer]);
   useEffect(() => {
     if (!pending || checking || !listening) return;
-    setPending(false);
-    if (!document.hidden) refresh(value => value + 1);
-  }, [pending, checking, listening, refresh]);
+    setPending(null);
+    if (!document.hidden && !(pending === 'push' && tryPush?.())) refresh(value => value + 1);
+  }, [pending, checking, listening, refresh, tryPush]);
 }
 
 // Only counts are needed outside the inbox. A failed check is not a zero count.
@@ -121,6 +125,17 @@ export function InboxBadge({ accountId, active, opened, checkSession }: {
 }) {
   const [poll, refresh] = useState(0);
   const lastCount = useRef(0);
+  const pendingBadge = useRef<ReturnType<typeof requestLiveBadge>>(null);
+  const { workspaceRevision, checkingSession, navigating } = useContext(WorkspaceRefresh);
+  // Workspace checks, visibility restoration, navigation and ordinary HTTP
+  // refreshes own their results even if a previous socket reply arrives late.
+  useLayoutEffect(() => {
+    // Outside the inbox usePageQuery stays enabled across page changes.
+    // Hand an unresolved push to HTTP before the old room disconnects.
+    if (pendingBadge.current && navigating && !opened) refresh(value => value + 1);
+    pendingBadge.current = null;
+  }, [accountId, active, opened, poll, workspaceRevision, checkingSession, navigating]);
+  useLayoutEffect(() => () => { pendingBadge.current = null; }, []);
   const read = useCallback(async (signal: AbortSignal) => {
     const data = await withTimeout(signal, 20_000, child => readTeamJson<Counts>('/api/inbox/unread-count', child));
     if (data.viewer !== accountId) throw new TeamApiError(403, 'FORBIDDEN');
@@ -135,6 +150,25 @@ export function InboxBadge({ accountId, active, opened, checkSession }: {
         || query.result.refreshFailure || receipt.started <= lastCount.current) return false;
     lastCount.current = ++order;
     if (receipt.count !== query.result.data) query.update(() => receipt.count);
+    return true;
+  }, () => {
+    if (!active || opened || checkingSession || navigating || query.checking ||
+        query.result.kind !== 'ready' || query.result.refreshFailure) return false;
+    const request = pendingBadge.current = requestLiveBadge(accountId);
+    if (!request) return false;
+    const started = ++order;
+    const previous = query.result.data;
+    void request.result.then(count => {
+      if (pendingBadge.current !== request) return;
+      pendingBadge.current = null;
+      if (document.hidden) return;
+      if (count === null || !request.current() || started <= lastCount.current) {
+        refresh(value => value + 1);
+        return;
+      }
+      lastCount.current = ++order;
+      if (count !== previous) query.update(() => count);
+    });
     return true;
   });
   useQuietPoll('badge', active, query, refresh);
