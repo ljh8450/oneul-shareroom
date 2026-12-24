@@ -1,5 +1,5 @@
 // node scripts/friend-tab-safety.mjs [frontend/dist] [--webkit] > result.json
-// Only tab taps navigate after opening /teams. Each case gets a fresh, offline profile.
+// Only the tab links navigate after opening /teams. Each case gets a fresh, offline profile.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
@@ -36,6 +36,9 @@ async function run(name, scenario, clock = false) {
   const count = path => reads.filter(p => p === path).length;
   const chats = () => reads.filter(p => p.endsWith('/chat'));
   const nav = tab => page.locator('.workspace-nav a[href="/' + tab + '"]');
+  // Windows WebKit can inherit host Shift/Ctrl on a touch, opening a new window.
+  // Exercise ordinary same-window navigation here and use touch input in Chromium.
+  const activate = tab => useWebKit ? nav(tab).click({modifiers: []}) : nav(tab).tap();
   const contact = page.locator('.friend-contact');
   const frames = () => page.evaluate(() => new Promise(done =>
     requestAnimationFrame(() => requestAnimationFrame(() => done()))));
@@ -117,7 +120,7 @@ async function run(name, scenario, clock = false) {
     const waits = [me, list].map(path => gates.has(path)
       ? page.waitForRequest(r => new URL(r.url()).pathname === path)
       : response(path));
-    await Promise.all([...waits, nav('friends').tap()]);
+    await Promise.all([...waits, activate('friends')]);
     if (pendingSession) await page.locator('.friends-loading').waitFor();
     await frames();
     assert.equal(count(list), before + 1, 'Expected exactly one list read per tap');
@@ -125,7 +128,7 @@ async function run(name, scenario, clock = false) {
   }
 
   async function teams() {
-    await nav('teams').tap();
+    await activate('teams');
     await page.locator('.team-row').waitFor();
   }
 
@@ -160,8 +163,9 @@ async function run(name, scenario, clock = false) {
     if (clock) await page.clock.install();
     await page.route('**/*', routeMock);
     await page.goto(origin + '/teams');
-    await page.locator('.consent-close').tap();
     await page.locator('.team-row').waitFor();
+    await page.locator('.consent-close').click();
+    await page.locator('.app-consent').waitFor({state: 'hidden'});
     assert.equal(count(list), 0);
     const {lists, expectedChats = []} = await scenario({
       page, state, hold, guard, empty, enter, teams, full, fresh, seed, previewTap, frames, count,
