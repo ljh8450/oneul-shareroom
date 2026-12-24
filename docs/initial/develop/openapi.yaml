@@ -4836,6 +4836,13 @@ paths:
       parameters:
         - $ref: "#/components/parameters/TeamId"
         - $ref: "#/components/parameters/MeetingId"
+        - name: consent
+          in: query
+          required: false
+          description: "값 1로 녹음 동의 상태를 다시 확인할 시점을 구독한다. 생략하면 기존 이벤트만 받는다."
+          schema:
+            type: string
+            enum: ["1"]
       x-access: "활성 팀 멤버"
       responses:
         "200":
@@ -4844,7 +4851,7 @@ paths:
             text/event-stream:
               schema:
                 type: string
-                description: "ready로 연결을 확인하고 change로 종류(STAGE, FEEDBACK, CHAT, TRANSFER, DRAFT)와 순번, 리소스 ID를 받는다."
+                description: "ready로 연결을 확인하고 change로 종류(STAGE, FEEDBACK, CHAT, TRANSFER, DRAFT)와 순번, 리소스 ID를 받는다. 선택한 경우 consent 이벤트의 check는 개별 동의 상태를 다시 조회하라는 신호이고 alive는 연결 확인용이다. 이 신호에는 이벤트 ID나 동의 내용을 넣지 않는다."
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -4855,7 +4862,7 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "연결과 재연결 시 최신 상태를 다시 읽는다. CHAT은 열린 회차 채팅만 갱신한다. 서버는 전송할 때마다 세션과 팀 접근 권한을 확인하고 유휴 상태에서는 약 10초마다 다른 서버의 변경과 권한 만료를 확인한다. 권한이 끝나면 access-ended를 전송하고 구독을 종료한다."
+      description: "연결과 재연결 시 최신 상태를 다시 읽는다. CHAT은 열린 회차 채팅만 갱신한다. 서버는 전송 전에 세션과 회차 접근 권한을 확인하고 유휴 상태에서 약 10초마다 변경과 권한 만료를 확인한다. 권한이 끝나면 access-ended를 전송하고 구독을 종료한다. 동의 신호를 구독한 회차의 변경 여부는 서버가 약 1초 간격으로 묶어 확인한다. 15초 동안 신호가 없으면 클라이언트가 기존 HTTP 확인으로 돌아간다. 녹음·제출 시 서버의 동의 검사를 유지한다."
       x-priority: "중"
       x-feature-ids: [PRES-01, PRES-02, PRES-03]
       x-design-status: "구현 계약"

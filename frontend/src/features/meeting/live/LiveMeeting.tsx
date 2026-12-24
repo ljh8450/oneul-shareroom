@@ -13,6 +13,7 @@ import { useTeamAction, useTeamQuery } from '../../../shared/api/useTeamRequests
 import { RequestError } from '../../../shared/ui/RequestError';
 import { chatPath, eventPath, getAgenda, getChatSource, getDecks, getStage, getTodayStages, setChatSource, setStage } from './liveMeetingApi';
 import type { Chat, Deck, Stage, StageMode } from './liveMeetingApi';
+import type { ConsentStream } from './consentStream';
 import { readTeamJson, TeamApiError } from '../../../shared/api/http';
 import type { TeamMember } from '../../team/teamApi';
 import { meetingPath } from '../../../teamEntry';
@@ -48,7 +49,8 @@ export function TodayLiveStages({ active, checkSession }: { active: boolean; che
   </section>;
 }
 
-export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meeting, materials, recheck, ...access }: LiveAccess & {
+export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meeting, materials, recheck, consentStream, ...access }: LiveAccess & {
+  consentStream: ConsentStream;
   chatOpen: boolean; setChatOpen: (value: boolean) => void;
   openFiles: () => void; mobileView: string; meeting: Meeting; materials: Material[]; recheck: (error: unknown, signal: AbortSignal) => Promise<void>;
 }) {
@@ -72,6 +74,8 @@ export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meet
     let stream: EventSource | undefined;
     let refreshTimer: number | undefined;
     let retryTimer: number | undefined;
+    let consentRetry: number | undefined;
+    let reconnecting = false;
     let revoked = false;
     let fullRefresh = false;
     function schedule() {
@@ -96,6 +100,8 @@ export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meet
       refresh();
     }
     function disconnect() {
+      consentStream.lost(revoked);
+      window.clearTimeout(consentRetry);
       stream?.close();
       stream = undefined;
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
@@ -110,6 +116,7 @@ export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meet
     }
     function offline() {
       if (revoked) return;
+      reconnecting = true;
       disconnect();
       setConnection('retrying');
     }
@@ -117,16 +124,40 @@ export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meet
       if (revoked || !navigator.onLine || stream) return;
       const source = new EventSource(eventPath(teamId, meetingId));
       stream = source;
-      source.onopen = () => { setConnection('connected'); refresh(); };
-      source.addEventListener('ready', refresh);
-      source.addEventListener('change', changed);
-      source.addEventListener('access-ended', denied);
+      const current = () => stream === source && !controller.signal.aborted && !revoked;
+      let opened = false;
+      source.onopen = () => {
+        if (!current()) return;
+        opened = true;
+        if (reconnecting) {
+          // Allow the stream's initial check to satisfy the revalidation.
+          // Old servers have no consent events, so refresh those too.
+          consentRetry = window.setTimeout(() => {
+            if (current() && opened) consentStream.reconnected();
+          }, 250);
+          reconnecting = false;
+        }
+        setConnection('connected');
+        refresh();
+      };
+      source.addEventListener('ready', () => { if (current()) refresh(); });
+      source.addEventListener('change', event => { if (current()) changed(event); });
+      source.addEventListener('access-ended', () => { if (current()) denied(); });
+      source.addEventListener('consent', event => {
+        if (current() && opened && navigator.onLine && source.readyState === EventSource.OPEN)
+          consentStream.receive(event.data);
+      });
       source.onerror = async () => {
+        if (!current()) return;
+        reconnecting = true;
+        opened = false;
+        window.clearTimeout(consentRetry);
+        consentStream.lost();
         setConnection('retrying');
         try {
           await getStage(teamId, meetingId, controller.signal);
         } catch (error) {
-          if (controller.signal.aborted || stream !== source) return;
+          if (!current() || opened) return;
           if (error instanceof TeamApiError && [401, 403, 404].includes(error.status)) { denied(); return; }
         }
         if (stream === source && source.readyState === EventSource.CLOSED) {
@@ -146,7 +177,7 @@ export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meet
       window.removeEventListener('online', connect);
       if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
     };
-  }, [teamId, meetingId, checkSession]);
+  }, [teamId, meetingId, access.accountId, access.membershipId, checkSession, consentStream]);
 
   const available = verified && connection !== 'denied' && !query.checking;
   const error = query.result.kind === 'error' ? query.result.error

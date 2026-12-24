@@ -32,7 +32,7 @@ export type AgendaItem = { id: string; body: string; sourceMeetingId: string; cr
 const room = (teamId: string, meetingId: string) => teamApiPath(teamId) + '/meetings/' + encodeURIComponent(meetingId);
 const resource = (teamId: string, meetingId: string, path: string) => room(teamId, meetingId) + path;
 const stagePath = (teamId: string, meetingId: string) => resource(teamId, meetingId, '/stage');
-export const eventPath = (teamId: string, meetingId: string) => resource(teamId, meetingId, '/events');
+export const eventPath = (teamId: string, meetingId: string) => resource(teamId, meetingId, '/events?consent=1');
 export const historyCursor = (item: { sequence: number }) => String(item.sequence);
 
 function page<T>(path: string, cursor: string | null, signal: AbortSignal) {

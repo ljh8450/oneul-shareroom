@@ -1,8 +1,12 @@
 package com.oneul.shareroom.meeting.live.infrastructure;
 
 import java.io.IOException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -35,6 +39,18 @@ public class MeetingEvents {
     private static final int BATCH_SIZE = 128;
     private static final int EVENT_LIMIT = 100;
     private static final long TIMEOUT_MILLIS = 30 * 60_000L;
+    // Only a change detector. The roster trigger in V25 increments epoch even if the
+    // exact same set of members rejoins. The viewer still reads their own consent over
+    // the authenticated endpoint. Nothing from this expression is sent to a client.
+    private static final String CONSENT_STAMP = """
+            SELECT sha256(convert_to(jsonb_build_array(
+                (SELECT epoch FROM ai_team_roster_epochs WHERE team_id = r.team_id),
+                (SELECT jsonb_agg(jsonb_build_array(c.membership_id, c.policy_version,
+                        c.allowed, extract(epoch FROM c.updated_at)) ORDER BY c.membership_id)
+                 FROM recording_consents c WHERE c.meeting_id = r.id)
+            )::text, 'UTF8'))
+            FROM visible_team_meetings r
+            """;
     private static final org.slf4j.Logger LOG = LoggerFactory.getLogger(MeetingEvents.class);
     private final Set<Subscriber> subscribers = ConcurrentHashMap.newKeySet();
     private final Set<Room> scheduled = ConcurrentHashMap.newKeySet();
@@ -54,6 +70,7 @@ public class MeetingEvents {
     void start() {
         // Other instances during a deploy, missed wakeups and sessions revoked in a quiet room.
         scheduler.scheduleWithFixedDelay(this::reconcile, 10, 10, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(this::checkConsents, 1, 1, TimeUnit.SECONDS);
     }
 
     @PreDestroy
@@ -86,7 +103,7 @@ public class MeetingEvents {
         if (changed == 1) record(teamId, meetingId, Kind.STAGE, meetingId);
     }
 
-    public SseEmitter subscribe(UUID teamId, UUID meetingId, UUID actor, String sessionId) {
+    public SseEmitter subscribe(UUID teamId, UUID meetingId, UUID actor, String sessionId, boolean watchConsent) {
         UUID membership = teams.requireMember(teamId, actor);
         var room = new Room(teamId, meetingId);
         var subscriber = jdbc.query("""
@@ -95,7 +112,7 @@ public class MeetingEvents {
                 FROM memberships m JOIN visible_team_meetings r ON r.team_id = m.team_id
                 WHERE m.id = ? AND r.id = ? AND m.revoked_at IS NULL
                 """, (row, index) -> new Subscriber(room, actor, membership, row.getTimestamp("joined_at"),
-                        sessionId, row.getLong("cursor"), newEmitter()), membership, meetingId)
+                        sessionId, row.getLong("cursor"), newEmitter(), watchConsent), membership, meetingId)
                 .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
         subscriber.emitter.onCompletion(() -> subscribers.remove(subscriber));
         subscriber.emitter.onTimeout(() -> close(subscriber));
@@ -117,6 +134,57 @@ public class MeetingEvents {
 
     void reconcile() {
         subscribers.stream().map(s -> s.room).distinct().forEach(this::wake);
+    }
+
+    // One read for *all* occupied rooms, including commits made by another instance.
+    // This scan can only request a refresh. Delivery requires another permission check
+    // in the room snapshot, just like chat events, even for a slowly draining writer.
+    void checkConsents() {
+        if (subscribers.isEmpty()) return;
+        var rooms = new LinkedHashMap<Room, byte[]>();
+        for (var s : subscribers) {
+            if (!s.watchConsent) continue;
+            var current = s.consentStamp;
+            var prior = rooms.put(s.room, current);
+            if (current == null || (prior != null && !Arrays.equals(prior, current))) wake(s.room);
+        }
+        if (rooms.isEmpty()) return;
+        try {
+            // Hash the same ordered, fixed-width vector at each end. In a quiet room
+            // no IDs or digests travel back. A missing room must force reauthorization.
+            var summary = MessageDigest.getInstance("SHA-256");
+            for (var digest : rooms.values()) if (digest != null) summary.update(digest);
+            var packed = jdbc.query("""
+                    SELECT CASE WHEN visible <> total THEN NULL
+                                WHEN sha256(vector) = ? THEN ''::bytea ELSE vector END
+                    FROM (
+                        SELECT count(stamp.h) AS visible, count(*) AS total,
+                               string_agg(stamp.h, ''::bytea ORDER BY watched.slot) AS vector
+                        FROM unnest(?::uuid[]) WITH ORDINALITY AS watched(id,slot)
+                        LEFT JOIN LATERAL (%s WHERE r.id = watched.id) AS stamp(h) ON true
+                    ) states
+                    """.formatted(CONSENT_STAMP), statement -> {
+                statement.setBytes(1, summary.digest());
+                statement.setArray(2, statement.getConnection().createArrayOf(
+                        "uuid", rooms.keySet().stream().map(Room::meetingId).toArray()));
+            }, (rows, index) -> rows.getBytes(1)).getFirst();
+            if (packed == null) {
+                rooms.keySet().forEach(this::wake);
+            } else if (packed.length != 0) {
+                if (packed.length != rooms.size() * 32) throw new IllegalStateException("Invalid consent vector");
+                int offset = 0;
+                for (var entry : rooms.entrySet()) {
+                    if (!Arrays.equals(entry.getValue(), Arrays.copyOfRange(packed, offset, offset + 32)))
+                        wake(entry.getKey());
+                    offset += 32;
+                }
+            }
+        } catch (RuntimeException | NoSuchAlgorithmException failed) {
+            // Do not leave clients trusting a blind live connection. Reconnect via
+            // the regular event stream and use HTTP while the monitor is unavailable.
+            LOG.warn("Meeting consent check failed ({})", failed.getClass().getSimpleName());
+            subscribers.stream().filter(s -> s.watchConsent).forEach(this::close);
+        }
     }
 
     private void wake(Room room) {
@@ -141,11 +209,13 @@ public class MeetingEvents {
                 var snapshot = snapshot(room, group);
                 for (int i = 0; i < group.size(); i++) {
                     var s = group.get(i);
-                    boolean allowed = snapshot.permissions.charAt(i) == '1';
-                    if (allowed && s.nextHeartbeat > System.currentTimeMillis()
+                    boolean allowed = snapshot.stamp != null && snapshot.permissions.charAt(i) == '1';
+                    long now = System.currentTimeMillis();
+                    if (allowed && s.nextHeartbeat > now && (!s.watchConsent ||
+                            (s.nextConsent > now && Arrays.equals(snapshot.stamp, s.consentStamp)))
                             && (snapshot.events.isEmpty() || snapshot.events.getLast().id <= s.cursor)) continue;
                     s.writing = true;
-                    writers.execute(() -> deliver(s, allowed, snapshot.events));
+                    writers.execute(() -> deliver(s, allowed, snapshot));
                 }
                 if (snapshot.events.size() == EVENT_LIMIT) wake(room);
             } catch (RuntimeException failed) {
@@ -175,14 +245,16 @@ public class MeetingEvents {
                             WHERE auth.session_primary_id = s.primary_id AND auth.attribute_name = 'SPRING_SECURITY_CONTEXT')
                 )
                 SELECT CASE WHEN row_number() OVER (ORDER BY event.id) = 1 THEN permissions END,
-                       event.id, event.kind, event.resource_id
+                       event.id, event.kind, event.resource_id,
+                       CASE WHEN row_number() OVER (ORDER BY event.id) = 1
+                            THEN (%s WHERE r.id = ? AND r.team_id = ?) END AS stamp
                 FROM audience
                 LEFT JOIN LATERAL (
                     SELECT id, kind, resource_id FROM meeting_events
                     WHERE team_id = ? AND meeting_id = ? AND id > ? ORDER BY id LIMIT ?
                 ) event ON true
                 ORDER BY event.id
-                """, statement -> {
+                """.formatted(CONSENT_STAMP), statement -> {
             var db = statement.getConnection();
             statement.setArray(1, db.createArrayOf("uuid", group.stream().map(s -> s.membership).toArray()));
             statement.setArray(2, db.createArrayOf("uuid", group.stream().map(s -> s.actor).toArray()));
@@ -191,25 +263,28 @@ public class MeetingEvents {
             statement.setArray(4, db.createArrayOf("text", group.stream().map(s -> s.sessionId).toArray()));
             statement.setObject(5, room.teamId);
             statement.setLong(6, System.currentTimeMillis());
-            statement.setObject(7, room.teamId);
-            statement.setObject(8, room.meetingId);
-            statement.setLong(9, group.stream().mapToLong(s -> s.cursor).min().orElseThrow());
-            statement.setInt(10, EVENT_LIMIT);
+            statement.setObject(7, room.meetingId);
+            statement.setObject(8, room.teamId);
+            statement.setObject(9, room.teamId);
+            statement.setObject(10, room.meetingId);
+            statement.setLong(11, group.stream().mapToLong(s -> s.cursor).min().orElseThrow());
+            statement.setInt(12, EVENT_LIMIT);
         }, rows -> {
             if (!rows.next()) throw new IllegalStateException("Missing meeting audience");
             String permissions = rows.getString(1);
+            byte[] stamp = rows.getBytes("stamp");
             if (permissions.length() != group.size()) throw new IllegalStateException("Invalid meeting audience");
             var events = new ArrayList<Event>();
             do {
                 if (rows.getString("kind") != null) events.add(new Event(rows.getLong("id"),
                         rows.getString("kind"), rows.getObject("resource_id", UUID.class)));
             } while (rows.next());
-            return new Snapshot(permissions, events);
+            return new Snapshot(permissions, events, stamp);
         });
     }
 
     // Never block the JDBC scheduler or queue a second authorized batch behind a slow client.
-    private void deliver(Subscriber s, boolean allowed, List<Event> events) {
+    private void deliver(Subscriber s, boolean allowed, Snapshot snapshot) {
         try {
             if (!subscribers.contains(s)) return;
             if (!allowed) {
@@ -218,7 +293,15 @@ public class MeetingEvents {
                 return;
             }
             if (s.nextHeartbeat == 0) s.emitter.send(SseEmitter.event().name("ready").data("connected"));
-            for (Event event : events) {
+            boolean changed = !Arrays.equals(s.consentStamp, snapshot.stamp);
+            if (s.watchConsent && (changed || s.nextConsent <= System.currentTimeMillis())) {
+                s.emitter.send(SseEmitter.event().name("consent").data(changed ? "check" : "alive"));
+                s.consentStamp = snapshot.stamp;
+                // Quiet rooms reconcile every ten seconds. Limit additional heartbeat
+                // frames in busy rooms, leaving slack for a client-side 15s watchdog.
+                s.nextConsent = System.currentTimeMillis() + 2500;
+            }
+            for (Event event : snapshot.events) {
                 if (event.id <= s.cursor) continue;
                 if (!subscribers.contains(s)) return;
                 s.emitter.send(SseEmitter.event().id(Long.toString(event.id)).name("change").data(event));
@@ -248,7 +331,7 @@ public class MeetingEvents {
     public enum Kind { STAGE, FEEDBACK, CHAT, TRANSFER, DRAFT }
     private record Room(UUID teamId, UUID meetingId) {}
     private record Event(long id, String kind, UUID resourceId) {}
-    private record Snapshot(String permissions, List<Event> events) {}
+    private record Snapshot(String permissions, List<Event> events, byte[] stamp) {}
 
     private static final class Subscriber {
         final SseEmitter emitter;
@@ -257,18 +340,22 @@ public class MeetingEvents {
         final UUID membership;
         final Timestamp joinedAt;
         final String sessionId;
+        final boolean watchConsent;
         long cursor;
         long nextHeartbeat;
+        long nextConsent;
+        volatile byte[] consentStamp;
         boolean writing;
         volatile boolean missed;
 
         Subscriber(Room room, UUID actor, UUID membership, Timestamp joinedAt,
-                String sessionId, long cursor, SseEmitter emitter) {
+                String sessionId, long cursor, SseEmitter emitter, boolean watchConsent) {
             this.room = room;
             this.actor = actor;
             this.membership = membership;
             this.joinedAt = joinedAt;
             this.sessionId = sessionId;
+            this.watchConsent = watchConsent;
             this.cursor = cursor;
             this.emitter = emitter;
         }

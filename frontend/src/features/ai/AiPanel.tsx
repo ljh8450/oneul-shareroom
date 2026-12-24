@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { ConsentStream } from '../meeting/live/consentStream';
 import { SeoulDate, fromInputTime, toInputTime } from '../../shared/ui/SeoulDate';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { AudioCapture, InkCapture } from './AiCapture';
@@ -11,7 +12,9 @@ import { getFeedback } from '../meeting/live/liveMeetingApi';
 import { createAiWriter, exceedsAiLimit, getConsent, getCurrentTarget, getJob, getJobStatus, getJobs, getPlannerTargets, jobsPath, kinds, pollVisible, recordingConsentPath } from './aiApi';
 import type { Consent, Entry, Job, Kind, Source, Target, Value } from './aiApi';
 
-type Props={fileEntry:ReadFileEntry;selectedView:boolean;dataRevision?:number;previousMeetingId?:string|null;date?:string;accountId:string;meetingId?:string;teamId?:string;memberId?:string;leader?:boolean;materials?:Source[];targets?:Target[];onApplied:()=>void;openExamples?:()=>void};
+type Props={consentStream?:ConsentStream;fileEntry:ReadFileEntry;selectedView:boolean;dataRevision?:number;previousMeetingId?:string|null;date?:string;accountId:string;meetingId?:string;teamId?:string;memberId?:string;leader?:boolean;materials?:Source[];targets?:Target[];onApplied:()=>void;openExamples?:()=>void};
+const noStream = () => undefined;
+const noEvents = () => noStream;
 const names:Record<string,string>={TASK:'할 일',EVENT:'일정',ROUTINE:'루틴',REFLECTION:'회고',MEETING_DRAFT:'팀 초안',
   DATE:'날짜',TIME:'시각',ASSIGNEE:'담당',SCOPE:'범위',CONFLICT:'충돌',PENDING:'대기',RUNNING:'처리 중',REVIEW:'검토 가능',FAILED:'처리 실패',CANCELED:'결과 없음'};
 
@@ -79,7 +82,7 @@ function TargetPicker({ items, target, choose }: {
   </fieldset>;
 }
 
-function Workbench({fileEntry,visible,nearby,dataRevision,previousMeetingId,date,accountId,teamId,meetingId,memberId,leader,materials=[],targets=[],onApplied,openExamples}:Props & {visible:boolean;nearby:boolean}) {
+function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previousMeetingId,date,accountId,teamId,meetingId,memberId,leader,materials=[],targets=[],onApplied,openExamples}:Props & {visible:boolean;nearby:boolean}) {
   const [page, setPage] = useState<'create'|'history'|'review'|'source'>('create');
   const [request, setRequest] = useState('');
   const [kind,setKind]=useState<Kind>(teamId?'TEAM_AGENDA':'PERSONAL_PLAN');
@@ -136,27 +139,35 @@ function Workbench({fileEntry,visible,nearby,dataRevision,previousMeetingId,date
       if (job?.kind === 'MEETING_TRANSCRIPT') forget();
     }
   }
-  // Never slow an opt-in, a pending withdrawal, a recording or a review. Re-entering
-  // the viewport starts an immediate check and invalidates the old idle request.
+  // Only a healthy stream replaces frequent passive reads. A change, a lost
+  // connection or a transcript operation triggers a separate authenticated check.
   const [consentFocused,setConsentFocused] = useState(false);
-  const idle = !consentFocused && !accessLost && !job && !audio && kind!=='MEETING_TRANSCRIPT'
-    && !consent?.allowed && !consent?.ready;
-  const offscreen = idle && !nearby && !!consent;
+  const snapshot = consentStream?.snapshot ?? noStream;
+  const hint = useSyncExternalStore(consentStream?.subscribe ?? noEvents, snapshot);
+  const [checked,setChecked] = useState(hint);
+  const pendingConsent = checked!==hint;
+  const passive = !accessLost && !audio && kind!=='MEETING_TRANSCRIPT' && job?.kind!=='MEETING_TRANSCRIPT';
+  const idle = passive && !consentFocused && !job;
+  const offscreen = !pendingConsent && idle && !nearby && !!consent && !consent.allowed && !consent.ready;
+  const delay = hint?.healthy && passive ? 120_000 : idle ? 30_000 : 2_000;
   const [refreshConsent,setRefreshConsent] = useState(false);
   useEffect(() => {
-    if (!teamId || !visible || busy) return;
+    if (!teamId || !visible || busy || hint?.denied) return;
     if (offscreen) {
       setRefreshConsent(true);
       return;
     }
-    return pollVisible(idle ? 30000 : 2000, async signal => {
+    return pollVisible(delay, async signal => {
       const value = await getConsent(agreement,signal);
-      if (!signal.aborted) {
+      if (!signal.aborted && hint===snapshot()) {
+        setChecked(hint);
         setRefreshConsent(false);
         setAccessLost(false);
         updateConsent(value);
+        if (delay===30_000 && (value.allowed || value.ready)) return 2_000;
       }
     }, error => {
+      if (hint!==snapshot()) return;
       // Hide the workbench until the next consent check. A transient outage
       // should not discard local edits when the same epoch is still authorized.
       setAccessLost(true);
@@ -166,21 +177,23 @@ function Workbench({fileEntry,visible,nearby,dataRevision,previousMeetingId,date
         setInk(null);
       }
     });
-  }, [agreement,teamId,visible,busy,job?.kind,idle,offscreen]);
+  }, [agreement,teamId,visible,busy,job?.kind,delay,offscreen,hint,snapshot]);
   async function toggleConsent() {
     if (!consent) return;
     if (!consent.allowed) {
       // Another tab or a roster change can invalidate the displayed opt-in.
       const current = await getConsent(agreement,life.current.signal);
-      if (current.epoch!==consent.epoch || current.allowed || current.policyVersion!==consent.policyVersion) {
-        updateConsent(current);
+      if (hint!==snapshot() || current.epoch!==consent.epoch || current.allowed || current.policyVersion!==consent.policyVersion) {
+        if (hint===snapshot()) updateConsent(current);
         setError('녹음 동의 상태가 바뀌었어요. 다시 확인해 주세요.');
         return;
       }
     }
-    updateConsent(await send<Consent>(agreement,'PUT',{
+    const updated = await send<Consent>(agreement,'PUT',{
       allowed:!consent.allowed, policyVersion:consent.policyVersion,
-    }));
+    });
+    // A concurrent withdrawal must not be undone by a late opt-in response.
+    if (hint===snapshot() || !updated.allowed) updateConsent(updated);
   }
   useEffect(() => {
     setFiles([]);
@@ -277,7 +290,9 @@ function Workbench({fileEntry,visible,nearby,dataRevision,previousMeetingId,date
       <p className="team-meta">‘{kind==='TEAM_AGENDA' ? '회의 문서 만들기' : '발표자료 인터뷰'}’에서 예시 초안을 만들 수 있어요. 이곳의 입력은 옮기지 않아요.</p>
     </div>;
   }
-  if(accessLost) return <p role="alert">회차 접근 권한을 확인해 주세요.</p>;
+  if(accessLost || hint?.denied) return <p role="alert">회차 접근 권한을 확인해 주세요.</p>;
+  const checkingConsent = refreshConsent || pendingConsent;
+  const hideTranscript = pendingConsent && job?.kind==='MEETING_TRANSCRIPT';
   return <div className="ai-workbench">
     <div className="ai-pages" role="group" aria-label="AI 초안 메뉴">
       <button type="button" aria-pressed={page==='create'} onClick={()=>setPage('create')}>새 초안</button>
@@ -298,8 +313,8 @@ function Workbench({fileEntry,visible,nearby,dataRevision,previousMeetingId,date
     </div>
     {teamId && <fieldset><legend>회의 녹음·전사 동의</legend>
       <p>이 회차의 모든 활성 멤버가 동의하면 팀장이 녹음할 수 있습니다. 외부 AI가 전사하며 원본과 결과는 최대 30일 보관합니다. 철회하면 이 회차의 녹음·전사 작업을 폐기합니다.</p>
-      <p>{refreshConsent?'동의 상태를 확인하고 있어요.':consent?.ready?'모두 동의했어요.':'참가자 동의를 기다리고 있어요.'}</p>
-      <button disabled={busy || !consent || refreshConsent} onFocus={()=>setConsentFocused(true)} onBlur={()=>setConsentFocused(false)}
+      <p>{checkingConsent?'동의 상태를 확인하고 있어요.':consent?.ready?'모두 동의했어요.':'참가자 동의를 기다리고 있어요.'}</p>
+      <button disabled={busy || !consent || (!consent.allowed && checkingConsent)} onFocus={()=>setConsentFocused(true)} onBlur={()=>setConsentFocused(false)}
         onClick={()=>void run(toggleConsent)}>{consent?.allowed?'녹음 동의 철회':'이 회차 녹음에 동의'}</button></fieldset>}
     {kind==='INK_OR_SKETCH' && <>{teamId && <label>스케치 용도 <select value={sketchTarget} onChange={e=>setSketchTarget(e.target.value)}>
       <option value="TEAM_SLIDES">발표</option>{leader && <option value="TEAM_MINUTES">회의록</option>}</select></label>}
@@ -309,7 +324,7 @@ function Workbench({fileEntry,visible,nearby,dataRevision,previousMeetingId,date
         if(kind==='PERSONAL_AUDIO') return '';
         const c=await getConsent(agreement,life.current.signal);if(!c.ready) throw Error();return c.epoch;
       }} onAudio={(data,epoch)=>setAudio({data,epoch})}/>
-      {audio && <><audio controls src={audio.data}/><button onClick={()=>setAudio(null)}>녹음 원본 버리기</button></>}</>}
+      {audio && !pendingConsent && <><audio controls src={audio.data}/><button onClick={()=>setAudio(null)}>녹음 원본 버리기</button></>}</>}
     <label>원문 · 정리할 내용
       <textarea rows={3} value={text} placeholder={teamId ? '회의 메모나 참고할 내용을 붙여 넣으세요.' : '예) 금요일 오후 3시 독서 모임. 목요일까지 질문 두 개 준비'}
         onChange={e=>setText(e.target.value)}/></label>
@@ -324,7 +339,7 @@ function Workbench({fileEntry,visible,nearby,dataRevision,previousMeetingId,date
     <label><input type="checkbox" checked={approved} onChange={e=>setApproved(e.target.checked)}/>선택한 원본의 외부 AI 처리에 동의합니다. 작업은 최대 30일 보관됩니다.</label>
     {targetMissing && <p role="alert">변경 대상이 사라졌어요. <button type="button" onClick={()=>setTarget('')}>새로 만들기</button></p>}
     <p className="team-meta">{missing ? '내용을 입력하거나 원본을 선택하세요.' : '결과를 검토한 뒤 직접 선택한 변경만 적용돼요.'}</p>
-    <button className="team-primary" disabled={busy || targetMissing || missing || exceedsAiLimit(message) || !approved || (kind==='INK_OR_SKETCH' && !ink) || (kind==='MEETING_TRANSCRIPT' && (!consent?.ready || refreshConsent))}
+    <button className="team-primary" disabled={busy || targetMissing || missing || exceedsAiLimit(message) || !approved || (kind==='INK_OR_SKETCH' && !ink) || (kind==='MEETING_TRANSCRIPT' && (!consent?.ready || checkingConsent))}
       onClick={()=>void run(async()=>show(await send<Job>(jobsPath,'POST',{kind,teamId:teamId??null,meetingId:meetingId??null,text:message,
         previousDecisionId:ids(decisions)[0]??null,assetIds:ids(files),feedbackIds:ids(feedback),sourceMaterialIds:ids(materials),externalConsent:approved,
         ...(kind==='INK_OR_SKETCH'?{...ink,sketchTarget:teamId?sketchTarget:null}:{}),audio:audio?.data??null,recordingEpoch:audio?.epoch??consent?.epoch,
@@ -338,7 +353,8 @@ function Workbench({fileEntry,visible,nearby,dataRevision,previousMeetingId,date
         <span>{kinds[e.kind]}{e.createdAt && <small><SeoulDate value={e.createdAt}/></small>}</span>{names[e.status]}</button>)}
     </div>}
     {job && statusUnavailable && <p role="status">연결이 불안정해요. 작업 상태를 다시 확인하면 편집을 이어갈 수 있어요.</p>}
-    {job && !statusUnavailable && (page==='review' || page==='source') && <section aria-label="초안 검토"><h3>{kinds[job.kind]} · {names[job.status]}</h3>
+    {hideTranscript && <p role="status">녹음 동의를 다시 확인하고 있어요.</p>}
+    {job && !hideTranscript && !statusUnavailable && (page==='review' || page==='source') && <section aria-label="초안 검토"><h3>{kinds[job.kind]} · {names[job.status]}</h3>
       {page==='review' && job.result?.fieldSuggestion && <p>입력 제안 · {job.result.fieldSuggestion}</p>}
       {page==='review' && job.status==='REVIEW' && !job.result?.fieldSuggestion && <p className="team-meta">적용할 제안만 체크하세요. 내용을 고친 뒤 적용하거나 나중에 되돌릴 수 있어요.</p>}
       {job.input && !job.input.deleted && <button className="team-text-button" onClick={()=>setPage(page==='source'?'review':'source')}>

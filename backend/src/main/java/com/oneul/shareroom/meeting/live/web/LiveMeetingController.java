@@ -157,11 +157,12 @@ class LiveMeetingController {
 
     @GetMapping(path = ROOM + "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     ResponseEntity<SseEmitter> subscribe(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String teamId,
-            @PathVariable String meetingId, HttpServletRequest request) {
+            @PathVariable String meetingId, @RequestParam(required = false) String consent, HttpServletRequest request) {
         var session = request.getSession(false);
         if (session == null) throw new ApiFailure(AUTH_REQUIRED);
         return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
                 .header("X-Accel-Buffering", "no")
-                .body(events.subscribe(parseUuid(teamId), parseUuid(meetingId), accountId(user), session.getId()));
+                .body(events.subscribe(parseUuid(teamId), parseUuid(meetingId), accountId(user), session.getId(),
+                        "1".equals(consent)));
     }
 }
