@@ -80,6 +80,68 @@ END $$;
 """
 
 
+def _renew_guard(db, fixture_state):
+    patch = (ROOT / 'cloud-renew-guard.sql').read_text(encoding='utf8')
+
+    def identity():
+        return db.execute("""
+            SELECT oid,proowner,proacl,proconfig,prosecdef,replace(prosrc,chr(13),'')
+            FROM pg_proc WHERE oid='sr_cloud_clock.renew()'::regprocedure
+        """).fetchone()
+
+    original = identity()
+    with db.transaction(force_rollback=True):
+        db.execute(patch, prepare=False)
+        _check(identity()[:-1] == original[:-1] and identity() != original, 'guard-identity')
+    _check(identity() == original, 'guard-rollback')
+    with db.transaction(force_rollback=True):
+        db.execute(patch, prepare=False)
+        try:
+            with db.transaction(force_rollback=True):
+                db.execute(patch, prepare=False)
+        except psycopg.errors.RaiseException:
+            pass
+        else:
+            raise RuntimeError('clock-lab-guard-reapply')
+        db.execute("SET LOCAL sr.renew_guard='restore'")
+        db.execute(patch, prepare=False)
+        _check(identity() == original, 'guard-restore')
+    db.execute(patch, prepare=False)
+    for setting in ('stopped=true', 'daily_bytes=0', 'windows=1'):
+        with db.transaction(force_rollback=True):
+            # Disabled and stopped clocks must not renew even when overdue.
+            offset = "interval '6 seconds'" if setting == 'windows=1' else "interval '-1 second'"
+            db.execute("UPDATE sr_cloud_clock.status SET " + setting +
+                       ", renew_at=clock_timestamp()+" + offset)
+            fixture_state('expires=(SELECT renew_at FROM sr_cloud_clock.status)')
+            before = db.execute("SELECT windows,renew_at FROM sr_cloud_clock.status").fetchone()
+            db.execute("SELECT sr_cloud_clock.renew()")
+            _check(db.execute("SELECT windows,renew_at FROM sr_cloud_clock.status").fetchone()
+                   == before, 'guard-policy')
+    with db.transaction(force_rollback=True):
+        db.execute("UPDATE sr_cloud_clock.status SET renew_at=clock_timestamp()+interval '600 ms'")
+        fixture_state('expires=(SELECT renew_at FROM sr_cloud_clock.status)')
+        db.execute("""
+            DO $probe$
+            DECLARE due timestamptz; first_end timestamptz;
+            BEGIN
+                SELECT renew_at INTO STRICT due FROM sr_cloud_clock.status;
+                IF due<=clock_timestamp() THEN RAISE EXCEPTION 'missed test window'; END IF;
+                PERFORM sr_cloud_clock.renew();
+                SELECT renew_at INTO STRICT first_end FROM sr_cloud_clock.status
+                    WHERE windows=2 AND renew_at>=due+interval '24 hours';
+                PERFORM sr_cloud_clock.renew();
+                IF NOT EXISTS (SELECT FROM sr_cloud_clock.status c JOIN sr_cloud.state s USING(id)
+                           WHERE c.windows=2 AND c.renew_at=first_end AND s.expires=first_end
+                           AND s.budget=s.used+33554432 AND s.failures=1 AND s.reason='budget')
+                THEN RAISE EXCEPTION 'renewed more than once or changed policy'; END IF;
+            END
+            $probe$;
+        """)
+    return dict(waited=True, once=True, earlyDenied=True, policies=3, rollback=True,
+                restored=True, reapplyRejected=True)
+
+
 def _window(db, fixture_state, tick, policy, stop):
     """Upgrade a running mock job. Leave the existing cron regression untouched."""
     patch = (ROOT / 'cloud-window.sql').read_text(encoding='utf8')
@@ -181,8 +243,11 @@ def _window(db, fixture_state, tick, policy, stop):
         FROM sr_cloud.state s JOIN sr_cloud_clock.status c USING(id)
     """, (previous,)).fetchone() == (True,), 'window-resume')
     _check(latest() == ('breach', 204, False, 'queued', 1, previous), 'window-previous-response')
+    print('CLOUD_RENEW_GUARD_CHECK', json.dumps(_renew_guard(db, fixture_state)), flush=True)
     import test_cloud_audit
     print('CLOUD_AUDIT_CHECK', json.dumps(test_cloud_audit.audit(db, fixture_state)), flush=True)
+    import test_cloud_budget
+    print('CLOUD_BUDGET_CHECK', json.dumps(test_cloud_budget.check_budget(db, fixture_state)), flush=True)
     db.execute(stop, prepare=False)
     frozen = db.execute("SELECT * FROM sr_cloud_clock.samples ORDER BY minute_slot").fetchall()
     tick('stopped')

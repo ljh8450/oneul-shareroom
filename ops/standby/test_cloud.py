@@ -14,6 +14,7 @@ import tempfile
 import cloud_lab
 import cipher_sync
 import cloud_restore
+import pg_meter
 import archive
 
 
@@ -93,19 +94,23 @@ def test(binaries, deno, parent, service=None):
             keys.update(shape=cipher_sync.catalog(a),history=cipher_sync.fingerprint(a)['flyway_schema_history'])
         secret=secrets.token_hex(32)
         stamps={}
+        measured=[]
         cfg.update(keys=keys,secret=secret,tables=cipher_sync.TABLES,sequences=cipher_sync.SEQUENCES)
-        def call(n):
+        def call(n, previous=False):
             # Reuse the exact signed time only for deliberate replays. Allow a slow
             # lab restore between calls without aging the remaining proofs.
+            metered = 1 <= n <= 6 and n not in stamps
             stamp=stamps.setdefault(n,max(int(time.time())-1,max(stamps.values(),default=0)+1))
             request=dict(cfg,stamp=stamp,mac=hmac.new(secret.encode(),f'oneul-cloud-v1|{stamp}'.encode(),'sha256').hexdigest())
+            request['previousWindow']=previous
             env={k:v for k,v in os.environ.items() if k.upper() in ('PATH','SYSTEMROOT','WINDIR','DENO_DIR','TMP','TEMP','HOME','USERPROFILE','LOCALAPPDATA','APPDATA')}
             env['DENO_NO_UPDATE_CHECK']='1'
-            ports=','.join('127.0.0.1:'+str(cfg[side]['port']) for side in ('source','target'))
-            result=subprocess.run([str(deno),'run','--no-config','--node-modules-dir=none','--cached-only','--no-prompt',
-                '--allow-env',  # explicit clean env above; no caller PG or cloud configuration
-                '--allow-net='+ports,str(Path(__file__).with_name('cloud_test.mjs'))],
-                env=env,input=json.dumps(request).encode(),capture_output=True,timeout=55)
+            with pg_meter.measure(a,b,request,metered) as (routed,receipt):
+                ports=','.join('127.0.0.1:'+str(routed[side]['port']) for side in ('source','target'))
+                result=subprocess.run([str(deno),'run','--no-config','--node-modules-dir=none','--cached-only','--no-prompt',
+                    '--allow-env',  # explicit clean env above; no caller PG or cloud configuration
+                    '--allow-net='+ports,str(Path(__file__).with_name('cloud_test.mjs'))],
+                    env=env,input=json.dumps(routed).encode(),capture_output=True,timeout=55)
             if result.returncode:
                 import re
                 details=re.findall(rb'(?:Requires (?:env|read|net) access to [a-zA-Z_"]+|NotCapable|SyntaxError|Module not found|[A-Za-z]+Error|cloud_test.mjs:[0-9]+)',result.stderr)
@@ -113,6 +118,9 @@ def test(binaries, deno, parent, service=None):
             parsed=json.loads(result.stdout)
             if 'code' in parsed or parsed.get('error')=='driver':
                 raise AssertionError((n,parsed))
+            if receipt is not None and parsed.get('runs') == n:
+                check(min(receipt.values()) > 0, 'incomplete byte meter')
+                measured.append(dict(run=n, **receipt))
             return parsed
 
         def state():
@@ -154,6 +162,7 @@ def test(binaries, deno, parent, service=None):
             a.execute("SELECT setval('shareroom_pilot.team_notice_generation',9007199254740993,true)")
         check(call(3)==dict(runs=3,changed=1),'update')
         mt,rows=cloud_restore.read_cloud(b,keys)
+        small_copy_bytes = len(rows['personal_tasks'])
         check(mt['seq']['team_notice_generation']==[9007199254740993,True],'int64')
         check('새로운 업무'.encode() in rows['personal_tasks'],'utf8')
         with cipher_sync.transaction(a,read=True):
@@ -178,6 +187,10 @@ def test(binaries, deno, parent, service=None):
         check_ai_delta(before,removed)
         a.execute('DELETE FROM shareroom_pilot.personal_tasks')
         check(call(6)==dict(runs=6,changed=1),'delete')
+        check([entry['run'] for entry in measured] == list(range(1,7)), 'meter runs')
+        print('CLOUD_METER',json.dumps(measured),flush=True)
+        import test_cloud_cost
+        print('CLOUD_DAY',json.dumps(test_cloud_cost.exercise(measured,small_copy_bytes)),flush=True)
         meta,rows=cloud_restore.read_cloud(b,keys,round(mt['at']*1000))
         check(rows['personal_tasks']==b'','empty')
         with cipher_sync.transaction(a,read=True):
@@ -193,6 +206,56 @@ def test(binaries, deno, parent, service=None):
                               'AI partition round trip')
                     else:
                         check(source==rows[name],'binary round trip')
+        # Change only a sequence. A metadata-only tick needs no table reservation.
+        def room(n):
+            b.execute('UPDATE sr_cloud.state SET budget=used+%s',(n,))
+        def balance():
+            return b.execute('SELECT budget-used FROM sr_cloud.state').fetchone()[0]
+        def short(attempt, limit, retained):
+            checkpoint = state(), inventory()
+            room(limit-1)
+            check(call(attempt).get('error')=='budget' and checkpoint==(state(),inventory())
+                  and balance()==limit-1-retained, 'short reservation '+str(attempt))
+        full = 16*1024 + 96*1024
+        a.execute("SELECT nextval('shareroom_pilot.team_notice_generation')")
+        short(13,full,16384)
+        room(full)
+        check(call(14)==dict(runs=7,changed=0) and 0 < balance() < full-16384,'metadata exact')
+        new_meta,_=cloud_restore.read_cloud(b,keys,round(meta['at']*1000))
+        check(new_meta['seq']['team_notice_generation']==[9007199254740994,True] and
+              new_meta['parts']==meta['parts'], 'sequence only')
+        a.execute("UPDATE shareroom_pilot.team_chat_messages SET body='Budget boundary'")
+        short(15,full+262144,full)
+        room(full+262144)
+        check(call(16)==dict(runs=8,changed=1) and balance()>262144,'regular exact')
+        a.execute("""UPDATE shareroom_pilot.ai_jobs
+                     SET input=jsonb_build_object('text',repeat('d',448*1024))
+                     WHERE id=%s""",(large,))
+        short(17,full+1048576,full)
+        room(full+1048576)
+        check(call(18)==dict(runs=9,changed=1) and 0<balance()<1048576,'ai exact')
+        last,final_rows=cloud_restore.read_cloud(b,keys,round(new_meta['at']*1000))
+        with cipher_sync.transaction(a,read=True):
+            check(last['data']==cipher_sync.fingerprint(a) and last['seq']==cipher_sync.sequences(a)
+                  and b'Budget boundary' in final_rows['team_chat_messages']
+                  and b'd'*(448*1024) in final_rows['ai_jobs'],'reservation recovery')
+        room(32*1024*1024)
+        previous = state(), inventory()
+        check(call(19,previous=True).get('error')=='superseded' and
+              (state(),inventory())==previous and balance()==32*1024*1024-16384,'expired receipt')
+        # The COPY text alone fits. DataRow protocol envelopes would exceed
+        # the reservation. Reject before the remote row fetch, then retry.
+        a.execute("""INSERT INTO shareroom_pilot.service_active_totals
+                     SELECT date '2100-01-01'+n,0 FROM generate_series(1,14000) g(n)""")
+        check(call(20,previous=True).get('error')=='budget' and (state(),inventory())==previous
+              and balance()==32*1024*1024-32768, 'old reservation cannot debit a fresh window')
+        check(call(21).get('error')=='transfer' and (state(),inventory())==previous and
+              balance()==32*1024*1024-32768-full-262144,'row framing')
+        a.execute("DELETE FROM shareroom_pilot.service_active_totals WHERE activity_day>date '2100-01-01'")
+        check(call(22)==dict(runs=10,changed=0),'post refusal')
+        room(32*1024*1024)
+        print('CLOUD_RESERVE',json.dumps(dict(short=3, exact=3, sequenceOnly=True,
+              previousIntact=True, recovery=True, staleWindow=2, denseRows=14000)),flush=True)
         stable=state()
         keep=keys['encryption']
         keys['encryption']=secrets.token_hex(32)
@@ -207,6 +270,7 @@ def test(binaries, deno, parent, service=None):
                            WHERE id=%s""",(large,)).rowcount==1,'AI oversize fixture')
         check(call(9).get('error')=='transfer' and stable==state() and before==inventory(),
               'AI oversize snapshot preservation')
+        check(balance()==32*1024*1024-2*16384-full-1048576, 'no failed reservation refund')
         b.execute("UPDATE sr_cloud.parts SET payload='x' WHERE name='accounts'")
         check(call(10).get('error')=='integrity' and stable==state(),'tamper')
         try:

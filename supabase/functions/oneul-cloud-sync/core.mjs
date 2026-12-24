@@ -11,6 +11,9 @@ const unhex = (str) =>
 const sha = async (data) => hex(await crypto.subtle.digest("SHA-256", data));
 const valid = (s) => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
 const encode = (s) => bytes(JSON.stringify(s));
+const from64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const digestOrder = [...tables].sort(); // ASCII identifiers, same as COLLATE "C".
+const overheadLimit = 96 * 1024;
 const ceil = 16 * 1024 * 1024, limit = 64 * 1024 * 1024;
 class Stop extends Error {}
 function insist(x, code) {
@@ -109,7 +112,8 @@ const scan =
  (SELECT jsonb_object_agg(n,jsonb_build_array(v,c)) FROM s) AS seq FROM f),
  signature AS MATERIALIZED (SELECT *,encode(sha256(convert_to(jsonb_build_array(shape,data,seq)::text,'UTF8')),'hex') AS root FROM info)
  SELECT root, (extract(epoch FROM transaction_timestamp())*1000)::bigint::text AS ms,
- CASE WHEN root IS DISTINCT FROM $1::text THEN jsonb_build_object('shape',shape,'data',data,'seq',seq)::text END AS detail
+ CASE WHEN root IS DISTINCT FROM $1::text THEN jsonb_build_object('shape',shape,'seq',seq,
+ 'data',(SELECT encode(string_agg(decode(h,'hex'),''::bytea ORDER BY n COLLATE "C"),'base64') FROM d))::text END AS detail
  FROM signature WHERE n=117 AND current_user='sr_cloud_read' AND session_user=current_user
  AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname=current_user AND (rolsuper OR rolcreatedb
       OR rolcreaterole OR rolreplication OR rolbypassrls OR rolinherit OR rolconnlimit<>1))
@@ -143,6 +147,7 @@ const rootPin = async (key, root, hash, ms) =>
   );
 const gate =
   `SELECT root,pin,(extract(epoch FROM snapshot)*1000)::bigint::text ms,
+ budget::text ceiling,extract(epoch FROM expires)::text term,
  runs::int counter, (budget-used)::int room,active,expires>clock_timestamp() fresh,last_nonce::text nonce,failures
  FROM sr_cloud.state WHERE id=1 AND current_user='sr_cloud_writer'
  AND current_user=session_user AND current_setting('server_version_num')::int/10000=17
@@ -196,6 +201,20 @@ async function prior(dest, state, mac) {
   );
   return inv.hash;
 }
+// The root is still computed from the original JSONB. Only its wire representation
+// changes. Reconstruct the complete v2 inventory before deciding what to copy.
+function metadata(detail) {
+  const meta = JSON.parse(detail);
+  const raw = from64(meta.data);
+  insist(raw.length === digestOrder.length * 32, "schema");
+  meta.data = Object.fromEntries(
+    digestOrder.map((
+      name,
+      i,
+    ) => [name, hex(raw.subarray(32 * i, 32 * (i + 1)))]),
+  );
+  return meta;
+}
 async function collect(src, dest, state, aes, started, stamp, keys) {
   return src.begin("isolation level repeatable read read only", async (tx) => {
     await Promise.all(settings.map((q) => tx.unsafe(q)));
@@ -208,18 +227,31 @@ async function collect(src, dest, state, aes, started, stamp, keys) {
     );
     const changes = [];
     if (!s.detail) return { ...s, changes, transferred: 0 };
-    const meta = JSON.parse(s.detail);
+    const meta = metadata(s.detail);
     insist(
       meta.shape === keys.shape &&
         meta.data.flyway_schema_history === keys.history,
       "schema",
     );
     let old;
+    // Keep the full reservation on failures. Fetch the encrypted header in
+    // base64 only after the conditional debit, not as a hex bytea response.
+    let overhead = 8192 + bytes(s.detail).length;
     if (state.counter) {
       const [head] = await dest.unsafe(
-        "SELECT payload FROM sr_cloud.parts WHERE name='_head'",
+        `UPDATE sr_cloud.state SET used=used+$1 WHERE id=1 AND last_nonce=$2
+         AND active AND expires>clock_timestamp() AND budget-used >= $1
+         AND budget=$3 AND extract(epoch FROM expires)=$4::numeric
+         RETURNING (SELECT encode(payload,'base64') FROM sr_cloud.parts
+                    WHERE name='_head' AND octet_length(payload)<=65536) payload`,
+        [overheadLimit, String(stamp), state.ceiling, state.term],
       );
-      old = JSON.parse(td.decode(await unseal(aes, "_head", head.payload)));
+      insist(head, "budget");
+      insist(typeof head.payload === "string", "size");
+      overhead += head.payload.length;
+      old = JSON.parse(
+        td.decode(await unseal(aes, "_head", from64(head.payload))),
+      );
       insist(
         old.root === state.root && old.shape === meta.shape &&
           old.data.flyway_schema_history === meta.data.flyway_schema_history,
@@ -232,12 +264,19 @@ async function collect(src, dest, state, aes, started, stamp, keys) {
     meta.parts = old?.parts || {};
     const changed = tables.filter((t) => !old || old.data[t] !== meta.data[t]);
     const ai = changed.includes("ai_jobs");
-    const cap = state.counter ? (ai ? 1048576 : 262144) : 6291456;
-    if (state.counter) {
+    const cap = !state.counter
+      ? 6291456
+      : ai
+      ? 1048576
+      : changed.length
+      ? 262144
+      : 0;
+    if (state.counter && cap) {
       const step = await dest.unsafe(
         `UPDATE sr_cloud.state SET used=used+$1 WHERE id=1
-        AND last_nonce=$2 AND active AND expires>clock_timestamp() AND budget-used >= $1 RETURNING id`,
-        [cap + 98304, String(stamp)],
+        AND last_nonce=$2 AND active AND expires>clock_timestamp() AND budget-used >= $1
+        AND budget=$3 AND extract(epoch FROM expires)=$4::numeric RETURNING id`,
+        [cap, String(stamp), state.ceiling, state.term],
       );
       insist(step.length === 1, "budget");
     }
@@ -250,6 +289,7 @@ async function collect(src, dest, state, aes, started, stamp, keys) {
     }));
     meta.jobs = old?.jobs || {};
     if (ai) {
+      overhead += 8192; // at most 64 bucket digests and their protocol envelopes
       const bucket = "get_byte(sha256(uuid_send(r.id)),0)%64";
       const buckets = await tx.unsafe(
         "SELECT b,encode(sha256(string_agg(h,''::bytea ORDER BY h)),'hex') h FROM (SELECT " +
@@ -286,12 +326,22 @@ async function collect(src, dest, state, aes, started, stamp, keys) {
     if (chunksToCopy.length) {
       const estimate = chunksToCopy.map(({ table: t, filter }) =>
         "SELECT COALESCE(sum(2*octet_length(r::text)-octet_length(translate(r::text,E'\\t\\n\\r\\b\\f\\013',''))+2*(SELECT relnatts FROM pg_class WHERE oid='" +
-        schema + t + "'::regclass)),0) n FROM " + schema + t + " r" + filter
+        schema + t + "'::regclass)),0) n,count(*) k," +
+        "(SELECT relnatts FROM pg_class WHERE oid='" + schema + t +
+        "'::regclass) w FROM " + schema + t + " r" + filter
       ).join(" UNION ALL ");
       const [size] = await tx.unsafe(
-        "SELECT sum(n)::text n FROM (" + estimate + ") v",
+        "SELECT sum(n)::text n,sum(1024+96*w+k*(7+4*w))::text frames FROM (" +
+          estimate + ") v",
       );
       insist(Number(size.n) <= cap, "transfer");
+      // Narrow multi-row tables can cost more in PostgreSQL framing than
+      // their COPY body. Reject an over-reservation before fetching any rows.
+      overhead += Number(size.frames);
+      insist(
+        !state.counter || Number(size.n) + overhead <= cap + overheadLimit,
+        "transfer",
+      );
     }
     let transferred = 0;
     for (const { name: t, table, filter } of chunksToCopy) {
@@ -327,6 +377,10 @@ async function collect(src, dest, state, aes, started, stamp, keys) {
       insist(performance.now() - started < 39500, "deadline");
     }
     insist(
+      !state.counter || transferred + overhead <= cap + overheadLimit,
+      "transfer",
+    );
+    insist(
       sum(meta.sizes) <= limit && Object.keys(meta.parts).length === 180,
       "size",
     );
@@ -345,6 +399,9 @@ async function collect(src, dest, state, aes, started, stamp, keys) {
       transferred,
       inventory,
       cap,
+      overhead: ai || changed.length > 4 || transferred > 16384
+        ? Math.max(overheadLimit, overhead)
+        : overhead,
       changedTables: changed.length,
     };
   });
@@ -354,7 +411,8 @@ async function write(dest, state, oldHash, now, stamp, mac, started) {
     const [s] = await tx.unsafe(gate + " FOR UPDATE NOWAIT");
     insist(
       s?.active && s.fresh && Number(s.nonce) === stamp &&
-        s.pin === state.pin && s.root === state.root,
+        s.pin === state.pin && s.root === state.root &&
+        s.ceiling === state.ceiling && s.term === state.term,
       "superseded",
     );
     const [before] = await tx.unsafe(invSql);
@@ -379,7 +437,7 @@ async function write(dest, state, oldHash, now, stamp, mac, started) {
     insist(inv.hash === (now.inventory ?? oldHash), "conflict");
     const pin = await rootPin(mac, now.root, inv.hash, now.ms);
     const refund = state.counter && now.changes.length
-      ? now.cap - now.transferred
+      ? now.cap - now.transferred + overheadLimit - now.overhead
       : 0;
     insist(performance.now() - started < 45000, "deadline");
     const ok = await tx.unsafe(
