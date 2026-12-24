@@ -47,8 +47,16 @@ sequenceDiagram
 2. 변경 시 96 KiB를 추가로 확보한 뒤 목록을 받는다. 시퀀스만 바뀌면 표 전송분을 예약하지 않는다. 표가 바뀌면 일반 256 KiB, AI 작업 포함 시 1 MiB를 더 확보한다. 값과 행 개수, 열 수로 PG 응답 비용을 추산해 예약분을 넘을 큰 묶음은 행을 읽기 전에 거절한다.
 3. 작은 변경은 성공한 커밋에서만 기본액 외에 지문·목록의 길이, COPY 원문, 행별 메시지·열 정보 및 여유 8 KiB를 계산해 미사용분을 돌려준다. AI 작업, 4개 표 초과, COPY 16 KiB 초과는 추가 고정액 96 KiB 이상을 유지한다. 실패한 예약은 환급하지 않는다. 갱신 시점이나 총한도가 달라지면 이전 작업의 정산을 막는다.
 4. B의 기존 갱신 함수에는 [경계 처리](cloud-renew-guard.sql)를 한 트랜잭션으로 한 번 적용한다. 자동 갱신이 켜진 상태에서 만료까지 최대 4초 남으면 기존 만료 시각까지 기다린 뒤 조건을 재검사한다. 현재 할당을 일찍 교체하지 않는다. 대기가 더 길거나 작업이 오래 걸리면 여전히 만료를 넘길 수 있다. 적용 전후 본문 해시와 실행 권한을 검증한다. 원복은 같은 파일 직전 같은 트랜잭션에서 `SET LOCAL sr.renew_guard='restore'`를 실행한다. 함수 코드는 직전 정상 배포본으로 되돌릴 수 있다. 예약을 다시 만들거나 잔액을 초기화하지 않는다.
-5. [읽기 전용 잔액 조회](cloud-budget.sql)를 현재 분 저장 후 실행한다. `covered`는 남은 기본액과 AI 최대 한 건의 추가 예약 여유만 의미한다. `ai-risk`, `normal-risk`, `base-risk` 순서로 여유가 줄어든다. `ticksLeft`는 만료 전 분 경계 수의 상한이다. 갱신 직전 대기한 한 건은 다음 창에 배정될 수 있다. 실제 저장 공백은 [24시간 조회](cloud-audit.sql)에서 따로 확인한다.
+5. [읽기 전용 잔액 조회](cloud-budget.sql)를 현재 분 저장 또는 계획 대기 확인 후 실행한다. `covered`는 남은 기본액과 AI 최대 한 건의 추가 예약 여유만 의미한다. `ai-risk`, `normal-risk`, `base-risk` 순서로 여유가 줄어든다. `ticksLeft`는 만료 전 분 경계 수의 상한이다. 갱신 직전 대기한 한 건은 다음 창에 배정될 수 있다. 실제 저장 공백은 [24시간 조회](cloud-audit.sql)에서 따로 확인한다.
 6. 같은 창에서 완료된 두 표본의 `used` 차이에서 저장 횟수 차이 × 16,384를 빼면 기본액 외 차감량을 얻는다. 실패분도 포함된다. 각 표본이 완전한지 확인하고 중간에 정책이 바뀌었거나 갱신 횟수가 건너뛰면 비교를 보류한다. 32 MiB 자동 갱신 후 연속한 두 창의 `budget` 차이는 앞 창의 전체 차감량이다. 갱신마다 누적 사용량에 같은 32 MiB를 더하는 성질을 쓴다. 최초 64 MiB 구간에는 이 공식을 쓰지 않는다.
+
+### 변경이 집중될 때의 저장 간격
+
+외부 경보를 먼저 조정하고 기존 예약이 정상인 B에서 [적응형 예약](cloud-pacing.sql)을 `BEGIN`과 `COMMIT` 사이에 한 번 적용한다. 권한과 원본 함수 본문 해시가 다르면 중단한다. 직전 버전 복귀는 같은 파일 직전 같은 트랜잭션에서 `SET LOCAL sr.pace_guard='restore'`를 실행한다. 이후 실제 매분 저장을 확인하고 경고를 기존 주기 1분과 유예 1분으로 되돌린다.
+
+- Cron은 매분 관측한다. 직전 저장이 HTTP 204, 성공 시각, 요청 시각와 일치하고 사본 나이가 150초 미만인 경우에만 연속 두 번까지 발송을 기다린다. 대기 중에는 기존 사본과 HTTP 기록을 유지하고 성공 신호를 보내지 않는다. 실패나 관측 공백 뒤에는 기존 중지·만료·예산 제한 내에서 다음 분에 재시도한다.
+- 만료 전 남은 분(현재 포함)에 대해 보통 변경 한 번에 60 KiB, 큰 AI 변경의 예약 여유 1,163,264바이트를 잡는다. 매분 가능하면 1분, 격분이면 2분, 그 외에는 3분 간격을 쓴다. 직전 변경이 없고 3분 간격 예산이 확보되면 매분 확인한다. 현재 64 MiB 구간과 이후 매일 32 MiB 구간 모두 같은 산식이다. 잔액이나 한도를 늘리지 않는다.
+- `pacedAiMargin`은 이후 3분마다 60 KiB를 차감하고 큰 AI 한 번을 예약할 때의 잔액이다. 음수이면 잔여 부하를 재평가한다. `covered`라도 이 값과 실제 공백을 확인한다. `CLOUD_PACED_DAY`는 같은 SQL로 1,440분을 계산한다. 반복된 변경은 같은 표의 마지막 상태에 합쳐진다고 가정한다. 여러 표가 커지거나 한 번에 100 KiB씩 계속 바뀌면 3분마다 보내도 고갈될 수 있다. 대기 구간에 발생하고 사라진 중간 상태는 복원할 수 없다.
 
 `bash ops/standby/test-cloud.sh --service`의 CLOUD_METER는 격리된 PG17 두 대의 응답을 합산한다. 인증과 프로토콜을 포함하며 TLS와 TCP/IP, 요청, 공급자 청구량은 제외한다. CLOUD_DAY는 이 실측 비용으로 분당 한 건씩 1,440분을 계산한다. 112분 단위로 조용한 85분 후 작은 변경 10건이 몰리는 합성 사례와 큰 AI 변경, 과부하를 분리한다. 전체 날짜의 실제 저장 성공을 입증하는 검사는 아니다. CLOUD_RESERVE의 부족 직후 재시도는 시험 실행기가 직접 호출한다. 실제 예약에는 다음 갱신까지 보류하는 조건이 있다.
 
@@ -82,7 +90,8 @@ SELECT count(*) AS minutes_seen, 1440-count(*) AS missing_minutes,
        min(checked_at) AS first_seen, max(checked_at) AS last_seen,
        max(greatest(age_ms,prior_age_ms)) AS worst_ms,
        max(runs)-min(runs) AS commits_between_samples,
-       count(*) FILTER (WHERE outcome<>'queued') AS held_or_failed,
+       count(*) FILTER (WHERE outcome='paced') AS paced_minutes,
+       count(*) FILTER (WHERE outcome NOT IN ('queued','paced')) AS held_or_failed,
        count(*) FILTER (WHERE timed_out OR last_http IS DISTINCT FROM 204) AS transport_unknown_or_failed,
        count(*) FILTER (WHERE level='missing' OR prior_age_ms IS NULL) AS unknown,
        count(*) FILTER (WHERE level='breach' OR prior_age_ms>300000) AS breaches
@@ -93,9 +102,9 @@ FROM observations;
 
 ### 서버 관측과 외부 경보
 
-서울 대기 DB에서 매분 커밋이 끝난 뒤 [읽기 전용 관측 SQL](cloud-audit.sql)을 실행한다. 현재 분을 제외한 1,440분과 현재 저장이 모두 확인되어야 한다. 각 분의 HTTP 결과와 저장 번호는 직전 작업을 나타낸다. `tailOk`는 마지막 분과 조회 시점 사이의 저장이 이어졌는지 확인한다. `maxMs`와 `tailMaxMs` 둘 중 큰 값으로 최신성을 판단한다. `breach`는 300초 초과, `unconfirmed`는 미관측·누락·미확정, `review`는 예산 미갱신·응답 이상·120초 이상 지연 등 검토 사유, `ok`는 서버 관측 통과다. 갱신 횟수와 갱신 뒤 정상 저장도 확인한다. 진행 중인 호출은 저장이 끝난 뒤 다시 확인한다.
+서울 대기 DB에서 해당 분 처리가 끝난 뒤 [읽기 전용 관측 SQL](cloud-audit.sql)을 실행한다. 현재 분을 제외한 1,440분과 현재 분까지 확인한다. `pacedMinutes`는 계획 대기 횟수다. `tailPaced`는 `tailOk`와 잔액 조회의 `complete`가 모두 참일 때만 인정한다. 각 분의 HTTP 결과와 저장 번호는 직전 작업을 나타낸다. `tailOk`는 마지막 분과 조회 시점 사이의 저장이 이어졌는지 확인한다. `maxMs`와 `tailMaxMs` 둘 중 큰 값으로 최신성을 판단한다. `breach`는 300초 초과, `unconfirmed`는 미관측·누락·미확정, `review`는 예산 미갱신·응답 이상·120초 이상 지연 등 검토 사유, `ok`는 서버 관측 통과다. 계획 대기도 기존 120초 내부 관측 기준을 유지하므로 `review`가 나올 수 있다. 갱신 횟수와 갱신 뒤 정상 저장도 확인한다. 진행 중인 호출은 저장이 끝난 뒤 다시 확인한다.
 
-동의한 운영자만 [Healthchecks 무료 플랜](https://healthchecks.io/pricing/)에 분당 1회 체크를 두 개 만든다. 경고의 유예 시간은 1분, 긴급은 3분이다. [상태 변경](https://healthchecks.io/docs/configuring_checks/) 시 본인 이메일로 장애·복구를 알리고 반복 알림을 끈다. 실제 발송에는 수신처의 처리 지연이 더해진다. 별도 시험 체크에서 성공 신호를 한 번 전송한 뒤 신호를 끊고 장애 1회, 다시 보내 복구 1회를 확인한다. 실제 사본 예약은 중단하지 않는다.
+동의한 운영자만 [Healthchecks 무료 플랜](https://healthchecks.io/pricing/)에 두 체크를 둔다. 경고는 OnCalendar `*-*-* *:*:30` UTC와 유예 3분을 사용한다. 분 초반에 도착하면 약 3분 30초 뒤 경고한다. 도착 시각에 따라 약 3~4분 사이에서 달라진다. 긴급은 기존 Simple 1분과 유예 3분을 유지한다. [상태 변경](https://healthchecks.io/docs/configuring_checks/) 시 본인 이메일로 장애·복구를 알리고 반복 알림을 끈다. 실제 발송에는 수신처의 처리 지연이 더해진다. 별도 시험 체크에서 성공 신호를 한 번 전송한 뒤 신호를 끊고 장애 1회, 다시 보내 복구 1회를 확인한다. 실제 사본 예약은 중단하지 않는다.
 
 B의 [Edge 비밀 저장소](https://supabase.com/docs/guides/functions/secrets)에 두 체크의 개별 UUID만 경고,긴급 순서로 쉼표 하나로 이어 `ONEUL_CLOUD_CHECKS`에 보관한다. URL·관리 키·공백은 넣지 않는다. 미설정 시 전송하지 않는다. 요청은 저장 성공 후에만 각 [고정 목적지](https://healthchecks.io/docs/http_api/)로 본문 없이 1회 보낸다. 호출 시각과 송신 IP 등 통신 정보가 남는다. 키·경로·응답은 로그에 남기지 않는다. 첫 수신과 연속 갱신을 모두 확인해야 한다. 오류는 별도 경고로 기록하고 이미 확정된 DB 커밋을 재시도하지 않는다. 해제 시 먼저 해당 감시를 일시 중지하고 전용 설정만 제거한다. 체크 주소가 노출되면 해당 체크를 교체한다.
 

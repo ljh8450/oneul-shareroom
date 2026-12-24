@@ -248,6 +248,10 @@ def _window(db, fixture_state, tick, policy, stop):
     print('CLOUD_AUDIT_CHECK', json.dumps(test_cloud_audit.audit(db, fixture_state)), flush=True)
     import test_cloud_budget
     print('CLOUD_BUDGET_CHECK', json.dumps(test_cloud_budget.check_budget(db, fixture_state)), flush=True)
+    import test_cloud_pacing
+    print('CLOUD_PACING_CHECK', json.dumps(test_cloud_pacing.check_pacing(db, fixture_state, tick)), flush=True)
+    import test_paced_day
+    print('CLOUD_PACED_DAY', json.dumps(test_paced_day.check_day(db)), flush=True)
     db.execute(stop, prepare=False)
     frozen = db.execute("SELECT * FROM sr_cloud_clock.samples ORDER BY minute_slot").fetchall()
     tick('stopped')

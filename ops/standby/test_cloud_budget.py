@@ -31,6 +31,22 @@ def check_budget(db, fixture_state):
         db.execute('UPDATE sr_cloud_clock.status SET renew_at=%s', (end,))
         fixture_state('expires=(SELECT renew_at FROM sr_cloud_clock.status)')
 
+    def wait(minutes):
+        db.execute("""
+            UPDATE sr_cloud_clock.status SET outcome='paced',
+                queued_at=timestamptz '2026-11-01 05:59:00+00' - %s * interval '1 minute'
+        """, (minutes,))
+        fixture_state("""
+            snapshot=(SELECT queued_at+interval '1 second' FROM sr_cloud_clock.status),
+            last_ok=(SELECT queued_at+interval '2 seconds' FROM sr_cloud_clock.status),
+            last_nonce=(SELECT floor(extract(epoch FROM queued_at)) FROM sr_cloud_clock.status)
+        """)
+        db.execute("""
+            UPDATE sr_cloud_clock.samples m SET outcome='paced',request_id=c.request_id,
+                runs=s.runs,snapshot=s.snapshot,age_ms=ceil(extract(epoch FROM m.checked_at-s.snapshot)*1000)
+            FROM sr_cloud_clock.status c JOIN sr_cloud.state s USING(id)
+        """)
+
     with db.transaction(force_rollback=True):
         _check(db.execute(QUERY).fetchone()[0]['complete'] is False, 'unsettled')
         db.execute("SET LOCAL TIME ZONE 'America/New_York'")
@@ -61,8 +77,47 @@ def check_budget(db, fixture_state):
                        windows=1, dailyBytes=33554432, budget=41943040, used=8388608,
                        runs=201, bytesLeft=33554432, complete=True, renewalReady=True,
                        renewed=True, ticksLeft=3, baseBytes=49152, baseMargin=33505280,
-                       oneNormalMargin=33144832, oneAiMargin=32358400)
-        _check(len(point) == 18, 'fields')
+                       oneNormalMargin=33144832, oneAiMargin=32358400, tailPaced=False,
+                       pacedWrites=1, pacedBytes=61440, pacedAiMargin=32329728, pacedAiCovered=True)
+        _check(len(point) == 23, 'fields')
+        # The same successful response may witness either of two planned
+        # waits. No new run, snapshot, nonce or debit is attributed to them.
+        for minutes in (1, 2):
+            with db.transaction(force_rollback=True):
+                wait(minutes)
+                expect('covered', tailPaced=True, complete=True, bytesLeft=33554432,
+                       runs=201, ticksLeft=3, pacedWrites=1, pacedAiCovered=True)
+        with db.transaction(force_rollback=True):
+            wait(3)
+            expect('unconfirmed', tailPaced=False, complete=False, pacedAiCovered=None)
+        invalid = [
+            ('samples', "outcome='queued'"), ('samples', 'last_http=NULL'),
+            ('samples', 'last_http=503'), ('samples', 'timed_out=true'),
+            ('samples', 'timed_out=NULL'), ('samples', 'request_id=request_id-1'),
+            ('samples', 'consecutive=1'), ('samples', 'runs=runs-1'),
+            ('samples', "snapshot=snapshot-interval '1 ms'"), ('samples', 'age_ms=age_ms+1'),
+            ('status', "outcome='queued'"), ('state', 'last_nonce=last_nonce-1'),
+            ('state', "last_ok='2026-11-01 05:59:05+00'"),
+        ]
+        with db.transaction(force_rollback=True):
+            wait(2)
+            for table, setting in invalid:
+                with db.transaction(force_rollback=True):
+                    if table == 'state':
+                        fixture_state(setting)
+                    else:
+                        db.execute('UPDATE sr_cloud_clock.' + table + ' SET ' + setting)
+                    expect('unconfirmed', tailPaced=False, complete=False,
+                           pacedWrites=None, pacedBytes=None, pacedAiMargin=None, pacedAiCovered=None)
+            # Delay at sample creation is distinct from the later query time.
+            for delay, ok in [('35 seconds', True), ('36 seconds', False)]:
+                with db.transaction(force_rollback=True):
+                    db.execute("UPDATE sr_cloud_clock.samples SET checked_at=checked_at+%s::interval, "
+                               "age_ms=age_ms+extract(epoch FROM %s::interval)*1000", (delay,delay))
+                    db.execute("UPDATE sr_cloud_clock.status SET last_tick=last_tick+%s::interval", (delay,))
+                    later = query.replace('05:59:30+00', '05:59:45+00')
+                    (result,), = db.execute(later).fetchall()
+                    _check(result['tailPaced'] is ok and result['complete'] is ok, 'pace-age')
         with db.transaction(force_rollback=True):
             db.execute("UPDATE sr_cloud_clock.status SET windows=0")
             fixture_state("budget=67108864")
@@ -72,10 +127,18 @@ def check_budget(db, fixture_state):
             expiry('2026-11-01 06:00:00+00')
             fixture_state('used=budget')
             expect('due', ticksLeft=0, baseBytes=0, baseMargin=0,
-                   oneNormalMargin=None, oneAiMargin=None)
+                   oneNormalMargin=None, oneAiMargin=None, pacedWrites=0, pacedBytes=0,
+                   pacedAiMargin=None, pacedAiCovered=None)
         with db.transaction(force_rollback=True):
             expiry('2026-11-02 05:59:00.000001+00')
-            expect('covered', ticksLeft=1440, baseBytes=23592960, baseMargin=9961472)
+            expect('covered', ticksLeft=1440, baseBytes=23592960, baseMargin=9961472,
+                   pacedWrites=480, pacedBytes=29491200, pacedAiMargin=2899968, pacedAiCovered=True)
+        with db.transaction(force_rollback=True):
+            expiry('2026-11-01 06:04:00+00')
+            for diff in (-1,0,1):
+                fixture_state('used=budget-' + str(2*61440+1163264+diff))
+                expect('covered', ticksLeft=4, pacedWrites=2, pacedBytes=122880,
+                       pacedAiMargin=diff, pacedAiCovered=diff >= 0)
         with db.transaction(force_rollback=True):
             expiry('2026-11-01 05:59:30+00')
             expect('expired', renewalReady=False, renewed=False, ticksLeft=None)
@@ -115,5 +178,6 @@ def check_budget(db, fixture_state):
             db.execute("DELETE FROM sr_cloud_clock.status")
             expect('unconfirmed', complete=False, renewalReady=False, ticksLeft=None)
         _check(expect('covered') == point, 'restore')
-    return dict(thresholds=9, ticks=[0, 1, 3, 1440], renewal=True, dst=True,
+    return dict(thresholds=9, ticks=[0, 1, 3, 4, 1440], renewal=True, dst=True,
+                pacedWaits=2, invalidWaits=len(invalid)+2, aiBoundaries=3,
                 incomplete=True, rollback=True)

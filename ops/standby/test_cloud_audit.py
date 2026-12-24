@@ -60,13 +60,15 @@ def audit(db, fixture_state):
         """)
         baseline = expect('ok', minutes=1440, missing=0, bad=0, unknown=0, jumps=0,
                           firstRun=2880, lastRun=4319, runs=4321, maxMs=61000,
+                          pacedMinutes=0, tailPaced=False,
                           tailOk=True, ageMs=29000, tailMaxMs=61000, renewed=True,
                           active=True, endUtc='2026-11-01T06:15Z', bytesLeft=33554432)
         _check(set(baseline) == {
             'verdict', 'endUtc', 'minutes', 'missing', 'unknown', 'bad', 'jumps',
             'missingOrDuplicateRequests', 'maxMs', 'ge120s', 'ge240s', 'gt300s',
             'firstRun', 'lastRun', 'tailOk', 'tailMaxMs', 'ageMs', 'runs', 'failed',
-            'dispatchErrors', 'active', 'renewals', 'renewed', 'bytesLeft'
+            'dispatchErrors', 'active', 'renewals', 'renewed', 'bytesLeft',
+            'pacedMinutes', 'tailPaced'
         }, 'public-fields')
         # Full ring contains 2879 earlier minutes, plus one open minute.
         with db.transaction(force_rollback=True):
@@ -136,6 +138,109 @@ def audit(db, fixture_state):
         with db.transaction(force_rollback=True):
             db.execute("DELETE FROM sr_cloud_clock.status")
             expect('unconfirmed', active=False, renewed=False, tailOk=False)
+        # One committed response is observed three times across two planned
+        # holds. A new commit and request must follow the next queued tick.
+        with db.transaction(force_rollback=True):
+            db.execute("""
+                UPDATE sr_cloud_clock.samples SET
+                    outcome=CASE WHEN runs IN (4317,4318) THEN 'paced' ELSE 'queued' END,
+                    request_id=4417,runs=4317,snapshot='2026-11-01 06:11:01+00',
+                    age_ms=59500+(runs-4317)*60000,
+                    level=CASE WHEN runs=4319 THEN 'warning' ELSE 'ok' END
+                WHERE runs BETWEEN 4317 AND 4319
+            """)
+            db.execute("""
+                UPDATE sr_cloud_clock.samples SET runs=4318,request_id=4418,prior_age_ms=181000
+                WHERE runs=4320
+            """)
+            db.execute("UPDATE sr_cloud_clock.status SET request_id=4419")
+            fixture_state('runs=4319')
+            expect('review', minutes=1440, pacedMinutes=2, tailPaced=False, tailOk=True,
+                   bad=0, jumps=0, unknown=0, missingOrDuplicateRequests=0,
+                   ge120s=1, maxMs=179500, tailMaxMs=181000)
+            hold_cases = [
+                ('last_http=NULL', 'review', dict(bad=1)),
+                ('timed_out=true', 'review', dict(bad=1)),
+                ('request_id=4422', 'unconfirmed', dict(missingOrDuplicateRequests=2)),
+                ('runs=runs+1', 'review', dict(jumps=2)),
+                ("snapshot=snapshot+interval '1 second',age_ms=age_ms-1000",
+                 'review', dict(jumps=2)),
+                ('prior_age_ms=240000', 'review', dict(jumps=2, ge240s=1)),
+                ('prior_age_ms=300001', 'breach', dict(jumps=2, gt300s=1)),
+            ]
+            for setting, verdict, fields in hold_cases:
+                with db.transaction(force_rollback=True):
+                    db.execute('UPDATE sr_cloud_clock.samples SET ' + setting +
+                               " WHERE checked_at='2026-11-01 06:13:00.5+00'")
+                    expect(verdict, **fields)
+        # The first closed minute must not be allowed to hide a third hold.
+        with db.transaction(force_rollback=True):
+            db.execute("""
+                UPDATE sr_cloud_clock.samples
+                SET runs=2881,request_id=2981,snapshot=checked_at-
+                        (15+(runs-2878)*60)*interval '1 second',
+                    age_ms=15000+(runs-2878)*60000,
+                    level=CASE WHEN runs>=2880 THEN 'warning' ELSE 'ok' END,
+                    outcome=CASE WHEN runs<2881 THEN 'paced' ELSE 'queued' END
+                WHERE runs BETWEEN 2878 AND 2881
+            """)
+            expect('unconfirmed', pacedMinutes=1, unknown=1, jumps=0,
+                   missingOrDuplicateRequests=0)
+        # A current hold leaves the previous committed state untouched.
+        with db.transaction(force_rollback=True):
+            db.execute("UPDATE sr_cloud_clock.samples SET outcome='paced' WHERE runs=4320")
+            db.execute("""
+                UPDATE sr_cloud_clock.status SET outcome='paced', request_id=4420,
+                    queued_at='2026-11-01 06:14:00+00'
+            """)
+            fixture_state("""
+                runs=4320,snapshot='2026-11-01 06:14:01+00',last_ok='2026-11-01 06:14:02+00',
+                last_nonce=(SELECT floor(extract(epoch FROM queued_at)) FROM sr_cloud_clock.status)
+            """)
+            expect('ok', tailPaced=True, pacedMinutes=0, tailOk=True, ageMs=89000, active=True)
+            for field in ('runs=runs+1', "snapshot=snapshot+interval '1 second'",
+                          'prior_age_ms=1', 'last_nonce=last_nonce-1'):
+                with db.transaction(force_rollback=True):
+                    fixture_state(field)
+                    expect('unconfirmed', tailOk=False)
+            for field in ('request_id=4421', "queued_at='2026-11-01 06:13:00+00'", "outcome='queued'"):
+                with db.transaction(force_rollback=True):
+                    db.execute("UPDATE sr_cloud_clock.status SET " + field)
+                    expect('unconfirmed', tailOk=False)
+            with db.transaction(force_rollback=True):
+                db.execute("UPDATE sr_cloud_clock.samples SET last_http=503 WHERE runs=4320")
+                expect('unconfirmed', tailOk=False)
+            db.execute("UPDATE sr_cloud_clock.samples SET outcome='paced' WHERE runs=4319")
+            db.execute("""
+                UPDATE sr_cloud_clock.samples SET runs=4319, request_id=4419,
+                    snapshot='2026-11-01 06:13:01+00',age_ms=119500 WHERE runs=4320
+            """)
+            db.execute("""
+                UPDATE sr_cloud_clock.status SET request_id=4419,queued_at='2026-11-01 06:13:00+00'
+            """)
+            fixture_state("""
+                runs=4319,snapshot='2026-11-01 06:13:01+00',last_ok='2026-11-01 06:13:02+00',
+                last_nonce=(SELECT floor(extract(epoch FROM queued_at)) FROM sr_cloud_clock.status)
+            """)
+            expect('review', tailPaced=True, pacedMinutes=1, tailOk=True, active=True,
+                   jumps=0, missingOrDuplicateRequests=0, ageMs=149000)
+            # The recorded age at the decision boundary may include up to
+            # five seconds of sampling delay. Reading the result later is safe.
+            later = query.replace('06:15:30+00', '06:15:45+00')
+            for age, valid in [(155000, True), (155001, False)]:
+                with db.transaction(force_rollback=True):
+                    db.execute("""
+                        UPDATE sr_cloud_clock.samples
+                        SET checked_at=snapshot+%s*interval '1 ms',age_ms=%s,level='warning'
+                        WHERE checked_at='2026-11-01 06:15:00.5+00'
+                    """, (age, age))
+                    db.execute("UPDATE sr_cloud_clock.status SET last_tick='2026-11-01 06:15:37+00'")
+                    (result,), = db.execute(later).fetchall()
+                    _check(result['tailOk'] is valid and result['tailPaced']
+                           and result['verdict'] == ('review' if valid else 'unconfirmed'), 'paced-age')
+            db.execute("UPDATE sr_cloud_clock.samples SET outcome='paced' WHERE runs=4318")
+            expect('unconfirmed', tailPaced=True, tailOk=False)
         _check(expect('ok') == baseline, 'baseline-restored')
     return dict(minutes=1440, slots=4320, boundaries=6, sampleCases=len(cases),
-                tailCases=len(tail_cases), renewal=True, dst=True, sparse=True, rollback=True)
+                tailCases=len(tail_cases), renewal=True, dst=True, sparse=True, rollback=True,
+                pacedCases=len(hold_cases), pacedTail=True, pacedBoundary=True)
