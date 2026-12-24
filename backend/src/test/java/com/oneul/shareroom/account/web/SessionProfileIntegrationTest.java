@@ -1,16 +1,23 @@
 package com.oneul.shareroom.account.web;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import com.oneul.shareroom.account.application.AccountService;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
+import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -32,7 +39,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Testcontainers
 @DirtiesContext
-@SpringBootTest(properties = {"SHAREROOM_MASTER_EMAIL=master@example.org", "spring.session.jdbc.cleanup-cron=-"})
+@SpringBootTest(properties = {"SHAREROOM_MASTER_EMAIL=master@example.org", "spring.session.jdbc.cleanup-cron=-",
+        "spring.datasource.hikari.maximum-pool-size=4"})
 class SessionProfileIntegrationTest {
     @Container @ServiceConnection
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17.12")
@@ -44,6 +52,93 @@ class SessionProfileIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired TransactionTemplate business;
     @Autowired SessionRepository<?> sessions;
+
+    @Test
+    void groupClosesBeforeReadingAndNeverSharesLaterChecks() throws Exception {
+        db.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
+        UUID first = account().getAccountId(), last = account().getAccountId();
+        UUID deleted = account().getAccountId(), pending = account().getAccountId();
+        db.update("UPDATE accounts SET deleted_at = now() WHERE id = ?", deleted);
+        db.update("""
+                INSERT INTO account_deletion_ledger (account_id, identity_hash, request_id, deleted_at)
+                SELECT id, account_identity_hash(oidc_issuer, oidc_subject), gen_random_uuid(), now()
+                FROM accounts WHERE id = ?
+                """, pending);
+        var users = java.util.List.of(first, deleted, pending, UUID.randomUUID(), last);
+        var pool = db.getDataSource().unwrap(HikariDataSource.class);
+        long before = profileReads();
+        var results = new ArrayList<Future<Boolean>>();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            // Hold all slots until the 33rd caller needs its own connection.
+            try (var a = pool.getConnection(); var b = pool.getConnection();
+                 var c = pool.getConnection(); var d = pool.getConnection()) {
+                for (int i = 0; i < 40; i++) {
+                    var id = users.get(i % users.size());
+                    results.add(executor.submit(() -> accounts.isActive(id)));
+                }
+                var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (pool.getHikariPoolMXBean().getThreadsAwaitingConnection() < 2
+                        && System.nanoTime() < deadline) Thread.sleep(5);
+                assertThat(pool.getHikariPoolMXBean().getThreadsAwaitingConnection()).isGreaterThanOrEqualTo(2);
+            }
+            for (int i = 0; i < results.size(); i++) {
+                assertThat(results.get(i).get(10, TimeUnit.SECONDS)).isEqualTo(i % 5 == 0 || i % 5 == 4);
+            }
+        }
+        assertThat(profileReads() - before).isBetween(2L, 9L);
+        business.executeWithoutResult(status -> {
+            db.update("UPDATE accounts SET deleted_at = now() WHERE id = ?", first);
+            assertThat(accounts.isActive(first)).isFalse();
+            status.setRollbackOnly();
+        });
+        assertThat(accounts.isActive(first)).isTrue();
+        db.update("UPDATE accounts SET deleted_at = now() WHERE id = ?", first);
+        assertThat(accounts.isActive(first)).isFalse();
+        assertThat(accounts.isActive(last)).isTrue();
+    }
+
+    @Test
+    void failedAttributeWriteCannotCommitPartOfSessionCreationOrRotation() {
+        checkAtomicWrites(sessions);
+    }
+
+    private <S extends Session> void checkAtomicWrites(SessionRepository<S> repository) {
+        String tooLong = "x".repeat(201);
+        S broken = repository.createSession();
+        broken.setAttribute(tooLong, "rejected");
+        // Spring Session 4.1.2 handles attribute integrity errors internally.
+        // Verify the actual persisted state, including the parent session row.
+        repository.save(broken);
+        assertThat(db.queryForObject("SELECT count(*) FROM spring_session WHERE session_id = ?",
+                Long.class, broken.getId())).isZero();
+        assertThat(repository.findById(broken.getId())).isNull();
+
+        S valid = repository.createSession();
+        String originalId = valid.getId();
+        valid.setAttribute("payload", "a".repeat(1024));
+        valid.setMaxInactiveInterval(Duration.ofMinutes(8));
+        repository.save(valid);
+        S rotated = repository.findById(originalId);
+        String newId = rotated.changeSessionId();
+        rotated.setMaxInactiveInterval(Duration.ofMinutes(10));
+        rotated.setAttribute("payload", "b".repeat(1024));
+        rotated.setAttribute(tooLong, "rejected");
+        // The subsequent update of payload observes the aborted PostgreSQL transaction.
+        assertThatThrownBy(() -> repository.save(rotated)).isInstanceOf(DataAccessException.class)
+                .hasRootCauseInstanceOf(java.sql.SQLException.class);
+        assertThat(repository.findById(newId)).isNull();
+
+        S restored = repository.findById(originalId);
+        assertThat(restored.getMaxInactiveInterval()).isEqualTo(Duration.ofMinutes(8));
+        assertThat(restored.<String>getAttribute("payload")).isEqualTo("a".repeat(1024));
+        restored.setAttribute("payload", "c".repeat(1024));
+        String replacement = restored.changeSessionId();
+        repository.save(restored);
+        assertThat(repository.findById(originalId)).isNull();
+        assertThat(repository.findById(replacement).<String>getAttribute("payload")).isEqualTo("c".repeat(1024));
+        repository.deleteById(replacement);
+        assertThat(repository.findById(replacement)).isNull();
+    }
 
     @Test
     void sessionSaveAndRevocationRemainIndependentOfBusinessRollback() {

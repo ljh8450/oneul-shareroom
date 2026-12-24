@@ -94,7 +94,15 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, ch
       </ul>
       <CatalogMore catalog={catalog} />
     </>}
-    {editing && <UploadEditor source={editing.source} meetingId={meetingId} accountId={accountId}
+    {editing && <UploadEditor key={JSON.stringify([accountId, teamId, meetingId])}
+      source={editing.source} meetingId={meetingId} accountId={accountId}
+      reuseTeam={context.kind === 'meeting' && context.canSelect && context.canUpload && enabled && catalog.data
+        ? context.teamId : null} selected={catalog.data?.items ?? []}
+      onLinked={() => {
+        setEditing(null);
+        setNotice('기존 팀 파일 버전을 회차에 첨부했어요. 새 파일은 올리지 않았어요.');
+        catalog.reload();
+      }}
       verified={verified} checkSession={checkSession} close={() => setEditing(null)} onStale={catalog.reload}
       onSaved={file => {
         setEditing(null);
@@ -128,14 +136,17 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, ch
   </section>;
 }
 
-function UploadEditor({ source, meetingId, accountId, verified, checkSession, close, onSaved, onStale }: {
+function UploadEditor({ source, meetingId, accountId, verified, checkSession, close, onSaved, onStale,
+  reuseTeam, selected, onLinked }: {
   source: FileAsset | null; meetingId: string | null; accountId: string; verified: boolean; checkSession: () => void;
+  reuseTeam: string | null; selected: FileAsset[]; onLinked: () => void;
   close: () => void; onSaved: (file: FileAsset) => void; onStale: () => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [kind, setKind] = useState<FileKind>(source?.kind ?? 'ATTACHMENT');
   const [invalid, setInvalid] = useState('');
   const [stale, setStale] = useState('');
+  const [linkAttempt, setLinkAttempt] = useState(false);
   const action = useTeamAction(checkSession);
   const pending = useRef<string | null>(null);
   const kindId = useId();
@@ -143,7 +154,8 @@ function UploadEditor({ source, meetingId, accountId, verified, checkSession, cl
   const capture = kind === 'CAPTURE';
   return <form className="meeting-editor" aria-label={source ? '새 파일 버전' : '파일 첨부'} onSubmit={event => {
     event.preventDefault();
-    if (!file || stale) return;
+    if (!file || stale || !verified || action.busy) return;
+    setLinkAttempt(false);
     if (file.size === 0 || file.size > maxBytes) {
       setInvalid(file.size === 0 ? '내용이 있는 파일을 선택해 주세요.' : '첨부 파일은 10 MiB까지 올릴 수 있어요.');
       return;
@@ -180,6 +192,7 @@ function UploadEditor({ source, meetingId, accountId, verified, checkSession, cl
         <label htmlFor={kindId}>첨부 종류</label>
         <select id={kindId} value={kind} onChange={event => {
           setKind(event.target.value as FileKind);
+          setLinkAttempt(false);
           pending.current = null;
           action.setError(null);
         }}>
@@ -191,21 +204,68 @@ function UploadEditor({ source, meetingId, accountId, verified, checkSession, cl
       <input autoFocus id={filename} type="file" accept={capture ? '.png,.jpg,.jpeg' : '.pdf,.png,.jpg,.jpeg,.txt,.md,.csv,.json,.webp'}
         required onChange={event => {
           setFile(event.target.files?.[0] ?? null);
+          setLinkAttempt(false);
           setInvalid('');
           pending.current = null;
           action.setError(null);
         }} />
       <p className="team-meta">{capture ? 'PNG 또는 JPEG' : 'PDF, PNG, JPEG, WebP 또는 UTF-8 TXT·MD·CSV·JSON'} · 최대 10 MiB</p>
+      {!source && reuseTeam && meetingId && file && file.size > 0 && file.size <= maxBytes
+        && file.type && (!capture || ['image/jpeg', 'image/png'].includes(file.type))
+        && !stale && !action.error && <ReuseOptions
+          key={JSON.stringify([reuseTeam, kind, file.name, file.size, file.type])}
+          teamId={reuseTeam} file={file} kind={kind} selected={selected} checkSession={checkSession}
+          link={id => void action.run(async signal => {
+            setLinkAttempt(true);
+            try {
+              await selectFile(reuseTeam, meetingId, id, accountId, signal);
+              if (!signal.aborted) onLinked();
+            } catch (error) {
+              if (!signal.aborted && hasErrorStatus(error, 403, 404)) onStale();
+              throw error;
+            }
+          })} />}
       {invalid && <p className="team-message team-error" role="alert">{invalid}</p>}
       {stale && <p role="status">{stale}</p>}
       <div className="team-actions">
-        <button className="team-primary" disabled={!!stale}>{action.busy ? '업로드 중'
-          : action.error != null && isUncertainWrite(action.error) ? '다시 올리기' : '업로드'}</button>
+        <button className="team-primary" disabled={!!stale}>{action.busy ? (linkAttempt ? '연결 중' : '업로드 중')
+          : !linkAttempt && action.error != null && isUncertainWrite(action.error) ? '다시 올리기' : '업로드'}</button>
         <button type="button" className="team-secondary" onClick={close}>닫기</button>
       </div>
     </fieldset>
     <RequestError error={action.error} />
   </form>;
+}
+
+// Compare only visible catalog metadata. Selecting a local file sends no bytes or filename.
+function ReuseOptions({ teamId, file, kind, selected, checkSession, link }: {
+  teamId: string; file: File; kind: FileKind; selected: FileAsset[];
+  checkSession: () => void; link: (id: string) => void;
+}) {
+  const read = useCallback((cursor: string | null, signal: AbortSignal) =>
+    getLatestTeamFiles(teamId, cursor, signal), [teamId]);
+  const catalog = useCatalog(read, true, checkSession);
+  if (catalog.error || catalog.more.error) return <p role="status" className="team-meta">
+    팀 파일을 확인하지 못했어요. 회차 목록과 접근 권한을 확인해 주세요.
+  </p>;
+  if (!catalog.data || catalog.checking) return <p role="status" className="team-meta">팀 파일 확인 중</p>;
+  const matches = catalog.data.items.filter(item => item.scope === 'MEETING' && item.meetingId && item.latest && item.canManage
+    && item.kind === kind && item.contentType === file.type && item.name === file.name && item.size === file.size
+    && !selected.some(current => current.id === item.id));
+  if (!matches.length && !catalog.data.nextCursor) return null;
+  return <div className="file-reuse">
+    {matches.length > 0 && <>
+      <strong role="status">이름과 크기가 같은 팀 파일이 있어요</strong>
+      <p className="team-meta">내용은 다를 수 있어요. 기존 버전을 연결하거나 아래에서 새 파일을 올리세요.</p>
+      <ul className="meeting-preparations">{matches.map(item => <li key={item.id}>
+        <strong>{item.name} · v{item.version}</strong>
+        <p className="team-meta">{fileSize.format(item.size)} B · <SeoulDate value={item.createdAt} /></p>
+        <button type="button" className="team-secondary" onClick={() => link(item.id)}>이 버전 연결</button>
+      </li>)}</ul>
+    </>}
+    {catalog.data.nextCursor && <button type="button" className="team-text-button" disabled={catalog.more.busy}
+      onClick={catalog.loadMore}>다음 팀 파일에서도 찾기</button>}
+  </div>;
 }
 
 function FilePicker({ teamId, meetingId, accountId, verified, checkSession, selected, close, onSaved }: {

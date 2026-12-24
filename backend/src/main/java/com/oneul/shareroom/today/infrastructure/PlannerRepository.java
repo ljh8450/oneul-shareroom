@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.oneul.shareroom.account.application.AccountService.Profile;
+import com.oneul.shareroom.account.infrastructure.SessionProfiles;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.today.domain.PlannerChanges.TaskPatch;
 import com.oneul.shareroom.today.domain.PlannerChanges.TaskPlan;
@@ -90,8 +92,8 @@ public class PlannerRepository {
 
     // Keep all four sections on one PostgreSQL statement snapshot. A capture can belong in
     // both task lists. Use UNION ALL so it appears in each, with the original sort keys.
-    private static final String DAY = """
-            WITH tasks AS (
+    private static final String DAY_SECTIONS = """
+            tasks AS (
                 %s
                 WHERE t.owner_id = :owner AND t.deleted_at IS NULL AND (
                     t.planned_date = :date OR (%s >= :start AND %s < :end)
@@ -116,37 +118,68 @@ public class PlannerRepository {
                 FROM personal_events
                 WHERE owner_id = :owner AND starts_at < :end AND (starts_at >= :start OR ends_at > :start)
             )
-            SELECT * FROM agenda ORDER BY section, (completed_at IS NOT NULL), created_at, id
             """.formatted(SELECT_PERSONAL_TASK, TASK_DUE, TASK_DUE, UNPLANNED + UNPLANNED_ORDER);
+    private static final String DAY_ORDER = "ORDER BY section, (completed_at IS NOT NULL), created_at, id";
+    private static final String DAY = "WITH " + DAY_SECTIONS + " SELECT * FROM agenda " + DAY_ORDER;
+    // No viewer produces zero rows. An empty day keeps its verified viewer. Attach
+    // the profile only to the first row, even for long schedules and task lists.
+    private static final String ENTRY = """
+            WITH viewer AS MATERIALIZED (%s), %s,
+            numbered AS (
+                SELECT agenda.*, row_number() OVER (%s) AS position
+                FROM viewer LEFT JOIN agenda ON true
+            )
+            SELECT viewer.*, numbered.* FROM numbered LEFT JOIN viewer ON numbered.position = 1
+            ORDER BY numbered.position
+            """.formatted(SessionProfiles.PROFILE_BY_OWNER, DAY_SECTIONS, DAY_ORDER);
 
     public record DayRows(List<TodayMeeting> meetings, List<PersonalTask> tasks, List<Event> events,
                           UnplannedPage unplanned) {}
 
-    public DayRows dayRows(UUID ownerId, LocalDate date, Timestamp start, Timestamp end,
-                           boolean includeOpenPreparations, boolean paged) {
-        return queries.sql(DAY).param("owner", ownerId).param("date", date)
+    public record Entry(Profile profile, DayRows day) {}
+
+    public Optional<Entry> entry(UUID ownerId, LocalDate date) {
+        return dayQuery(ENTRY, ownerId, date, true, true).query(rs -> {
+            if (!rs.next()) return Optional.empty();
+            var profile = SessionProfiles.readProfile(rs);
+            return Optional.of(new Entry(profile, readDay(rs, true, rs.getString("section") != null)));
+        });
+    }
+
+    public DayRows dayRows(UUID ownerId, LocalDate date, boolean includeOpenPreparations, boolean paged) {
+        return dayQuery(DAY, ownerId, date, includeOpenPreparations, paged)
+                .query(rs -> { return readDay(rs, paged, rs.next()); });
+    }
+
+    private JdbcClient.StatementSpec dayQuery(String sql, UUID ownerId, LocalDate date,
+                                               boolean includeOpenPreparations, boolean paged) {
+        Timestamp start = Timestamp.from(date.atStartOfDay(SEOUL).toInstant());
+        Timestamp end = Timestamp.from(date.plusDays(1).atStartOfDay(SEOUL).toInstant());
+        return queries.sql(sql).param("owner", ownerId).param("date", date)
                 .param("start", start).param("end", end).param("includeOpen", includeOpenPreparations)
-                .param("pageLimit", paged ? 21 : null, java.sql.Types.INTEGER)
-                .query(rs -> {
-                    var meetings = new ArrayList<TodayMeeting>();
-                    var tasks = new ArrayList<PersonalTask>();
-                    var events = new ArrayList<Event>();
-                    var waiting = new ArrayList<UnplannedRow>();
-                    while (rs.next()) {
-                        var created = rs.getTimestamp("created_at").toInstant();
-                        switch (rs.getString("section")) {
-                            case "task" -> tasks.add(personalTask(rs, 0));
-                            case "waiting" -> waiting.add(new UnplannedRow(personalTask(rs, 0), created));
-                            case "meeting" -> meetings.add(new TodayMeeting(rs.getObject("id", UUID.class),
-                                    rs.getObject("team_id", UUID.class), rs.getString("title"), created));
-                            case "event" -> events.add(new Event(rs.getObject("id", UUID.class), rs.getString("title"),
-                                    created, readTime(rs, "ends_at"), rs.getString("memo"), rs.getInt("version")));
-                            default -> throw new SQLException("Unexpected planner section");
-                        }
-                    }
-                    return new DayRows(meetings, tasks, events, paged ? page(waiting) :
-                            new UnplannedPage(waiting.stream().map(UnplannedRow::task).toList(), null));
-                });
+                .param("pageLimit", paged ? 21 : null, java.sql.Types.INTEGER);
+    }
+
+    private static DayRows readDay(ResultSet rs, boolean paged, boolean hasRow) throws SQLException {
+        var meetings = new ArrayList<TodayMeeting>();
+        var tasks = new ArrayList<PersonalTask>();
+        var events = new ArrayList<Event>();
+        var waiting = new ArrayList<UnplannedRow>();
+        while (hasRow) {
+            var created = rs.getTimestamp("created_at").toInstant();
+            switch (rs.getString("section")) {
+                case "task" -> tasks.add(personalTask(rs, 0));
+                case "waiting" -> waiting.add(new UnplannedRow(personalTask(rs, 0), created));
+                case "meeting" -> meetings.add(new TodayMeeting(rs.getObject("id", UUID.class),
+                        rs.getObject("team_id", UUID.class), rs.getString("title"), created));
+                case "event" -> events.add(new Event(rs.getObject("id", UUID.class), rs.getString("title"),
+                        created, readTime(rs, "ends_at"), rs.getString("memo"), rs.getInt("version")));
+                default -> throw new SQLException("Unexpected planner section");
+            }
+            hasRow = rs.next();
+        }
+        return new DayRows(meetings, tasks, events, paged ? page(waiting) :
+                new UnplannedPage(waiting.stream().map(UnplannedRow::task).toList(), null));
     }
 
     public UnplannedPage unplannedPage(UUID owner, String cursor) {

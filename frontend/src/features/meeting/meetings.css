@@ -129,6 +129,17 @@
   max-width: 100%;
 }
 
+.file-reuse {
+  min-width: 0;
+  padding: .85rem;
+  border: 1px solid var(--team-line);
+  border-radius: .75rem;
+  overflow-wrap: anywhere;
+}
+
+.file-reuse .meeting-preparations { margin-block: .5rem 0; }
+.file-reuse .team-secondary { margin-top: .5rem; }
+
 .draft-readonly {
   display: grid;
   gap: .7rem;

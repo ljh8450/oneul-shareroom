@@ -9,6 +9,7 @@ import com.oneul.shareroom.entitlement.application.TeamEntitlements;
 import com.oneul.shareroom.team.application.TeamService;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -95,14 +96,11 @@ public class AiSources {
     private List<Map<String, Object>> resolve(UUID actor, UUID team, UUID meeting, JsonNode input,
             boolean includeContents, boolean validateText) {
         var sources = new ArrayList<Map<String, Object>>();
-        for (UUID id : AiValues.ids(input, "sourceMaterialIds", 30)) {
-            var rows =
-                    db.queryForList(
-                            "SELECT id,title,url FROM visible_team_materials WHERE id=? AND team_id=?",
-                            id,
-                            team);
-            sources.add(one(rows));
-        }
+        var materials = AiValues.ids(input, "sourceMaterialIds", 30);
+        if (!materials.isEmpty())
+            appendSelected(sources, materials, db.queryForList(
+                    "SELECT id,title,url FROM visible_team_materials WHERE id=ANY(?) AND team_id=?",
+                    new SqlArrayValue("uuid", materials.toArray()), team));
         UUID publication = AiValues.id(input, "previousDecisionId");
         if (publication != null)
             sources.add(
@@ -118,15 +116,11 @@ public class AiSources {
                                     meeting,
                                     team,
                                     publication)));
-        for (UUID id : AiValues.ids(input, "feedbackIds", 100)) {
-            sources.add(
-                    one(
-                            db.queryForList(
-                                    "SELECT id,body,version FROM meeting_feedback WHERE id=? AND team_id=? AND meeting_id=?",
-                                    id,
-                                    team,
-                                    meeting)));
-        }
+        var feedback = AiValues.ids(input, "feedbackIds", 100);
+        if (!feedback.isEmpty())
+            appendSelected(sources, feedback, db.queryForList(
+                    "SELECT id,body,version FROM meeting_feedback WHERE id=ANY(?) AND team_id=? AND meeting_id=?",
+                    new SqlArrayValue("uuid", feedback.toArray()), team, meeting));
         long totalBytes = 0;
         for (UUID id : AiValues.ids(input, "assetIds", 12)) {
             String scope =
@@ -167,6 +161,20 @@ public class AiSources {
             sources.add(row);
         }
         return sources;
+    }
+
+    // PostgreSQL may return ANY matches in any order. The snapshot and the provider
+    // both need exactly one visible row per ID, in the user's selection order.
+    private static void appendSelected(List<Map<String, Object>> sources, List<UUID> ids,
+            List<Map<String, Object>> rows) {
+        if (rows.size() != ids.size()) throw new ApiFailure(DRAFT_SOURCE_UNAVAILABLE);
+        var byId = new HashMap<UUID, Map<String, Object>>();
+        for (var row : rows) byId.put((UUID) row.get("id"), row);
+        for (UUID id : ids) {
+            var row = byId.remove(id);
+            if (row == null) throw new ApiFailure(DRAFT_SOURCE_UNAVAILABLE);
+            sources.add(row);
+        }
     }
 
     static String attachmentText(byte[] bytes) {
