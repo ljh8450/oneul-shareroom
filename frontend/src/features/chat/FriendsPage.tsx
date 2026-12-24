@@ -11,33 +11,33 @@ import { refreshInbox } from '../notice/InboxBadge';
 import { ChatDock, readForViewer, Room } from './Chat';
 import { FriendCheer } from './FriendCheer';
 import { CheerIcon } from '../../shared/ui/CheerChoices';
+import type { Friend, FriendList } from './friendEntry';
 
-type Friend = { id: string; displayName: string; note: string | null; status: 'FRIEND' | 'RECEIVED' | 'SENT' };
 type Props = { accountId: string; checkSession: () => void };
 const phone = matchMedia('(max-width:767px)');
 const refreshMs = 12_000;
 type Contact = Pick<Friend, 'id' | 'displayName'>;
 
-// TeamWorkspace is keyed by account. Keep only names of accepted contacts for
-// one polling window. No notes, requests or chat data enter the preview.
-export function useRecentFriends(available: boolean) {
-  const [recent, setRecent] = useState<{ contacts: Contact[]; expires: number }>();
+// Retain only accepted contacts' names within one polling window. Key the
+// preview by viewer even during the render that replaces the previous account.
+export function useRecentFriends(viewer: string | undefined) {
+  const [recent, setRecent] = useState<{ viewer: string; contacts: Contact[]; expires: number }>();
   const remember = useCallback((items?: Friend[]) => {
     const contacts = items?.filter(p => p.status === 'FRIEND').map(({ id, displayName }) => ({ id, displayName }));
-    setRecent(contacts?.length ? { contacts, expires: Date.now() + refreshMs } : undefined);
-  }, []);
+    setRecent(viewer && contacts?.length ? { viewer, contacts, expires: Date.now() + refreshMs } : undefined);
+  }, [viewer]);
   useEffect(() => {
     if (!recent) return;
     const clear = () => setRecent(undefined);
-    if (!available || document.hidden) { clear(); return; }
+    if (viewer !== recent.viewer || document.hidden) { clear(); return; }
     const timer = window.setTimeout(clear, recent.expires - Date.now());
     document.addEventListener('visibilitychange', clear);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', clear);
     };
-  }, [available, recent]);
-  return { recent, remember };
+  }, [viewer, recent]);
+  return { recent: recent?.viewer === viewer ? recent : undefined, remember };
 }
 
 export function FriendsLoading() {
@@ -120,8 +120,8 @@ function AddFriend({ accountId, checkSession, close, sent, token }: Props & {
   </dialog>;
 }
 
-export function FriendsPage({ accountId, checkSession, verified, friends }: Props & {
-  verified: boolean; friends: ReturnType<typeof useRecentFriends>;
+export function FriendsPage({ accountId, checkSession, verified, friends, takeFriends }: Props & {
+  verified: boolean; friends: ReturnType<typeof useRecentFriends>; takeFriends: (id: string) => FriendList | undefined;
 }) {
   const [mobile, setMobile] = useState(phone.matches);
   const token = friendInvite();
@@ -142,8 +142,11 @@ export function FriendsPage({ accountId, checkSession, verified, friends }: Prop
   const [sentTo, setSentTo] = useState('');
   const [notice, notify] = useState('');
   const [tick, refresh] = useState(0);
-  const read = useCallback((signal: AbortSignal) => withTimeout(signal, 20_000, child =>
-    readForViewer<{ items: Friend[] }>('/api/friends', accountId, child)), [accountId]);
+  const read = useCallback((signal: AbortSignal) => {
+    const initial = takeFriends(accountId);
+    return initial ? Promise.resolve(initial) : withTimeout(signal, 20_000, child =>
+      readForViewer<FriendList>('/api/friends', accountId, child));
+  }, [accountId, takeFriends]);
   const query = usePageQuery(read, verified, checkSession, true, tick);
   const action = useTeamAction(checkSession);
   const { recent, remember } = friends;

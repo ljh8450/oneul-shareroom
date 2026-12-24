@@ -2,7 +2,8 @@ import { FieldAssistant } from './features/ai/FieldAssistant';
 import { MobileHelp } from './features/push/MobileHelp';
 import { BrandLogo } from './BrandLogo';
 import { MobileIcon } from './MobileIcon';
-import { FriendsLoading, FriendsPage, useRecentFriends } from './features/chat/FriendsPage';
+import { FriendsLoading, FriendsPage, type useRecentFriends } from './features/chat/FriendsPage';
+import type { FriendList } from './features/chat/friendEntry';
 import { friendsPath } from './teamEntry';
 import { lazy, Suspense, useContext, useEffect, useState, type MouseEvent } from 'react';
 import type { Account } from './shared/api/session';
@@ -85,8 +86,13 @@ function Invite({ token, account, checkSession }: {
   );
 }
 
-export function TeamWorkspace({ account, active, entry, logoutFailed, checkSession, signOut, accountDeleted }: {
+export function TeamWorkspace({ account, active, entry, logoutFailed, checkSession, signOut, accountDeleted,
+  friends, loadingFriends, takeFriends, prepareFriends }: {
   account: Account;
+  friends: ReturnType<typeof useRecentFriends>;
+  loadingFriends: boolean;
+  takeFriends: (id: string) => FriendList | undefined;
+  prepareFriends: (link: HTMLAnchorElement) => void;
   active: boolean;
   entry: ReturnType<typeof readTeamEntry>;
   logoutFailed: boolean;
@@ -96,7 +102,6 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
 }) {
   const device = useDevicePush(account.id, active, checkSession);
   const { navigating } = useContext(WorkspaceRefresh);
-  const friends = useRecentFriends(active || navigating);
   // The workspace is keyed by account. Keep this one return link out of URLs and browser storage.
   const [reminderReturn, setReminderReturn] = useState<string>();
   useEffect(() => {
@@ -148,7 +153,11 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
           <a href="/today" aria-current={entry.kind === 'today' ? 'page' : entry.kind === 'personal-reminder' ? 'location' : undefined}><MobileIcon name="today" />오늘</a>
           <a href="/teams" aria-current={entry.kind === 'list' ? 'page'
             : ['today', 'personal-reminder', 'inbox', 'notifications', 'profile', 'friends', 'support', 'operations'].includes(entry.kind) ? undefined : 'location'}><MobileIcon name="team" />팀</a>
-          <a href={friendsPath} aria-label="친구 채팅" aria-current={entry.kind === 'friends' ? 'page' : undefined}>
+          <a href={friendsPath} aria-label="친구 채팅" aria-current={entry.kind === 'friends' ? 'page' : undefined}
+            onPointerDown={e => {
+              if (active && entry.kind !== 'friends' && (friends.recent?.expires ?? 0) <= Date.now()
+                && e.isPrimary && e.button === 0 && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) prepareFriends(e.currentTarget);
+            }}>
             <MobileIcon name="chat" /><span>친구<span className="chat-nav-long"> 채팅</span></span>
           </a>
           <a href={inboxPath} aria-label="알림함" aria-describedby="inbox-unread"
@@ -184,8 +193,9 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {entry.kind === 'notifications' && <NotificationSettings device={device} active={active}
               reminderReturn={reminderReturn} checkSession={checkSession} />}
             {entry.kind === 'inbox' && <NoticeInbox accountId={account.id} active={active} checkSession={checkSession} />}
-            {entry.kind === 'friends' && (active || navigating) &&
-              <FriendsPage accountId={account.id} verified={active} checkSession={checkSession} friends={friends} />}
+            {entry.kind === 'friends' && (active || (navigating && !loadingFriends)) &&
+              <FriendsPage accountId={account.id} verified={active} checkSession={checkSession}
+                friends={friends} takeFriends={takeFriends} />}
             {entry.kind === 'support' && <SupportPage accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'operations' && <OperationsPage
               key={JSON.stringify([account.id, account.operator, account.aiUsage, account.incidentOperator, account.master])}

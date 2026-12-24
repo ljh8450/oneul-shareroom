@@ -4,12 +4,15 @@ import java.io.IOException;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.UUID;
 
 import com.oneul.shareroom.account.application.AccountService;
+import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.ApiRequest;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.auth.ApiSecurityErrors;
+import com.oneul.shareroom.chat.ChatService;
 import com.oneul.shareroom.push.application.PushSubscriptions;
 import com.oneul.shareroom.support.OperatorScope;
 import jakarta.servlet.http.HttpServletRequest;
@@ -64,34 +67,46 @@ class SessionController {
             errors.loginRequired(response);
             return null;
         }
-        return meResponse(user, profile.orElseThrow());
+        return privateData(currentAccount(user, profile.orElseThrow()));
+    }
+
+    @GetMapping("/friends/entry")
+    ResponseEntity<FriendEntry> friendEntry(@AuthenticationPrincipal AccountOidcUser user, HttpServletRequest request) {
+        var actor = ApiRequest.accountId(user);
+        var snapshot = request.getAttribute(AccountService.FriendEntry.class.getName());
+        var entry = snapshot instanceof AccountService.FriendEntry verified && actor.equals(verified.viewer())
+                ? verified : accountService.friendEntry(actor).orElseThrow(() -> new ApiFailure(ApiFailure.Reason.AUTH_REQUIRED));
+        var account = currentAccount(user, entry.profile());
+        return privateData(new FriendEntry(account, account.id(), entry.items()));
     }
 
     @PostMapping("/me/first-guide")
     ResponseEntity<Boolean> claimGuide(@AuthenticationPrincipal AccountOidcUser user) {
-        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
-                .body(accountService.claimGuide(ApiRequest.accountId(user)));
+        return privateData(accountService.claimGuide(ApiRequest.accountId(user)));
     }
 
     @PatchMapping("/me")
     ResponseEntity<Me> updateProfile(@AuthenticationPrincipal AccountOidcUser user, @RequestBody JsonNode body) {
         UUID id = ApiRequest.accountId(user);
         ApiRequest.requireObjectSize(body, 1);
-        return meResponse(user, accountService.updateDisplayName(id, ApiRequest.stringValue(body.path("displayName"))));
+        var profile = accountService.updateDisplayName(id, ApiRequest.stringValue(body.path("displayName")));
+        return privateData(currentAccount(user, profile));
     }
 
-    private ResponseEntity<Me> meResponse(AccountOidcUser user, AccountService.Profile profile) {
+    private Me currentAccount(AccountOidcUser user, AccountService.Profile profile) {
         boolean master = operators.isMaster(user);
-        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
-                .body(new Me(user.getAccountId(), profile.displayName(), profile.guidePending(),
-                        LocalDate.ofInstant(clock.instant(), SEOUL), SEOUL.getId(), profile.operator(),
-                        master, master || profile.aiReader(), profile.incidentOperator()));
+        return new Me(user.getAccountId(), profile.displayName(), profile.guidePending(),
+                LocalDate.ofInstant(clock.instant(), SEOUL), SEOUL.getId(), profile.operator(),
+                master, master || profile.aiReader(), profile.incidentOperator());
+    }
+
+    private static <T> ResponseEntity<T> privateData(T data) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).body(data);
     }
 
     @GetMapping("/csrf")
     ResponseEntity<Csrf> csrf(CsrfToken token) {
-        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
-                .body(new Csrf(token.getHeaderName(), token.getToken()));
+        return privateData(new Csrf(token.getHeaderName(), token.getToken()));
     }
 
     @PostMapping("/logout")
@@ -110,6 +125,8 @@ class SessionController {
 
     private record Me(UUID id, String displayName, boolean guidePending, LocalDate today, String timeZone, boolean operator, boolean master, boolean aiUsage, boolean incidentOperator) {
     }
+
+    private record FriendEntry(Me account, UUID viewer, List<ChatService.Friend> items) {}
 
     private record Csrf(String headerName, String token) {
     }

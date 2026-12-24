@@ -405,6 +405,26 @@ paths:
                   displayName: { type: string }
                   self: { type: boolean }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/friends/entry:
+    get:
+      tags: ["발표와 채팅"]
+      operationId: getFriendEntry
+      summary: "친구 화면 첫 진입 시 현재 계정과 친구 목록 조회"
+      description: "현재 세션의 계정, 수락된 친구와 주고받은 요청을 같은 시점에 조회한다. viewer는 account.id와 같다. 메모는 조회자 본인이 작성한 내용만 포함한다. 채팅을 열거나 읽음 상태를 변경하지 않는다."
+      responses:
+        "200":
+          description: "확인한 본인 계정과 친구 목록. 친구가 없으면 items는 빈 배열이다."
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/FriendList"
+                  - type: object
+                    required: [account]
+                    properties:
+                      account: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "500": { $ref: "#/components/responses/ServerError" }
   /api/friends:
     get:
       tags: ["발표와 채팅"]
@@ -416,20 +436,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [viewer, items]
-                properties:
-                  viewer: { type: string, format: uuid }
-                  items:
-                    type: array
-                    items:
-                      type: object
-                      required: [id, displayName, note, status]
-                      properties:
-                        id: { type: string, format: uuid, description: "친구 관계 ID" }
-                        displayName: { type: string }
-                        note: { type: [string, "null"], maxLength: 40, description: "본인에게만 보이는 메모" }
-                        status: { type: string, enum: [SENT, RECEIVED, FRIEND] }
+                $ref: "#/components/schemas/FriendList"
         "401": { $ref: "#/components/responses/Unauthenticated" }
     post:
       tags: ["발표와 채팅"]
@@ -8328,6 +8335,21 @@ components:
         currentVersion:
           type: integer
           minimum: 1
+    FriendList:
+      type: object
+      required: [viewer, items]
+      properties:
+        viewer: { type: string, format: uuid }
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, displayName, note, status]
+            properties:
+              id: { type: string, format: uuid, description: "친구 관계 ID" }
+              displayName: { type: string }
+              note: { type: [string, "null"], maxLength: 40, description: "본인에게만 보이는 메모" }
+              status: { type: string, enum: [SENT, RECEIVED, FRIEND] }
     Me:
       type: object
       additionalProperties: false

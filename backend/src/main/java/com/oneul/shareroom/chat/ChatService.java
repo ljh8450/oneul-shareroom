@@ -46,16 +46,8 @@ public class ChatService {
     }
 
     public Inbox friends(UUID actor) {
-        return new Inbox(actor, db.query("""
-                SELECT f.id, a.display_name, CASE WHEN f.sender = ? THEN f.sender_note ELSE f.recipient_note END,
-                       CASE WHEN f.accepted_at IS NOT NULL THEN 'FRIEND'
-                            WHEN f.sender = ? THEN 'SENT' ELSE 'RECEIVED' END
-                FROM friendships f
-                JOIN accounts a ON a.id = CASE WHEN f.sender = ? THEN f.recipient ELSE f.sender END
-                WHERE (f.sender = ? OR f.recipient = ?) AND f.ended_at IS NULL AND a.deleted_at IS NULL
-                ORDER BY f.created_at DESC, f.id
-                """, (rs, i) -> new Friend(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
-                rs.getString(4)), actor, actor, actor, actor, actor));
+        return new Inbox(actor, db.query(FriendListQuery.SELECT + FriendListQuery.ORDER,
+                (rs, i) -> FriendListQuery.read(rs), actor));
     }
 
     public record Invitation(String token, Instant expiresAt) {

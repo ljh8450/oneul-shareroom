@@ -1,11 +1,14 @@
 package com.oneul.shareroom.account.application;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import com.oneul.shareroom.account.domain.Account;
 import com.oneul.shareroom.account.infrastructure.AccountRepository;
+import com.oneul.shareroom.account.infrastructure.SessionProfiles;
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.chat.ChatService;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,17 +20,24 @@ import static com.oneul.shareroom.api.ApiRequest.requiredText;
 public class AccountService {
     private static final int DISPLAY_NAME_LIMIT = 80;
     private final AccountRepository accounts;
+    private final SessionProfiles profiles;
 
-    public AccountService(AccountRepository accounts) {
+    public AccountService(AccountRepository accounts, SessionProfiles profiles) {
         this.accounts = accounts;
+        this.profiles = profiles;
     }
 
     public record Profile(String displayName, boolean guidePending, boolean operator, boolean aiReader,
                           boolean incidentOperator) {}
 
     public Optional<Profile> profile(UUID accountId) {
-        return accounts.profile(accountId).map(row -> new Profile(row.getDisplayName(), row.isGuidePending(),
-                row.isOperator(), row.isAiReader(), row.isIncidentOperator()));
+        return profiles.profile(accountId);
+    }
+
+    public record FriendEntry(UUID viewer, Profile profile, List<ChatService.Friend> items) {}
+
+    public Optional<FriendEntry> friendEntry(UUID accountId) {
+        return profiles.friendEntry(accountId);
     }
 
     @Transactional

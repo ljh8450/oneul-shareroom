@@ -8,6 +8,7 @@ import { googleLoginPath } from './features/account/session';
 import { PlannerIntro } from './features/account/PlannerIntro';
 import { clearFriendInvite, captureInvite, clearInvite, clearTeamReturn, readTeamEntry, rememberTeamReturn, teamNavigation } from './teamEntry';
 import { TeamWorkspace } from './TeamWorkspace';
+import { useRecentFriends } from './features/chat/FriendsPage';
 import { rememberLoginAttempt, useSession } from './features/account/useSession';
 import { WorkspaceRefresh } from './shared/api/useTeamRequests';
 
@@ -19,12 +20,14 @@ const signedOutMessages = {
 };
 
 export function App() {
-  const { state, refresh, signOut, finishSession, workspaceRevision, checkingSession } = useSession();
+  const { state, refresh, signOut, finishSession, workspaceRevision, checkingSession, takeFriends, prepareFriends } = useSession();
   const isBusy = state.kind === 'checking' || state.kind === 'signing-out';
   const active = state.kind === 'signed-in';
   const account = 'account' in state ? state.account : undefined;
   const checkingWorkspace = state.kind === 'checking' && Boolean(account);
   const navigating = state.kind === 'checking' && !!state.navigating;
+  const friends = useRecentFriends(active || navigating ? account?.id : undefined);
+  const previewExpires = friends.recent?.expires ?? 0;
   const checkSession = useCallback(() => { void refresh(); }, [refresh]);
   const [entry, setEntry] = useState(readTeamEntry);
 
@@ -37,7 +40,7 @@ export function App() {
       setEntry(readTeamEntry());
       if (path !== window.location.pathname) {
         path = window.location.pathname;
-        void refresh({ navigation: true });
+        void refresh({ navigation: true, hasPreview: previewExpires > Date.now() && !location.hash });
       }
     }
     window.addEventListener('hashchange', updateEntry);
@@ -48,7 +51,7 @@ export function App() {
       window.removeEventListener('popstate', updateEntry);
       window.removeEventListener(teamNavigation, updateEntry);
     };
-  }, [refresh]);
+  }, [refresh, previewExpires]);
 
   async function leaveAccount() {
     if (!account) return;
@@ -139,6 +142,8 @@ export function App() {
         <div hidden={!active && !checkingWorkspace} inert={!active && !navigating}>
           <WorkspaceRefresh.Provider value={{ workspaceRevision, checkingSession, navigating }}>
             <TeamWorkspace key={account.id} account={account} active={active} entry={entry} checkSession={checkSession}
+              friends={friends} loadingFriends={state.kind === 'checking' && !!state.loadingFriends} takeFriends={takeFriends}
+              prepareFriends={prepareFriends}
               logoutFailed={state.kind === 'signed-in' && state.logoutFailed} signOut={() => void leaveAccount()}
               accountDeleted={() => {
                 finishSession('account-deleted');
