@@ -12,6 +12,29 @@ import cipher_sync
 from archive import require
 
 
+# V48 cloud format 2 carries SELECT r.* in physical column order. PostgreSQL
+# COPY FROM without a column list accepts identity columns but recomputes
+# stored generated columns. These positions exclude dropped attributes.
+GENERATED = {'chat_attachments': (8, 8), 'reminder_jobs': (15, 9)}
+
+
+def copy_input(name, data):
+    """Drop only the pinned generated field after verifying the signed raw block."""
+    if not data or name not in GENERATED:
+        return data
+    width, position = GENERATED[name]
+    require(data.endswith(b'\n'), 'copy-record')
+    output = bytearray()
+    # Literal record/column separators in text fields have already been escaped.
+    for line in data[:-1].split(b'\n'):
+        fields = line.split(b'\t', width)
+        require(len(fields) == width, 'copy-width')
+        del fields[position - 1]
+        output.extend(b'\t'.join(fields))
+        output.append(10)
+    return bytes(output)
+
+
 def unpack(key, name, data):
     require(28 <= len(data) <= 16777216, 'size')
     zipped = key.decrypt(data[:12], data[12:], b'oneul/cloud/v1/' + name.encode())
@@ -51,7 +74,7 @@ def read_cloud(db, keys, expected_ms=None):
         data = unpack(key, name, blob)
         total += len(data)
         require(len(data)==meta['sizes'][name] and total<=cipher_sync.MAX_CLEAR, 'size')
-        tables[name]=data
+        tables[name]=copy_input(name, data)
     tables['ai_jobs'] = b''.join(tables.pop(name) for name in jobs)
     require(sorted(tables)==cipher_sync.TABLES, 'tables')
     for val in meta['seq'].values():
