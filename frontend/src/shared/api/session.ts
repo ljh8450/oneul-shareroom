@@ -34,7 +34,10 @@ export async function readAccount(signal: AbortSignal): Promise<Account | null> 
   if (response.status === 401) return null;
   if (!response.ok) throw new Error('Could not check the session.');
 
-  const account = await response.json();
+  return parseAccount(await response.json());
+}
+
+export function parseAccount(account: Account): Account {
   if (!account || typeof account.id !== 'string' || typeof account.displayName !== 'string'
     || account.timeZone !== 'Asia/Seoul' || typeof account.today !== 'string'
     || !/^\d{4}-\d{2}-\d{2}$/.test(account.today)

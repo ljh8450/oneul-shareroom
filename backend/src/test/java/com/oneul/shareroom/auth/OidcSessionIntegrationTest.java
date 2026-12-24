@@ -541,6 +541,67 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void friendEntryMatchesTheCurrentSessionAndListWithoutReadingMessagesOrCheers() throws Exception {
+        var sender = signIn("friend-entry-sender", "민지");
+        var recipient = signIn("friend-entry-recipient", "다온");
+        var other = signIn("friend-entry-other", "가람");
+        var now = Instant.now();
+        when(clock.instant()).thenReturn(now);
+        String a = csrfToken(sender), b = csrfToken(recipient);
+        assertThat(friendEntryItems(recipient)).isEmpty();
+        String request = json.writeValueAsString(Map.of("accountId", accountId(recipient)));
+        assertThat(sender.write("/api/friends", "POST", a, request).statusCode()).isEqualTo(204);
+        var pending = friendEntryItems(recipient).get(0);
+        assertThat(pending.path("status").asString()).isEqualTo("RECEIVED");
+        assertThat(friendEntryItems(sender).get(0).path("status").asString()).isEqualTo("SENT");
+        assertThat(friendEntryItems(other)).isEmpty();
+        String friend = "/api/friends/" + pending.path("id").asString();
+        assertThat(recipient.write(friend + "/accept", "POST", b, null).statusCode()).isEqualTo(204);
+        assertThat(sender.write(friend, "PATCH", a, "{\"note\":\"민지 메모\"}").statusCode()).isEqualTo(204);
+        assertThat(recipient.write(friend, "PATCH", b, "{\"note\":\"다온 메모\"}").statusCode()).isEqualTo(204);
+        assertThat(sender.postWithKey(friend + "/chat", UUID.randomUUID().toString(), a,
+                "{\"body\":\"안녕\"}").statusCode()).isEqualTo(204);
+        assertThat(sender.postWithKey(friend + "/cheers", UUID.randomUUID().toString(), a,
+                "{\"phrase\":\"CHEER\"}").statusCode()).isEqualTo(204);
+        var before = json.readTree(recipient.get("/api/interactions").body()).path("items");
+        assertThat(unreadInteractions(recipient)).isEqualTo(2);
+        assertThat(friendEntryItems(sender).get(0).path("note").asString()).isEqualTo("민지 메모");
+        var mine = friendEntryItems(recipient).get(0);
+        assertThat(mine.path("note").asString()).isEqualTo("다온 메모");
+        assertThat(mine.path("status").asString()).isEqualTo("FRIEND");
+        assertThat(mine.path("displayName").asString()).isEqualTo("민지");
+        assertThat(json.readTree(recipient.get("/api/interactions").body()).path("items")).isEqualTo(before);
+        assertThat(unreadInteractions(recipient)).isEqualTo(2);
+
+        when(clock.instant()).thenReturn(now.plusSeconds(1));
+        var otherId = accountId(other);
+        String second = json.writeValueAsString(Map.of("accountId", otherId));
+        assertThat(recipient.write("/api/friends", "POST", b, second).statusCode()).isEqualTo(204);
+        var both = friendEntryItems(recipient);
+        assertThat(both).hasSize(2);
+        assertThat(both.get(0).path("displayName").asString()).isEqualTo("가람");
+        assertThat(both.get(1)).isEqualTo(mine);
+        jdbc.update("UPDATE accounts SET deleted_at = now() WHERE id = ?", otherId);
+        assertError(other.get("/api/friends/entry"), 401, "AUTH_REQUIRED");
+        assertThat(friendEntryItems(recipient)).hasSize(1);
+        assertThat(recipient.write(friend + "?accepted=true", "DELETE", b, null).statusCode()).isEqualTo(204);
+        assertThat(friendEntryItems(recipient)).isEmpty();
+    }
+
+    private JsonNode friendEntryItems(Browser browser) throws Exception {
+        var response = browser.get("/api/friends/entry");
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(response);
+        var entry = json.readTree(response.body());
+        var me = json.readTree(browser.get("/api/me").body());
+        var friends = json.readTree(browser.get("/api/friends").body());
+        assertThat(entry.path("account")).isEqualTo(me);
+        assertThat(entry.path("viewer")).isEqualTo(me.path("id")).isEqualTo(friends.path("viewer"));
+        assertThat(entry.path("items")).isEqualTo(friends.path("items"));
+        return entry.path("items");
+    }
+
+    @Test
     void friendRequestAndAcceptanceFollowTheRelationshipAndUnreadCount() throws Exception {
         var sender = signIn("notify-friend-from", "민지");
         var recipient = signIn("notify-friend-to", "다온");
@@ -1474,6 +1535,7 @@ class OidcSessionIntegrationTest {
     void requiresLoginAndRejectsExpiredSessions() throws Exception {
         var anonymous = new Browser();
         assertError(anonymous.get("/api/me"), 401, "AUTH_REQUIRED");
+        assertError(anonymous.get("/api/friends/entry"), 401, "AUTH_REQUIRED");
         assertError(anonymous.get("/api/csrf"), 401, "AUTH_REQUIRED");
         assertError(anonymous.postLogout(null), 401, "AUTH_REQUIRED");
 
@@ -1483,6 +1545,7 @@ class OidcSessionIntegrationTest {
                 UPDATE spring_session SET last_access_time = 0, expiry_time = 0 WHERE principal_name = ?
                 """, accountId)).isEqualTo(1);
         assertError(expired.get("/api/me"), 401, "AUTH_REQUIRED");
+        assertError(expired.get("/api/friends/entry"), 401, "AUTH_REQUIRED");
         assertError(expired.postLogout("expired"), 401, "AUTH_REQUIRED");
     }
 

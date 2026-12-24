@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { endSession } from './session';
 import { readAccount, withTimeout } from '../../shared/api/session';
 import type { Account } from '../../shared/api/session';
+import { friendsPath } from '../../teamEntry';
+import { readFriendEntry, startFriendPress, type FriendList } from '../chat/friendEntry';
 
 type SignedOutReason = 'signed-out' | 'expired' | 'login-failed' | 'account-deleted';
 
 type SessionState =
-  | { kind: 'checking' | 'unavailable'; account?: Account; logoutFailed?: boolean; navigating?: boolean }
+  | { kind: 'checking' | 'unavailable'; account?: Account; logoutFailed?: boolean; navigating?: boolean; loadingFriends?: boolean }
   | { kind: 'signing-out' }
   | { kind: 'signed-in'; account: Account; logoutFailed: boolean }
   | { kind: 'signed-out'; reason?: SignedOutReason };
@@ -74,22 +76,68 @@ export function useSession() {
   const signedIn = useRef(hadSession());
   const unconfirmedLogout = useRef<string | null>(null);
   const endingSession = useRef(false);
+  const press = useRef<ReturnType<typeof startFriendPress> | undefined>(undefined);
+  const cancelPress = useCallback(() => {
+    press.current?.controller.abort();
+    press.current = undefined;
+  }, []);
+  const prepareFriends = useCallback((link: HTMLAnchorElement) => {
+    cancelPress();
+    if (request.current || endingSession.current || document.hidden) return;
+    const pending = press.current = startFriendPress(link);
+    window.setTimeout(() => {
+      if (press.current === pending) cancelPress();
+    }, 700);
+  }, [cancelPress]);
+  // A single handoff to the mounted page. Never retain the roster in the
+  // account object, browser storage or a cache shared between navigations.
+  const initialFriends = useRef<FriendList | undefined>(undefined);
+  const takeFriends = useCallback((id: string) => {
+    const data = initialFriends.current;
+    initialFriends.current = undefined;
+    return data?.viewer === id ? data : undefined;
+  }, []);
 
-  const refresh = useCallback(async ({ background = false, navigation = false } = {}) => {
+  const refresh = useCallback(async ({ background = false, navigation = false, hasPreview = false } = {}) => {
     if (endingSession.current || (background && request.current)) return;
+    let combined = !background && !hasPreview && location.pathname === friendsPath;
+    const pending = press.current;
+    const usePress = pending?.clicked && combined && navigation && !location.hash && performance.now() < pending.expires;
+    let prepared = usePress ? pending.result : undefined;
+    if (usePress) press.current = undefined;
+    else cancelPress();
     request.current?.abort();
-    const controller = new AbortController();
+    const controller = usePress ? pending.controller : new AbortController();
     request.current = controller;
+    initialFriends.current = undefined;
     setCheckingSession(background);
     if (!background) {
       setState(previous => ({
         kind: 'checking',
+        loadingFriends: combined,
         navigating: navigation && (previous.kind === 'signed-in' || (previous.kind === 'checking' && previous.navigating)),
         account: 'account' in previous ? previous.account : undefined,
       }));
     }
     try {
-      const read = () => withTimeout(controller.signal, 20000, readAccount);
+      let friends: FriendList | undefined;
+      const read = () => withTimeout(controller.signal, 20000, async signal => {
+        if (combined) {
+          const result = prepared;
+          prepared = undefined; // A 401 retry always needs a fresh session read.
+          const entry = await (result ?? readFriendEntry(signal));
+          if (entry === null) return null;
+          if (entry) {
+            friends = entry.friends;
+            return entry.account;
+          }
+          if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+          combined = false;
+          // Let the page start its original /friends request alongside /me.
+          setState(prev => prev.kind === 'checking' ? { ...prev, loadingFriends: false } : prev);
+        }
+        return readAccount(signal);
+      });
       // A suspended request can fail while the device is restoring connectivity.
       // Recheck once without caching credentials or restoring an unverified account.
       let account: Account | null;
@@ -114,6 +162,7 @@ export function useSession() {
         if (unconfirmedLogout.current !== account.id || loginAttempt) unconfirmedLogout.current = null;
         const logoutFailed = unconfirmedLogout.current === account.id;
         signedIn.current = true;
+        initialFriends.current = friends;
         rememberSession(true);
         setState({ kind: 'signed-in', account, logoutFailed });
         if (background) setWorkspaceRevision(value => value + 1);
@@ -138,11 +187,12 @@ export function useSession() {
         setCheckingSession(false);
       }
     }
-  }, []);
+  }, [cancelPress]);
 
   useEffect(() => {
     void refresh();
     function onVisibilityChange() {
+      cancelPress();
       if (document.visibilityState === 'visible') void refresh({ background: true });
     }
     function onPageShow(event: PageTransitionEvent) {
@@ -152,15 +202,20 @@ export function useSession() {
       if (event.key === sessionChangeMarker) void refresh();
     }
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pointercancel', cancelPress, true);
+    window.addEventListener('pagehide', cancelPress);
     window.addEventListener('pageshow', onPageShow);
     window.addEventListener('storage', onSessionChange);
     return () => {
+      cancelPress();
       request.current?.abort();
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pointercancel', cancelPress, true);
+      window.removeEventListener('pagehide', cancelPress);
       window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('storage', onSessionChange);
     };
-  }, [refresh]);
+  }, [refresh, cancelPress]);
 
   useEffect(() => {
     if (state.kind !== 'unavailable') return;
@@ -172,6 +227,8 @@ export function useSession() {
   async function signOut(accountId: string, subscriptionId?: string) {
     if (endingSession.current) return false;
     endingSession.current = true;
+    cancelPress();
+    initialFriends.current = undefined;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -196,6 +253,8 @@ export function useSession() {
   }
 
   function finishSession(reason: SignedOutReason) {
+    cancelPress();
+    initialFriends.current = undefined;
     unconfirmedLogout.current = null;
     request.current?.abort();
     request.current = null;
@@ -206,5 +265,5 @@ export function useSession() {
     notifySessionChange();
   }
 
-  return { state, refresh, signOut, finishSession, workspaceRevision, checkingSession };
+  return { state, refresh, signOut, finishSession, workspaceRevision, checkingSession, takeFriends, prepareFriends };
 }

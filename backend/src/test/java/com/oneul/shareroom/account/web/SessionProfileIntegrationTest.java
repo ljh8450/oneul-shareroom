@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.util.UUID;
 
+import com.oneul.shareroom.account.application.AccountService;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
@@ -34,6 +36,7 @@ class SessionProfileIntegrationTest {
             .withCommand("postgres", "-c", "shared_preload_libraries=pg_stat_statements");
 
     @Autowired SessionController controller;
+    @Autowired AccountService accounts;
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
 
@@ -56,6 +59,15 @@ class SessionProfileIntegrationTest {
         assertFlags(current, true, false, true, true);
         assertFlags(profile(account()), false, false, false, false);
 
+        db.update("INSERT INTO friendships (id, sender, recipient, created_at) VALUES (?, ?, ?, now())",
+                UUID.randomUUID(), id, account().getAccountId());
+        before = profileReads();
+        var entry = friendEntry(user);
+        assertThat(profileReads() - before).isOne();
+        assertThat(entry.path("items")).hasSize(1);
+        assertThat(entry.path("account").path("guidePending").asBoolean()).isTrue();
+        assertFlags(entry.path("account"), true, false, true, true);
+
         controller.claimGuide(user);
         db.update("UPDATE operator_roles SET revoked_at = now() WHERE account_id = ?", id);
         db.update("DELETE FROM ai_usage_readers WHERE account_id = ?", id);
@@ -65,15 +77,38 @@ class SessionProfileIntegrationTest {
         assertThat(updated.get("guidePending").asBoolean()).isFalse();
         assertFlags(updated, false, false, false, true);
         assertFlags(profile(user), false, false, false, true);
+        var refreshed = friendEntry(user).path("account");
+        assertThat(refreshed.path("guidePending").asBoolean()).isFalse();
+        assertThat(refreshed.path("displayName").asString()).isEqualTo("새 이름");
+        assertFlags(refreshed, false, false, false, true);
         db.update("UPDATE incident_operators SET revoked_at = now() WHERE account_id = ?", id);
         assertFlags(profile(user), false, false, false, false);
+        assertFlags(friendEntry(user).path("account"), false, false, false, false);
+    }
+
+    @Test
+    void friendEntryCannotReuseTheSnapshotOfAnotherAccount() {
+        var previous = account();
+        var current = account();
+        accounts.updateDisplayName(previous.getAccountId(), "이전 사용자");
+        var request = new MockHttpServletRequest("GET", "/api/friends/entry");
+        request.setAttribute(AccountService.FriendEntry.class.getName(),
+                accounts.friendEntry(previous.getAccountId()).orElseThrow());
+        ResponseEntity<?> response = controller.friendEntry(current, request);
+        JsonNode result = json.valueToTree(response.getBody());
+        assertThat(result.path("viewer").asString()).isEqualTo(current.getAccountId().toString());
+        assertThat(result.path("account").path("displayName").asString()).isEqualTo("테스트");
     }
 
     @Test
     void masterAndAiAccessStillRequireVerifiedGoogleIdentityWithoutADatabaseGrant() throws IOException {
         UUID id = account().getAccountId();
-        assertFlags(profile(principal(id, "master@example.org", true)), false, true, true, false);
-        assertFlags(profile(principal(id, "master@example.org", false)), false, false, false, false);
+        var verified = principal(id, "master@example.org", true);
+        var unverified = principal(id, "master@example.org", false);
+        assertFlags(profile(verified), false, true, true, false);
+        assertFlags(profile(unverified), false, false, false, false);
+        assertFlags(friendEntry(verified).path("account"), false, true, true, false);
+        assertFlags(friendEntry(unverified).path("account"), false, false, false, false);
     }
 
     @Test
@@ -90,6 +125,7 @@ class SessionProfileIntegrationTest {
             var response = new MockHttpServletResponse();
             controller.me(user, response);
             assertThat(response.getStatus()).isEqualTo(401);
+            assertThatThrownBy(() -> controller.friendEntry(user, new MockHttpServletRequest())).isInstanceOf(ApiFailure.class);
             assertThatThrownBy(() -> controller.updateProfile(user, json.createObjectNode().put("displayName", "변경")))
                     .isInstanceOf(ApiFailure.class);
             assertThat(db.queryForObject("SELECT display_name FROM accounts WHERE id = ?", String.class,
@@ -100,9 +136,16 @@ class SessionProfileIntegrationTest {
     private long profileReads() {
         return db.queryForObject("""
                 SELECT coalesce(sum(calls), 0) FROM pg_stat_statements
-                WHERE query ILIKE 'SELECT%' AND query NOT ILIKE '%pg_stat_statements%'
-                  AND query ILIKE ANY (ARRAY['%from accounts %', '%operator_roles%', '%incident_operators%', '%ai_usage_readers%'])
+                WHERE (query ILIKE 'SELECT%' OR query ILIKE 'WITH%') AND query NOT ILIKE '%pg_stat_statements%'
+                  AND query ILIKE ANY (ARRAY['%from accounts %', '%from friendships %', '%operator_roles%',
+                                             '%incident_operators%', '%ai_usage_readers%'])
                 """, Long.class);
+    }
+
+    private JsonNode friendEntry(AccountOidcUser user) {
+        ResponseEntity<?> response = controller.friendEntry(user, new MockHttpServletRequest());
+        assertThat(response.getHeaders().getCacheControl()).contains("private", "no-store");
+        return json.valueToTree(response.getBody());
     }
 
     private JsonNode profile(AccountOidcUser user) throws IOException {

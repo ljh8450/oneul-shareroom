@@ -59,16 +59,28 @@ class SecurityConfiguration {
                 })
                 .requestCache(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
-                .addFilterBefore(new OncePerRequestFilter() {
+                // Authenticate and enforce the pilot allowlist before loading any private friend data.
+                .addFilterAfter(new OncePerRequestFilter() {
                     @Override
                     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                             FilterChain chain) throws ServletException, IOException {
                         var authentication = SecurityContextHolder.getContext().getAuthentication();
-                        if (request.getRequestURI().startsWith(request.getContextPath() + "/api/") && authentication != null
-                                && authentication.getPrincipal() instanceof AccountOidcUser user
-                                && !accounts.isActive(user.getAccountId())) {
-                            errors.loginRequired(response);
-                            return;
+                        String api = request.getContextPath() + "/api/";
+                        if (request.getRequestURI().startsWith(api) && authentication != null
+                                && authentication.getPrincipal() instanceof AccountOidcUser user) {
+                            var actor = user.getAccountId();
+                            if ("GET".equals(request.getMethod()) && request.getRequestURI().equals(api + "friends/entry")) {
+                                // The profile query checks both deletion markers in the same snapshot as the list.
+                                var entry = accounts.friendEntry(actor);
+                                if (entry.isEmpty()) {
+                                    errors.loginRequired(response);
+                                    return;
+                                }
+                                request.setAttribute(AccountService.FriendEntry.class.getName(), entry.get());
+                            } else if (!accounts.isActive(actor)) {
+                                errors.loginRequired(response);
+                                return;
+                            }
                         }
                         chain.doFilter(request, response);
                     }
