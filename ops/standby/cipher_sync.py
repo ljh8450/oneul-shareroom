@@ -28,6 +28,12 @@ SET LOCAL intervalstyle='postgres'; SET LOCAL row_security=off"""
 DIGESTS = ' UNION ALL '.join(
     f"""SELECT '{name}', sha256(coalesce(string_agg(h,''::bytea ORDER BY h), ''::bytea))
         FROM (SELECT sha256(record_send(r)) h FROM {NS}{name} r) src""" for name in TABLES)
+# Only the PC capture path packs the result. Retain the independent row-by-row
+# comparison for replay, the daily archive and other consumers.
+PACKED = f"""SELECT string_agg(h, ''::bytea ORDER BY name COLLATE "C")
+    FROM ({DIGESTS}) AS entries(name,h)
+    HAVING array_agg(name ORDER BY name COLLATE "C")=%s::text[]
+       AND bool_and(octet_length(h)=32)"""
 SEQ_VALUES = ' UNION ALL '.join(
     f"SELECT '{name}', last_value, is_called FROM {NS}{name}" for name in SEQUENCES)
 SHAPE = """SELECT sha256(convert_to(string_agg(
@@ -38,6 +44,12 @@ SHAPE = """SELECT sha256(convert_to(string_agg(
  WHERE c.relnamespace='shareroom_pilot'::regnamespace AND c.relkind IN ('r','p')
    AND c.relpersistence='p' AND a.attnum>0 AND NOT a.attisdropped"""
 STORE = 'sr_cipher.parts'
+INVENTORY_STAMP = f"""
+    SELECT count(*), sha256(coalesce(string_agg(
+        int4send(octet_length(convert_to(name, 'UTF8'))) || convert_to(name, 'UTF8')
+        || sha256(payload) || int4send(octet_length(payload)),
+        ''::bytea ORDER BY name COLLATE "C"), ''::bytea))
+    FROM {STORE}"""
 GUARD = """SELECT current_user='sr_cipher_sync' AND session_user=current_user
  AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolinherit)
  AND rolconnlimit=1 AND NOT has_schema_privilege('shareroom_pilot','USAGE,CREATE')
@@ -106,6 +118,12 @@ def fingerprint(db):
     return values
 
 
+def packed_fingerprint(db):
+    row = db.execute(PACKED, (TABLES,), binary=True).fetchone()
+    require(row and isinstance(row[0], bytes) and len(row[0]) == 32 * len(TABLES), 'tables')
+    return {name: row[0][i*32:(i+1)*32].hex() for i, name in enumerate(TABLES)}
+
+
 def sequences(db):
     return {name: [v, called] for name, v, called in db.execute(SEQ_VALUES, binary=True)}
 
@@ -119,18 +137,43 @@ def inventory(db):
     return {name: [h.hex(), n] for name, h, n in rows}
 
 
+def inventory_stamp(db):
+    return db.execute(INVENTORY_STAMP, binary=True).fetchone()
+
+
+def expected_stamp(parts):
+    """Reconstruct PG int4send framing from the authenticated manifest and pinned head."""
+    result = hashlib.sha256()
+    for name, (h, size) in sorted(parts.items()):
+        encoded = name.encode('ascii')
+        raw = bytes.fromhex(h)
+        require(len(raw) == 32 and raw.hex() == h and type(size) is int and 0 < size <= MAX_PART,
+                'inventory')
+        result.update(len(encoded).to_bytes(4, 'big'))
+        result.update(encoded)
+        result.update(raw)
+        result.update(size.to_bytes(4, 'big'))
+    return len(parts), result.digest()
+
+
 def head(db, key, pinned):
-    rows = inventory(db)
-    if not rows:
+    observed = inventory_stamp(db)
+    if observed == expected_stamp({}):
         require(pinned is None, 'missing')
         return None
-    require(pinned and rows.pop(HEAD, [None])[0] == pinned, 'unexpected-head')
-    blob = db.execute(f'SELECT payload FROM {STORE} WHERE name=%s', (HEAD,), binary=True).fetchone()[0]
-    require(digest(blob) == pinned, 'changed')
+    require(observed and observed[0] == len(TABLES) + 1, 'inventory')
+    # Reject an unpinned or damaged head before transferring its ciphertext.
+    row = db.execute(f"""SELECT payload FROM {STORE} WHERE name=%s
+                          AND octet_length(payload) BETWEEN 28 AND %s
+                          AND encode(sha256(payload),'hex')=%s""",
+                     (HEAD, MAX_PART, pinned), binary=True).fetchone()
+    require(pinned and row and digest(row[0]) == pinned, 'unexpected-head')
+    blob = row[0]
     v = json.loads(unseal(key, HEAD, blob))
-    require(v['v'] == 1 and rows == v['parts'] and sorted(rows) == TABLES
+    require(v['v'] == 1 and sorted(v['parts']) == TABLES
             and sorted(v['data']) == TABLES and sorted(v['seq']) == SEQUENCES
             and sorted(v['sizes']) == TABLES and sum(v['sizes'].values()) <= MAX_CLEAR, 'inventory')
+    require(observed == expected_stamp(dict(v['parts'], _head=[pinned, len(blob)])), 'inventory')
     return v
 
 
@@ -186,7 +229,7 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95):
                 current_setting('transaction_read_only')='on'""").fetchone()
             require(permitted and abs(time.time()-stamp) < 15, 'source')
             shape = catalog(src)
-            state = fingerprint(src)
+            state = packed_fingerprint(src)
             if previous:
                 require(stamp > previous['at'] and shape == previous['shape']
                         and state['flyway_schema_history'] == previous['data']['flyway_schema_history'],
@@ -219,7 +262,7 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95):
                 ON CONFLICT(name) DO UPDATE SET payload=excluded.payload""",
                 [*changed.items(), (HEAD, blob)])
         expected = dict(parts, _head=[digest(blob), len(blob)])
-        require(inventory(dest) == expected, 'write-check')
+        require(inventory_stamp(dest) == expected_stamp(expected), 'write-check')
         require(time.monotonic()-begin < max_seconds and abs(time.time()-stamp) < 120, 'deadline')
     return dict(head=digest(blob), snapshot=stamp, changed=len(changed), clearBytes=total,
                 storedBytes=sum(n for _, n in expected.values()),

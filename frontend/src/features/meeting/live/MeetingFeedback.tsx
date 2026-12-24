@@ -8,6 +8,7 @@ import { RequestError } from '../../../shared/ui/RequestError';
 import { getFeedback, getTransfers, historyCursor, moveFeedback, postFeedback, setFeedbackStatus } from './liveMeetingApi';
 import type { Anchor, Feedback, FeedbackKind, Stage, TransferTarget } from './liveMeetingApi';
 import type { Material } from '../meetingApi';
+import { groupFeedback, type FeedbackOrder } from './feedbackGroups';
 import { TeamApiError } from '../../../shared/api/http';
 import { useTeamFile } from '../../../shared/api/useTeamFile';
 import { teamApiPath } from '../../team/teamApi';
@@ -38,13 +39,9 @@ export function MeetingFeedbackPanel({ stage, materials, revision, canWrite, ...
   const destinationId = useId();
   const transferKey = useRef<{ request: string; key: string } | null>(null);
   const currentHistory = history.result.kind === 'ready' && !history.result.refreshFailure ? history.result.data : null;
-  const groups = new Map<string, Feedback[]>();
-  for (const item of feedback.data?.items ?? []) {
-    const key = JSON.stringify([item.kind, item.body]);
-    const group = groups.get(key);
-    if (group) group.push(item);
-    else groups.set(key, [item]);
-  }
+  const [order,setOrder] = useState<FeedbackOrder>('TEXT');
+  const items = feedback.data?.items ?? [];
+  const groups = groupFeedback(items,order);
   const enabled = verified && !action.busy;
 
   function toggle(ids: string[]) {
@@ -66,12 +63,21 @@ export function MeetingFeedbackPanel({ stage, materials, revision, canWrite, ...
       }} />}
     {notice && <p className="team-message" role="status">{notice}</p>}
     <CatalogStatus catalog={feedback} empty="등록된 질문이나 피드백이 없어요." />
+    {items.length > 1 && <label className="meeting-field">불러온 의견 {items.length}건 정리
+      <select value={order} onChange={event=>setOrder(event.target.value as FeedbackOrder)}>
+        <option value="TEXT">같은 문장별</option>
+        <option value="LOCATION">위치별</option>
+        <option value="STATUS">해결 상태별</option>
+      </select>
+    </label>}
     <ul className="meeting-preparations catalog-items">
-      {[...groups.values()].map(group => {
+      {groups.map(({group,key,heading}) => {
         const first = group[0];
         const groupIds = group.map(item => item.id);
         const visiblePicked = groupIds.filter(id => picked.includes(id));
-        return <li key={JSON.stringify([first.kind, first.body])}>
+        return <li key={key}>
+          {heading && <h4>{order === 'STATUS' ? (first.status === 'OPEN' ? '열림' : '해결됨')
+            : locationLabel(first.anchor)}</h4>}
           <label className="meeting-check">
             <input type="checkbox" checked={visiblePicked.length === group.length}
               disabled={!enabled || (!visiblePicked.length && picked.length >= 30)}
@@ -158,13 +164,17 @@ export function MeetingFeedbackPanel({ stage, materials, revision, canWrite, ...
   </section>;
 }
 
-function FeedbackLocation({ item, materials, teamId }: { item: Feedback; materials: Material[]; teamId: string }) {
-  const { anchor } = item;
+function locationLabel(anchor: Anchor) {
   const label = anchorKinds[anchor.kind] + (anchor.pageOrSlide ? ' · ' + anchor.pageOrSlide + (anchor.kind === 'SLIDE' ? '장' : '쪽') : '')
     + (anchor.paragraph ? ' · ' + anchor.paragraph : '') + (anchor.sourceVersion ? ' · v' + anchor.sourceVersion : '');
+  return label + (anchor.x !== null && anchor.y !== null ? ' · 가로 ' + Math.round(anchor.x * 100) + '% / 세로 ' + Math.round(anchor.y * 100) + '%' : '');
+}
+
+function FeedbackLocation({ item, materials, teamId }: { item: Feedback; materials: Material[]; teamId: string }) {
+  const { anchor } = item;
   const original = materials.find(material => material.id === anchor.referenceId);
   return <>
-    <span>{label}{anchor.x !== null && anchor.y !== null ? ' · 가로 ' + Math.round(anchor.x * 100) + '% / 세로 ' + Math.round(anchor.y * 100) + '%' : ''}</span>
+    <span>{locationLabel(anchor)}</span>
     {anchor.versionId && <a className="team-text-link" href={fileContent(anchor.versionId)} download>첨부 원본</a>}
     {original && !anchor.versionId && <a className="team-text-link"
       href={teamApiPath(teamId) + '/materials/' + encodeURIComponent(original.id) + '/open'}

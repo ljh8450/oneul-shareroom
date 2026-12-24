@@ -30,6 +30,8 @@ async function bundle(before) {
     'import {createRoot} from "react-dom/client";',
     'import {FieldReview} from "./features/ai/FieldAssistant";',
     'import {AiPanel} from "./features/ai/AiPanel";',
+    'import {fileEntry} from "./features/meeting/attachmentEntry";',
+    'import {getAttachments} from "./features/meeting/catalogApi";',
     'import {MeetingPage} from "./features/meeting/MeetingPage";',
     'const root=createRoot(document.querySelector("main"));',
     'let serial=0;',
@@ -39,7 +41,8 @@ async function bundle(before) {
     '  document.getElementById("target").replaceWith(field);',
     '  root.render(<FieldReview key={++serial} field={field} accountId={actor} close={()=>root.render(null)}/>);',
     '};',
-    'window.openHistory=()=>root.render(<AiPanel key={++serial} accountId="actor" selectedView onApplied={()=>{}}/>);',
+    'window.openHistory=()=>root.render(<AiPanel key={++serial} accountId="actor" selectedView',
+    '  fileEntry={fileEntry(signal=>getAttachments(null,null,signal,"actor"))} onApplied={()=>{}}/>);',
     'window.openMeeting=()=>root.render(<MeetingPage key={++serial} teamId="team" meetingId="meeting"',
     '  accountId="actor" device="browser" active finalize={false} checkSession={()=>{}}/>);',
   ].join('\n'));

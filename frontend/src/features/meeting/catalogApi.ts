@@ -26,10 +26,11 @@ const templatePath = (teamId: string, id: string) => teamApiPath(teamId) + '/tem
 const meetingCatalog = (teamId: string, meetingId: string) =>
   teamApiPath(teamId) + '/meetings/' + encodeURIComponent(meetingId);
 
-function page<T>(path: string, cursor: string | null, signal: AbortSignal, params = new URLSearchParams()) {
+function page<T>(path: string, cursor: string | null, signal: AbortSignal, params = new URLSearchParams(),
+    expectedAccount?: string) {
   if (cursor) params.set('cursor', cursor);
   const query = params.toString();
-  return readTeamJson<CatalogPage<T>>(path + (query ? '?' + query : ''), signal);
+  return readTeamJson<CatalogPage<T>>(path + (query ? '?' + query : ''), signal, expectedAccount);
 }
 
 async function post<T>(path: string, actor: string, signal: AbortSignal, body: string | FormData, key: string): Promise<T> {
@@ -62,8 +63,8 @@ export function searchHistory(teamId: string, title: string, kind: HistoryKind |
   return page<HistoryHit>(teamApiPath(teamId) + '/history', cursor, signal, params);
 }
 
-export const getAttachments = (meetingId: string | null, cursor: string | null, signal: AbortSignal) =>
-  page<FileAsset>('/api/files', cursor, signal, new URLSearchParams(meetingId ? { meetingId } : undefined));
+export const getAttachments = (meetingId: string | null, cursor: string | null, signal: AbortSignal, expectedAccount?: string) =>
+  page<FileAsset>('/api/files', cursor, signal, new URLSearchParams(meetingId ? { meetingId } : undefined), expectedAccount);
 export const getLatestTeamFiles = (teamId: string, cursor: string | null, signal: AbortSignal) =>
   page<FileAsset>(teamApiPath(teamId) + '/file-versions', cursor, signal);
 const filePath = (id: string) => '/api/files/' + encodeURIComponent(id);

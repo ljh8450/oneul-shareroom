@@ -120,7 +120,7 @@ class AiController {
             @AuthenticationPrincipal AccountOidcUser user,
             @PathVariable UUID team,
             @PathVariable UUID meeting) {
-        return sources.consent(team, meeting, accountId(user), null);
+        return sources.consentStatus(team, meeting, accountId(user));
     }
 
     @PutMapping(CONSENT)

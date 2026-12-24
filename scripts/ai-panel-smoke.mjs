@@ -17,8 +17,11 @@ const bundle=await build({
       if(id===entry) return [
         'import {createRoot} from "react-dom/client";',
         'import {AiPanel} from "./features/ai/AiPanel";',
+        'import {fileEntry} from "./features/meeting/attachmentEntry";',
+        'import {getAttachments} from "./features/meeting/catalogApi";',
+        'const read=fileEntry(signal=>getAttachments("meeting",null,signal,"actor"));',
         'createRoot(document.getElementById("root")).render(<AiPanel accountId="actor" selectedView',
-        'memberId="member" teamId="team" meetingId="meeting" leader onApplied={()=>{}}/>);'
+        'fileEntry={read} memberId="member" teamId="team" meetingId="meeting" leader onApplied={()=>{}}/>);'
       ].join('\n');
     }
   }],
