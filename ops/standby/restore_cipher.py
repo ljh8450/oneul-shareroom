@@ -1,0 +1,52 @@
+"""Reconstruct authenticated COPY blocks in a disposable offline PG17, never on A or B."""
+from pathlib import Path
+import re
+import time
+
+import archive
+import cipher_sync as sync
+import offline_snapshot
+import sync_lab
+
+
+def definition(bundle, identity, section):
+    # Only the previously validated local archive can supply DDL, never the remote store.
+    ddl = offline_snapshot.section(bundle, identity, section)
+    sql = re.sub(rb'(?m)^\\(?:un)?restrict [A-Za-z0-9]+\r?$', b'', ddl)
+    archive.require(not any(line.strip().startswith(b'\\') for line in sql.splitlines()), 'ddl')
+    return sql.decode('utf8')
+
+
+def restore(receipt, bundle, identity, binaries, folder):
+    start = time.monotonic()
+    meta, tables = receipt
+    archive.verify(Path(bundle), identity)
+    pre = definition(bundle, identity, 'pre-data')
+    post = definition(bundle, identity, 'post-data')
+    with sync_lab.cluster(binaries, folder) as connect:
+        with connect() as admin:
+            admin.execute('CREATE DATABASE sr_replay')
+        with connect('sr_replay') as db:
+            db.execute(pre, prepare=False)
+            sync.replay(db, meta, tables)
+            with db.transaction():
+                db.execute(post, prepare=False)
+                db.execute('REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA shareroom_pilot FROM PUBLIC')
+                db.execute(sync.SETTINGS, prepare=False)
+                archive.require(sync.fingerprint(db) == meta['data'] and sync.sequences(db) == meta['seq'],
+                                'post-data')
+                archive.require(db.execute("""
+                    SELECT NOT EXISTS(SELECT FROM pg_constraint WHERE
+                          connamespace='shareroom_pilot'::regnamespace AND NOT convalidated)
+                     AND NOT EXISTS(SELECT FROM pg_index i JOIN pg_class c ON c.oid=i.indrelid
+                         WHERE c.relnamespace='shareroom_pilot'::regnamespace
+                         AND NOT(i.indisready AND i.indisvalid))
+                     AND EXISTS(SELECT FROM pg_trigger WHERE tgrelid='shareroom_pilot.friendships'::regclass
+                         AND tgname='notify_friendship' AND tgenabled='O')
+                """).fetchone() == (True,), 'constraints')
+                for table in sync.EXPECTED[b'TABLE'] - sync.EXPECTED[b'TABLE DATA']:
+                    name = table.decode('ascii')
+                    archive.require(db.execute(f'SELECT NOT EXISTS(TABLE {sync.NS}{name})').fetchone()[0],
+                                    'volatile')
+    return dict(matchedTables=len(tables), matchedSequences=len(meta['seq']), volatileEmpty=3,
+                restoredSeconds=round(time.monotonic()-start, 3), cleanup=True)
