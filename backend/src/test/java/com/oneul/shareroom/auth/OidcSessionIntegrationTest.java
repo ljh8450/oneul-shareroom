@@ -737,7 +737,7 @@ class OidcSessionIntegrationTest {
         for (String bad : List.of("0:" + room.epoch, "01:" + room.epoch, "2:" + room.epoch,
                 "1:short", "1:" + "g".repeat(32), "1:" + room.epoch + "\n", "1:" + room.epoch + ":extra")) {
             try (var reader = room.connect()) {
-                assertThat(reader.request(bad)).as(bad).isEqualTo("close:1008");
+                reader.requirePolicyClose(bad);
             }
         }
         try (var reader = room.connect()) {
@@ -1613,7 +1613,7 @@ class OidcSessionIntegrationTest {
         for (String invalid : List.of("badge", "badge:0", "badge:01", "badge:-1", "badge:2", "badge:1\n",
                 "badge:1:other", "badge:" + "9".repeat(64))) {
             try (var reader = badgeReader(actor, room)) {
-                assertThat(reader.request(invalid)).as(invalid).isEqualTo("close:1008");
+                reader.requirePolicyClose(invalid);
             }
         }
         try (var reader = badgeReader(actor, room)) {
@@ -1701,6 +1701,7 @@ class OidcSessionIntegrationTest {
     private class SocketReader implements java.net.http.WebSocket.Listener, AutoCloseable {
         final java.net.http.WebSocket socket;
         final java.util.concurrent.BlockingQueue<String> frames = new java.util.concurrent.LinkedBlockingQueue<>();
+        final CompletableFuture<Void> pong = new CompletableFuture<>();
         final StringBuilder frame = new StringBuilder();
 
         SocketReader(Browser browser, String path, String origin) throws Exception {
@@ -1719,9 +1720,32 @@ class OidcSessionIntegrationTest {
             return null;
         }
 
+        @Override public CompletableFuture<?> onPong(java.net.http.WebSocket ws, java.nio.ByteBuffer data) {
+            ws.request(1);
+            pong.complete(null);
+            return null;
+        }
+
+        @Override public void onError(java.net.http.WebSocket ws, Throwable error) {
+            pong.completeExceptionally(error);
+            frames.add("transport:" + error.getClass().getSimpleName());
+        }
+
         @Override public CompletableFuture<?> onClose(java.net.http.WebSocket ws, int status, String reason) {
             frames.add("close:" + status);
             return null;
+        }
+
+        void requirePolicyClose(String invalid) throws Exception {
+            // Repeated open/reject cycles must first complete a bidirectional exchange.
+            // Distinguish a transport error, timeout or unexpected data from an actual policy close.
+            socket.sendPing(java.nio.ByteBuffer.allocate(0)).get(5, TimeUnit.SECONDS);
+            pong.get(5, TimeUnit.SECONDS);
+            var outcome = request(invalid);
+            assertThat(outcome).as("close frame timeout").isNotNull();
+            assertThat(outcome).as("transport failure").doesNotStartWith("transport:");
+            assertThat(outcome).as("unexpected data").startsWith("close:");
+            assertThat(outcome).as("policy rejection").isEqualTo("close:1008");
         }
 
         String request(String text) throws Exception {
@@ -1730,7 +1754,11 @@ class OidcSessionIntegrationTest {
         }
 
         String next() throws Exception { return frames.poll(5, TimeUnit.SECONDS); }
-        @Override public void close() { socket.abort(); }
+        @Override public void close() {
+            // Let the JDK reply to an inbound Close. Aborting from the polling thread can
+            // otherwise interrupt its closing handshake before the listener has returned.
+            if (!socket.isInputClosed()) socket.abort();
+        }
     }
 
     @Test
