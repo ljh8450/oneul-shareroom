@@ -391,6 +391,15 @@
   overflow:hidden;
 }
 .friend-list { padding:12px; overflow-y:auto; }
+.friends-loading .chat-heading { min-height:44px; }
+.friends-loading .friend-list header { min-height:48px; }
+.friends-loading .spinner { height:18px; width:18px; }
+.friend-list header [role=status] { color:var(--team-muted); font-size:.84rem; }
+.friend-skeleton { display:flex; align-items:center; gap:12px; height:60px; padding:4px; }
+.friend-skeleton::before,.friend-skeleton::after { content:""; background:#edf4f1; border-radius:18px; }
+.friend-skeleton::before { width:36px; height:36px; }
+.friend-skeleton::after { width:36%; height:12px; }
+.friend-skeleton:last-child::after { width:25%; }
 .friends-grid dialog.friend-conversation {
   position:static; width:100%; height:100%; max-width:none; max-height:none;
   margin:0; padding:0; color:inherit; text-align:start;

@@ -1,0 +1,137 @@
+package com.oneul.shareroom.account.web;
+
+import java.io.IOException;
+import java.time.Instant;
+import java.util.UUID;
+
+import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.auth.AccountOidcUser;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.oauth2.core.oidc.OidcIdToken;
+import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
+import org.springframework.test.annotation.DirtiesContext;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@Testcontainers
+@DirtiesContext
+@SpringBootTest(properties = {"SHAREROOM_MASTER_EMAIL=master@example.org", "spring.session.jdbc.cleanup-cron=-"})
+class SessionProfileIntegrationTest {
+    @Container @ServiceConnection
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17.12")
+            .withCommand("postgres", "-c", "shared_preload_libraries=pg_stat_statements");
+
+    @Autowired SessionController controller;
+    @Autowired JdbcTemplate db;
+    @Autowired ObjectMapper json;
+
+    @Test
+    void oneProfileReadIncludesCurrentRightsAndMatchesTheUpdateResponse() throws IOException {
+        db.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
+        var user = account();
+        var id = user.getAccountId();
+        var team = UUID.randomUUID();
+        db.update("INSERT INTO teams (id, name) VALUES (?, '테스트 팀')", team);
+        db.update("INSERT INTO operator_roles (account_id, team_id) VALUES (?, ?)", id, team);
+        db.update("INSERT INTO incident_operators (account_id) VALUES (?)", id);
+        db.update("INSERT INTO ai_usage_readers (account_id) VALUES (?)", id);
+
+        // Count only the controller's profile reads. HTTP session and active-account checks are separate.
+        long before = profileReads();
+        var current = profile(user);
+        assertThat(profileReads() - before).isOne();
+        assertThat(current.get("guidePending").asBoolean()).isTrue();
+        assertFlags(current, true, false, true, true);
+        assertFlags(profile(account()), false, false, false, false);
+
+        controller.claimGuide(user);
+        db.update("UPDATE operator_roles SET revoked_at = now() WHERE account_id = ?", id);
+        db.update("DELETE FROM ai_usage_readers WHERE account_id = ?", id);
+        ResponseEntity<?> saved = controller.updateProfile(user, json.createObjectNode().put("displayName", " 새 이름 "));
+        JsonNode updated = json.valueToTree(saved.getBody());
+        assertThat(updated.get("displayName").asString()).isEqualTo("새 이름");
+        assertThat(updated.get("guidePending").asBoolean()).isFalse();
+        assertFlags(updated, false, false, false, true);
+        assertFlags(profile(user), false, false, false, true);
+        db.update("UPDATE incident_operators SET revoked_at = now() WHERE account_id = ?", id);
+        assertFlags(profile(user), false, false, false, false);
+    }
+
+    @Test
+    void masterAndAiAccessStillRequireVerifiedGoogleIdentityWithoutADatabaseGrant() throws IOException {
+        UUID id = account().getAccountId();
+        assertFlags(profile(principal(id, "master@example.org", true)), false, true, true, false);
+        assertFlags(profile(principal(id, "master@example.org", false)), false, false, false, false);
+    }
+
+    @Test
+    void deletionAndLedgerReplayBothPreventProfileReadsAndWrites() throws IOException {
+        var deleted = account();
+        var pending = account();
+        db.update("UPDATE accounts SET deleted_at = now() WHERE id = ?", deleted.getAccountId());
+        db.update("""
+                INSERT INTO account_deletion_ledger (account_id, identity_hash, request_id, deleted_at)
+                SELECT id, account_identity_hash(oidc_issuer, oidc_subject), gen_random_uuid(), now()
+                FROM accounts WHERE id = ?
+                """, pending.getAccountId());
+        for (var user : java.util.List.of(deleted, pending)) {
+            var response = new MockHttpServletResponse();
+            controller.me(user, response);
+            assertThat(response.getStatus()).isEqualTo(401);
+            assertThatThrownBy(() -> controller.updateProfile(user, json.createObjectNode().put("displayName", "변경")))
+                    .isInstanceOf(ApiFailure.class);
+            assertThat(db.queryForObject("SELECT display_name FROM accounts WHERE id = ?", String.class,
+                    user.getAccountId())).isEqualTo("테스트");
+        }
+    }
+
+    private long profileReads() {
+        return db.queryForObject("""
+                SELECT coalesce(sum(calls), 0) FROM pg_stat_statements
+                WHERE query ILIKE 'SELECT%' AND query NOT ILIKE '%pg_stat_statements%'
+                  AND query ILIKE ANY (ARRAY['%from accounts %', '%operator_roles%', '%incident_operators%', '%ai_usage_readers%'])
+                """, Long.class);
+    }
+
+    private JsonNode profile(AccountOidcUser user) throws IOException {
+        ResponseEntity<?> response = controller.me(user, new MockHttpServletResponse());
+        assertThat(response.getHeaders().getCacheControl()).contains("private", "no-store");
+        return json.valueToTree(response.getBody());
+    }
+
+    private static void assertFlags(JsonNode profile, boolean operator, boolean master, boolean aiUsage, boolean incident) {
+        assertThat(profile.get("operator").asBoolean()).isEqualTo(operator);
+        assertThat(profile.get("master").asBoolean()).isEqualTo(master);
+        assertThat(profile.get("aiUsage").asBoolean()).isEqualTo(aiUsage);
+        assertThat(profile.get("incidentOperator").asBoolean()).isEqualTo(incident);
+    }
+
+    private AccountOidcUser account() {
+        UUID id = UUID.randomUUID();
+        db.update("""
+                INSERT INTO accounts (id, oidc_issuer, oidc_subject, display_name, guide_pending)
+                VALUES (?, 'https://accounts.google.com', ?, '테스트', true)
+                """, id, id.toString());
+        return principal(id, "member@example.org", true);
+    }
+
+    private static AccountOidcUser principal(UUID id, String email, boolean verified) {
+        var now = Instant.now();
+        var token = OidcIdToken.withTokenValue("fixture").issuedAt(now).expiresAt(now.plusSeconds(60))
+                .issuer("https://accounts.google.com").subject(id.toString())
+                .claim("email", email).claim("email_verified", verified).build();
+        return new AccountOidcUser(id, new DefaultOidcUser(null, token));
+    }
+}
