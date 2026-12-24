@@ -13,10 +13,12 @@ export function CheerIcon({ name }: { name: keyof typeof icons }) {
     stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={icons[name]} /></svg>;
 }
 
-export const cheerPhrases = ['응원해요', '달성을 축하해요'];
+export const cheerText = { CHEER: '응원해요', CONGRATS: '달성을 축하해요' };
+export type CheerCode = keyof typeof cheerText;
+const cheerPhrases = Object.values(cheerText);
 
 export function CheerSymbol({ phrase }: { phrase: string }) {
-  const icon = phrase === cheerPhrases[0] ? 'spark' : phrase === cheerPhrases[1] ? 'trophy' : 'heart';
+  const icon = phrase === cheerText.CHEER ? 'spark' : phrase === cheerText.CONGRATS ? 'trophy' : 'heart';
   return <span className={'cheer-symbol ' + icon}><CheerIcon name={icon} /></span>;
 }
 

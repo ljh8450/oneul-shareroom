@@ -13,6 +13,7 @@ import java.util.UUID;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.meeting.domain.CatalogPage;
+import com.oneul.shareroom.notice.application.FriendCheer;
 import com.oneul.shareroom.team.application.TeamService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -139,13 +140,12 @@ public class ChatService {
                 """, now(), id);
     }
 
-    private void requireFriend(UUID actor, UUID id, boolean lock) {
-        if (db.queryForList("""
-                SELECT id FROM friendships
+    private UUID requireFriend(UUID actor, UUID id, boolean lock) {
+        return db.queryForList("""
+                SELECT CASE WHEN sender = ? THEN recipient ELSE sender END FROM friendships
                 WHERE id = ? AND (sender = ? OR recipient = ?) AND accepted_at IS NOT NULL AND ended_at IS NULL
-                """ + (lock ? " FOR UPDATE" : ""), UUID.class, id, actor, actor).isEmpty()) {
-            throw new ApiFailure(NOT_FOUND);
-        }
+                """ + (lock ? " FOR UPDATE" : ""), UUID.class, actor, id, actor, actor)
+                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -179,6 +179,20 @@ public class ChatService {
                 JOIN accounts a ON a.id = m.account_id
                 WHERE c.team_id = ? AND c.sequence < ? ORDER BY c.sequence DESC LIMIT ?
                 """, this::message, actor, team, before, PAGE + 1));
+    }
+
+    @Transactional
+    public void cheer(UUID actor, UUID friendship, UUID key, FriendCheer phrase) {
+        UUID recipient = requireFriend(actor, friendship, true);
+        if (writes.claimSingle(actor, "sendFriendCheer", key, friendship + "\n" + phrase, friendship).isPresent()) return;
+        writes.checkChat(actor, "sendFriendCheer", friendship);
+        // The existing inbox trigger queues the recipient's devices. Never write a chat message.
+        db.update("""
+                INSERT INTO interaction_inbox (account_id,kind,scope_id,friendship_id,event_id)
+                VALUES (?, 'FRIEND', ?, ?, ?)
+                ON CONFLICT (account_id,kind,scope_id) DO UPDATE SET
+                    event_id=excluded.event_id, happened_at=excluded.happened_at, read_at=NULL
+                """, recipient, phrase.scope(friendship), friendship, UUID.randomUUID());
     }
 
     @Transactional

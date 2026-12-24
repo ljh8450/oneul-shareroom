@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { MobileIcon } from '../../MobileIcon';
+import { CheerSymbol, cheerText } from '../../shared/ui/CheerChoices';
 import { toInputTime } from '../../shared/ui/SeoulDate';
 import type { Interaction } from './Interactions';
 import type { InboxNotice } from './noticeApi';
@@ -7,7 +8,7 @@ import type { InboxNotice } from './noticeApi';
 const activity = {
   FRIEND_REQUEST: ['친구 요청이 왔어요', '친구 요청 확인', 'addFriend'],
   FRIEND_ACCEPTED: ['친구가 되었어요', '친구와 대화하기', 'team'],
-  FRIEND: ['새 메시지가 왔어요', '친구 채팅 열기', 'chat'],
+  FRIEND: ['친구 채팅에 새 메시지가 있어요', '친구 채팅 열기', 'chat'],
   TEAM: ['팀 채팅에 새 메시지가 있어요', '팀 채팅 열기', 'chat'],
   MEETING: ['통화 채팅에 새 메시지가 있어요', '통화 채팅 열기', 'phone'],
   CHEER: ['응원을 받았어요', '응원 열기', 'heart'],
@@ -45,14 +46,20 @@ export function InboxRow({ entry, teamName, disabled, onOpen }: {
   const notice = 'notice' in entry ? entry.notice : null;
   const [expanded, setExpanded] = useState(false);
   const longBody = notice && (notice.body.length > 100 || notice.body.split('\n').length > 3);
-  const [title, action, icon] = 'interaction' in entry ? activity[entry.interaction.kind]
+  const friend = 'interaction' in entry && entry.interaction.kind === 'FRIEND' ? entry.interaction : null;
+  const cheer = friend?.cheer;
+  const [title, action, icon] = cheer ? [cheerText[cheer], '응원 읽음 처리', 'cheer'] as const
+    : friend?.teamInvitation ? ['팀 초대장이 왔어요', '친구 채팅 열기', 'team'] as const
+    : 'interaction' in entry ? activity[entry.interaction.kind]
     : [entry.notice.title, entry.notice.publicationId ? '회의록 열기' : entry.notice.meetingId ? '회차 열기' : '팀 열기',
        entry.notice.publicationId ? 'checkList' : entry.notice.meetingId ? 'today' : 'bell'] as const;
   const source = 'interaction' in entry ? entry.interaction.label : teamName;
   const seoul = toInputTime(entry.at);
   const time = (notice ? '발행 ' : '') + seoul.replace('T', ' ') + ' · 서울';
-  return <li className={'notice-row' + (entry.unread ? ' notice-unread' : '')}>
-    <span className={'inbox-symbol inbox-' + icon} aria-hidden="true"><MobileIcon name={icon}/></span>
+  return <li className={'notice-row' + (entry.unread ? ' notice-unread' : '') + (cheer ? ' friend-cheer-notice' : '')}>
+    <span className={'inbox-symbol inbox-' + icon} aria-hidden="true">
+      {icon === 'cheer' ? <CheerSymbol phrase={title}/> : <MobileIcon name={icon}/>}
+    </span>
     <div className="inbox-content">
       <div className="inbox-source">
         <span id={entry.key}>{source}</span>
@@ -60,7 +67,7 @@ export function InboxRow({ entry, teamName, disabled, onOpen }: {
           {notice && <span className="inbox-published">발행 </span>}{seoul.slice(11)}
         </time>
       </div>
-      <span hidden id={entry.key + '-state'}>{entry.unread ? '읽지 않음' : '읽음'}</span>
+      {(!cheer || entry.unread) && <span hidden id={entry.key + '-state'}>{entry.unread ? '읽지 않음' : '읽음'}</span>}
       <strong id={entry.key + '-title'}>{title}</strong>
       {notice?.body && <p id={entry.key + '-body'} className={'inbox-body' + (longBody && !expanded ? ' collapsed' : '')}>
         {notice.body}
@@ -70,9 +77,10 @@ export function InboxRow({ entry, teamName, disabled, onOpen }: {
         {expanded ? '접기' : '공지 더 보기'}
       </button>}
     </div>
-    <button type="button" className="inbox-open" aria-label={action} title={action}
-      aria-describedby={`${entry.key} ${entry.key}-state ${entry.key}-title`} disabled={disabled} onClick={onOpen}>
-      <MobileIcon name="right"/>
-    </button>
+    {cheer && !entry.unread ? <span className="cheer-seen">읽음</span>
+      : <button type="button" className="inbox-open" aria-label={action} title={action}
+        aria-describedby={`${entry.key} ${entry.key}-state ${entry.key}-title`} disabled={disabled} onClick={onOpen}>
+        {cheer ? '확인' : <MobileIcon name="right"/>}
+      </button>}
   </li>;
 }

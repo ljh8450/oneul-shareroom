@@ -33,7 +33,16 @@ public class PersonalPushJobs {
     }
 
     public record Job(UUID owner, UUID reminder, UUID subscription, Timestamp due) {}
-    public record Claim(WebPushSender.Subscription device, Timestamp deviceVersion, Timestamp leaseEnd) {}
+    public record Claim(WebPushSender.Subscription device, Timestamp deviceVersion, Timestamp leaseEnd, String targetType) {
+        public PushMessage message() {
+            return switch (targetType) {
+                case "TASK" -> PushMessage.PERSONAL_TASK;
+                case "PERSONAL_EVENT" -> PushMessage.PERSONAL_EVENT;
+                case "ROUTINE_ENTRY" -> PushMessage.PERSONAL_ROUTINE;
+                default -> throw new IllegalStateException("Unknown personal reminder target");
+            };
+        }
+    }
 
     public List<Job> due() {
         Instant now = clock.instant();
@@ -49,10 +58,10 @@ public class PersonalPushJobs {
         locks.lockAccount(job.owner());
         Instant now = clock.instant();
         var leaseEnd = Timestamp.from(now.plusSeconds(60).truncatedTo(ChronoUnit.MICROS));
-        var claims = jdbc.query("SELECT s.endpoint,s.p256dh,s.auth,s.updated_at " + DEVICES + AVAILABLE
+        var claims = jdbc.query("SELECT s.endpoint,s.p256dh,s.auth,s.updated_at,r.target_type " + DEVICES + AVAILABLE
                         + " AND r.id=? AND s.id=? AND r.remind_at=?",
                 (r, n) -> new Claim(new WebPushSender.Subscription(r.getString(1), r.getString(2), r.getString(3)),
-                        r.getTimestamp(4), leaseEnd),
+                        r.getTimestamp(4), leaseEnd, r.getString(5)),
                 Timestamp.from(now), Timestamp.from(now.minusSeconds(3600)), Timestamp.from(now),
                 job.reminder(), job.subscription(), job.due());
         if (claims.isEmpty()) return null;
@@ -71,10 +80,10 @@ public class PersonalPushJobs {
         // Keep the lease timestamp as a fencing value through finalization. UNKNOWN is never eligible for replay.
         return jdbc.update("UPDATE personal_reminder_deliveries SET outcome='UNKNOWN'" + KEY
                         + " AND outcome='PREPARING' AND retry_at=? AND retry_at>? AND EXISTS (SELECT 1 " + DEVICES
-                        + " AND r.id=? AND s.id=? AND r.remind_at=? AND s.updated_at=?)",
+                        + " AND r.id=? AND s.id=? AND r.remind_at=? AND s.updated_at=? AND r.target_type=?)",
                 job.reminder(), job.subscription(), job.due(), claim.leaseEnd(), Timestamp.from(now),
                 Timestamp.from(now), Timestamp.from(now.minusSeconds(3600)), job.reminder(), job.subscription(),
-                job.due(), claim.deviceVersion()) == 1;
+                job.due(), claim.deviceVersion(), claim.targetType()) == 1;
     }
 
     @Transactional

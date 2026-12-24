@@ -6,6 +6,8 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
+import com.oneul.shareroom.notice.application.FriendCheer;
+import com.oneul.shareroom.notice.infrastructure.InteractionQueries;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -22,18 +24,24 @@ class InteractionController {
     InteractionController(JdbcTemplate db) { this.db = db; }
 
     record Item(UUID id, UUID eventId, String kind, UUID scopeId, UUID teamId, String label,
-                Instant happenedAt, boolean unread) {}
+                Instant happenedAt, boolean unread, FriendCheer cheer, boolean teamInvitation) {}
     record Inbox(UUID viewer, List<Item> items) {}
 
     @GetMapping
     ResponseEntity<Inbox> list(@AuthenticationPrincipal AccountOidcUser user) {
         var viewer = user.getAccountId();
         var items = db.query("""
-                SELECT id,event_id,kind,scope_id,team_id,label,happened_at,read_at
-                FROM current_interactions WHERE account_id=? ORDER BY happened_at DESC
-                """, (r,n) -> new Item(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getString(3),
-                r.getObject(4,UUID.class),r.getObject(5,UUID.class),r.getString(6),
-                r.getTimestamp(7).toInstant(),r.getTimestamp(8)==null), viewer);
+                SELECT id,event_id,kind,scope_id,team_id,label,happened_at,read_at,friendship_id, %s
+                FROM current_interactions i WHERE account_id=? ORDER BY happened_at DESC
+                """.formatted(InteractionQueries.FRIEND_INVITATION), (r,n) -> {
+            UUID scope = r.getObject("scope_id", UUID.class);
+            UUID friendship = r.getObject("friendship_id", UUID.class);
+            FriendCheer cheer = FriendCheer.fromScope(friendship, scope);
+            return new Item(r.getObject("id", UUID.class), r.getObject("event_id", UUID.class),
+                    r.getString("kind"), cheer == null ? scope : friendship, r.getObject("team_id", UUID.class),
+                    r.getString("label"), r.getTimestamp("happened_at").toInstant(), r.getTimestamp("read_at") == null,
+                    cheer, r.getBoolean("invitation"));
+        }, viewer);
         return ResponseEntity.ok().header("Cache-Control", PRIVATE_NO_STORE).body(new Inbox(viewer,items));
     }
 
@@ -63,7 +71,7 @@ class InteractionController {
                     UPDATE interaction_inbox i SET read_at=clock_timestamp()
                     FROM current_interactions c
                     WHERE c.id=i.id AND i.account_id=? AND i.event_id=? AND i.read_at IS NULL
-                      AND i.kind IN ('FRIEND','TEAM','MEETING')
+                      AND (i.kind IN ('TEAM','MEETING') OR (i.kind='FRIEND' AND i.scope_id=i.friendship_id))
                     RETURNING i.id,i.event_id
                 )
                 UPDATE interaction_push p SET pending=false

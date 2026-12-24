@@ -628,6 +628,161 @@ class OidcSessionIntegrationTest {
         assertThat(unreadInteractions(sender)).isOne(); // The separate acceptance notification is unchanged.
     }
 
+    @Test
+    void friendCheersRequireAConfirmedFriendAndQueueOnlyTheRecipientsDevicesOnce() throws Exception {
+        var sender = signIn("friend-cheer-from", "여름");
+        var recipient = signIn("friend-cheer-to", "겨울");
+        var outsider = signIn("friend-cheer-other", "봄");
+        String a = csrfToken(sender), b = csrfToken(recipient), c = csrfToken(outsider);
+        String request = json.writeValueAsString(Map.of("accountId", accountId(recipient)));
+        assertThat(sender.write("/api/friends", "POST", a, request).statusCode()).isEqualTo(204);
+        String id = json.readTree(recipient.get("/api/friends").body()).path("items").get(0).path("id").asString();
+        String friend = "/api/friends/" + id, cheers = friend + "/cheers";
+        String key = UUID.randomUUID().toString(), cheer = "{\"phrase\":\"CHEER\"}";
+        assertError(sender.postWithKey(cheers, key, a, cheer), 404, "NOT_FOUND");
+        assertError(recipient.postWithKey(cheers, key, b, cheer), 404, "NOT_FOUND");
+        assertThat(recipient.write(friend + "/accept", "POST", b, null).statusCode()).isEqualTo(204);
+        assertThat(sender.write(friend, "PATCH", a, "{\"note\":\"친구 비공개 메모\"}").statusCode()).isEqualTo(204);
+        registerPush(sender, a, pushBody("https://push.example.test/friend-cheer-sender"));
+        registerPush(outsider, c, pushBody("https://push.example.test/friend-cheer-unrelated"));
+        var phone = registerPush(recipient, b, pushBody("https://push.example.test/friend-cheer-phone"));
+        var tablet = registerPush(recipient, b, pushBody("https://push.example.test/friend-cheer-tablet"));
+        assertError(new Browser().postWithKey(cheers, key, null, cheer), 401, "AUTH_REQUIRED");
+        assertError(outsider.postWithKey(cheers, key, c, cheer), 404, "NOT_FOUND");
+        assertError(sender.postWithKey(cheers, key, null, cheer), 403, "CSRF_INVALID");
+        assertError(sender.postWithKey(cheers, null, a, cheer), 400, "VALIDATION_FAILED");
+        for (String invalid : List.of("{}", "{\"phrase\":null}", "{\"phrase\":1}", "{\"phrase\":\"응원해요\"}",
+                "{\"phrase\":\"OTHER\"}", "{\"phrase\":\"CHEER\",\"body\":\"임의 문구\"}")) {
+            assertError(sender.postWithKey(cheers, key, a, invalid), 400, "VALIDATION_FAILED");
+        }
+        assertThat(unreadInteractions(recipient)).isZero();
+        var first = sender.postWithKeyAsync(cheers, key, a, cheer);
+        var retry = sender.postWithKeyAsync(cheers, key, a, cheer);
+        assertThat(first.join().statusCode()).isEqualTo(204);
+        assertThat(retry.join().statusCode()).isEqualTo(204);
+        assertError(sender.postWithKey(cheers, key, a, "{\"phrase\":\"CONGRATS\"}"), 409, "IDEMPOTENCY_KEY_REUSED");
+        var response = recipient.get("/api/interactions");
+        assertPrivateNoStore(response);
+        assertThat(response.body()).doesNotContain("친구 비공개 메모");
+        var items = json.readTree(response.body()).path("items");
+        assertThat(items).hasSize(1);
+        var item = friendActivity(items, "CHEER");
+        assertThat(item.path("scopeId").asString()).isEqualTo(id);
+        assertThat(item.path("label").asString()).isEqualTo("여름");
+        assertThat(item.hasNonNull("teamId")).isFalse();
+        assertThat(item.path("unread").asBoolean()).isTrue();
+        assertThat(unreadInteractions(recipient)).isOne();
+        assertThat(unreadInteractions(sender)).isOne(); // Only FRIEND_ACCEPTED.
+        assertThat(unreadInteractions(outsider)).isZero();
+        for (var party : List.of(sender, recipient)) {
+            assertThat(json.readTree(party.get(friend + "/chat").body()).path("items")).isEmpty();
+        }
+        String read = interactionReadPath(item);
+        assertError(outsider.write(read, "POST", c, null), 404, "NOT_FOUND");
+        assertError(sender.write(read, "POST", a, null), 404, "NOT_FOUND");
+        assertThat(recipient.write("/api/interactions/read-chat/" + item.path("eventId").asString(), "POST", b, null)
+                .statusCode()).isEqualTo(204);
+        assertThat(unreadInteractions(recipient)).isOne();
+        assertThat(pendingDevices(item)).containsExactlyInAnyOrder(phone, tablet);
+        assertThat(recipient.write(read, "POST", b, null).statusCode()).isEqualTo(204);
+        assertThat(sender.postWithKey(cheers, key, a, cheer).statusCode()).isEqualTo(204);
+        assertThat(unreadInteractions(recipient)).isZero();
+        assertThat(pendingDevices(item)).isEmpty();
+        var afterRetry = friendActivity(json.readTree(recipient.get("/api/interactions").body()).path("items"), "CHEER");
+        assertThat(afterRetry.path("eventId")).isEqualTo(item.path("eventId"));
+        assertThat(afterRetry.path("unread").asBoolean()).isFalse();
+    }
+
+    @Test
+    void friendCheersRefreshByPhraseSeparatelyFromChatAndTeamInvitationsUntilUnfriended() throws Exception {
+        var sender = signIn("friend-cheer-isolation-from", "하늘");
+        var recipient = signIn("friend-cheer-isolation-to", "바다");
+        String a = csrfToken(sender), b = csrfToken(recipient);
+        String request = json.writeValueAsString(Map.of("accountId", accountId(recipient)));
+        assertThat(sender.write("/api/friends", "POST", a, request).statusCode()).isEqualTo(204);
+        String id = json.readTree(recipient.get("/api/friends").body()).path("items").get(0).path("id").asString();
+        String friend = "/api/friends/" + id, cheers = friend + "/cheers";
+        assertThat(recipient.write(friend + "/accept", "POST", b, null).statusCode()).isEqualTo(204);
+        var device = registerPush(recipient, b, pushBody("https://push.example.test/friend-cheer-isolation"));
+        // Ordinary chat text identical to a legacy cheer must stay a chat message.
+        assertThat(sender.postWithKey(friend + "/chat", UUID.randomUUID().toString(), a,
+                "{\"body\":\"✨ 응원해요\"}").statusCode()).isEqualTo(204);
+        for (String phrase : List.of("CHEER", "CONGRATS")) {
+            assertThat(sender.postWithKey(cheers, UUID.randomUUID().toString(), a,
+                    "{\"phrase\":\"" + phrase + "\"}").statusCode()).isEqualTo(204);
+        }
+        var before = json.readTree(recipient.get("/api/interactions").body()).path("items");
+        assertThat(before).hasSize(3);
+        assertThat(unreadInteractions(recipient)).isEqualTo(3);
+        var chat = friendActivity(before, null);
+        var old = friendActivity(before, "CHEER");
+        var congrats = friendActivity(before, "CONGRATS");
+        for (var item : List.of(chat, old, congrats)) {
+            assertThat(item.path("scopeId").asString()).isEqualTo(id);
+            assertThat(item.path("label").asString()).isEqualTo("하늘");
+            assertThat(pendingDevices(item)).containsExactly(device);
+        }
+        String chatRead = "/api/interactions/read-chat/" + chat.path("eventId").asString();
+        assertThat(recipient.write(chatRead, "POST", b, null).statusCode()).isEqualTo(204);
+        assertThat(unreadInteractions(recipient)).isEqualTo(2);
+        assertThat(pendingDevices(chat)).isEmpty();
+        assertThat(pendingDevices(old)).containsExactly(device);
+        String key = UUID.randomUUID().toString(), cheer = "{\"phrase\":\"CHEER\"}";
+        assertThat(sender.postWithKey(cheers, key, a, cheer).statusCode()).isEqualTo(204);
+        var latest = json.readTree(recipient.get("/api/interactions").body()).path("items");
+        assertThat(latest).hasSize(3);
+        var refreshed = friendActivity(latest, "CHEER");
+        assertThat(refreshed.path("id")).isEqualTo(old.path("id"));
+        assertThat(refreshed.path("eventId")).isNotEqualTo(old.path("eventId"));
+        assertThat(friendActivity(latest, "CONGRATS")).isEqualTo(congrats);
+        assertThat(friendActivity(latest, null).path("unread").asBoolean()).isFalse();
+        assertError(recipient.write(interactionReadPath(old), "POST", b, null), 404, "NOT_FOUND");
+        assertThat(pendingDevices(old)).isEmpty();
+        assertThat(pendingDevices(refreshed)).containsExactly(device);
+        assertThat(unreadInteractions(recipient)).isEqualTo(2);
+        String team = createTeamPath(sender, a);
+        assertThat(sender.postWithKey(team + "/friend-invitations", UUID.randomUUID().toString(), a,
+                "{\"friendshipId\":\"" + id + "\",\"replacing\":null}").statusCode()).isEqualTo(204);
+        var afterInvite = json.readTree(recipient.get("/api/interactions").body()).path("items");
+        assertThat(afterInvite).hasSize(3);
+        var invitation = friendActivity(afterInvite, null);
+        assertThat(invitation.path("eventId")).isEqualTo(json.readTree(sender.get(team).body()).path("activeInvitationId"));
+        assertThat(unreadInteractions(recipient)).isEqualTo(3);
+        assertThat(recipient.write(interactionReadPath(refreshed), "POST", b, null).statusCode()).isEqualTo(204);
+        assertThat(unreadInteractions(recipient)).isEqualTo(2);
+        assertThat(pendingDevices(refreshed)).isEmpty();
+        assertThat(pendingDevices(invitation)).containsExactly(device);
+        assertThat(pendingDevices(congrats)).containsExactly(device);
+        var history = json.readTree(recipient.get(friend + "/chat").body()).path("items");
+        assertThat(history).hasSize(2);
+        assertThat(history.get(0).path("invitationStatus").asString()).isEqualTo("PENDING");
+        assertThat(history.get(1).path("body").asString()).isEqualTo("✨ 응원해요");
+        assertThat(recipient.write(friend + "?accepted=true", "DELETE", b, null).statusCode()).isEqualTo(204);
+        assertThat(json.readTree(recipient.get("/api/interactions").body()).path("items")).isEmpty();
+        assertThat(jdbc.queryForList("SELECT 1 FROM interaction_push WHERE subscription_id=?", device)).isEmpty();
+        assertError(sender.postWithKey(cheers, key, a, cheer), 404, "NOT_FOUND");
+        assertError(recipient.write(interactionReadPath(congrats), "POST", b, null), 404, "NOT_FOUND");
+    }
+
+    private static JsonNode friendActivity(JsonNode items, String phrase) {
+        for (var item : items) {
+            if ("FRIEND".equals(item.path("kind").asString())
+                    && (phrase == null ? !item.hasNonNull("cheer") : phrase.equals(item.path("cheer").asString("")))) {
+                return item;
+            }
+        }
+        throw new AssertionError("Missing friend interaction for " + phrase);
+    }
+
+    private static String interactionReadPath(JsonNode item) {
+        return "/api/interactions/" + item.path("id").asString() + "/read/" + item.path("eventId").asString();
+    }
+
+    private List<UUID> pendingDevices(JsonNode item) {
+        return jdbc.queryForList("SELECT subscription_id FROM interaction_push WHERE event_id=? AND pending",
+                UUID.class, UUID.fromString(item.path("eventId").asString()));
+    }
+
     private int unreadInteractions(Browser actor) throws Exception {
         var response = actor.get("/api/inbox/unread-count");
         assertPrivateNoStore(response);

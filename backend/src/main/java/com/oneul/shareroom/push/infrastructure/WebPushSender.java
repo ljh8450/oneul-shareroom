@@ -70,8 +70,8 @@ public final class WebPushSender {
     }
 
     private static String roleMessage(String role, String fallback) {
-        if ("LEADER".equals(role)) return "팀장 준비 · 진행 순서와 준비 상태를 확인하세요.";
-        if ("MEMBER".equals(role)) return "멤버 준비 · 회차 자료와 내 담당 항목을 확인하세요.";
+        if ("LEADER".equals(role)) return PushMessage.LEADER_PREP.body();
+        if ("MEMBER".equals(role)) return PushMessage.MEMBER_PREP.body();
         return fallback;
     }
 
@@ -83,20 +83,17 @@ public final class WebPushSender {
                 holdsLease);
     }
 
-    public Result sendPersonal(Subscription subscription, java.util.UUID id, Instant expiresAt, BooleanSupplier authorized)
+    public Result sendPersonal(Subscription subscription, java.util.UUID id, Instant expiresAt,
+            PushMessage message, BooleanSupplier authorized)
             throws InterruptedException {
-        return send(subscription, new Payload("오늘, 공유함", "개인 일정 알림이에요.", "personal-"+id,
+        return send(subscription, new Payload("오늘, 공유함", message.body(), "personal-"+id,
                 "/personal-reminders/"+id), expiresAt, "EXPIRED", authorized);
     }
 
-    public Result sendNotice(Subscription subscription, String tag, Instant expiresAt, BooleanSupplier authorized)
+    public Result sendNotice(Subscription subscription, String tag, Instant expiresAt,
+            PushMessage message, BooleanSupplier authorized)
             throws InterruptedException {
-        return sendNotice(subscription, tag, expiresAt, null, authorized);
-    }
-
-    public Result sendNotice(Subscription subscription, String tag, Instant expiresAt, String role, BooleanSupplier authorized)
-            throws InterruptedException {
-        return send(subscription, new Payload("오늘, 공유함", roleMessage(role, "새 알림이 도착했어요."), tag, "/inbox"), expiresAt,
+        return send(subscription, new Payload("오늘, 공유함", message.body(), tag, "/inbox"), expiresAt,
                 "NOTICE_EXPIRED", authorized);
     }
 

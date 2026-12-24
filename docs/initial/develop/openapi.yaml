@@ -516,6 +516,37 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/friends/{id}/cheers:
+    parameters:
+      - $ref: "#/components/parameters/FriendshipId"
+    post:
+      tags: ["알림"]
+      operationId: sendFriendCheer
+      summary: "수락한 친구 한 명에게 응원 알림 보내기"
+      description: "상대 알림함에 문구별 최신 한 건을 표시한다. 기기 알림이 켜져 있으면 기존 푸시 발송 대상에 포함한다. 채팅과 팀 응원 기록은 변경하지 않는다."
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phrase]
+              properties:
+                phrase: {type: string, enum: [CHEER, CONGRATS], description: "응원해요 또는 달성을 축하해요"}
+      responses:
+        "204": {description: "알림 저장 완료 또는 동일한 요청이 이미 처리됨"}
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /api/friends/{id}/chat:
     parameters:
       - $ref: "#/components/parameters/FriendshipId"
@@ -537,7 +568,7 @@ paths:
     post:
       tags: ["발표와 채팅"]
       summary: "친구 채팅 전송"
-      description: "친구 탭에서 선택한 응원 문구도 두 사람의 일반 채팅으로 전송한다. 팀 응원에는 기록하지 않는다."
+      description: "직접 작성한 메시지를 채팅에 저장한다. 본문이 응원 문구와 같아도 일반 메시지로 처리한다."
       operationId: postFriendChat
       security:
         - sessionCookie: []
@@ -749,6 +780,8 @@ paths:
                         id: {type: string, format: uuid}
                         eventId: {type: string, format: uuid}
                         kind: {enum: [FRIEND_REQUEST, FRIEND_ACCEPTED, FRIEND, TEAM, MEETING, CHEER]}
+                        cheer: {type: [string, "null"], enum: [CHEER, CONGRATS, null], description: "FRIEND 중 친구 응원에만 값이 있다. 알림함에서 읽음 처리하며 채팅을 열지 않는다."}
+                        teamInvitation: {type: boolean, description: "친구가 보낸 팀 초대 카드에만 true. 수락 여부는 해당 친구 채팅에서 확인한다."}
                         scopeId: {type: string, format: uuid}
                         teamId: {type: [string, "null"], format: uuid}
                         label: {type: string}
@@ -760,7 +793,7 @@ paths:
       tags: ["알림"]
       operationId: readVisibleChat
       summary: "현재 사용자가 채팅에서 본 최신 메시지의 알림을 읽음 처리"
-      description: "친구·팀·회차 채팅의 최신 이벤트와 일치할 때만 해당 알림을 읽고 대기 푸시를 취소한다. 이전 메시지나 다른 계정의 이벤트로는 상태가 바뀌지 않는다."
+      description: "친구·팀·회차 채팅의 최신 이벤트와 일치할 때만 해당 알림을 읽고 대기 푸시를 취소한다. 친구 응원, 이전 메시지와 다른 계정의 이벤트로는 상태가 바뀌지 않는다."
       security:
         - sessionCookie: []
           csrfHeader: []

@@ -58,7 +58,10 @@ try {
       '팀 운영', 'AI 초안', '알림과 설치', '계정과 내 데이터', '고객센터']) {
       await choose(name);
       await guide.getByRole('heading', { name, exact: true }).waitFor();
-      if (name === '친구 채팅') await guide.getByText('친구에게 응원해요', { exact: true }).waitFor();
+      if (name === '친구 채팅') {
+        const steps = guide.getByRole('listitem').filter({ hasText: '친구에게 응원해요' });
+        await steps.getByText(/알림함.*채팅에는 남지 않아요.*푸시/).waitFor();
+      }
       if (name === '모임 참여') await guide.getByText(/친구 채팅에서 팀 초대장을/).waitFor();
       if (name === '팀 운영') await guide.getByText(/친구를 고르거나 링크와 QR/).waitFor();
       assert.ok(await guide.getByRole('listitem').count() >= 2);

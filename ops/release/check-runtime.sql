@@ -11,6 +11,8 @@ WITH required(since, relation_name, permissions) AS (
     (46,'teams','SELECT UPDATE'),
     (46,'memberships','SELECT'),
     (46,'friendships','SELECT INSERT UPDATE'),
+    (46,'friend_chat_messages','SELECT'),
+    (46,'invitations','SELECT'),
     (46,'team_cheers','SELECT INSERT'),
     (46,'write_requests','SELECT INSERT'),
     (46,'push_subscriptions','SELECT UPDATE'),

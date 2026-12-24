@@ -66,6 +66,28 @@ class WebPushSenderTest {
     }
 
     @Test
+    void sendsFixedFeatureTextAndKeepsTheDestinationAndTag() throws Exception {
+        var requests = new ArrayList<HttpRequest>();
+        var sender = sender(request -> {
+            requests.add(request);
+            return new WebPushSender.Response(201, null);
+        });
+        var device = new WebPushSender.Subscription("https://fcm.googleapis.com/fcm/send/test", RECEIVER_KEY, AUTH);
+        var id = UUID.randomUUID();
+        for (var message : PushMessage.values()) {
+            boolean personal = message.name().startsWith("PERSONAL_");
+            var tag = (personal ? "personal-" : "notice-") + id;
+            var url = personal ? "/personal-reminders/" + id : "/inbox";
+            var result = personal
+                    ? sender.sendPersonal(device, id, NOW.plusSeconds(60), message, () -> true)
+                    : sender.sendNotice(device, tag, NOW.plusSeconds(60), message, () -> true);
+            assertThat(result.outcome()).isEqualTo(WebPushSender.Outcome.ACCEPTED);
+            assertThat(json.readTree(decrypt(body(requests.getLast())))).isEqualTo(json.createObjectNode()
+                    .put("title", "오늘, 공유함").put("body", message.body()).put("tag", tag).put("url", url));
+        }
+    }
+
+    @Test
     void sendsASignedEncryptedNoticeWithStableTagsAndOnlyAnInAppUrl() throws Exception {
         var requests = new ArrayList<HttpRequest>();
         var sender = sender(request -> {
