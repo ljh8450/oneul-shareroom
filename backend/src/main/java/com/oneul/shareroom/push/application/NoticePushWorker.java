@@ -5,6 +5,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import com.oneul.shareroom.push.infrastructure.NoticePushJobs;
+import com.oneul.shareroom.push.infrastructure.PushMessage;
 import com.oneul.shareroom.push.infrastructure.WebPushSender;
 
 import static com.oneul.shareroom.push.infrastructure.NoticePushJobs.Status.*;
@@ -34,11 +35,12 @@ public class NoticePushWorker implements PushBatch {
             return;
         }
         var delivery = pending.get();
-        var result = sender.sendNotice(delivery.subscription(), "notice-" + delivery.recipientId(), delivery.expiresAt(), delivery.role(),
-                () -> jobs.authorized(id, delivery.role()));
+        String tag = "notice-" + delivery.recipientId();
+        var result = sender.sendNotice(delivery.subscription(), tag, delivery.expiresAt(),
+                delivery.message(), () -> jobs.authorized(id, delivery.role()));
         if (result.outcome() == WebPushSender.Outcome.CLAIM_LOST && delivery.role() != null && jobs.authorized(id)) {
-            result = sender.sendNotice(delivery.subscription(), "notice-" + delivery.recipientId(), delivery.expiresAt(),
-                    () -> jobs.authorized(id));
+            result = sender.sendNotice(delivery.subscription(), tag, delivery.expiresAt(),
+                    PushMessage.MEETING_PREPARATION, () -> jobs.authorized(id));
         }
         observe.accept(result);
         switch (result.outcome()) {

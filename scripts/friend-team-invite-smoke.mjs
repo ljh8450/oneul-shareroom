@@ -24,8 +24,12 @@ export async function exerciseFriendTeamInvite({ leader, member, address, get, w
   assert.equal(pending.invitedFriendshipId, friend.id);
   const alert = (await get(member, '/api/interactions')).items.find(i => i.eventId === pending.activeInvitationId);
   assert.equal(alert?.kind, 'FRIEND');
+  assert.equal(alert.scopeId, friend.id);
+  assert.ok(!alert.cheer, 'a team invitation opens a chat, never a cheer notice');
+  assert.equal(alert.teamInvitation, true);
   assert.equal(alert.unread, true);
   await member.goto(address + '/inbox');
+  await member.getByText('팀 초대장이 왔어요', {exact:true}).waitFor();
   const read = visibleRead();
   await button(member, '친구 채팅 열기').click();
   await assertRead(read, 'FRIEND');

@@ -6,6 +6,9 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
+import com.oneul.shareroom.notice.application.FriendCheer;
+import com.oneul.shareroom.notice.infrastructure.InteractionQueries;
+import com.oneul.shareroom.push.infrastructure.PushMessage;
 import com.oneul.shareroom.push.infrastructure.WebPushSender;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,7 +26,23 @@ public class InteractionPushWorker implements PushBatch {
     }
 
     private record Delivery(UUID notice, UUID event, UUID device, int attempts, Instant expires,
-            WebPushSender.Subscription subscription) {}
+            WebPushSender.Subscription subscription, PushMessage message) {}
+
+    private static PushMessage message(String kind, UUID friendship, UUID scope, boolean invitation, boolean congrats) {
+        return switch (kind) {
+            case "FRIEND_REQUEST" -> PushMessage.FRIEND_REQUEST;
+            case "FRIEND_ACCEPTED" -> PushMessage.FRIEND_ACCEPTED;
+            case "FRIEND" -> switch (FriendCheer.fromScope(friendship, scope)) {
+                case CHEER -> PushMessage.FRIEND_CHEER;
+                case CONGRATS -> PushMessage.FRIEND_CONGRATS;
+                case null -> invitation ? PushMessage.TEAM_INVITE : PushMessage.FRIEND_CHAT;
+            };
+            case "TEAM" -> PushMessage.TEAM_CHAT;
+            case "MEETING" -> PushMessage.MEETING_CHAT;
+            case "CHEER" -> congrats ? PushMessage.TEAM_CONGRATS : PushMessage.TEAM_CHEER;
+            default -> throw new IllegalStateException("Unsupported inbox kind");
+        };
+    }
 
     private static final String ACTIVE = """
             JOIN current_interactions i ON i.id=p.notice_id AND i.event_id=p.event_id
@@ -35,18 +54,27 @@ public class InteractionPushWorker implements PushBatch {
     @Override
     public void runBatch(BooleanSupplier running, Consumer<WebPushSender.Result> observe) throws InterruptedException {
         // A snapshot of candidates only. A slow first provider cannot consume the other devices' attempts.
+        // Classify by server-owned IDs and fixed choices. Never load names or chat text into a push.
         var batch = db.query("""
                 SELECT p.notice_id,p.event_id,p.subscription_id,i.happened_at + interval '1 day',
-                       s.endpoint,s.p256dh,s.auth,p.attempts FROM interaction_push p
-                """ + ACTIVE + """
+                       s.endpoint,s.p256dh,s.auth,p.attempts,i.kind,i.friendship_id,i.scope_id,
+                       %s,
+                       i.kind='CHEER' AND EXISTS (
+                           SELECT 1 FROM team_cheers t WHERE t.id=i.event_id AND t.recipient=i.team_id
+                             AND t.phrase='달성을 축하해요'
+                       ) AS congratulations
+                FROM interaction_push p
+                """.formatted(InteractionQueries.FRIEND_INVITATION) + ACTIVE + """
                   AND p.pending AND p.ready_at<=now() AND p.attempts < 4
                 ORDER BY p.ready_at,p.notice_id,p.subscription_id LIMIT 12
                 """, (r,n) -> new Delivery(r.getObject(1,UUID.class),r.getObject(2,UUID.class),
                 r.getObject(3,UUID.class),r.getInt(8),r.getTimestamp(4).toInstant(),
-                new WebPushSender.Subscription(r.getString(5),r.getString(6),r.getString(7))));
+                new WebPushSender.Subscription(r.getString(5),r.getString(6),r.getString(7)),
+                message(r.getString("kind"),r.getObject("friendship_id",UUID.class),r.getObject("scope_id",UUID.class),
+                        r.getBoolean("invitation"),r.getBoolean("congratulations"))));
         for (var item : batch) {
             if (!running.getAsBoolean()) return;
-            var result = sender.sendNotice(item.subscription(), "notice-" + item.notice(), item.expires(),
+            var result = sender.sendNotice(item.subscription(), "notice-" + item.notice(), item.expires(), item.message(),
                     () -> running.getAsBoolean() && authorize(item));
             if (result.outcome() == WebPushSender.Outcome.CLAIM_LOST) continue;
             observe.accept(result);

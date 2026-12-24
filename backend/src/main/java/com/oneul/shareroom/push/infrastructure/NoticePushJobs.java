@@ -16,6 +16,7 @@ public class NoticePushJobs {
     private static final Duration LIFETIME = Duration.ofDays(1);
     private static final String ACTIVE_DEVICE = """
             FROM notice_delivery_attempts a JOIN notice_recipients r ON r.id = a.recipient_id
+            JOIN notice_dispatches d ON d.id = r.dispatch_id
             JOIN memberships m ON m.id = r.membership_id AND m.revoked_at IS NULL
             JOIN push_subscriptions s ON s.id = a.subscription_id AND s.account_id = m.account_id
                 AND s.revoked_at IS NULL AND s.updated_at = a.subscription_updated_at
@@ -60,10 +61,11 @@ public class NoticePushJobs {
     public Optional<Delivery> device(UUID id) {
         return jdbc.query("""
                 SELECT r.id, least(a.queued_at + interval '1 day', live.expires_at) AS expires_at,
-                    CASE WHEN auto.kind='ROLE' THEN m.role END AS role, s.endpoint, s.p256dh, s.auth
+                    coalesce(auto.kind, d.kind) AS kind, CASE WHEN auto.kind='ROLE' THEN m.role END AS role,
+                    s.endpoint, s.p256dh, s.auth
                 """ + ACTIVE_DEVICE,
                 (row, index) -> new Delivery(row.getObject("id", UUID.class),
-                        row.getTimestamp("expires_at").toInstant(), row.getString("role"),
+                        row.getTimestamp("expires_at").toInstant(), row.getString("kind"), row.getString("role"),
                         new WebPushSender.Subscription(row.getString("endpoint"), row.getString("p256dh"),
                                 row.getString("auth"))), id, Timestamp.from(clock.instant())).stream().findFirst();
     }
@@ -86,5 +88,19 @@ public class NoticePushJobs {
     }
 
     public enum Status { ACCEPTED, FAILED, CANCELED, UNKNOWN }
-    public record Delivery(UUID recipientId, Instant expiresAt, String role, WebPushSender.Subscription subscription) {}
+    public record Delivery(UUID recipientId, Instant expiresAt, String kind, String role, WebPushSender.Subscription subscription) {
+        // Automated publications share DIRECT dispatches. Use their source kind, never the private title or body.
+        public PushMessage message() {
+            return switch (kind) {
+                case "TEAM" -> PushMessage.TEAM_NOTICE;
+                case "DIRECT" -> PushMessage.DIRECT_NOTICE;
+                case "ABSENT_MINUTES" -> PushMessage.MEETING_MINUTES;
+                case "SCHEDULE" -> PushMessage.MEETING_SCHEDULE;
+                case "PREPARATION" -> PushMessage.MEETING_PREPARATION;
+                case "MINUTES" -> PushMessage.MINUTES_ASSIGNMENT;
+                case "ROLE" -> "LEADER".equals(role) ? PushMessage.LEADER_PREP : PushMessage.MEMBER_PREP;
+                default -> throw new IllegalStateException("Unknown notice kind");
+            };
+        }
+    }
 }

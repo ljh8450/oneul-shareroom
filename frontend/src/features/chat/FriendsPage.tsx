@@ -231,7 +231,7 @@ export function FriendsPage({ accountId, checkSession, verified }: Props & { ver
       {room ? <ChatDock label="친구 채팅" close={close} inline={!mobile}>{room}</ChatDock>
         : !mobile && <div className="friend-conversation"><div className="friend-placeholder">
           <span className="chat-symbol"><MobileIcon name="chat"/></span><h2>둘만의 대화</h2>
-          <p>{contacts.length ? '친구 이름을 눌러 대화하거나 응원을 보내세요.' : '친구 요청이 수락되면 여기서 대화할 수 있어요.'}</p>
+          <p>{contacts.length ? '이름을 누르면 대화가 열려요. 응원은 친구의 알림함에 도착해요.' : '친구 요청이 수락되면 여기서 대화할 수 있어요.'}</p>
         </div></div>}
     </div>
     {recipient && <FriendCheer key={recipient.id} friend={recipient} {...{accountId,checkSession}}

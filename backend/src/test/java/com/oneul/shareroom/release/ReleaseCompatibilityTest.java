@@ -14,6 +14,7 @@ import java.util.function.BooleanSupplier;
 import com.oneul.shareroom.api.ApiRequest;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.push.application.InteractionPushWorker;
+import com.oneul.shareroom.push.infrastructure.PushMessage;
 import com.oneul.shareroom.push.infrastructure.WebPushSender;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
@@ -87,6 +88,7 @@ class ReleaseCompatibilityTest {
                 TO release_runtime
                 """);
         admin.execute("GRANT SELECT ON current_interactions TO " + ROLE);
+        admin.execute("GRANT SELECT ON invitations,friend_chat_messages TO " + ROLE);
         admin.execute("GRANT SELECT ON account_deletion_ledger TO " + ROLE);
         admin.execute("GRANT SELECT,INSERT,UPDATE ON ai_team_roster_epochs TO " + ROLE);
         admin.execute("GRANT SELECT,UPDATE ON ai_jobs TO " + ROLE);
@@ -280,8 +282,10 @@ class ReleaseCompatibilityTest {
     private void overlappingWorkers(JdbcTemplate old, JdbcTemplate next) throws Exception {
         var transport = mock(WebPushSender.class);
         var accepted = new AtomicInteger();
-        when(transport.sendNotice(any(),any(),any(),any())).thenAnswer(call -> {
-            BooleanSupplier authorize = call.getArgument(3);
+        when(transport.sendNotice(any(),any(),any(),any(),any())).thenAnswer(call -> {
+            PushMessage message = call.getArgument(3);
+            assertThat(message).isEqualTo(PushMessage.TEAM_CHEER);
+            BooleanSupplier authorize = call.getArgument(4);
             if (!authorize.getAsBoolean()) return new WebPushSender.Result(CLAIM_LOST,null,null);
             assertThat(legacyClaim(old)).isEmpty();
             if (accepted.get() == 1) return new WebPushSender.Result(RETRY,"NETWORK_ERROR",null);

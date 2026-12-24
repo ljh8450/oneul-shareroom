@@ -93,11 +93,13 @@ public class WriteBudgets {
     void chat(UUID actor, String operation, UUID room) {
         if (policy.chat == Mode.OFF) return;
         acquire(actor, 7102, "chat", policy.chat);
-        // Include this claim in the account total. Its message row has not yet
-        // been created, so the destination count needs one extra admission.
+        // A cheer claims the friendship itself, so it already counts at its destination.
+        // Chat and invitation claims refer to a message that has not been inserted yet.
+        boolean cheer = operation.equals("sendFriendCheer");
+        boolean direct = cheer || operation.equals("postFriendChat");
         String target = switch (operation) {
             case "postTeamChat" -> "SELECT 1 FROM team_chat_messages WHERE id=r.id AND team_id=?";
-            case "postFriendChat" -> "SELECT 1 FROM friend_chat_messages WHERE id=r.id AND friendship_id=?";
+            case "postFriendChat", "sendFriendCheer" -> "SELECT 1 FROM friend_chat_messages WHERE id=r.id AND friendship_id=?";
             case "postMeetingChat" -> "SELECT 1 FROM meeting_chat_messages WHERE id=r.id AND meeting_id=?";
             default -> throw new IllegalArgumentException("Unknown chat scope");
         };
@@ -105,12 +107,13 @@ public class WriteBudgets {
                 WITH recent AS (
                     SELECT operation, (result_resource_ids->>0)::uuid AS id
                     FROM write_requests WHERE actor_id=?
-                      AND operation IN ('postFriendChat','postTeamChat','postMeetingChat')
+                      AND operation IN ('postFriendChat','postTeamChat','postMeetingChat','sendFriendCheer')
                       AND created_at > statement_timestamp() - interval '1 minute'
                 )
-                SELECT count(*) AS total, 1 + count(*) FILTER (
-                    WHERE operation=? AND EXISTS (%s)) AS destination FROM recent r
-                """.formatted(target), actor, operation, room);
+                SELECT count(*) AS total, ? + count(*) FILTER (
+                    WHERE (operation=? AND EXISTS (%s))
+                       OR (? AND operation='sendFriendCheer' AND r.id=?)) AS destination FROM recent r
+                """.formatted(target), actor, cheer ? 0 : 1, direct ? "postFriendChat" : operation, room, direct, room);
         long total = ((Number)counts.get("total")).longValue();
         long destination = ((Number)counts.get("destination")).longValue();
         record("chat", total);

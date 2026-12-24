@@ -4,6 +4,7 @@ import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.meeting.live.application.MeetingConversation;
 import com.oneul.shareroom.meeting.web.UploadInput;
+import com.oneul.shareroom.notice.application.FriendCheer;
 import java.nio.charset.StandardCharsets;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -85,6 +86,15 @@ class ChatController {
     ResponseEntity<ChatService.History> teamHistory(@AuthenticationPrincipal AccountOidcUser user,
             @PathVariable String id, @RequestParam(required = false) String cursor) {
         return data(chats.teamHistory(accountId(user), parseUuid(id), before(cursor)));
+    }
+
+    @PostMapping("/friends/{id}/cheers")
+    ResponseEntity<Void> cheer(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String id,
+            @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
+        requireObjectSize(body, 1);
+        chats.cheer(accountId(user), parseUuid(id), parseUuid(key),
+                enumValue(FriendCheer.class, stringValue(body.path("phrase"))));
+        return done();
     }
 
     @PostMapping("/friends/{id}/chat")

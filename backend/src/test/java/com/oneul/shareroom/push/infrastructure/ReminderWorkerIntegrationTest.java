@@ -16,12 +16,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import com.oneul.shareroom.ShareroomApplication;
 import com.oneul.shareroom.api.ApiRequest;
+import com.oneul.shareroom.chat.ChatService;
+import com.oneul.shareroom.notice.application.FriendCheer;
+import com.oneul.shareroom.push.application.InteractionPushWorker;
 import com.oneul.shareroom.push.application.MeetingReminders;
 import com.oneul.shareroom.push.application.NoticePushWorker;
 import com.oneul.shareroom.push.application.PersonalPushWorker;
 import com.oneul.shareroom.push.application.PersonalReminders;
 import com.oneul.shareroom.push.application.PushSubscriptions;
 import com.oneul.shareroom.push.application.ReminderWorker;
+import com.oneul.shareroom.team.application.TeamService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -720,6 +724,71 @@ class ReminderWorkerIntegrationTest {
 
     @Test
     @org.springframework.transaction.annotation.Transactional
+    void interactionPushUsesTheStoredFeatureEvenWhenChatTextLooksLikeAnInviteOrCheer(
+            @Autowired ChatService chats, @Autowired TeamService teams) throws Exception {
+        var author = fixture(NOW.plusSeconds(120));
+        var receiver = fixture(NOW.plusSeconds(120));
+        var transport = org.mockito.Mockito.mock(WebPushSender.class);
+        var delivered = new java.util.ArrayList<PushMessage>();
+        org.mockito.Mockito.when(transport.sendNotice(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.startsWith("notice-"), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(PushMessage.class),
+                org.mockito.ArgumentMatchers.any(java.util.function.BooleanSupplier.class))).thenAnswer(call -> {
+            WebPushSender.Subscription device = call.getArgument(0);
+            PushMessage message = call.getArgument(3);
+            java.util.function.BooleanSupplier allowed = call.getArgument(4);
+            assertThat(allowed.getAsBoolean()).isTrue();
+            assertThat(allowed.getAsBoolean()).isFalse();
+            var target = message == PushMessage.FRIEND_ACCEPTED ? author : receiver;
+            assertThat(device.endpoint()).endsWith(target.subscription().toString());
+            delivered.add(message);
+            return new WebPushSender.Result(WebPushSender.Outcome.ACCEPTED, null, null);
+        });
+        var worker = new InteractionPushWorker(jdbc, transport);
+        java.util.function.Consumer<PushMessage> expect = expected -> {
+            worker.poll();
+            worker.poll();
+            assertThat(delivered).containsExactly(expected);
+            delivered.clear();
+        };
+        chats.request(author.account(), receiver.account());
+        UUID friendship = chats.friends(author.account()).items().getFirst().id();
+        expect.accept(PushMessage.FRIEND_REQUEST);
+        chats.accept(receiver.account(), friendship);
+        expect.accept(PushMessage.FRIEND_ACCEPTED);
+        for (String text : java.util.List.of("✨ 응원해요", "🏆 달성을 축하해요", "테스트 팀 팀에 초대했어요.")) {
+            chats.sendDirect(author.account(), friendship, UUID.randomUUID(), text, null);
+            expect.accept(PushMessage.FRIEND_CHAT);
+        }
+        chats.cheer(author.account(), friendship, UUID.randomUUID(), FriendCheer.CHEER);
+        expect.accept(PushMessage.FRIEND_CHEER);
+        chats.cheer(author.account(), friendship, UUID.randomUUID(), FriendCheer.CONGRATS);
+        expect.accept(PushMessage.FRIEND_CONGRATS);
+
+        UUID team = jdbc.queryForObject("SELECT team_id FROM memberships WHERE id=?", UUID.class, author.membership());
+        jdbc.update("UPDATE memberships SET role='LEADER' WHERE id=?", author.membership());
+        teams.inviteFriend(team, author.account(), friendship, null, UUID.randomUUID());
+        expect.accept(PushMessage.TEAM_INVITE);
+        teams.acceptFriendInvitation(teams.detail(team, author.account()).activeInvitationId(), receiver.account());
+        chats.sendTeam(author.account(), team, UUID.randomUUID(), "달성을 축하해요", null);
+        expect.accept(PushMessage.TEAM_CHAT);
+        jdbc.update("""
+                INSERT INTO meeting_chat_messages(id,team_id,meeting_id,author_membership_id,body,created_at)
+                VALUES(gen_random_uuid(),?,?,?,'응원해요',now())
+                """, team, author.meeting(), author.membership());
+        expect.accept(PushMessage.MEETING_CHAT);
+        UUID member = teams.requireMember(team, receiver.account());
+        for (String text : java.util.List.of("응원해요", "달성을 축하해요")) {
+            jdbc.update("""
+                    INSERT INTO team_cheers(id,sender,author,recipient,target,phrase,sent_at,sent_day)
+                    VALUES(gen_random_uuid(),?,?,?,?,?,now(),current_date)
+                    """, team, author.membership(), team, member, text);
+            expect.accept(text.equals("응원해요") ? PushMessage.TEAM_CHEER : PushMessage.TEAM_CONGRATS);
+        }
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
     void interactionPushCoalescesUnreadMessagesAndRechecksRecipientAndDevice() throws Exception {
         var author = fixture(NOW.plusSeconds(120));
         var member = fixture(NOW.plusSeconds(120));
@@ -733,10 +802,11 @@ class ReminderWorkerIntegrationTest {
         var calls = new AtomicInteger();
         org.mockito.Mockito.when(sender.sendNotice(org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.startsWith("notice-"),org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq(PushMessage.FRIEND_CHAT),
                 org.mockito.ArgumentMatchers.any(java.util.function.BooleanSupplier.class))).thenAnswer(call -> {
             WebPushSender.Subscription device = call.getArgument(0);
             assertThat(device.endpoint()).endsWith(member.subscription().toString());
-            java.util.function.BooleanSupplier allowed = call.getArgument(3);
+            java.util.function.BooleanSupplier allowed = call.getArgument(4);
             int attempt = calls.incrementAndGet();
             if (attempt==1) throw new IllegalStateException("worker interrupted before transport authorization");
             assertThat(allowed.getAsBoolean()).isTrue();

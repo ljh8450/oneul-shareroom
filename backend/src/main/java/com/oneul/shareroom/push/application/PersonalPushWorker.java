@@ -27,7 +27,7 @@ public class PersonalPushWorker implements PushBatch {
             var claim = jobs.claim(job);
             if (claim == null) continue;
             var result = sender.sendPersonal(claim.device(), job.reminder(), job.due().toInstant().plusSeconds(3600),
-                    () -> jobs.authorize(job, claim));
+                    claim.message(), () -> jobs.authorize(job, claim));
             observe.accept(result);
             if (result.outcome() != WebPushSender.Outcome.CLAIM_LOST) {
                 jobs.finish(job, claim, result);

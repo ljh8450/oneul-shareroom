@@ -3,6 +3,40 @@ const meetingRoute = new RegExp('^/teams/' + uuid + '/meetings/(' + uuid + ')$',
 const personalRoute = new RegExp('^/personal-reminders/(' + uuid + ')$', 'i');
 const noticeTag = new RegExp('^notice-' + uuid + '$', 'i');
 
+// Lock screens may show only fixed copy for the validated destination.
+const preparations = [
+  '팀장 준비 · 진행 순서와 준비 상태를 확인하세요.',
+  '멤버 준비 · 회차 자료와 내 담당 항목을 확인하세요.',
+];
+const inboxMessages = [
+  '친구 요청이 도착했어요.',
+  '친구가 요청을 수락했어요.',
+  '친구 채팅에 새 메시지가 있어요.',
+  '친구가 응원을 보냈어요.',
+  '친구가 달성을 축하해 줬어요.',
+  '친구가 팀에 초대했어요.',
+  '팀 채팅에 새 메시지가 있어요.',
+  '통화 채팅에 새 메시지가 있어요.',
+  '팀에서 응원을 받았어요.',
+  '팀에서 달성 축하를 받았어요.',
+  '새 팀 공지가 올라왔어요.',
+  '나에게 보낸 팀 알림이 있어요.',
+  '팀 회차 일정이 변경됐어요.',
+  '다음 회차 준비 사항을 확인하세요.',
+  '새 회의록이 공개됐어요.',
+  '회의록에서 담당자로 지정됐어요.',
+  ...preparations,
+];
+const personalMessages = [
+  '할 일 알림 시간이에요.',
+  '개인 일정 알림 시간이에요.',
+  '루틴 알림 시간이에요.',
+];
+
+// This push-only worker has no fetch handler or page cache to migrate.
+self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
+self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+
 self.addEventListener('push', event => {
   let payload;
   try {
@@ -16,9 +50,10 @@ self.addEventListener('push', event => {
   const personal = typeof payload.url === 'string' && personalRoute.exec(payload.url);
   const validPersonal = personal && payload.tag === 'personal-' + personal[1];
   if (!validPersonal && !inbox && (!meeting || !new RegExp('^meeting-' + meeting[1] + '-[1-9][0-9]*$', 'i').test(payload.tag))) return;
-  const preparation = (meeting || inbox) && ['팀장 준비 · 진행 순서와 준비 상태를 확인하세요.', '멤버 준비 · 회차 자료와 내 담당 항목을 확인하세요.'].includes(payload.body);
+  const messages = validPersonal ? personalMessages : inbox ? inboxMessages : preparations;
+  const fallback = validPersonal ? '개인 일정 알림이에요.' : inbox ? '새 알림이 도착했어요.' : '회차가 곧 시작돼요.';
   const shown = self.registration.showNotification('오늘, 공유함', {
-    body: preparation ? payload.body : validPersonal ? '개인 일정 알림이에요.' : inbox ? '새 알림이 도착했어요.' : '회차가 곧 시작돼요.',
+    body: messages.find(message => message === payload.body) ?? fallback,
     icon: '/icons/icon-192.png?v=2',
     tag: payload.tag,
     data: { url: validPersonal ? personal[0] : inbox ? '/inbox' : meeting[0] },

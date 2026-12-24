@@ -23,6 +23,7 @@ import com.oneul.shareroom.ai.application.DraftGenerator;
 import com.oneul.shareroom.ai.domain.AiJobRequest;
 import com.oneul.shareroom.api.ApiRequest;
 import com.oneul.shareroom.push.infrastructure.PersonalPushJobs;
+import com.oneul.shareroom.push.infrastructure.PushMessage;
 import com.oneul.shareroom.push.infrastructure.WebPushSender;
 import com.oneul.shareroom.team.application.TeamService;
 import jakarta.servlet.Filter;
@@ -184,14 +185,15 @@ class ScheduledOverlapDrillTest {
             var began = new AtomicLong();
             var ended = new AtomicLong();
             doAnswer(invocation -> {
-                BooleanSupplier authorized = invocation.getArgument(3);
+                assertThat(invocation.getArgument(3, PushMessage.class)).isEqualTo(PushMessage.PERSONAL_EVENT);
+                BooleanSupplier authorized = invocation.getArgument(4);
                 if (!authorized.getAsBoolean()) return new WebPushSender.Result(CLAIM_LOST,null,null);
                 int current = calls.incrementAndGet();
                 if (current==1) began.set(System.nanoTime());
                 Thread.sleep(120);
                 if (current==20) ended.set(System.nanoTime());
                 return new WebPushSender.Result(ACCEPTED,null,null);
-            }).when(sender).sendPersonal(any(),any(),any(),any());
+            }).when(sender).sendPersonal(any(),any(),any(),any(),any());
             var trigger = isolated ? timer.tick("PushDispatcher.personal",System.nanoTime(),new AtomicLong())
                     : timer.schedule(personal::poll,Instant.now());
             assertThat(second.await(15,TimeUnit.SECONDS)).isTrue();
@@ -223,7 +225,8 @@ class ScheduledOverlapDrillTest {
         var sending = new CountDownLatch(1);
         var calls = new AtomicInteger();
         doAnswer(invocation -> {
-            BooleanSupplier authorized = invocation.getArgument(3);
+            assertThat(invocation.getArgument(3, PushMessage.class)).isEqualTo(PushMessage.PERSONAL_EVENT);
+            BooleanSupplier authorized = invocation.getArgument(4);
             if (!authorized.getAsBoolean()) return new WebPushSender.Result(CLAIM_LOST,null,null);
             int current = calls.incrementAndGet();
             sending.countDown();
@@ -234,7 +237,7 @@ class ScheduledOverlapDrillTest {
                 case 20 -> new WebPushSender.Result(EXPIRED,"EXPIRED",null);
                 default -> new WebPushSender.Result(ACCEPTED,null,null);
             };
-        }).when(sender).sendPersonal(any(),any(),any(),any());
+        }).when(sender).sendPersonal(any(),any(),any(),any(),any());
         var start = new AtomicLong();
         var trigger = isolated ? timer.tick("PushDispatcher.personal",System.nanoTime(),start)
                 : timer.schedule(personal::poll,Instant.now());

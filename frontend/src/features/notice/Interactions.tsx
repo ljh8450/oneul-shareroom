@@ -1,11 +1,14 @@
 import { useCallback } from 'react';
 import { readTeamJson, TeamApiError, write } from '../../shared/api/http';
 import { usePageQuery } from '../../shared/api/useTeamRequests';
+import type { CheerCode } from '../../shared/ui/CheerChoices';
 import { cheersFragment, friendsPath, meetingPath, navigateTo, teamPath } from '../../teamEntry';
+import { refreshInbox } from './InboxBadge';
 
 export type Interaction = { id: string; eventId: string; scopeId: string;
   label: string; happenedAt: string; unread: boolean } & (
-    {kind: 'FRIEND_REQUEST' | 'FRIEND_ACCEPTED' | 'FRIEND'; teamId: null} |
+    {kind: 'FRIEND_REQUEST' | 'FRIEND_ACCEPTED'; teamId: null} |
+    {kind: 'FRIEND'; teamId: null; cheer?: CheerCode | null; teamInvitation?: boolean} |
     {kind: 'TEAM' | 'MEETING' | 'CHEER'; teamId: string}
   );
 
@@ -13,7 +16,7 @@ function destination(item: Interaction) {
   switch (item.kind) {
     case 'FRIEND_REQUEST': return friendsPath + '#request-' + item.scopeId;
     case 'FRIEND_ACCEPTED':
-    case 'FRIEND': return friendsPath + '#chat-' + item.scopeId;
+    case 'FRIEND': return item.kind === 'FRIEND' && item.cheer ? null : friendsPath + '#chat-' + item.scopeId;
     case 'MEETING': return meetingPath(item.teamId, item.scopeId) + '#meeting-chat';
     case 'TEAM': return teamPath(item.teamId) + '#team-chat';
     case 'CHEER': {
@@ -38,5 +41,8 @@ export function useInteractions(accountId: string, active: boolean, checkSession
 
 export async function openInteraction(item: Interaction, accountId: string, signal: AbortSignal) {
   await write('/api/interactions/' + item.id + '/read/' + item.eventId, accountId, signal, { method: 'POST' });
-  if (!signal.aborted) navigateTo(destination(item));
+  if (signal.aborted) return;
+  const path = destination(item);
+  if (path) navigateTo(path);
+  else refreshInbox();
 }
