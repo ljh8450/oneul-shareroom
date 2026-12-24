@@ -97,6 +97,68 @@ class AiReliabilityTest {
     }
 
     @Test
+    void alreadyWaitingOwnersGetATurnBeforeOneOwnersBacklog() {
+        // Seed directly to test dispatch independently of the admission and transfer budgets.
+        var backlog = new ArrayList<UUID>();
+        for (int i = 0; i < 109; i++) {
+            var actor = i < 10 ? owner : UUID.randomUUID();
+            var id = UUID.randomUUID();
+            if (actor.equals(owner)) backlog.add(id);
+            else account(actor);
+            db.update("""
+                    INSERT INTO ai_jobs(id,owner_id,kind,input,status,created_at)
+                    VALUES(?,?,'PERSONAL_PLAN','{"text":"test"}','PENDING',now() - ? * interval '1 second')
+                    """, id, actor, 110 - i);
+        }
+        var fifo = db.queryForList("SELECT owner_id FROM ai_jobs ORDER BY created_at,id", UUID.class);
+        var owners = new ArrayList<UUID>();
+        var served = new ArrayList<UUID>();
+        for (int i = 0; i < fifo.size(); i++) {
+            var work = jobs.claim();
+            owners.add(work.job().owner());
+            if (work.job().owner().equals(owner)) served.add(work.job().id());
+            jobs.finish(work, null, "PROVIDER_UNCONFIGURED");
+        }
+        assertThat(jobs.hasClaimable()).isFalse();
+        assertThat(served).containsExactlyElementsOf(backlog);
+        assertThat(owners.subList(0, 100)).doesNotHaveDuplicates();
+        for (int turns : List.of(10, 30, 100)) {
+            System.out.printf("AI_DISPATCH leases=%d fifoOwners=%d rotatingOwners=%d%n", turns,
+                    fifo.subList(0, turns).stream().distinct().count(),
+                    owners.subList(0, turns).stream().distinct().count());
+        }
+    }
+
+    @Test
+    void workerRechecksConsentAndReferencesWithoutRefetchingTheRecording() {
+        db.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
+        byte[] bytes = new byte[384 * 1024];
+        new Random(42L).nextBytes(bytes);
+        var audio = "data:audio/webm;base64," + Base64.getEncoder().encodeToString(bytes);
+        var id = meetingJob(recording(), audio).id();
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            var full = (ObjectNode) jobs.locked(owner, id).input();
+            var check = jobs.locked(owner, id, true).input();
+            int original = json.writeValueAsBytes(full).length;
+            full.remove("audio");
+            assertThat(check).isEqualTo(full);
+            assertThat(check.hasNonNull("recordingEpoch")).isTrue();
+            assertThat(check.hasNonNull("sources")).isTrue();
+            System.out.printf("AI_RECHECK inputBytes=%d projectedBytes=%d%n", original, json.writeValueAsBytes(check).length);
+        });
+        db.execute("SELECT pg_stat_statements_reset()");
+        worker(false).process();
+        var checks = db.queryForObject("""
+                SELECT sum(calls)::int FROM pg_stat_statements
+                WHERE query ILIKE 'SELECT%input - ARRAY%FROM ai_jobs%FOR UPDATE%'
+                """, Integer.class);
+        // Before transcription, the speech checkpoint, before generation and at finish.
+        assertThat(checks).isEqualTo(4);
+        assertThat(jobs.get(owner,id).input().path("audio").asString().equals(audio)).isTrue();
+        assertThat(jobs.status(owner,id).status()).isEqualTo("REVIEW");
+    }
+
+    @Test
     void oneOrZeroCallsLeftDoNotStartAudioAndTomorrowResumesOnce() {
         usage.reserve("PERSONAL_PLAN", "GENERATION");
         var id = voice().id();

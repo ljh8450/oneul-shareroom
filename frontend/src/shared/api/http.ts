@@ -1,4 +1,4 @@
-import { readAccount, readCsrfToken, sessionRequest } from './session';
+import { clearWriteToken, sessionRequest, writeToken } from './session';
 
 export class TeamApiError extends Error {
   constructor(readonly status: number, readonly code: string, readonly requestId?: string,
@@ -52,16 +52,19 @@ async function checked(response: Response): Promise<Response> {
 }
 
 export async function write(path: string, accountId: string, signal: AbortSignal, options: RequestInit) {
-  const token = await readCsrfToken(signal);
-  if (!token || (await readAccount(signal))?.id !== accountId) {
+  const token = await writeToken(accountId, signal);
+  if (!token) {
     throw new TeamApiError(401, 'AUTH_REQUIRED');
   }
 
   const headers = new Headers(options.headers);
+  headers.set('X-Expected-Account', accountId);
   headers.set('X-CSRF-TOKEN', token);
   if (typeof options.body === 'string' && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-  // If the account changes after the check, its session cannot use this token.
-  return checked(await sessionRequest(path, signal, { ...options, headers }));
+  // Never replay a mutation after a cookie change or ambiguous transport error.
+  const response = await sessionRequest(path, signal, { ...options, headers });
+  if (response.status === 401 || response.status === 403) clearWriteToken();
+  return checked(response);
 }
 
 export async function readTeamJson<T>(path: string, signal: AbortSignal): Promise<T> {

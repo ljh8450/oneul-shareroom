@@ -13,7 +13,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      '^/api(?:/|\\?|$)': springProxy,
+      '^/api(?:/|\\?|$)': { ...springProxy, ws: true },
       '^/oauth2(?:/|\\?|$)': springProxy,
       '^/login/oauth2(?:/|\\?|$)': springProxy,
     },

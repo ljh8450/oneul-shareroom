@@ -29,12 +29,22 @@ export function sessionRequest(path: string, signal: AbortSignal, options?: Requ
   return fetch(path, { credentials: 'same-origin', cache: 'no-store', ...options, signal });
 }
 
+// Only in this document, never localStorage, IndexedDB or service worker storage.
+let binding: { viewer: string; token: string; until: number } | undefined;
+let generation = 0;
+export function clearWriteToken() {
+  binding = undefined;
+  generation++;
+}
+
 export async function readAccount(signal: AbortSignal): Promise<Account | null> {
   const response = await sessionRequest('/api/me', signal);
-  if (response.status === 401) return null;
+  if (response.status === 401) { clearWriteToken(); return null; }
   if (!response.ok) throw new Error('Could not check the session.');
 
-  return parseAccount(await response.json());
+  const account = parseAccount(await response.json());
+  if (binding && account.id !== binding.viewer) clearWriteToken();
+  return account;
 }
 
 export function parseAccount(account: Account): Account {
@@ -48,7 +58,7 @@ export function parseAccount(account: Account): Account {
   return account;
 }
 
-export async function readCsrfToken(signal: AbortSignal): Promise<string | null> {
+async function readBinding(signal: AbortSignal): Promise<{token: string; viewer?: string} | null> {
   const csrf = await sessionRequest('/api/csrf', signal);
   if (csrf.status === 401) return null;
   if (!csrf.ok) throw new Error('Could not get a CSRF token.');
@@ -57,5 +67,22 @@ export async function readCsrfToken(signal: AbortSignal): Promise<string | null>
   if (token?.headerName !== 'X-CSRF-TOKEN' || typeof token.token !== 'string' || !token.token) {
     throw new Error('Invalid CSRF response.');
   }
-  return token.token;
+  return token;
+}
+
+export async function readCsrfToken(signal: AbortSignal): Promise<string | null> {
+  return (await readBinding(signal))?.token ?? null;
+}
+
+export async function writeToken(accountId: string, signal: AbortSignal) {
+  if (binding && binding.viewer === accountId && performance.now() < binding.until) return binding.token;
+  if (binding) clearWriteToken();
+  const before = generation;
+  const result = await readBinding(signal);
+  if (!result || signal.aborted || before !== generation) return null;
+  // Older server builds do not echo the authenticated viewer. Retain both checks there.
+  if (result.viewer === undefined) return (await readAccount(signal))?.id === accountId ? result.token : null;
+  if (result.viewer !== accountId) return null;
+  binding = { viewer: accountId, token: result.token, until: performance.now() + 15 * 60_000 };
+  return binding.token;
 }

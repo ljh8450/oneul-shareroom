@@ -181,6 +181,12 @@ public class AiJobs {
     }
 
     Job locked(UUID actor, UUID id) {
+        return locked(actor, id, false);
+    }
+
+    // The lease carries the media to the provider once. Revalidate the current source
+    // references and recording epoch at each checkpoint without fetching that media again.
+    Job locked(UUID actor, UUID id, boolean omitMedia) {
         // Team writes, including consent withdrawal, lock the team before touching a job.
         var scope =
                 db.queryForList(
@@ -193,8 +199,9 @@ public class AiJobs {
         return db
                 .query(
                         """
-                        SELECT * FROM ai_jobs WHERE id=? AND owner_id=? AND created_at>now()-interval '30 days' FOR UPDATE
-                        """,
+                        SELECT meeting_id, kind, status, %s AS input, result, error_code, created_at
+                        FROM ai_jobs WHERE id=? AND owner_id=? AND created_at>now()-interval '30 days' FOR UPDATE
+                        """.formatted(omitMedia ? "input - ARRAY['audio','image','photo','ink']" : "input"),
                         (r, n) ->
                                 new Job(
                                         id,
@@ -369,7 +376,21 @@ public class AiJobs {
     @Transactional
     public Work claim() {
         if (paused) return null;
-        var candidates = db.queryForList("SELECT id,owner_id " + CLAIMABLE + " ORDER BY created_at LIMIT 1");
+        // Serve each owner's oldest eligible job. After a lease, queue their next turn
+        // behind owners already waiting. The lease update below remains the race fence.
+        var candidates = db.queryForList("""
+                WITH heads AS (
+                    SELECT DISTINCT ON (owner_id) id, owner_id, created_at
+                    %s
+                    ORDER BY owner_id, created_at, id
+                )
+                SELECT h.id, h.owner_id
+                FROM heads h LEFT JOIN ai_jobs j
+                  ON j.owner_id=h.owner_id AND j.created_at>now()-interval '30 days' AND j.leased_at IS NOT NULL
+                GROUP BY h.id, h.owner_id, h.created_at
+                ORDER BY greatest(h.created_at, max(j.leased_at)), h.created_at, h.id
+                LIMIT 1
+                """.formatted(CLAIMABLE));
         if (candidates.isEmpty()) return null;
         UUID id = (UUID) candidates.getFirst().get("id"),
                 actor = (UUID) candidates.getFirst().get("owner_id"),
@@ -421,7 +442,7 @@ public class AiJobs {
     }
 
     private void checkBeforeTransfer(Work work) {
-        var job = locked(work.job.owner, work.job.id);
+        var job = locked(work.job.owner, work.job.id, true);
         if (!job.status.equals("RUNNING") || !Boolean.TRUE.equals(db.queryForObject(
                 "SELECT attempt=? FROM ai_jobs WHERE id=?", Boolean.class, work.token, job.id))) {
             throw new ApiFailure(FORBIDDEN);
@@ -449,7 +470,7 @@ public class AiJobs {
     @Transactional
     @ObservedJob(ObservedJob.Kind.AI)
     public Outcome finish(Work work, JsonNode response, String error) {
-        var job = locked(work.job.owner, work.job.id);
+        var job = locked(work.job.owner, work.job.id, true);
         if (!job.status.equals("RUNNING")) return null;
         // Never publish a private in-flight marker or partial transcript as a review.
         JsonNode result = null;

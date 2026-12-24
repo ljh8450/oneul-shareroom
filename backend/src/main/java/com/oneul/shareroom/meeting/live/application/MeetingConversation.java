@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
@@ -105,10 +106,12 @@ public class MeetingConversation {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public CatalogPage<Chat> listChat(UUID teamId, UUID meetingId, UUID actor, long before, int limit) {
+    public ChatHistory listChat(UUID teamId, UUID meetingId, UUID actor, long before, long after, int limit) {
         requireRead(teamId, meetingId, actor);
-        var rows = jdbc.query(CHAT + BEFORE, MeetingConversation::chat, teamId, meetingId, before, limit + 1);
-        return CatalogPage.of(rows, limit, item -> Long.toString(item.sequence()));
+        var rows = jdbc.query(CHAT + " AND sequence > ?" + BEFORE, MeetingConversation::chat,
+                teamId, meetingId, after, before, limit + 1);
+        var page = CatalogPage.of(rows, limit, item -> Long.toString(item.sequence()));
+        return new ChatHistory(actor, page.items(), page.nextCursor());
     }
 
     @Transactional
@@ -237,6 +240,7 @@ public class MeetingConversation {
     public record Feedback(UUID id, long sequence, FeedbackKind kind, String body, Anchor anchor, FeedbackStatus status,
             UUID authorMembershipId, int version, Instant createdAt) {}
     public record Chat(UUID id, long sequence, UUID authorMembershipId, String body, Instant createdAt, ChatFile file) {}
+    public record ChatHistory(UUID viewer, List<Chat> items, String nextCursor) {}
     public record ChatSource(Chat message) {}
     public record Written<T>(T value, boolean created) {}
 }

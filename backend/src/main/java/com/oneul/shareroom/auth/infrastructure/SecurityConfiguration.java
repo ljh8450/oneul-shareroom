@@ -69,6 +69,12 @@ class SecurityConfiguration {
                         if (request.getRequestURI().startsWith(api) && authentication != null
                                 && authentication.getPrincipal() instanceof AccountOidcUser user) {
                             var actor = user.getAccountId();
+                            // A tab can outlive the cookie it started with. This assertion can only deny access.
+                            String expected = request.getHeader("X-Expected-Account");
+                            if (expected != null && !actor.toString().equals(expected)) {
+                                errors.loginRequired(response);
+                                return;
+                            }
                             if ("GET".equals(request.getMethod()) && request.getRequestURI().equals(api + "friends/entry")) {
                                 // The profile query checks both deletion markers in the same snapshot as the list.
                                 var entry = accounts.friendEntry(actor);
@@ -98,7 +104,15 @@ class SecurityConfiguration {
                                 }
                                 errors.loginRequired(response);
                             } else if (cause instanceof CsrfException) {
-                                errors.invalidCsrf(response);
+                                // CsrfFilter precedes the account assertion. A switched cookie must trigger
+                                // a session refresh without waiting for another mutation or replaying it.
+                                String expected = request.getHeader("X-Expected-Account");
+                                if (expected != null && authentication.getPrincipal() instanceof AccountOidcUser user
+                                        && !user.getAccountId().toString().equals(expected)) {
+                                    errors.loginRequired(response);
+                                } else {
+                                    errors.invalidCsrf(response);
+                                }
                             } else {
                                 errors.forbidden(response);
                             }

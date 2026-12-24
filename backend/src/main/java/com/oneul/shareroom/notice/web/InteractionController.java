@@ -7,6 +7,7 @@ import java.util.UUID;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.notice.application.FriendCheer;
+import com.oneul.shareroom.notice.application.Notices;
 import com.oneul.shareroom.notice.infrastructure.InteractionQueries;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,7 +22,12 @@ import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 class InteractionController {
     private final JdbcTemplate db;
 
-    InteractionController(JdbcTemplate db) { this.db = db; }
+    private final Notices notices;
+
+    InteractionController(JdbcTemplate db, Notices notices) {
+        this.db = db;
+        this.notices = notices;
+    }
 
     record Item(UUID id, UUID eventId, String kind, UUID scopeId, UUID teamId, String label,
                 Instant happenedAt, boolean unread, FriendCheer cheer, boolean teamInvitation) {}
@@ -63,7 +69,8 @@ class InteractionController {
     }
 
     @PostMapping("/read-chat/{event}")
-    ResponseEntity<Void> readChat(@AuthenticationPrincipal AccountOidcUser user, @PathVariable UUID event) {
+    ResponseEntity<Void> readChat(@AuthenticationPrincipal AccountOidcUser user, @PathVariable UUID event,
+                                  @RequestHeader(value = "X-Inbox-Count", required = false) String includeCount) {
         // The rendered message may have been superseded while the chat was open.
         // Match the event on the row being updated, not just on the visibility view.
         db.update("""
@@ -77,6 +84,12 @@ class InteractionController {
                 UPDATE interaction_push p SET pending=false
                 FROM seen s WHERE p.notice_id=s.id AND p.event_id=s.event_id AND p.pending
                 """, user.getAccountId(), event);
+        if ("1".equals(includeCount)) {
+            var count = notices.unreadCount(user.getAccountId());
+            return ResponseEntity.noContent().header("Cache-Control", PRIVATE_NO_STORE)
+                    .header("X-Inbox-Viewer", count.viewer().toString())
+                    .header("X-Inbox-Count", Long.toString(count.interactions() + count.notices())).build();
+        }
         return ResponseEntity.noContent().build();
     }
 

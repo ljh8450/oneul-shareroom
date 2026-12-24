@@ -1,6 +1,6 @@
 import { dayLabel, inboxDays, InboxRow } from './InboxFeed';
 import { openInteraction, useInteractions } from './Interactions';
-import { refreshInbox, useInboxRefresh } from './InboxBadge';
+import { refreshInbox, useChangeRefresh } from './InboxBadge';
 import { ChoiceBar } from '../../shared/ui/ChoiceBar';
 import { MobileIcon } from '../../MobileIcon';
 import { teamLabels } from '../team/teamLabels';
@@ -24,9 +24,10 @@ export function NoticeInbox({ accountId, active, checkSession }: {
   accountId: string; active: boolean; checkSession: () => void;
 }) {
   const read = useCallback((signal: AbortSignal) => readPage(null, signal), []);
-  const deliveries = useInboxRefresh(active);
+  const [deliveries, refresh] = useState(0);
   const interactions = useInteractions(accountId, active, checkSession, deliveries);
   const query = usePageQuery(read, active, checkSession, true, deliveries);
+  useChangeRefresh('inbox-changed', active, query.checking || interactions.checking, refresh);
   const action = useTeamAction(checkSession);
   const data = query.result.kind === 'ready' && !query.result.refreshFailure ? query.result.data : null;
   const error = query.result.kind === 'error' ? query.result.error
@@ -52,7 +53,7 @@ export function NoticeInbox({ accountId, active, checkSession }: {
 
   function reload() {
     action.setError(null);
-    refreshInbox();
+    refreshInbox(true);
   }
 
   return <section className="team-card catalog-panel inbox-panel" aria-labelledby="inbox-heading">

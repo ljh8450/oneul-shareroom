@@ -157,9 +157,9 @@ public class WriteBudgets {
         report("calls", policy.calls, peers >= policy.activeCalls, 20);
     }
 
-    static final class Limited extends RuntimeException {
+    public static final class Limited extends RuntimeException {
         final int retrySeconds;
-        Limited(int seconds) {
+        public Limited(int seconds) {
             super("요청이 많아요. " + seconds + "초 후 다시 시도해 주세요.");
             this.retrySeconds = seconds;
         }

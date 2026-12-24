@@ -10,10 +10,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.chat.ChatPosted;
 import com.oneul.shareroom.team.domain.Team;
 import com.oneul.shareroom.team.domain.Team.Invitee;
 import com.oneul.shareroom.team.domain.Team.Member;
 import com.oneul.shareroom.team.domain.Team.Role;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -23,9 +25,11 @@ import static com.oneul.shareroom.api.ApiRequest.sha256;
 @Repository
 public class TeamRepository {
     private final JdbcTemplate jdbc;
+    private final ApplicationEventPublisher events;
 
-    TeamRepository(JdbcTemplate jdbc) {
+    TeamRepository(JdbcTemplate jdbc, ApplicationEventPublisher events) {
         this.jdbc = jdbc;
+        this.events = events;
     }
 
     public List<Team> list(UUID actor) {
@@ -109,6 +113,7 @@ public class TeamRepository {
                 INSERT INTO friend_chat_messages (id, friendship_id, author_id, body, created_at)
                 VALUES (?, ?, ?, ?, ?)
                 """, id, friendshipId, actor, teamName + " 팀에 초대했어요.", Timestamp.from(now));
+        events.publishEvent(ChatPosted.invitation(friendshipId));
     }
 
     public record FriendInvitation(UUID teamId, UUID friendshipId, UUID sender) {}

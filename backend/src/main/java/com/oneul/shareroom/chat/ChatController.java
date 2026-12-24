@@ -1,7 +1,7 @@
 package com.oneul.shareroom.chat;
 
 import com.oneul.shareroom.api.ApiFailure;
-import com.oneul.shareroom.api.FileDelivery;
+import com.oneul.shareroom.api.FileBodyCache;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.meeting.live.application.MeetingConversation;
 import com.oneul.shareroom.meeting.web.UploadInput;
@@ -22,13 +22,14 @@ import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 @RequestMapping("/api")
 class ChatController {
     private final ChatService chats;
-
+    private final FileBodyCache bodies;
     private final MeetingConversation meetings;
     private static final String MEETING_FILES = "/teams/{teamId}/meetings/{meetingId}/chat/files";
 
-    ChatController(ChatService chats, MeetingConversation meetings) {
+    ChatController(ChatService chats, MeetingConversation meetings, FileBodyCache bodies) {
         this.chats = chats;
         this.meetings = meetings;
+        this.bodies = bodies;
     }
 
     @GetMapping("/friends")
@@ -101,15 +102,13 @@ class ChatController {
     @PostMapping("/friends/{id}/chat")
     ResponseEntity<Void> sendDirect(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String id,
             @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
-        chats.sendDirect(accountId(user), parseUuid(id), parseUuid(key), stringValue(body.path("body")), null);
-        return done();
+        return sent(chats.sendDirect(accountId(user), parseUuid(id), parseUuid(key), stringValue(body.path("body")), null));
     }
 
     @PostMapping("/teams/{id}/chat")
     ResponseEntity<Void> sendTeam(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String id,
             @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
-        chats.sendTeam(accountId(user), parseUuid(id), parseUuid(key), stringValue(body.path("body")), null);
-        return done();
+        return sent(chats.sendTeam(accountId(user), parseUuid(id), parseUuid(key), stringValue(body.path("body")), null));
     }
 
     @PostMapping(value = "/friends/{id}/chat/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -117,8 +116,7 @@ class ChatController {
             @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
             @RequestParam(defaultValue = "") String body) {
         var upload = UploadInput.chat(file);
-        chats.sendDirect(accountId(user), parseUuid(id), parseUuid(key), upload.caption(body), upload);
-        return done();
+        return sent(chats.sendDirect(accountId(user), parseUuid(id), parseUuid(key), upload.caption(body), upload));
     }
 
     @PostMapping(value = "/teams/{id}/chat/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -126,8 +124,13 @@ class ChatController {
             @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file,
             @RequestParam(defaultValue = "") String body) {
         var upload = UploadInput.chat(file);
-        chats.sendTeam(accountId(user), parseUuid(id), parseUuid(key), upload.caption(body), upload);
-        return done();
+        return sent(chats.sendTeam(accountId(user), parseUuid(id), parseUuid(key), upload.caption(body), upload));
+    }
+
+    private ResponseEntity<Void> sent(java.util.UUID message) {
+        if (message == null) return done(); // Idempotent replay has no new live event.
+        return ResponseEntity.noContent().header("Cache-Control", PRIVATE_NO_STORE)
+                .header("X-Chat-Message", message.toString()).build();
     }
 
     @PostMapping(value = MEETING_FILES, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -144,8 +147,9 @@ class ChatController {
             @PathVariable String messageId, @RequestParam(defaultValue = "false") boolean preview,
             @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String previous) {
         var actor = accountId(user);
-        return FileDelivery.read(actor, preview, previous,
-                cached -> chats.directFile(actor, parseUuid(id), parseUuid(messageId), cached));
+        var message = parseUuid(messageId);
+        return bodies.read(FileBodyCache.Source.FRIEND, message, actor, preview, previous,
+                cached -> chats.directFile(actor, parseUuid(id), message, cached));
     }
 
     @GetMapping("/teams/{id}/chat/files/{messageId}")
@@ -153,8 +157,9 @@ class ChatController {
             @PathVariable String messageId, @RequestParam(defaultValue = "false") boolean preview,
             @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String previous) {
         var actor = accountId(user);
-        return FileDelivery.read(actor, preview, previous,
-                cached -> chats.teamFile(actor, parseUuid(id), parseUuid(messageId), cached));
+        var message = parseUuid(messageId);
+        return bodies.read(FileBodyCache.Source.TEAM, message, actor, preview, previous,
+                cached -> chats.teamFile(actor, parseUuid(id), message, cached));
     }
 
     @GetMapping(MEETING_FILES + "/{messageId}")
@@ -163,8 +168,9 @@ class ChatController {
             @RequestParam(defaultValue = "false") boolean preview,
             @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String previous) {
         var actor = accountId(user);
-        return FileDelivery.read(actor, preview, previous,
-                cached -> meetings.chatFile(parseUuid(teamId), parseUuid(meetingId), actor, parseUuid(messageId), cached));
+        var message = parseUuid(messageId);
+        return bodies.read(FileBodyCache.Source.MEETING, message, actor, preview, previous,
+                cached -> meetings.chatFile(parseUuid(teamId), parseUuid(meetingId), actor, message, cached));
     }
 
     private long sequence(String cursor, long absent) {

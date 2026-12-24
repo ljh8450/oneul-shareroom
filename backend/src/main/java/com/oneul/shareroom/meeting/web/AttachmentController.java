@@ -1,6 +1,6 @@
 package com.oneul.shareroom.meeting.web;
 
-import com.oneul.shareroom.api.FileDelivery;
+import com.oneul.shareroom.api.FileBodyCache;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.meeting.application.FileAssets;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload;
@@ -31,9 +31,11 @@ import static com.oneul.shareroom.meeting.web.TeamCatalogController.privateRespo
 @RequestMapping("/api/files")
 class AttachmentController {
     private final FileAssets files;
+    private final FileBodyCache bodies;
 
-    AttachmentController(FileAssets files) {
+    AttachmentController(FileAssets files, FileBodyCache bodies) {
         this.files = files;
+        this.bodies = bodies;
     }
 
     @GetMapping
@@ -63,7 +65,9 @@ class AttachmentController {
             @RequestParam(defaultValue = "false") boolean preview,
             @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String previous) {
         var actor = accountId(user);
-        return FileDelivery.read(actor, preview, previous, cached -> files.content(parseUuid(fileId), actor, cached));
+        var id = parseUuid(fileId);
+        return bodies.read(FileBodyCache.Source.ASSET, id, actor, preview, previous,
+                cached -> files.content(id, actor, cached));
     }
 
     @DeleteMapping("/{fileId}")

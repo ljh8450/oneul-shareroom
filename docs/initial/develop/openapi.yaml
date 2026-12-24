@@ -554,6 +554,34 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /api/friends/{id}/chat/live:
+    get:
+      tags: ["발표와 채팅"]
+      summary: "수락된 친구 채팅의 새 메시지 구독"
+      operationId: streamFriendChat
+      parameters:
+        - $ref: "#/components/parameters/FriendshipId"
+        - $ref: "#/components/parameters/ChatSocketOrigin"
+      responses:
+        "101": { $ref: "#/components/responses/ChatSocket" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/teams/{teamId}/chat/live:
+    get:
+      tags: ["발표와 채팅"]
+      summary: "활성 팀원에게 새 팀 채팅 메시지 전달"
+      operationId: streamTeamChat
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/ChatSocketOrigin"
+      responses:
+        "101": { $ref: "#/components/responses/ChatSocket" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/friends/{id}/chat:
     parameters:
       - $ref: "#/components/parameters/FriendshipId"
@@ -590,7 +618,7 @@ paths:
             schema: { $ref: "#/components/schemas/ChatWrite" }
       responses:
         "429": { $ref: "#/components/responses/RateLimited" }
-        "204": { description: "저장 완료 또는 같은 요청이 이미 처리됨" }
+        "204": { $ref: "#/components/responses/ChatSent" }
         "400": { $ref: "#/components/responses/InvalidRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -631,7 +659,7 @@ paths:
             schema: { $ref: "#/components/schemas/ChatWrite" }
       responses:
         "429": { $ref: "#/components/responses/RateLimited" }
-        "204": { description: "저장 완료 또는 같은 요청이 이미 처리됨" }
+        "204": { $ref: "#/components/responses/ChatSent" }
         "400": { $ref: "#/components/responses/InvalidRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -652,7 +680,7 @@ paths:
       requestBody: { $ref: "#/components/requestBodies/ChatFileUpload" }
       responses:
         "429": { $ref: "#/components/responses/RateLimited" }
-        "204": { description: "메시지와 파일이 함께 저장됐거나 같은 요청이 이미 처리됨" }
+        "204": { $ref: "#/components/responses/ChatSent" }
         "400": { $ref: "#/components/responses/InvalidRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -692,7 +720,7 @@ paths:
       requestBody: { $ref: "#/components/requestBodies/ChatFileUpload" }
       responses:
         "429": { $ref: "#/components/responses/RateLimited" }
-        "204": { description: "메시지와 파일이 함께 저장됐거나 같은 요청이 이미 처리됨" }
+        "204": { $ref: "#/components/responses/ChatSent" }
         "400": { $ref: "#/components/responses/InvalidRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -820,8 +848,21 @@ paths:
           csrfHeader: []
       parameters:
         - {name: event, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: X-Inbox-Count
+          in: header
+          required: false
+          description: "읽음 처리 후 현재 계정의 남은 알림 수를 함께 요청한다."
+          schema: { type: string, enum: ["1"] }
       responses:
-        "204": {description: "처리 완료 또는 변경할 항목 없음"}
+        "204":
+          description: "처리 완료 또는 변경할 항목 없음. 헤더를 요청하면 응답 본문 없이 두 헤더로 현재 계정의 집계를 전달한다."
+          headers:
+            X-Inbox-Count:
+              required: false
+              schema: { type: integer, minimum: 0 }
+            X-Inbox-Viewer:
+              required: false
+              schema: { type: string, format: uuid }
         "400": { $ref: "#/components/responses/InvalidRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -4647,6 +4688,7 @@ paths:
         - $ref: "#/components/parameters/TeamId"
         - $ref: "#/components/parameters/MeetingId"
         - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/ChatAfter"
         - $ref: "#/components/parameters/Limit"
       x-access: "활성 팀 멤버"
       responses:
@@ -4666,7 +4708,7 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "활성 멤버의 회차 채팅 이력을 반환한다. 커서는 더 오래된 메시지를 읽을 순번이다."
+      description: "현재 계정 ID와 활성 멤버의 회차 채팅 이력을 최신순으로 반환한다. after보다 크고 cursor보다 작은 순번만 포함한다. 회차 이벤트의 id와 채팅 이력의 sequence는 별개다."
       x-priority: "중"
       x-feature-ids: [PRES-03, NOTICE-02]
       x-design-status: "구현 계약"
@@ -4813,7 +4855,7 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "연결과 재연결 시 최신 상태를 다시 읽는다. 서버는 세션 또는 팀 접근 권한이 끝나면 access-ended를 전송하고 구독을 종료한다."
+      description: "연결과 재연결 시 최신 상태를 다시 읽는다. CHAT은 열린 회차 채팅만 갱신한다. 서버는 전송할 때마다 세션과 팀 접근 권한을 확인하고 유휴 상태에서는 약 10초마다 다른 서버의 변경과 권한 만료를 확인한다. 권한이 끝나면 access-ended를 전송하고 구독을 종료한다."
       x-priority: "중"
       x-feature-ids: [PRES-01, PRES-02, PRES-03]
       x-design-status: "구현 계약"
@@ -7843,6 +7885,12 @@ components:
       schema:
         type: string
         format: uuid
+    ChatSocketOrigin:
+      name: Origin
+      in: header
+      required: true
+      description: "SHAREROOM_PUBLIC_ORIGIN과 정확히 일치하는 단일 출처가 필요하다."
+      schema: { type: string, format: uri }
     ChatAfter:
       name: after
       in: query
@@ -8129,6 +8177,21 @@ components:
               file: { type: string, format: binary }
               body: { type: string, maxLength: 2000 }
   responses:
+    ChatSent:
+      description: "메시지와 첨부한 파일의 저장 완료 또는 같은 요청이 이미 처리됨"
+      headers:
+        X-Chat-Message:
+          required: false
+          description: "새로 저장된 메시지 ID. 기존 요청의 재처리 결과에는 생략된다."
+          schema: { type: string, format: uuid }
+    ChatSocket:
+      description: |
+        로그인 쿠키와 WebSocket 버전 13의 표준 Upgrade 요청을 사용한다. 쿼리 문자열을 허용하지 않는다.
+        클라이언트는 수신 전용이며 쓰기 요청은 기존 HTTP API에서 처리한다.
+        ready 프레임은 type과 viewer(계정 UUID)를 담는다.
+        message 프레임은 type, previous(같은 대화방의 직전 순번 또는 0), message(SpaceChatHistory의 한 항목)를 담는다.
+        refresh 프레임, 순번 불일치, 재연결 시에는 HTTP 이력을 다시 확인한다.
+        약 45초마다 마침표 한 글자를 연결 유지용 텍스트로 전송한다.
     AiPaused:
       description: "작업자 전환 중 새 AI 요청을 받지 않는다. 이미 접수된 키는 기존 결과를 반환한다."
       headers:
@@ -8440,6 +8503,10 @@ components:
       additionalProperties: false
       required: [headerName, token]
       properties:
+        viewer:
+          type: string
+          format: uuid
+          description: "현재 세션의 계정 ID. 쓰기 요청의 X-Expected-Account가 현재 계정과 다르면 401로 거절한다."
         headerName:
           type: string
           const: X-CSRF-TOKEN
@@ -10634,8 +10701,9 @@ components:
     ChatList:
       type: object
       additionalProperties: false
-      required: [items, nextCursor]
+      required: [viewer, items, nextCursor]
       properties:
+        viewer: { type: string, format: uuid }
         items:
           type: array
           items:
