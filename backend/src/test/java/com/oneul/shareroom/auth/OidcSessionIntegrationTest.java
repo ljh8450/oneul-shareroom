@@ -1271,6 +1271,187 @@ class OidcSessionIntegrationTest {
         assertThat(leader.write(team + "/invitations", "POST", l, "{\"replacing\":null}").statusCode()).isEqualTo(201);
     }
 
+    private ChatReader badgeReader(Browser actor, String room) throws Exception {
+        UUID viewer = accountId(actor);
+        var reader = new ChatReader(actor, room, "http://localhost:5174");
+        var ready = json.readTree(reader.next());
+        assertThat(ready.path("type").asString()).isEqualTo("ready");
+        assertThat(ready.path("viewer").asString()).isEqualTo(viewer.toString());
+        assertThat(ready.path("badge").isBoolean() && ready.path("badge").asBoolean()).isTrue();
+        return reader;
+    }
+
+    private void assertChatBadge(ChatReader reader, Browser actor, int seq, int notices, int interactions) throws Exception {
+        var response = actor.get("/api/inbox/unread-count");
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(response);
+        var totals = json.readTree(response.body());
+        assertThat(totals.path("viewer").asString()).isEqualTo(accountId(actor).toString());
+        assertThat(totals.path("notices").asInt()).isEqualTo(notices);
+        assertThat(totals.path("interactions").asInt()).isEqualTo(interactions);
+        var reply = json.readTree(reader.request("badge:" + seq));
+        assertThat(reply).isEqualTo(json.createObjectNode().put("type", "badge").put("seq", seq)
+                .put("count", notices + interactions));
+    }
+
+    @Test
+    void chatBadgeReturnsFreshHttpTotalOnlyToRequestingTabAndDoesNotMarkRead() throws Exception {
+        var leader = signIn("badge-lead", "하늘");
+        var member = signIn("badge-member", "바다");
+        String a = csrfToken(leader), b = csrfToken(member);
+        String team = createTeamPath(leader, a), chat = team + "/chat";
+        assertThat(member.acceptInvitation(issue(leader, team + "/invitations", a).token(), b)
+                .statusCode()).isEqualTo(200);
+        try (var reader = badgeReader(member, chat); var tab = badgeReader(member, chat);
+                var peer = badgeReader(leader, chat)) {
+            assertChatBadge(reader, member, 1, 0, 0);
+            var notice = json.createObjectNode().put("title", "알림").put("body", "개인에게 보낸 공지")
+                    .put("audience", "SELECTED").putNull("deliverAt").putNull("sourceMessageId");
+            notice.putArray("membershipIds").add(ownMembershipId(member, team));
+            assertThat(leader.postWithKey(team + "/notices", UUID.randomUUID().toString(), a, notice.toString())
+                    .statusCode()).isEqualTo(202);
+            var sent = leader.postWithKey(chat, UUID.randomUUID().toString(), a, "{\"body\":\"새 메시지\"}");
+            assertThat(sent.statusCode()).isEqualTo(204);
+            String event = sent.headers().firstValue("X-Chat-Message").orElseThrow();
+            for (var connection : List.of(reader, tab, peer)) {
+                // No badge from another tab or another user may precede the broadcast.
+                var message = json.readTree(connection.next()).path("message");
+                assertThat(message.path("id").asString()).isEqualTo(event);
+                assertThat(message.path("mine").asBoolean()).isEqualTo(connection == peer);
+            }
+
+            Thread.sleep(350);
+            assertChatBadge(reader, member, 2, 1, 1);
+            String read = "/api/interactions/read-chat/" + event;
+            assertError(member.write(read, "POST", null, null), 403, "CSRF_INVALID");
+            assertChatBadge(tab, member, 1, 1, 1);
+            assertChatBadge(peer, leader, 1, 0, 0);
+            assertThat(member.write(read, "POST", b, null).statusCode()).isEqualTo(204);
+            Thread.sleep(350);
+            assertChatBadge(reader, member, 3, 1, 0);
+            var inbox = json.readTree(member.get("/api/notices").body()).path("items");
+            assertThat(inbox).hasSize(1);
+            String noticeId = inbox.get(0).path("id").asString();
+            assertThat(member.write("/api/notices/" + noticeId + "/read", "PUT", b, null).statusCode()).isEqualTo(200);
+            Thread.sleep(350);
+            assertChatBadge(reader, member, 4, 0, 0);
+        }
+    }
+
+    @Test
+    void chatBadgeCoexistsWithConcurrentFriendDeliveryThenRejectsUnfriendedViewer() throws Exception {
+        var sender = signIn("badge-friend-from", "하늘");
+        var recipient = signIn("badge-friend-to", "바다");
+        String a = csrfToken(sender), b = csrfToken(recipient);
+        String request = json.writeValueAsString(Map.of("accountId", accountId(recipient)));
+        assertThat(sender.write("/api/friends", "POST", a, request).statusCode()).isEqualTo(204);
+        String friend = "/api/friends/" + json.readTree(recipient.get("/api/friends").body())
+                .path("items").get(0).path("id").asString();
+        assertThat(recipient.write(friend + "/accept", "POST", b, null).statusCode()).isEqualTo(204);
+        String room = friend + "/chat";
+        try (var reader = badgeReader(sender, room); var peer = badgeReader(recipient, room)) {
+            // Our own message cannot change our unread FRIEND_ACCEPTED count, whichever frame arrives first.
+            var post = sender.postWithKeyAsync(room, UUID.randomUUID().toString(), a, "{\"body\":\"함께 확인\"}");
+            reader.socket.sendText("badge:1", true).get(5, TimeUnit.SECONDS);
+            var response = post.get(5, TimeUnit.SECONDS);
+            assertThat(response.statusCode()).isEqualTo(204);
+            String id = response.headers().firstValue("X-Chat-Message").orElseThrow();
+            var first = json.readTree(reader.next());
+            var second = json.readTree(reader.next());
+            boolean badgeFirst = first.path("type").asString().equals("badge");
+            assertThat(badgeFirst ? first : second)
+                    .isEqualTo(json.createObjectNode().put("type", "badge").put("seq", 1).put("count", 1));
+            assertThat((badgeFirst ? second : first).path("message").path("id").asString()).isEqualTo(id);
+            assertThat(json.readTree(peer.next()).path("message").path("id").asString()).isEqualTo(id);
+            assertChatBadge(peer, recipient, 1, 0, 1);
+            Thread.sleep(350);
+            assertChatBadge(reader, sender, 2, 0, 1);
+            assertThat(recipient.write(friend + "?accepted=true", "DELETE", b, null).statusCode()).isEqualTo(204);
+            Thread.sleep(350);
+            assertThat(reader.request("badge:3")).isEqualTo("close:1008");
+            assertThat(peer.request("badge:2")).isEqualTo("close:1008");
+        }
+    }
+
+    @Test
+    void chatBadgeRejectsRemovedMembersAndDoesNotReviveOldSocketsAfterRejoin() throws Exception {
+        var leader = signIn("badge-roster-lead", "팀장");
+        var member = signIn("badge-roster-member", "참가자");
+        String a = csrfToken(leader), b = csrfToken(member);
+        String team = createTeamPath(leader, a), chat = team + "/chat";
+        assertThat(member.acceptInvitation(issue(leader, team + "/invitations", a).token(), b)
+                .statusCode()).isEqualTo(200);
+        String path = team + "/members/" + ownMembershipId(member, team);
+        try (var revoked = badgeReader(member, chat); var old = badgeReader(member, chat)) {
+            assertThat(leader.write(path, "DELETE", a, null).statusCode()).isEqualTo(204);
+            assertThat(revoked.request("badge:1")).isEqualTo("close:1008");
+            assertThat(member.acceptInvitation(issue(leader, team + "/invitations", a).token(), b)
+                    .statusCode()).isEqualTo(200);
+            assertThat(old.request("badge:1")).isEqualTo("close:1008");
+        }
+        try (var fresh = badgeReader(member, chat)) {
+            assertChatBadge(fresh, member, 1, 0, 0);
+        }
+    }
+
+    @Test
+    void chatBadgeRechecksExpiryLogoutPrincipalAndDeletionAtRequestTime() throws Exception {
+        var actor = signIn("badge-session", "겨울");
+        UUID id = accountId(actor);
+        String room = createTeamPath(actor, csrfToken(actor)) + "/chat";
+        var sid = jdbc.queryForObject("SELECT primary_id FROM spring_session WHERE principal_name=?",
+                String.class, id.toString());
+        for (String change : List.of("expiry_time=0", "push_logout_started=true", "principal_name=gen_random_uuid()::text")) {
+            try (var reader = badgeReader(actor, room)) {
+                Long expiry = jdbc.queryForObject("SELECT expiry_time FROM spring_session WHERE primary_id=?", Long.class, sid);
+                try {
+                    assertThat(jdbc.update("UPDATE spring_session SET " + change + " WHERE primary_id=?", sid)).isOne();
+                    assertThat(reader.request("badge:1")).as(change).isEqualTo("close:1008");
+                } finally {
+                    jdbc.update("""
+                            UPDATE spring_session SET expiry_time=?, push_logout_started=false, principal_name=?
+                            WHERE primary_id=?
+                            """, expiry, id.toString(), sid);
+                }
+            }
+        }
+        UUID deletion = UUID.randomUUID();
+        try (var reader = badgeReader(actor, room)) {
+            assertChatBadge(reader, actor, 1, 0, 0);
+            assertThat(jdbc.update("""
+                    INSERT INTO account_deletion_ledger (account_id, identity_hash, request_id, deleted_at)
+                    SELECT id, account_identity_hash(oidc_issuer, oidc_subject), ?, now() FROM accounts WHERE id=?
+                    """, deletion, id)).isOne();
+            Thread.sleep(350);
+            assertThat(reader.request("badge:2")).isEqualTo("close:1008");
+        } finally {
+            jdbc.update("DELETE FROM account_deletion_ledger WHERE account_id=? AND request_id=?", id, deletion);
+        }
+    }
+
+    @Test
+    void chatBadgeRequiresPacedSequentialTextRequestsAndRejectsBinary() throws Exception {
+        var actor = signIn("badge-format", "봄");
+        String room = createTeamPath(actor, csrfToken(actor)) + "/chat";
+        for (String invalid : List.of("badge", "badge:0", "badge:01", "badge:-1", "badge:2", "badge:1\n",
+                "badge:1:other", "badge:" + "9".repeat(64))) {
+            try (var reader = badgeReader(actor, room)) {
+                assertThat(reader.request(invalid)).as(invalid).isEqualTo("close:1008");
+            }
+        }
+        try (var reader = badgeReader(actor, room)) {
+            reader.socket.sendBinary(java.nio.ByteBuffer.wrap(new byte[]{1}), true).get(5, TimeUnit.SECONDS);
+            assertThat(reader.next()).isEqualTo("close:1008");
+        }
+        try (var fast = badgeReader(actor, room); var duplicate = badgeReader(actor, room)) {
+            assertChatBadge(fast, actor, 1, 0, 0);
+            assertThat(fast.request("badge:2")).isEqualTo("close:1008");
+            assertChatBadge(duplicate, actor, 1, 0, 0);
+            Thread.sleep(350); // A replay must fail even after the rate limit has elapsed.
+            assertThat(duplicate.request("badge:1")).isEqualTo("close:1008");
+        }
+    }
+
     @Test
     void chatSocketDeliversOnlyCommittedAuthorizedMessages() throws Exception {
         var a = signIn("live-a", "하늘");
@@ -1331,6 +1512,12 @@ class OidcSessionIntegrationTest {
     private final class ChatReader extends SocketReader {
         ChatReader(Browser browser, String path, String origin) throws Exception {
             super(browser, path + "/live", origin);
+        }
+
+        @Override String next() throws Exception {
+            String frame;
+            do { frame = super.next(); } while (".".equals(frame)); // Ignore only the chat heartbeat.
+            return frame;
         }
     }
 

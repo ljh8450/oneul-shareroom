@@ -177,12 +177,15 @@ public class Notices {
 
     public record UnreadCount(UUID viewer, long notices, long interactions) {}
 
+    // Both transports must use the same two counters. Bind the authenticated account twice.
+    public static final String UNREAD_COUNTS = "SELECT (SELECT count(*) " + ACTIVE_RECIPIENT + """
+            AND r.read_at IS NULL),
+            (SELECT count(*) FROM current_interactions WHERE account_id=? AND read_at IS NULL)
+            """;
+
     public UnreadCount unreadCount(UUID actor) {
-        // Both counts come from one PostgreSQL statement snapshot.
-        return jdbc.queryForObject("SELECT (SELECT count(*) " + ACTIVE_RECIPIENT + """
-                AND r.read_at IS NULL),
-                (SELECT count(*) FROM current_interactions WHERE account_id=? AND read_at IS NULL)
-                """, (row, index) -> new UnreadCount(actor, row.getLong(1), row.getLong(2)), actor, actor);
+        return jdbc.queryForObject(UNREAD_COUNTS,
+                (row, index) -> new UnreadCount(actor, row.getLong(1), row.getLong(2)), actor, actor);
     }
 
     @Transactional

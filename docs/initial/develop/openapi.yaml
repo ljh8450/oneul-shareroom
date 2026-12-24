@@ -8249,8 +8249,11 @@ components:
     ChatSocket:
       description: |
         로그인 쿠키와 WebSocket 버전 13의 표준 Upgrade 요청을 사용한다. 쿼리 문자열을 허용하지 않는다.
-        클라이언트는 수신 전용이며 쓰기 요청은 기존 HTTP API에서 처리한다.
-        ready 프레임은 type과 viewer(계정 UUID)를 담는다.
+        쓰기는 HTTP API에서 처리한다. ready 프레임은 type과 viewer(계정 UUID)를 담는다.
+        ready에 badge가 true인 경우에만 본인 알림 합계를 조회할 수 있다. 이전 클라이언트도 수신할 수 있다.
+        요청은 badge:1부터 시작해 하나씩 증가하는 텍스트다. 간격은 최소 300ms다.
+        응답은 type이 badge인 JSON이며 요청 순번 seq와 읽지 않은 알림 합계 count를 담는다.
+        잘못된 순번·형식·빈도 및 접근 권한 상실 시 연결을 닫는다. 응답 유실 시 HTTP에서 다시 확인한다.
         message 프레임은 type, previous(같은 대화방의 직전 순번 또는 0), message(SpaceChatHistory의 한 항목)를 담는다.
         refresh 프레임, 순번 불일치, 재연결 시에는 HTTP 이력을 다시 확인한다.
         약 45초마다 마침표 한 글자를 연결 유지용 텍스트로 전송한다.

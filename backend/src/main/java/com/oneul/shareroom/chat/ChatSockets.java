@@ -12,7 +12,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
@@ -41,7 +40,7 @@ import static com.oneul.shareroom.api.ApiRequest.accountId;
 import static com.oneul.shareroom.api.ApiRequest.parseUuid;
 import static jakarta.websocket.CloseReason.CloseCodes.*;
 
-/** Receive-only, single-instance delivery. History remains authoritative across disconnects. */
+/** Single-instance delivery and optional badge reads. HTTP remains authoritative across disconnects. */
 @RestController
 class ChatSockets {
     private static final org.slf4j.Logger LOG = LoggerFactory.getLogger(ChatSockets.class);
@@ -139,7 +138,10 @@ class ChatSockets {
         private final UUID room;
         private final ChatAudience.Viewer viewer;
         private final long deadline = System.nanoTime() + TimeUnit.HOURS.toNanos(1);
-        private final AtomicBoolean writing = new AtomicBoolean();
+        private boolean writing;
+        private String pending;
+        private int sequence;
+        private long lastRequest;
         private Session socket;
 
         Peer(ChatFile.Room kind, UUID room, ChatAudience.Viewer viewer) {
@@ -158,7 +160,7 @@ class ChatSockets {
             session.setMaxBinaryMessageBufferSize(128);
             session.setMaxIdleTimeout(120_000);
             session.getAsyncRemote().setSendTimeout(3_000);
-            session.addMessageHandler(String.class, text -> close(VIOLATED_POLICY));
+            session.addMessageHandler(String.class, this::badge);
             session.addMessageHandler(java.nio.ByteBuffer.class, data -> close(VIOLATED_POLICY));
             synchronized (peers) {
                 if (peers.size() >= 256 || peers.stream().filter(p -> p.viewer.actor().equals(viewer.actor())).count() >= 4) {
@@ -166,7 +168,7 @@ class ChatSockets {
                     return;
                 }
                 peers.add(this);
-                send(json.writeValueAsString(Map.of("type", "ready", "viewer", viewer.actor())), false);
+                send(json.writeValueAsString(Map.of("type", "ready", "viewer", viewer.actor(), "badge", true)), false);
             }
         }
 
@@ -178,17 +180,56 @@ class ChatSockets {
             else send(".", true);
         }
 
-        // One outstanding frame per socket. A slow reader recovers via HTTP instead of a growing private queue.
-        void send(String frame, boolean pulse) {
-            if (!peers.contains(this)) return;
-            if (!writing.compareAndSet(false, true)) {
-                if (!pulse) close(TRY_AGAIN_LATER);
+        // A single ordered text handler per connection. No account, room or count from the client.
+        private void badge(String request) {
+            long now = System.nanoTime();
+            if (!peers.contains(this) || now - deadline >= 0 || !request.equals("badge:" + (sequence + 1))
+                    || sequence > 0 && now - lastRequest < TimeUnit.MILLISECONDS.toNanos(300)) {
+                close(VIOLATED_POLICY);
                 return;
             }
+            sequence++;
+            lastRequest = now;
+            try {
+                var count = audience.badge(kind, room, viewer);
+                if (count.isEmpty()) close(VIOLATED_POLICY);
+                else send(json.writeValueAsString(Map.of("type", "badge", "seq", sequence, "count", count.getAsLong())), false);
+            } catch (RuntimeException failure) {
+                close(UNEXPECTED_CONDITION);
+            }
+        }
+
+        // Serialize a badge and a delivery arriving together. Keep at most one waiting frame.
+        void send(String frame, boolean pulse) {
+            if (!peers.contains(this)) return;
+            boolean busy;
+            synchronized (this) {
+                busy = writing;
+                if (!busy) writing = true;
+                else if (pulse) return;
+                else if (pending == null) {
+                    pending = frame;
+                    return;
+                }
+            }
+            if (busy) close(TRY_AGAIN_LATER);
+            else write(frame);
+        }
+
+        private void write(String frame) {
             try {
                 socket.getAsyncRemote().sendText(frame, result -> {
-                    writing.set(false);
-                    if (!result.isOK()) close(UNEXPECTED_CONDITION);
+                    if (!result.isOK()) {
+                        close(UNEXPECTED_CONDITION);
+                        return;
+                    }
+                    String next;
+                    synchronized (this) {
+                        next = pending;
+                        pending = null;
+                        writing = next != null;
+                    }
+                    if (next != null && peers.contains(this)) write(next);
                 });
             } catch (RuntimeException closed) {
                 close(UNEXPECTED_CONDITION);

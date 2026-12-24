@@ -1,9 +1,11 @@
 package com.oneul.shareroom.chat;
 
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.oneul.shareroom.notice.application.Notices;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -19,14 +21,13 @@ class ChatAudience {
         this.db = db;
     }
 
-    // Bind the generation too. Leaving and rejoining cannot revive an old socket. Return only
-    // authorized ordinals and a single fresh author name, regardless of the message or room size.
-    Grants grants(ChatFile.Room kind, UUID room, List<Viewer> viewers, UUID author) {
-        boolean team = kind == ChatFile.Room.TEAM;
-        String since = team ? "m.joined_at" : "f.accepted_at";
-        String sql = "SELECT coalesce(array_agg(p.ord::integer), '{}'), min(" + since + "), " + """
-                 (SELECT display_name FROM accounts WHERE id = ?)
-                 FROM unnest(?::uuid[], ?::varchar[], ?::timestamptz[]) WITH ORDINALITY AS p(actor, sid, joined, ord)
+    private static String since(boolean team) {
+        return team ? "m.joined_at" : "f.accepted_at";
+    }
+
+    // Bind the generation too. Leaving and rejoining cannot revive an old socket.
+    private static String authorized(boolean team) {
+        return """
                  JOIN spring_session s ON s.session_id = p.sid AND s.principal_name = p.actor::text
                       AND s.expiry_time > ? AND NOT s.push_logout_started
                  JOIN spring_session_attributes auth ON auth.session_primary_id = s.primary_id
@@ -37,8 +38,28 @@ class ChatAudience {
                 """ : """
                  JOIN friendships f ON f.id = ? AND p.actor IN (f.sender, f.recipient)
                       AND f.accepted_at IS NOT NULL AND f.ended_at IS NULL
-                """) + " WHERE (p.joined IS NULL OR p.joined = " + since + ")"
+                """) + " WHERE (p.joined IS NULL OR p.joined = " + since(team) + ")"
                 + " AND NOT EXISTS (SELECT 1 FROM account_deletion_ledger d WHERE d.account_id = p.actor)";
+    }
+
+    // Session, room and both unread counts share the same statement snapshot.
+    java.util.OptionalLong badge(ChatFile.Room kind, UUID room, Viewer viewer) {
+        if (viewer.joined() == null) return java.util.OptionalLong.empty();
+        String sql = Notices.UNREAD_COUNTS + """
+                 FROM (VALUES (?::uuid, ?::varchar, ?::timestamptz)) AS p(actor, sid, joined)
+                """ + authorized(kind == ChatFile.Room.TEAM);
+        return db.query(sql, (row, i) -> row.getLong(1) + row.getLong(2),
+                viewer.actor(), viewer.actor(), viewer.actor(), viewer.session(), Timestamp.from(viewer.joined()),
+                System.currentTimeMillis(), room).stream().mapToLong(Long::longValue).findFirst();
+    }
+
+    // Return only authorized ordinals and a single fresh author name, regardless of room size.
+    Grants grants(ChatFile.Room kind, UUID room, List<Viewer> viewers, UUID author) {
+        boolean team = kind == ChatFile.Room.TEAM;
+        String sql = "SELECT coalesce(array_agg(p.ord::integer), '{}'), min(" + since(team) + "), " + """
+                 (SELECT display_name FROM accounts WHERE id = ?)
+                 FROM unnest(?::uuid[], ?::varchar[], ?::timestamptz[]) WITH ORDINALITY AS p(actor, sid, joined, ord)
+                """ + authorized(team);
         return db.query(sql, ps -> {
             ps.setObject(1, author);
             ps.setArray(2, ps.getConnection().createArrayOf("uuid", viewers.stream().map(Viewer::actor).toArray()));

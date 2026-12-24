@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { CatalogPage } from '../../shared/api/useCatalog';
 import type { roomHistory } from './roomHistory';
+import { registerLiveBadge } from './liveBadge';
 
 type Item = { id: string; sequence: number; mine: boolean; name: string; body: string; createdAt: string;
   invitationStatus?: string | null };
@@ -47,6 +48,7 @@ export function useChatSocket<T extends Item>(path: string, accountId: string, e
     const room = history;
     const waiting = echoes.current;
     let connection: WebSocket | undefined;
+    let badge: ReturnType<typeof registerLiveBadge> | undefined;
     let ready = false;
     let failures = 0;
     let watchdog: number | undefined;
@@ -54,6 +56,8 @@ export function useChatSocket<T extends Item>(path: string, accountId: string, e
     let gap: number | undefined;
 
     function disconnect() {
+      badge?.stop();
+      badge = undefined;
       clearTimeout(watchdog);
       clearTimeout(retry);
       clearTimeout(gap);
@@ -100,11 +104,13 @@ export function useChatSocket<T extends Item>(path: string, accountId: string, e
         }
         failures = 0;
         ready = true;
+        if (frame.badge === true && connection) badge = registerLiveBadge(accountId, connection);
         room.setLive(true);
         setHealthy(true);
         reload(); // close the race between HTTP history and subscription, also on reconnect
         return;
       }
+      if (frame?.type === 'badge' && badge) return badge.receive(frame);
       if (frame?.type === 'refresh') return refreshSoon();
       const item: T = frame?.message;
       if (frame?.type !== 'message' || !item || typeof item.id !== 'string' || !Number.isSafeInteger(item.sequence)
