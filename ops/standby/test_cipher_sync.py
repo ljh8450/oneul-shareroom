@@ -78,6 +78,26 @@ def test(binaries, parent):
                 INSERT INTO shareroom_pilot.write_requests VALUES (2, null, decode('00ff','hex'));
                 SELECT nextval('shareroom_pilot.team_notice_generation')""")
             refused(lambda: cycle(pin, limit=1), 'transfer-limit')
+            # A small change can still make the complete restore exceed its limit.
+            original_limit = sync.MAX_CLEAR
+            admin.execute("INSERT INTO shareroom_pilot.routine_days (k,data) VALUES (9,repeat('x',18000))")
+            admin.execute("INSERT INTO shareroom_pilot.team_goals (k,data) VALUES (9,repeat('x',18000))")
+            try:
+                sync.MAX_CLEAR = 32000
+                refused(lambda: cycle(pin, limit=32000), 'transfer-limit')
+                sync.MAX_CLEAR = original_limit
+                admin.execute("TRUNCATE shareroom_pilot.team_goals")
+                with_extra = cycle(pin)
+                assert with_extra['changed'] == 4
+                pin = with_extra['head']
+                admin.execute("INSERT INTO shareroom_pilot.team_goals (k,data) VALUES (9,repeat('x',18000))")
+                sync.MAX_CLEAR = 32000
+                refused(lambda: cycle(pin, limit=32000), 'aggregate-limit')
+            finally:
+                sync.MAX_CLEAR = original_limit
+            admin.execute("TRUNCATE shareroom_pilot.routine_days, shareroom_pilot.team_goals")
+            admin.execute("UPDATE shareroom_pilot.accounts SET k=10")
+            admin.execute("INSERT INTO shareroom_pilot.write_requests VALUES (3,'new',null)")
             with b.transaction(force_rollback=True):
                 b.execute("SELECT pg_advisory_xact_lock(226,252)")
                 refused(lambda: cycle(pin), 'busy')
@@ -96,12 +116,12 @@ def test(binaries, parent):
             b.execute("UPDATE sr_cipher.parts SET payload='x'::bytea WHERE name='accounts'")
             refused(lambda: sync.retrieve(writer, key, last['head']), 'inventory')
             sync.replay(local, meta, data)
-            assert local.execute("SELECT count(*) FROM shareroom_pilot.accounts WHERE derived=19").fetchone() == (2,)
+            assert local.execute("SELECT count(*) FROM shareroom_pilot.accounts WHERE derived=20").fetchone() == (2,)
             assert local.execute('SELECT count(*) FROM shareroom_pilot.personal_tasks').fetchone() == (0,)
             refused(lambda: sync.replay(local, meta, data), 'empty')
             result = switch_trial.run(admin, b)
             print('CIPHER_SYNC_CHECK', json.dumps(dict(initial=117, unchanged=0, delta=3, replay=True,
-                                                        refusals=9, switch=result)))
+                                                        refusals=11, switch=result)))
 
 
 if __name__ == '__main__':

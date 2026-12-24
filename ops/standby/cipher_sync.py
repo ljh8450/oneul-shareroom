@@ -20,7 +20,7 @@ PREFIX = b'oneul/sr_cipher/1/'
 require = archive.require
 SETTINGS = """SET LOCAL search_path=pg_catalog;
 SET LOCAL statement_timeout='12s'; SET LOCAL lock_timeout='2s';
-SET LOCAL idle_in_transaction_session_timeout='60s';
+SET LOCAL idle_in_transaction_session_timeout='120s';
 SET LOCAL timezone='UTC'; SET LOCAL bytea_output='hex';
 SET LOCAL extra_float_digits=3; SET LOCAL datestyle='ISO, YMD';
 SET LOCAL intervalstyle='postgres'; SET LOCAL row_security=off"""
@@ -129,7 +129,8 @@ def head(db, key, pinned):
     require(digest(blob) == pinned, 'changed')
     v = json.loads(unseal(key, HEAD, blob))
     require(v['v'] == 1 and rows == v['parts'] and sorted(rows) == TABLES
-            and sorted(v['data']) == TABLES and sorted(v['seq']) == SEQUENCES, 'inventory')
+            and sorted(v['data']) == TABLES and sorted(v['seq']) == SEQUENCES
+            and sorted(v['sizes']) == TABLES and sum(v['sizes'].values()) <= MAX_CLEAR, 'inventory')
     return v
 
 
@@ -142,6 +143,7 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95):
         require(dest.execute('SELECT pg_try_advisory_xact_lock(226,252)').fetchone()[0], 'busy')
         previous = head(dest, key, pinned)
         parts = previous['parts'].copy() if previous else {}
+        sizes = previous['sizes'].copy() if previous else {}
         total = 0
         changed = {}
         with transaction(src, read=True):
@@ -166,11 +168,13 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95):
                         require(total <= limit, 'transfer-limit')
                         data.extend(row)
                 changed[name] = seal(key, name, bytes(data))
+                sizes[name] = len(data)
                 require(time.monotonic()-begin < max_seconds, 'deadline')
             seq = sequences(src)
         for name, payload in changed.items():
             parts[name] = [digest(payload), len(payload)]
-        manifest = dict(v=1, at=stamp, shape=shape, data=state, seq=seq, parts=parts)
+        require(sum(sizes.values()) <= MAX_CLEAR, 'aggregate-limit')
+        manifest = dict(v=1, at=stamp, shape=shape, data=state, seq=seq, parts=parts, sizes=sizes)
         blob = seal(key, HEAD, json.dumps(manifest, separators=(',', ':')).encode())
         require(sum(n for _, n in parts.values()) + len(blob) <= MAX_TOTAL, 'storage-limit')
         with dest.cursor() as cur:
@@ -197,6 +201,7 @@ def retrieve(db, key, pinned):
                                         (HEAD,), binary=True):
             require(digest(payload) == meta['parts'][name][0], 'receipt')
             tables[name] = unseal(key, name, payload)
+            require(len(tables[name]) == meta['sizes'][name], 'size')
         require(sorted(tables) == TABLES and sum(map(len, tables.values())) <= MAX_CLEAR, 'size')
     return meta, tables
 
