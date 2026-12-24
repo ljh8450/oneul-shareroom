@@ -301,3 +301,6 @@ if __name__=='__main__':
         sys.exit('usage: test_cloud.py PG_BIN DENO [JAVA BOOT_JAR]')
     with tempfile.TemporaryDirectory() as folder:
         test(sys.argv[1],sys.argv[2],folder,service)
+        import test_cloud_rows, test_cloud_rows_restore
+        print('CLOUD_ROWS_RESTORE', json.dumps(test_cloud_rows_restore.exercise()), flush=True)
+        print('CLOUD_ROWS', json.dumps(test_cloud_rows.exercise(sys.argv[1],sys.argv[2],folder)), flush=True)
