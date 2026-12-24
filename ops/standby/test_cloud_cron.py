@@ -181,6 +181,8 @@ def _window(db, fixture_state, tick, policy, stop):
         FROM sr_cloud.state s JOIN sr_cloud_clock.status c USING(id)
     """, (previous,)).fetchone() == (True,), 'window-resume')
     _check(latest() == ('breach', 204, False, 'queued', 1, previous), 'window-previous-response')
+    import test_cloud_audit
+    print('CLOUD_AUDIT_CHECK', json.dumps(test_cloud_audit.audit(db, fixture_state)), flush=True)
     db.execute(stop, prepare=False)
     frozen = db.execute("SELECT * FROM sr_cloud_clock.samples ORDER BY minute_slot").fetchall()
     tick('stopped')

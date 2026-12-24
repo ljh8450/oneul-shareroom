@@ -83,7 +83,7 @@ def check_generated_copy(db,rows):
                 raise AssertionError('accepted malformed COPY width '+name)
 
 
-def test(binaries, deno, parent):
+def test(binaries, deno, parent, service=None):
     with cloud_lab.lab(binaries, parent) as (a, b, cfg):
         print('CLOUD_LAB_READY',flush=True)
         import test_cloud_cron
@@ -170,7 +170,8 @@ def test(binaries, deno, parent):
         mt,rows=cloud_restore.read_cloud(b,keys,round(mt['at']*1000))
         check(b'b'*(448*1024) in rows['ai_jobs'],'AI large row')
         check_generated_copy(a,rows)
-        print('CLOUD_REPLAY',json.dumps(cloud_lab.replay((mt,rows),binaries,parent)),flush=True)
+        result = cloud_lab.replay((mt,rows), binaries, parent, service=service)
+        print('CLOUD_REPLAY', json.dumps(result), flush=True)
         check(a.execute('DELETE FROM shareroom_pilot.ai_jobs WHERE id=%s',(removed,)).rowcount==1,
               'AI source delete')
         check(call(5)==dict(runs=5,changed=1),'AI delete')
@@ -227,5 +228,12 @@ def test(binaries, deno, parent):
 
 
 if __name__=='__main__':
+    service = None
+    if len(sys.argv) == 5:
+        from functools import partial
+        import service_trial
+        service = partial(service_trial.run, java=sys.argv[3], jar=sys.argv[4])
+    elif len(sys.argv) != 3:
+        sys.exit('usage: test_cloud.py PG_BIN DENO [JAVA BOOT_JAR]')
     with tempfile.TemporaryDirectory() as folder:
-        test(sys.argv[1],sys.argv[2],folder)
+        test(sys.argv[1],sys.argv[2],folder,service)

@@ -1,5 +1,6 @@
 import postgres from "npm:postgres@3.4.8";
 import { authenticate, capture, client } from "./core.mjs";
+import { captureAndReport } from "./monitor.mjs";
 
 // The scheduler sends only a short-lived proof. Do not accept request-selected endpoints or SQL.
 Deno.serve(async (req) => {
@@ -13,7 +14,13 @@ Deno.serve(async (req) => {
     const source = client(postgres, cfg, true),
       dest = client(postgres, cfg, false);
     try {
-      await capture(source, dest, stamp, cfg);
+      const { status } = await captureAndReport(
+        () => capture(source, dest, stamp, cfg),
+        () => Deno.env.get("ONEUL_CLOUD_CHECKS"),
+      );
+      if (status === "invalid" || status === "unconfirmed") {
+        console.warn("standby monitor delivery not confirmed");
+      }
       return new Response(null, { status: 204 });
     } finally {
       await Promise.allSettled([

@@ -17,7 +17,8 @@ def definition(bundle, identity, section):
     return sql.decode('utf8')
 
 
-def restore(receipt, bundle, identity, binaries, folder):
+def restore(receipt, bundle, identity, binaries, folder, *, service=None):
+    """Optionally rehearse the service on this disposable cluster after verification."""
     start = time.monotonic()
     meta, tables = receipt
     archive.verify(Path(bundle), identity)
@@ -50,5 +51,15 @@ def restore(receipt, bundle, identity, binaries, folder):
                     name = table.decode('ascii')
                     archive.require(db.execute(f'SELECT NOT EXISTS(TABLE {sync.NS}{name})').fetchone()[0],
                                     'volatile')
-    return dict(matchedTables=len(tables), matchedSequences=len(meta['seq']), volatileEmpty=3,
-                restoredSeconds=round(time.monotonic()-start, 3), cleanup=True)
+            if service is not None:
+                verified_seconds = round(time.monotonic()-start, 3)
+                service_result = service(db, folder)
+    elapsed = round(time.monotonic()-start, 3)
+    result = dict(matchedTables=len(tables), matchedSequences=len(meta['seq']), volatileEmpty=3,
+                  cleanup=True)
+    if service is None:
+        result['restoredSeconds'] = elapsed
+    else:
+        result.update(verifiedSeconds=verified_seconds, serviceResult=service_result,
+                      rehearsalSeconds=elapsed)
+    return result

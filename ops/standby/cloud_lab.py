@@ -266,7 +266,7 @@ def _definitions(schema, bin_dir, parent):
         return sections
 
 
-def replay(receipt, bin_dir, parent):
+def replay(receipt, bin_dir, parent, *, service=None):
     """Restore synthetic plaintext COPY into an empty third lab and verify post-data."""
     start = time.monotonic()
     meta, tables = receipt
@@ -305,6 +305,15 @@ def replay(receipt, bin_dir, parent):
                     query = sql.SQL('SELECT NOT EXISTS(TABLE {})').format(
                         sql.Identifier('shareroom_pilot', name.decode('ascii')))
                     archive.require(db.execute(query).fetchone()[0], 'volatile')
-    return dict(matchedTables=len(tables), matchedSequences=len(meta['seq']),
-                volatileEmpty=len(volatile), postData=True, cleanup=True,
-                restoredSeconds=round(time.monotonic() - start, 3))
+            verified_seconds = round(time.monotonic() - start, 3)
+            if service is not None:
+                service_result = service(db, parent)
+    result = dict(matchedTables=len(tables), matchedSequences=len(meta['seq']),
+                  volatileEmpty=len(volatile), postData=True, cleanup=True)
+    elapsed = round(time.monotonic() - start, 3)
+    if service is not None:
+        result.update(verifiedSeconds=verified_seconds, serviceResult=service_result,
+                      rehearsalSeconds=elapsed)
+    else:
+        result['restoredSeconds'] = elapsed
+    return result
