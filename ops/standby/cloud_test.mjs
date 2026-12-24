@@ -74,7 +74,9 @@ try {
       },
     }
     : b;
-  const { runs, changed } = await capture(a, destination, stamp, obj.keys);
+  const { runs, changed } = await capture(a, destination, stamp, obj.keys, {
+    packRows: obj.noRows !== true,
+  });
   console.log(JSON.stringify({ runs: Number(runs), changed }));
 } catch (e) {
   const allowed = [

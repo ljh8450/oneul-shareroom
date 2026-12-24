@@ -215,7 +215,249 @@ function metadata(detail) {
   );
   return meta;
 }
-async function collect(src, dest, state, aes, started, stamp, keys) {
+// V3 keeps the V2 inventory names. One table holds 32 logical buckets,
+// each an encrypted directory followed by independently sealed COPY rows.
+// A row update removes its old fingerprint and inserts the new one. Identical
+// rows are a multiset. B never receives plaintext fingerprints or row keys.
+const rowHash = "sha256(record_send(r))";
+const rowGroups = 32;
+const emptyGroups = () => Array(rowGroups).fill(null);
+const framePlan = (table, filter) =>
+  "SELECT COALESCE(sum(2*octet_length(r::text)-octet_length(translate(r::text,E'\\t\\n\\r\\b\\f\\013',''))+2*(SELECT relnatts FROM pg_class WHERE oid='" +
+  schema + table + "'::regclass)),0) n,count(*) k," +
+  "(SELECT relnatts FROM pg_class WHERE oid='" + schema + table +
+  "'::regclass) w FROM " + schema + table + " r" + filter;
+
+function copyRow(row) {
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  const escape = {
+    "\\": "\\\\",
+    "\n": "\\n",
+    "\t": "\\t",
+    "\r": "\\r",
+    "\b": "\\b",
+    "\v": "\\v",
+    "\f": "\\f",
+  };
+  return row.map((x) =>
+    x === null
+      ? "\\N"
+      : text.decode(x).replace(/[\\\n\t\r\b\v\f]/g, (c) => escape[c])
+  ).join("\t") + "\n";
+}
+
+// Reserve space for the complete result of a query before opening its stream.
+function meter(state, cap, overhead) {
+  let used = 0;
+  function check(extra = 0) {
+    insist(
+      !state.counter || overhead + used + extra <= cap + overheadLimit,
+      "transfer",
+    );
+  }
+  return {
+    add(n) {
+      overhead += n;
+      check();
+    },
+    plan(n, frames) {
+      insist(used + n <= cap, "transfer");
+      overhead += frames;
+      check(n);
+    },
+    copy(n) {
+      used += n;
+      insist(used <= cap, "transfer");
+      check();
+    },
+    finish() {
+      return { transferred: used, overhead };
+    },
+  };
+}
+
+async function rowPatch(tx, dest, aes, meta, name, count, costs, started) {
+  const prior = meta.rows[name] ?? emptyGroups();
+  insist(prior.length === rowGroups && count <= 4096, "transfer");
+  // Return row hashes for changed groups only. Never send identifiers,
+  // cursors or plaintext back to A. The table is from the pinned layout.
+  const current = await tx.unsafe(
+    "WITH hashes AS MATERIALIZED (SELECT " + rowHash + " h FROM " + schema +
+      name + " r), " +
+      "buckets AS (SELECT get_byte(h,0)%32 b,string_agg(h,''::bytea ORDER BY h) list FROM hashes GROUP BY 1) " +
+      "SELECT b,encode(sha256(list),'hex') digest,octet_length(list)/32 AS n FROM buckets",
+  );
+  const next = emptyGroups(), touched = [], indexes = [], fresh = new Set();
+  costs.add(1024 + current.length * 96);
+  const active = new Map(current.map((r) => [r.b, r]));
+  let at = 0, queryBytes = 0;
+  const buckets = prior.map((prev, i) => {
+    const offset = at;
+    at += prev?.[3] ?? 0;
+    const group = active.get(i);
+    if (group) {
+      insist(group.n > 0 && group.n <= 1024 && valid(group.digest), "transfer");
+    }
+    const keep = !!group && group.digest === prev?.[0];
+    if (group && !keep) {
+      touched.push(i);
+      queryBytes += group.n * 45 + 64;
+      if (prev) {
+        indexes.push([i, offset + 1, prev[2]]);
+        queryBytes += Math.ceil(prev[2] * 1.37) + 64;
+      }
+    }
+    return { prev, group, offset, keep, rows: [], old: new Map() };
+  });
+  if (touched.length) {
+    costs.add(queryBytes + 1024);
+    const lists = await tx.unsafe(
+      "WITH hashes AS MATERIALIZED (SELECT " + rowHash + " h FROM " + schema +
+        name + " r) " +
+        "SELECT get_byte(h,0)%32 b,encode(string_agg(h,''::bytea ORDER BY h),'base64') list FROM hashes " +
+        "WHERE get_byte(h,0)%32=ANY(string_to_array($1,',')::int[]) GROUP BY 1",
+      [touched.join(",")],
+    );
+    insist(lists.length === touched.length, "table");
+    if (indexes.length) {
+      const old = await dest.unsafe(
+        "SELECT (x->>0)::int b,encode(substring(payload FROM (x->>1)::int FOR (x->>2)::int),'base64') data " +
+          "FROM sr_cloud.parts CROSS JOIN jsonb_array_elements($2::text::jsonb) x WHERE name=$1",
+        [name, JSON.stringify(indexes)],
+      );
+      insist(old.length === indexes.length, "integrity");
+      for (const { b, data } of old) {
+        const part = buckets[b];
+        const entries = JSON.parse(
+          td.decode(await unseal(aes, name + ":index:" + b, from64(data))),
+        );
+        let start = part.offset + part.prev[2];
+        for (const [h, n, k] of entries) {
+          insist(
+            valid(h) && Number.isSafeInteger(n) && n > 0 &&
+              Number.isSafeInteger(k) && k >= 28,
+            "integrity",
+          );
+          if (!part.old.has(h)) part.old.set(h, []);
+          part.old.get(h).push({ start, n, k });
+          start += k;
+        }
+        insist(start === part.offset + part.prev[3], "integrity");
+      }
+    }
+    for (const { b, list } of lists) {
+      const raw = from64(list), part = buckets[b];
+      insist(
+        raw.length === 32 * part.group.n &&
+          await sha(raw) === part.group.digest,
+        "table",
+      );
+      for (let i = 0; i < raw.length; i += 32) {
+        const h = hex(raw.subarray(i, i + 32));
+        const old = part.old.get(h)?.pop();
+        part.rows.push({ h, old });
+        if (!old) fresh.add(h);
+      }
+    }
+  }
+  const incoming = new Map();
+  if (fresh.size) {
+    const filter = " WHERE encode(" + rowHash +
+      ",'hex')=ANY(string_to_array($1,','))";
+    const args = [[...fresh].join(",")];
+    const [size] = await tx.unsafe(framePlan(name, filter), args);
+    costs.plan(
+      Number(size.n),
+      1024 + 96 * size.w + Number(size.k) * (75 + 4 * size.w),
+    );
+    const rows = await tx.unsafe(
+      "SELECT encode(" + rowHash + ",'hex'),r.* FROM " + schema + name + " r" +
+        filter,
+      args,
+    ).raw();
+    for (const [id, ...fields] of rows) {
+      const h = td.decode(id), raw = bytes(copyRow(fields));
+      costs.copy(raw.length);
+      insist(fresh.has(h), "table");
+      if (!incoming.has(h)) incoming.set(h, []);
+      incoming.get(h).push(raw);
+    }
+  }
+  // Positive offsets refer to the locked prior ciphertext, negative ones to
+  // new ciphertext. Coalesce consecutive old ranges for a bounded SQL plan.
+  const slices = [], blobs = [];
+  let inserted = 0, total = 0, plain = 0;
+  const reuse = (start, k) => {
+    const tail = slices.at(-1);
+    if (tail && tail[0] > 0 && tail[0] + tail[1] === start + 1) tail[1] += k;
+    else slices.push([start + 1, k]);
+    total += k;
+  };
+  const append = (blob) => {
+    slices.push([-1 - inserted, blob.length]);
+    blobs.push(blob);
+    inserted += blob.length;
+    total += blob.length;
+  };
+  for (const [i, part] of buckets.entries()) {
+    if (!part.group) continue;
+    if (part.keep) {
+      next[i] = part.prev;
+      plain += part.prev[1];
+      reuse(part.offset, part.prev[3]);
+      continue;
+    }
+    const entries = [], pieces = [];
+    let clear = 0;
+    for (const { h, old } of part.rows) {
+      if (old) {
+        entries.push([h, old.n, old.k]);
+        pieces.push(old);
+        clear += old.n;
+      } else {
+        const raw = incoming.get(h)?.pop();
+        insist(raw, "table");
+        const blob = await seal(aes, name + ":row:" + h, raw);
+        entries.push([h, raw.length, blob.length]);
+        pieces.push(blob);
+        clear += raw.length;
+      }
+    }
+    insist(
+      entries.length === part.group.n && performance.now() - started < 39500,
+      "deadline",
+    );
+    const index = await seal(aes, name + ":index:" + i, encode(entries));
+    const start = total;
+    append(index);
+    for (const p of pieces) {
+      p instanceof Uint8Array ? append(p) : reuse(p.start, p.k);
+    }
+    next[i] = [part.group.digest, clear, index.length, total - start];
+    plain += clear;
+  }
+  if (!count) append(await seal(aes, name, new Uint8Array()));
+  insist(total > 0 && total <= ceil && plain <= limit, "size");
+  meta.rows[name] = next;
+  meta.sizes[name] = plain;
+  const added = new Uint8Array(await new Blob(blobs).arrayBuffer());
+  return async (writer) => {
+    // Reconstruct entirely inside B. This is executed under the same state
+    // lock and preimage check as the regular parts, before signing the head.
+    const [saved] = await writer.unsafe(
+      "UPDATE sr_cloud.parts p SET payload=(SELECT string_agg(substring(" +
+        "CASE WHEN (x->>0)::int>0 THEN p.payload ELSE $2::bytea END FROM abs((x->>0)::int) FOR (x->>1)::int)," +
+        "''::bytea ORDER BY ord) FROM jsonb_array_elements($3::text::jsonb) WITH ORDINALITY a(x,ord)) " +
+        "WHERE p.name=$1 AND encode(sha256(p.payload),'hex')=$4 " +
+        "RETURNING octet_length(payload) n,encode(sha256(payload),'hex') h",
+      [name, added, JSON.stringify(slices), meta.parts[name]],
+    );
+    insist(saved?.n === total && valid(saved.h), "partial");
+    meta.parts[name] = saved.h;
+  };
+}
+
+async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
   return src.begin("isolation level repeatable read read only", async (tx) => {
     await Promise.all(settings.map((q) => tx.unsafe(q)));
     const [s] = await tx.unsafe(scan, [state.root]);
@@ -258,7 +500,12 @@ async function collect(src, dest, state, aes, started, stamp, keys) {
         "schema",
       );
     }
-    meta.v = 2;
+    insist(
+      !old || (old.v === 2 && !old.rows) || (old.v === 3 && old.rows),
+      "integrity",
+    );
+    meta.v = old?.v ?? 2;
+    if (old?.rows) meta.rows = old.rows;
     meta.root = s.root;
     meta.sizes = old?.sizes || {};
     meta.parts = old?.parts || {};
@@ -323,85 +570,133 @@ async function collect(src, dest, state, aes, started, stamp, keys) {
     // Account for text escaping and NULL markers on the source before opening COPY.
     // record_out already doubles backslashes. Count controls separately and allow
     // two additional bytes per column for NULL. Keep the stream guard as well.
+    const costs = meter(state, cap, overhead), patches = [];
     if (chunksToCopy.length) {
-      const estimate = chunksToCopy.map(({ table: t, filter }) =>
-        "SELECT COALESCE(sum(2*octet_length(r::text)-octet_length(translate(r::text,E'\\t\\n\\r\\b\\f\\013',''))+2*(SELECT relnatts FROM pg_class WHERE oid='" +
-        schema + t + "'::regclass)),0) n,count(*) k," +
-        "(SELECT relnatts FROM pg_class WHERE oid='" + schema + t +
-        "'::regclass) w FROM " + schema + t + " r" + filter
+      const estimate = chunksToCopy.map(({ table, filter }, i) =>
+        "SELECT " + i + " idx,v.* FROM (" + framePlan(table, filter) + ") v"
       ).join(" UNION ALL ");
-      const [size] = await tx.unsafe(
-        "SELECT sum(n)::text n,sum(1024+96*w+k*(7+4*w))::text frames FROM (" +
-          estimate + ") v",
-      );
-      insist(Number(size.n) <= cap, "transfer");
-      // Narrow multi-row tables can cost more in PostgreSQL framing than
-      // their COPY body. Reject an over-reservation before fetching any rows.
-      overhead += Number(size.frames);
-      insist(
-        !state.counter || Number(size.n) + overhead <= cap + overheadLimit,
-        "transfer",
-      );
+      const sizes = await tx.unsafe(estimate);
+      insist(sizes.length === chunksToCopy.length, "table");
+      // Process existing V3 patches first. A large packed table can have
+      // a tiny delta, so never reserve its entire source size again.
+      let scanned = 0, frames = 0;
+      const candidates = [];
+      for (const { idx, n, k, w } of sizes) {
+        const chunk = chunksToCopy[idx];
+        const count = Number(k);
+        // Keep packed tables through their last deletion. If one grows
+        // beyond the directory bound, try the original whole-table path
+        // under its normal reservation. A failed copy leaves V3 untouched.
+        if (
+          meta.rows?.[chunk.name] && count <= 4096
+        ) {
+          meta.v = 3;
+          meta.rows ??= {};
+          patches.push(
+            await rowPatch(
+              tx,
+              dest,
+              aes,
+              meta,
+              chunk.name,
+              count,
+              costs,
+              started,
+            ),
+          );
+          chunk.packed = true;
+        } else {
+          if (meta.rows?.[chunk.name]) {
+            delete meta.rows[chunk.name];
+            if (!Object.keys(meta.rows).length) {
+              delete meta.rows;
+              meta.v = 2;
+            }
+          }
+          const framing = 1024 + 96 * w + count * (7 + 4 * w);
+          scanned += Number(n);
+          frames += framing;
+          if (
+            state.counter && packRows && chunk.table !== "ai_jobs" &&
+            Number(n) >= 65536 && count > 1 && count <= 4096
+          ) {
+            candidates.push({ chunk, count, n: Number(n), framing });
+          }
+        }
+      }
+      // The first conversion fetches every row. Bound its extra hash
+      // lists, result columns and protocol envelopes across ALL tables
+      // before initiating any optional conversion. A narrow dense table
+      // that fits V2 must not fail just because we tried to partition it.
+      const settled = costs.finish();
+      let spare = cap + overheadLimit - settled.overhead - settled.transferred -
+        scanned - frames;
+      for (const { chunk, count, n, framing } of candidates) {
+        const extra = 2048 + rowGroups * (96 + 64) + count * (45 + 68);
+        if (extra > spare) continue;
+        spare -= extra;
+        scanned -= n;
+        frames -= framing;
+        meta.v = 3;
+        meta.rows ??= {};
+        patches.push(
+          await rowPatch(
+            tx,
+            dest,
+            aes,
+            meta,
+            chunk.name,
+            count,
+            costs,
+            started,
+          ),
+        );
+        chunk.packed = true;
+      }
+      costs.plan(scanned, frames);
     }
-    let transferred = 0;
-    for (const { name: t, table, filter } of chunksToCopy) {
+    for (const { name: t, table, filter, packed } of chunksToCopy) {
+      if (packed) continue;
       insist(valid(meta.data[table]), "table");
-      // Read raw protocol text to avoid node:stream stalls on large COPY frames.
-      // No timestamp, JSON, floating-point or 64-bit conversion through JavaScript.
       const rows = await tx.unsafe(
         "SELECT r.* FROM " + schema + table + " r" + filter,
       ).raw();
-      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-      const escape = {
-        "\\": "\\\\",
-        "\n": "\\n",
-        "\t": "\\t",
-        "\r": "\\r",
-        "\b": "\\b",
-        "\v": "\\v",
-        "\f": "\\f",
-      };
-      const field = (x) =>
-        x === null
-          ? "\\N"
-          : text.decode(x).replace(/[\\\n\t\r\b\v\f]/g, (c) => escape[c]);
-      const raw = bytes(
-        rows.map((row) => row.map(field).join("\t") + "\n").join(""),
-      );
-      transferred += raw.length;
-      insist(transferred <= cap, "transfer");
+      const raw = bytes(rows.map(copyRow).join(""));
+      costs.copy(raw.length);
       const blob = await seal(aes, t, raw);
       meta.parts[t] = await sha(blob);
       meta.sizes[t] = raw.length;
       changes.push([t, blob]);
       insist(performance.now() - started < 39500, "deadline");
     }
-    insist(
-      !state.counter || transferred + overhead <= cap + overheadLimit,
-      "transfer",
-    );
+    const { transferred, overhead: charged } = costs.finish();
     insist(
       sum(meta.sizes) <= limit && Object.keys(meta.parts).length === 180,
       "size",
     );
-    changes.push(["_head", await seal(aes, "_head", encode(meta))]);
-    const expected = { ...meta.parts, _head: await sha(changes.at(-1)[1]) };
-    const inventory = await sha(
-      bytes(
-        Object.keys(expected).sort().map((n) => n + ":" + expected[n]).join(
-          ",",
+    async function finish(writer) {
+      for (const patch of patches) await patch(writer);
+      const head = await seal(aes, "_head", encode(meta));
+      insist(head.length <= 65536, "size");
+      changes.push(["_head", head]);
+      const expected = { ...meta.parts, _head: await sha(head) };
+      return await sha(
+        bytes(
+          Object.keys(expected).sort().map((n) => n + ":" + expected[n]).join(
+            ",",
+          ),
         ),
-      ),
-    );
+      );
+    }
     return {
       ...s,
       changes,
       transferred,
-      inventory,
+      finish,
       cap,
       overhead: ai || changed.length > 4 || transferred > 16384
-        ? Math.max(overheadLimit, overhead)
-        : overhead,
+        ? Math.max(overheadLimit, charged)
+        : charged,
       changedTables: changed.length,
     };
   });
@@ -417,6 +712,7 @@ async function write(dest, state, oldHash, now, stamp, mac, started) {
     );
     const [before] = await tx.unsafe(invSql);
     insist(before.hash === oldHash, "conflict");
+    const inventory = now.finish ? await now.finish(tx) : oldHash;
     for (let i = 0; i < now.changes.length; i += 12) {
       const args = now.changes.slice(i, i + 12);
       const values = args.map((_, j) =>
@@ -434,7 +730,7 @@ async function write(dest, state, oldHash, now, stamp, mac, started) {
     }
     const inv = now.changes.length ? (await tx.unsafe(invSql))[0] : before;
     insist(inv.n === 181 && inv.size <= 2 * ceil, "size");
-    insist(inv.hash === (now.inventory ?? oldHash), "conflict");
+    insist(inv.hash === inventory, "conflict");
     const pin = await rootPin(mac, now.root, inv.hash, now.ms);
     const refund = state.counter && now.changes.length
       ? now.cap - now.transferred + overheadLimit - now.overhead
@@ -453,7 +749,13 @@ async function write(dest, state, oldHash, now, stamp, mac, started) {
     return ok[0];
   });
 }
-export async function capture(src, dest, stamp, keys) {
+export async function capture(
+  src,
+  dest,
+  stamp,
+  keys,
+  { packRows = true } = {},
+) {
   const started = performance.now();
   insist(
     valid(keys.encryption) && valid(keys.pin) && keys.encryption !== keys.pin,
@@ -479,7 +781,16 @@ export async function capture(src, dest, stamp, keys) {
   const state = await reserve(dest, stamp);
   try {
     const oldHash = await prior(dest, state, mac);
-    const now = await collect(src, dest, state, aes, started, stamp, keys);
+    const now = await collect(
+      src,
+      dest,
+      state,
+      aes,
+      started,
+      stamp,
+      keys,
+      packRows,
+    );
     return await write(dest, state, oldHash, now, stamp, mac, started);
   } catch (e) {
     const category = e instanceof Stop ? e.message : "transport";

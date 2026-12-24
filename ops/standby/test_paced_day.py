@@ -25,7 +25,7 @@ def _day(every, load, lost=None):
         if minute and not retry and age < 3 and age < every(room, 1440 - minute, changed):
             paced += 1
             continue
-        if minute == lost:
+        if minute == lost or (isinstance(lost, tuple) and minute in lost):
             retry = True
             continue
         reservation = AI_HOLD if pending == AI_CHARGE else HOLD if pending else BASE
