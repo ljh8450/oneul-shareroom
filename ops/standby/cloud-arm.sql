@@ -31,7 +31,22 @@ BEGIN
                       AND NOT (relrowsecurity OR relhastriggers OR relhasrules OR relhassubclass))
        OR NOT has_table_privilege(admin_id,state_id,'SELECT')
        OR has_any_column_privilege(admin_id,state_id,'INSERT,UPDATE,REFERENCES')
-       OR has_any_column_privilege(admin_id,'sr_cloud.parts','SELECT,INSERT,UPDATE,REFERENCES')
+       OR (has_any_column_privilege(admin_id,'sr_cloud.parts','SELECT')
+           IS DISTINCT FROM pg_has_role(admin_id,'pg_read_all_data','USAGE'))
+       OR has_any_column_privilege(admin_id,'sr_cloud.parts','INSERT,UPDATE,REFERENCES')
+       -- Effective privileges alone cannot distinguish a new grant from the
+       -- platform's existing cluster-wide read. Verify the actual ACL as well.
+       OR NOT EXISTS (SELECT FROM pg_class WHERE oid='sr_cloud.parts'::regclass
+                      AND relnamespace=ns AND relowner=owner_id AND relkind='r'
+                      AND relpersistence='p' AND NOT (relrowsecurity OR relhastriggers
+                          OR relhasrules OR relhassubclass))
+       OR EXISTS (SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+                  WHERE c.oid='sr_cloud.parts'::regclass AND a.grantee<>owner_id AND
+                    (a.is_grantable OR a.grantee<>writer_id OR a.privilege_type NOT IN ('SELECT','INSERT')))
+       OR EXISTS (SELECT FROM pg_attribute col CROSS JOIN LATERAL aclexplode(col.attacl) a
+                  WHERE col.attrelid='sr_cloud.parts'::regclass AND a.grantee<>owner_id AND
+                    (a.is_grantable OR a.grantee<>writer_id OR a.privilege_type<>'UPDATE'
+                     OR col.attname<>'payload'))
        OR has_schema_privilege(writer_id,ns,'CREATE')
        OR has_table_privilege(writer_id,state_id,'INSERT,DELETE,TRUNCATE,TRIGGER')
        OR EXISTS (SELECT FROM pg_attribute WHERE attrelid=state_id
