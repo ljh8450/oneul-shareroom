@@ -5,7 +5,8 @@ import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
 import { SeoulDate } from '../../shared/ui/SeoulDate';
 import { RequestError } from '../../shared/ui/RequestError';
 import { hasErrorStatus, isUncertainWrite } from './meetingApi';
-import { readTeamFile, TeamApiError } from '../../shared/api/http';
+import { TeamApiError } from '../../shared/api/http';
+import { useTeamFile } from '../../shared/api/useTeamFile';
 import { pendingWrite } from '../../shared/api/pendingWrite';
 import { meetingPath } from '../../teamEntry';
 import { useCatalog } from '../../shared/api/useCatalog';
@@ -18,10 +19,11 @@ export function FileDownload({ id, name, label = name, verified, checkSession }:
   id: string; name: string; label?: string; verified: boolean; checkSession: () => void;
 }) {
   const action = useTeamAction(checkSession);
+  const readFile = useTeamFile(fileContent(id));
   return <>
     <button className="team-text-button" type="button" aria-label={label + ' 내려받기'} disabled={!verified || action.busy}
       onClick={() => void action.run(async signal => {
-        const data = await readTeamFile(fileContent(id), signal);
+        const data = await readFile(signal);
         if (signal.aborted) return;
         const url = URL.createObjectURL(data);
         const download = document.createElement('a');

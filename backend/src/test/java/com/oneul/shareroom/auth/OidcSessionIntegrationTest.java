@@ -1028,6 +1028,15 @@ class OidcSessionIntegrationTest {
         assertPrivateNoStore(reply);
         assertThat(json.readTree(reply.body()).path("items").size()).isOne();
         assertThat(reply.body()).contains("친구만 보는 내용", "\"mine\":false");
+        long head = json.readTree(reply.body()).path("items").get(0).path("sequence").asLong();
+        var unchanged = b.get(direct + "?after=" + head);
+        assertPrivateNoStore(unchanged);
+        assertThat(json.readTree(unchanged.body()).path("viewer").asString()).isEqualTo(accountId(b).toString());
+        assertThat(json.readTree(unchanged.body()).path("items").size()).isZero();
+        assertError(c.get(direct + "?after=" + head), 404, "NOT_FOUND");
+        for (String invalid : List.of("", "0", "-1", "abc", "9223372036854775808")) {
+            assertError(b.get(direct + "?after=" + invalid), 400, "VALIDATION_FAILED");
+        }
         String team = createTeamPath(a, ca);
         String another = createTeamPath(a, ca);
         assertThat(b.acceptInvitation(issue(a, team + "/invitations", ca).token(), cb).statusCode()).isEqualTo(200);
@@ -1049,7 +1058,14 @@ class OidcSessionIntegrationTest {
         assertError(b.postWithKey(another + "/chat", key, cb, secret), 404, "NOT_FOUND");
         assertError(b.postWithKey(teamRoom, key, cb, "{\"body\":\"   \"}"), 400, "VALIDATION_FAILED");
         assertError(b.get(teamRoom + "?cursor=-1"), 400, "VALIDATION_FAILED");
+        long teamHead = json.readTree(b.get(teamRoom).body()).path("items").get(0).path("sequence").asLong();
+        assertThat(json.readTree(b.get(teamRoom + "?after=" + teamHead).body()).path("items").size()).isZero();
+        assertThat(a.postWithKey(teamRoom, UUID.randomUUID().toString(), ca,
+                "{\"body\":\"새 팀 대화\"}").statusCode()).isEqualTo(204);
+        assertThat(b.get(teamRoom + "?after=" + teamHead).body())
+                .contains("새 팀 대화").doesNotContain("평소 팀 대화", "친구만 보는 내용");
         assertThat(b.write(connection + "?accepted=true", "DELETE", cb, null).statusCode()).isEqualTo(204);
+        assertError(a.get(direct + "?after=" + head), 404, "NOT_FOUND");
         assertError(a.get(direct), 404, "NOT_FOUND");
         assertError(a.postWithKey(direct, key, ca, secret), 404, "NOT_FOUND");
         assertThat(a.write(friends, "POST", ca, request).statusCode()).isEqualTo(204);
@@ -1066,7 +1082,15 @@ class OidcSessionIntegrationTest {
         var older = json.readTree(b.get(next + "/chat?cursor=" + recent.path("nextCursor").asString()).body());
         assertThat(older.path("items").size()).isOne();
         assertThat(older.path("items").get(0).path("body").asString()).isEqualTo("새 대화 1");
+        // A gap in global sequence numbers does not imply missing messages in this room.
+        var burst = json.readTree(b.get(next + "/chat?after=" + head).body());
+        assertThat(burst).isEqualTo(recent);
+        String boundary = burst.path("nextCursor").asString();
+        assertThat(json.readTree(b.get(next + "/chat?after=" + head + "&cursor=" + boundary).body())).isEqualTo(older);
+        long lower = recent.path("items").get(3).path("sequence").asLong();
+        assertThat(json.readTree(b.get(next + "/chat?after=" + lower).body()).path("items").size()).isEqualTo(3);
         jdbc.update("UPDATE memberships SET revoked_at = now() WHERE team_id = ? AND account_id = ?", pathId(team), accountId(b));
+        assertError(b.get(teamRoom + "?after=" + teamHead), 404, "NOT_FOUND");
         assertError(b.get(teamRoom), 404, "NOT_FOUND");
         assertError(b.postWithKey(teamRoom, key, cb, secret), 404, "NOT_FOUND");
         assertThat(b.get(next + "/chat").statusCode()).isEqualTo(200);
@@ -5521,6 +5545,34 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void revalidatesChatAttachmentsWithCurrentRoomAccess() throws Exception {
+        var owner = signIn("file-owner", "첨부 팀장");
+        var member = signIn("file-member", "첨부 멤버");
+        String csrf = csrfToken(owner);
+        String team = createTeamPath(owner, csrf);
+        assertThat(member.acceptInvitation(issue(owner, team + "/invitations", csrf).token(), csrfToken(member))
+                .statusCode()).isEqualTo(200);
+        String chat = team + "/chat";
+        var sent = owner.upload(chat + "/files", UUID.randomUUID().toString(), csrf, "notes.txt",
+                "sample".getBytes(StandardCharsets.UTF_8), null, "ATTACHMENT");
+        assertThat(sent.statusCode()).isEqualTo(204);
+        var message = json.readTree(member.get(chat).body()).path("items").get(0).path("id").asString();
+        String path = chat + "/files/" + message;
+        var initial = member.get(path);
+        assertThat(initial.body()).isEqualTo("sample");
+        var tag = initial.headers().firstValue("ETag").orElseThrow();
+        var hit = member.conditional(path, tag);
+        assertThat(hit.statusCode()).isEqualTo(304);
+        assertThat(hit.body()).isEmpty();
+        assertPrivateNoStore(hit);
+        assertThat(hit.headers().firstValue("ETag")).contains(tag);
+        assertThat(owner.conditional(path, tag).statusCode()).isEqualTo(200);
+        assertThat(member.conditional(path + "?preview=true", tag).statusCode()).isEqualTo(200);
+        jdbc.update("UPDATE memberships SET revoked_at = now() WHERE team_id = ? AND account_id = ?", pathId(team), accountId(member));
+        assertError(member.conditional(path, tag), 404, "NOT_FOUND");
+    }
+
+    @Test
     void validatesFileUploadsAndProtectsOriginalVersionsAndDownloads() throws Exception {
         var leader = signIn("asset-leader", "자료 팀장");
         var member = signIn("asset-member", "자료 멤버");
@@ -5559,6 +5611,9 @@ class OidcSessionIntegrationTest {
         String originalPath = files + "/" + originalId;
         var downloaded = leader.get(originalPath + "/content");
         assertThat(downloaded.body()).isEqualTo("팀 파일 첫 원문");
+        var tag = downloaded.headers().firstValue("ETag").orElseThrow();
+        assertThat(leader.conditional(originalPath + "/content", tag).statusCode()).isEqualTo(304);
+        assertError(outside.conditional(originalPath + "/content", tag), 404, "NOT_FOUND");
         assertPrivateNoStore(downloaded);
         assertThat(downloaded.headers().firstValue("Content-Disposition")).hasValueSatisfying(value ->
                 assertThat(value).startsWith("attachment").contains("notes.txt"));
@@ -5594,11 +5649,13 @@ class OidcSessionIntegrationTest {
                 .singleElement().satisfies(item -> assertThat(item.get("id").asString()).isEqualTo(latestId));
         assertThat(leader.get(originalPath + "/content").body()).isEqualTo("팀 파일 첫 원문");
         assertThat(leader.get(files + "/" + latestId + "/content").body()).isEqualTo("팀 파일 새 원문");
+        assertThat(leader.conditional(files + "/" + latestId + "/content", tag).body()).isEqualTo("팀 파일 새 원문");
 
         byte[] png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+lCf0AAAAASUVORK5CYII=");
         assertThat(leader.upload(files, UUID.randomUUID().toString(), leadCsrf, "captured.png", png, nextId, "CAPTURE")
                 .statusCode()).isEqualTo(201);
         assertThat(leader.write(files + "/" + latestId, "DELETE", leadCsrf, null).statusCode()).isEqualTo(204);
+        assertError(leader.conditional(originalPath + "/content", tag), 404, "NOT_FOUND");
         assertError(member.get(originalPath + "/content"), 404, "NOT_FOUND");
         assertError(member.get(files + "/" + latestId + "/content"), 404, "NOT_FOUND");
         assertThat(json.readTree(member.get(team + "/history?kind=MATERIAL&q=notes.txt").body()).get("items")).isEmpty();
@@ -6685,6 +6742,11 @@ class OidcSessionIntegrationTest {
 
         HttpResponse<String> get(String path) throws Exception {
             return client.send(HttpRequest.newBuilder(app(path)).build(), HttpResponse.BodyHandlers.ofString());
+        }
+
+        HttpResponse<String> conditional(String path, String tag) throws Exception {
+            return client.send(HttpRequest.newBuilder(app(path)).header("If-None-Match", tag).build(),
+                    HttpResponse.BodyHandlers.ofString());
         }
 
         HttpResponse<InputStream> eventStream(String path) throws Exception {

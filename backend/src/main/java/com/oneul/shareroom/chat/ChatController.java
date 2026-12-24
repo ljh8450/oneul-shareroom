@@ -1,12 +1,11 @@
 package com.oneul.shareroom.chat;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.FileDelivery;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.meeting.live.application.MeetingConversation;
 import com.oneul.shareroom.meeting.web.UploadInput;
 import com.oneul.shareroom.notice.application.FriendCheer;
-import java.nio.charset.StandardCharsets;
-import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -78,14 +77,16 @@ class ChatController {
 
     @GetMapping("/friends/{id}/chat")
     ResponseEntity<ChatService.History> directHistory(@AuthenticationPrincipal AccountOidcUser user,
-            @PathVariable String id, @RequestParam(required = false) String cursor) {
-        return data(chats.directHistory(accountId(user), parseUuid(id), before(cursor)));
+            @PathVariable String id, @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) String after) {
+        return data(chats.directHistory(accountId(user), parseUuid(id), sequence(cursor, Long.MAX_VALUE), sequence(after, 0)));
     }
 
     @GetMapping("/teams/{id}/chat")
     ResponseEntity<ChatService.History> teamHistory(@AuthenticationPrincipal AccountOidcUser user,
-            @PathVariable String id, @RequestParam(required = false) String cursor) {
-        return data(chats.teamHistory(accountId(user), parseUuid(id), before(cursor)));
+            @PathVariable String id, @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) String after) {
+        return data(chats.teamHistory(accountId(user), parseUuid(id), sequence(cursor, Long.MAX_VALUE), sequence(after, 0)));
     }
 
     @PostMapping("/friends/{id}/cheers")
@@ -140,33 +141,34 @@ class ChatController {
 
     @GetMapping("/friends/{id}/chat/files/{messageId}")
     ResponseEntity<byte[]> directFile(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String id,
-            @PathVariable String messageId) {
-        return download(chats.directFile(accountId(user), parseUuid(id), parseUuid(messageId)));
+            @PathVariable String messageId, @RequestParam(defaultValue = "false") boolean preview,
+            @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String previous) {
+        var actor = accountId(user);
+        return FileDelivery.read(actor, preview, previous,
+                cached -> chats.directFile(actor, parseUuid(id), parseUuid(messageId), cached));
     }
 
     @GetMapping("/teams/{id}/chat/files/{messageId}")
     ResponseEntity<byte[]> teamFile(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String id,
-            @PathVariable String messageId) {
-        return download(chats.teamFile(accountId(user), parseUuid(id), parseUuid(messageId)));
+            @PathVariable String messageId, @RequestParam(defaultValue = "false") boolean preview,
+            @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String previous) {
+        var actor = accountId(user);
+        return FileDelivery.read(actor, preview, previous,
+                cached -> chats.teamFile(actor, parseUuid(id), parseUuid(messageId), cached));
     }
 
     @GetMapping(MEETING_FILES + "/{messageId}")
     ResponseEntity<byte[]> meetingFile(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String teamId,
-            @PathVariable String meetingId, @PathVariable String messageId) {
-        return download(meetings.chatFile(parseUuid(teamId), parseUuid(meetingId), accountId(user), parseUuid(messageId)));
+            @PathVariable String meetingId, @PathVariable String messageId,
+            @RequestParam(defaultValue = "false") boolean preview,
+            @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String previous) {
+        var actor = accountId(user);
+        return FileDelivery.read(actor, preview, previous,
+                cached -> meetings.chatFile(parseUuid(teamId), parseUuid(meetingId), actor, parseUuid(messageId), cached));
     }
 
-    private ResponseEntity<byte[]> download(ChatFile.Download file) {
-        return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)
-                .header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
-                .header("X-Content-Type-Options", "nosniff")
-                .headers(headers -> headers.setContentDisposition(ContentDisposition.attachment()
-                        .filename(file.name(), StandardCharsets.UTF_8).build()))
-                .body(file.bytes());
-    }
-
-    private long before(String cursor) {
-        if (cursor == null) return Long.MAX_VALUE;
+    private long sequence(String cursor, long absent) {
+        if (cursor == null) return absent;
         try {
             long value = Long.parseLong(cursor);
             if (value > 0) return value;

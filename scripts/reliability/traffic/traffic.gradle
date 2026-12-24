@@ -1,0 +1,15 @@
+// Opt in only. Apply this same file to both the baseline and the working tree.
+def fixtures = new File(gradle.startParameter.initScripts.find { it.name == 'traffic.gradle' }.parentFile, 'java')
+allprojects {
+    plugins.withId('java') {
+        sourceSets.test.java.srcDir(fixtures)
+        tasks.withType(Test).configureEach {
+            outputs.upToDateWhen { false }
+            maxParallelForks = 1
+            maxHeapSize = '512m'
+            jvmArgs '-XX:ActiveProcessorCount=2'
+            testLogging.showStandardStreams = true
+            testLogging.exceptionFormat = 'full'
+        }
+    }
+}

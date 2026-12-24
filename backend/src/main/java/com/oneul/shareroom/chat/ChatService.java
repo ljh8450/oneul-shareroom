@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.FileDelivery;
 import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.meeting.domain.CatalogPage;
 import com.oneul.shareroom.notice.application.FriendCheer;
@@ -141,7 +142,7 @@ public class ChatService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public History directHistory(UUID actor, UUID friendship, long before) {
+    public History directHistory(UUID actor, UUID friendship, long before, long after) {
         requireFriend(actor, friendship, false);
         return history(actor, db.query("""
                 SELECT c.id, c.sequence, c.author_id = ?, a.display_name,
@@ -155,12 +156,12 @@ public class ChatService {
                 LEFT JOIN chat_attachments f ON f.friend_message_id = c.id
                 LEFT JOIN invitations i ON i.id = c.id AND i.created_by = c.author_id
                 LEFT JOIN teams t ON t.id = i.team_id
-                WHERE c.friendship_id = ? AND c.sequence < ? ORDER BY c.sequence DESC LIMIT ?
-                """, this::message, actor, now(), now(), friendship, before, PAGE + 1));
+                WHERE c.friendship_id = ? AND c.sequence < ? AND c.sequence > ? ORDER BY c.sequence DESC LIMIT ?
+                """, this::message, actor, now(), now(), friendship, before, after, PAGE + 1));
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public History teamHistory(UUID actor, UUID team, long before) {
+    public History teamHistory(UUID actor, UUID team, long before, long after) {
         teams.requireMember(team, actor);
         return history(actor, db.query("""
                 SELECT c.id, c.sequence, m.account_id = ?, a.display_name, c.body, c.created_at,
@@ -169,8 +170,8 @@ public class ChatService {
                 LEFT JOIN chat_attachments f ON f.team_message_id = c.id
                 JOIN memberships m ON m.team_id = c.team_id AND m.id = c.author_membership_id
                 JOIN accounts a ON a.id = m.account_id
-                WHERE c.team_id = ? AND c.sequence < ? ORDER BY c.sequence DESC LIMIT ?
-                """, this::message, actor, team, before, PAGE + 1));
+                WHERE c.team_id = ? AND c.sequence < ? AND c.sequence > ? ORDER BY c.sequence DESC LIMIT ?
+                """, this::message, actor, team, before, after, PAGE + 1));
     }
 
     @Transactional
@@ -212,15 +213,15 @@ public class ChatService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public ChatFile.Download directFile(UUID actor, UUID friendship, UUID message) {
+    public FileDelivery.Content directFile(UUID actor, UUID friendship, UUID message, UUID cachedVersion) {
         requireFriend(actor, friendship, false);
-        return ChatFile.read(db, ChatFile.Room.FRIEND, friendship, message);
+        return ChatFile.read(db, ChatFile.Room.FRIEND, friendship, message, cachedVersion);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public ChatFile.Download teamFile(UUID actor, UUID team, UUID message) {
+    public FileDelivery.Content teamFile(UUID actor, UUID team, UUID message, UUID cachedVersion) {
         teams.requireMember(team, actor);
-        return ChatFile.read(db, ChatFile.Room.TEAM, team, message);
+        return ChatFile.read(db, ChatFile.Room.TEAM, team, message, cachedVersion);
     }
 
     private boolean claim(UUID actor, String operation, UUID scope, UUID key, String text, ChatFile.Upload file, UUID id) {

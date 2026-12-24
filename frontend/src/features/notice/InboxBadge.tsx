@@ -1,5 +1,7 @@
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { readTeamJson, TeamApiError } from '../../shared/api/http';
+import { useQuietPoll } from '../../shared/api/useQuietPoll';
+import { withTimeout } from '../../shared/api/session';
 import { usePageQuery, WorkspaceRefresh } from '../../shared/api/useTeamRequests';
 
 type Counts = { viewer: string; notices: number; interactions: number };
@@ -8,22 +10,20 @@ export function refreshInbox() {
   window.dispatchEvent(new Event(changeEvent));
 }
 
-export function useInboxRefresh(active: boolean, delay: number) {
+export function useInboxRefresh(active: boolean) {
   const [tick, setTick] = useState(0);
   const listening = useContext(WorkspaceRefresh).navigating || active;
   useEffect(() => {
     if (!listening) return;
     const refresh = () => { if (!document.hidden) setTick(value => value + 1); };
     const changed = (event: MessageEvent) => { if (event.data === 'inbox-changed') refresh(); };
-    const timer = delay ? window.setInterval(refresh, delay) : undefined;
     navigator.serviceWorker?.addEventListener?.('message', changed);
     window.addEventListener(changeEvent, refresh);
     return () => {
-      window.clearInterval(timer);
       navigator.serviceWorker?.removeEventListener?.('message', changed);
       window.removeEventListener(changeEvent, refresh);
     };
-  }, [listening, delay]);
+  }, [listening]);
   return tick;
 }
 
@@ -31,14 +31,17 @@ export function useInboxRefresh(active: boolean, delay: number) {
 export function InboxBadge({ accountId, active, opened, checkSession }: {
   accountId: string; active: boolean; opened: boolean; checkSession: () => void;
 }) {
-  const tick = useInboxRefresh(active, 60000);
+  const tick = useInboxRefresh(active);
+  const [poll, refresh] = useState(0);
   const read = useCallback(async (signal: AbortSignal) => {
-    const data = await readTeamJson<Counts>('/api/inbox/unread-count', signal);
+    const data = await withTimeout(signal, 20_000, child => readTeamJson<Counts>('/api/inbox/unread-count', child));
     if (data.viewer !== accountId) throw new TeamApiError(403, 'FORBIDDEN');
     return data.interactions + data.notices;
   }, [accountId]);
   // Opening or leaving the inbox also rechecks items read from another screen.
-  const { result } = usePageQuery(read, active, checkSession, true, tick * 2 + Number(opened));
+  const query = usePageQuery(read, active, checkSession, true, (tick + poll) * 2 + Number(opened));
+  useQuietPoll('badge', active, query, refresh);
+  const { result } = query;
   const count = active && result.kind === 'ready' && !result.refreshFailure ? result.data : null;
 
   useEffect(() => {

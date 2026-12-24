@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { TeamApiError, teamErrorMessage, write } from '../../shared/api/http';
 import { withTimeout } from '../../shared/api/session';
+import { useQuietPoll } from '../../shared/api/useQuietPoll';
 import { usePageQuery, useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 import { PageHeading } from '../../shared/ui/PageHeading';
 import { RequestError } from '../../shared/ui/RequestError';
@@ -15,16 +16,16 @@ import type { Friend, FriendList } from './friendEntry';
 
 type Props = { accountId: string; checkSession: () => void };
 const phone = matchMedia('(max-width:767px)');
-const refreshMs = 12_000;
+const previewMs = 12_000;
 type Contact = Pick<Friend, 'id' | 'displayName'>;
 
-// Retain only accepted contacts' names within one polling window. Key the
+// Retain only accepted contacts' names within the original 12 seconds. Key the
 // preview by viewer even during the render that replaces the previous account.
 export function useRecentFriends(viewer: string | undefined) {
   const [recent, setRecent] = useState<{ viewer: string; contacts: Contact[]; expires: number }>();
   const remember = useCallback((items?: Friend[]) => {
     const contacts = items?.filter(p => p.status === 'FRIEND').map(({ id, displayName }) => ({ id, displayName }));
-    setRecent(viewer && contacts?.length ? { viewer, contacts, expires: Date.now() + refreshMs } : undefined);
+    setRecent(viewer && contacts?.length ? { viewer, contacts, expires: Date.now() + previewMs } : undefined);
   }, [viewer]);
   useEffect(() => {
     if (!recent) return;
@@ -180,12 +181,7 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
     phone.addEventListener('change', resize);
     return () => phone.removeEventListener('change', resize);
   }, [verified]);
-  // Never cancel an in-flight list request just because a poll is due.
-  useEffect(() => {
-    if (!verified || query.checking || action.busy) return;
-    const timer = window.setTimeout(() => { if (!document.hidden) refresh(v => v + 1); }, refreshMs);
-    return () => window.clearTimeout(timer);
-  }, [verified, query.checking, action.busy, tick]);
+  useQuietPoll('friends', verified && !action.busy, query, refresh, adding || requests.length > 0);
   useEffect(() => {
     if (query.result.kind === 'error') { select(''); cheer(''); }
   }, [query.result.kind]);

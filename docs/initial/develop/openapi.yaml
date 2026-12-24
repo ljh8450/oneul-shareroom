@@ -563,6 +563,7 @@ paths:
       operationId: listFriendChat
       parameters:
         - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/ChatAfter"
       responses:
         "200":
           description: "수락한 친구 두 사람에게 최신순으로 최대 30건 반환. 커서는 이전 메시지를 읽을 순번이다."
@@ -604,6 +605,7 @@ paths:
       operationId: listTeamChat
       parameters:
         - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/ChatAfter"
       responses:
         "200":
           description: "활성 팀원에게 최신순으로 최대 30건 반환. 커서는 이전 메시지를 읽을 순번이다."
@@ -665,8 +667,12 @@ paths:
       tags: ["발표와 채팅"]
       summary: "친구 채팅 참여 권한을 확인하고 해당 메시지의 파일 내려받기"
       operationId: getFriendChatFile
+      parameters:
+        - $ref: "#/components/parameters/FilePreview"
+        - $ref: "#/components/parameters/FileValidator"
       responses:
         "200": { $ref: "#/components/responses/ChatFileDownload" }
+        "304": { $ref: "#/components/responses/FileUnchanged" }
         "400": { $ref: "#/components/responses/InvalidRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -701,8 +707,12 @@ paths:
       tags: ["발표와 채팅"]
       summary: "팀 채팅 참여 권한을 확인하고 해당 메시지의 파일 내려받기"
       operationId: getTeamChatFile
+      parameters:
+        - $ref: "#/components/parameters/FilePreview"
+        - $ref: "#/components/parameters/FileValidator"
       responses:
         "200": { $ref: "#/components/responses/ChatFileDownload" }
+        "304": { $ref: "#/components/responses/FileUnchanged" }
         "400": { $ref: "#/components/responses/InvalidRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -739,8 +749,12 @@ paths:
       tags: ["발표와 채팅"]
       summary: "통화 채팅 참여 권한을 확인하고 해당 메시지의 파일 내려받기"
       operationId: getMeetingChatFile
+      parameters:
+        - $ref: "#/components/parameters/FilePreview"
+        - $ref: "#/components/parameters/FileValidator"
       responses:
         "200": { $ref: "#/components/responses/ChatFileDownload" }
+        "304": { $ref: "#/components/responses/FileUnchanged" }
         "400": { $ref: "#/components/responses/InvalidRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -4002,15 +4016,12 @@ paths:
       operationId: getFileContent
       parameters:
         - $ref: "#/components/parameters/FileId"
+        - $ref: "#/components/parameters/FilePreview"
+        - $ref: "#/components/parameters/FileValidator"
       x-access: "본인 또는 현재 세션"
       responses:
-        "200":
-          description: "조회 또는 갱신 결과"
-          content:
-            application/octet-stream:
-              schema:
-                type: string
-                format: binary
+        "200": { $ref: "#/components/responses/ChatFileDownload" }
+        "304": { $ref: "#/components/responses/FileUnchanged" }
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -4023,7 +4034,7 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "호출할 때마다 소유권·멤버십·철회 상태를 확인하고 선택한 원본의 바이트를 첨부 다운로드로 반환한다."
+      description: "호출할 때마다 소유권·멤버십·철회 상태를 확인한다. 기본 응답은 해당 버전의 원본이다."
       x-priority: "중"
       x-feature-ids: [MAT-04, AI-04]
       x-design-status: "구현 계약"
@@ -7809,6 +7820,16 @@ components:
       schema:
         type: string
         format: uuid
+    FilePreview:
+      name: preview
+      in: query
+      description: "큰 JPEG·PNG 미리보기에 축소본을 요청한다. 축소할 수 없으면 원본을 돌려준다."
+      schema: { type: boolean, default: false }
+    FileValidator:
+      name: If-None-Match
+      in: header
+      description: "현재 화면에 보관한 같은 계정·파일 버전·미리보기 여부의 ETag 한 개"
+      schema: { type: string }
     ChatMessageId:
       name: messageId
       in: path
@@ -7822,6 +7843,15 @@ components:
       schema:
         type: string
         format: uuid
+    ChatAfter:
+      name: after
+      in: query
+      required: false
+      description: "해당 순번보다 큰 메시지만 최신순으로 반환한다. cursor도 지정하면 두 경계 사이의 메시지만 반환한다. 기존 초대 상태나 작성자 정보는 전체 이력을 다시 조회해 갱신한다."
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
     Cursor:
       name: cursor
       in: query
@@ -8119,14 +8149,27 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { code: RATE_LIMITED, message: "요청이 많아요. 60초 후 다시 시도해 주세요.", requestId: demo-0001 }
-    ChatFileDownload:
-      description: "요청한 대화에 속한 메시지의 첨부 원본"
+    FileUnchanged:
+      description: "열람 권한과 파일 버전을 재확인했다. 보관한 내용을 다시 사용한다."
       headers:
+        ETag:
+          schema: { type: string }
+        Cache-Control:
+          schema: { type: string, example: "private, no-store" }
+    ChatFileDownload:
+      description: "첨부 원본 또는 preview=true에서만 제공하는 축소 이미지"
+      headers:
+        ETag:
+          schema: { type: string }
         Cache-Control:
           schema: { type: string, example: "private, no-store" }
         Content-Disposition:
           schema: { type: string, example: 'attachment; filename="example.txt"' }
       content:
+        image/jpeg:
+          schema: { type: string, format: binary }
+        image/png:
+          schema: { type: string, format: binary }
         application/octet-stream:
           schema: { type: string, format: binary }
     InvalidRequest:

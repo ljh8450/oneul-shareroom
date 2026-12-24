@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.FileDelivery;
 import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.chat.ChatFile;
 import com.oneul.shareroom.meeting.application.MeetingService;
@@ -129,9 +130,9 @@ public class MeetingConversation {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public ChatFile.Download chatFile(UUID teamId, UUID meetingId, UUID actor, UUID message) {
+    public FileDelivery.Content chatFile(UUID teamId, UUID meetingId, UUID actor, UUID message, UUID cachedVersion) {
         requireRead(teamId, meetingId, actor);
-        return ChatFile.read(jdbc, ChatFile.Room.MEETING, meetingId, message);
+        return ChatFile.read(jdbc, ChatFile.Room.MEETING, meetingId, message, cachedVersion);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
