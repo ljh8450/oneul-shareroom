@@ -22,10 +22,12 @@ public class AccountService {
         this.accounts = accounts;
     }
 
-    public record Profile(String displayName, boolean guidePending) {}
+    public record Profile(String displayName, boolean guidePending, boolean operator, boolean aiReader,
+                          boolean incidentOperator) {}
 
     public Optional<Profile> profile(UUID accountId) {
-        return accounts.findById(accountId).map(a -> new Profile(a.getDisplayName(), a.isGuidePending()));
+        return accounts.profile(accountId).map(row -> new Profile(row.getDisplayName(), row.isGuidePending(),
+                row.isOperator(), row.isAiReader(), row.isIncidentOperator()));
     }
 
     @Transactional
@@ -57,11 +59,11 @@ public class AccountService {
     }
 
     @Transactional
-    public String updateDisplayName(UUID id, String value) {
+    public Profile updateDisplayName(UUID id, String value) {
         String name = requiredText(value, DISPLAY_NAME_LIMIT);
         if (accounts.updateDisplayName(id, name) == 0) {
             throw new ApiFailure(AUTH_REQUIRED);
         }
-        return name;
+        return profile(id).orElseThrow(() -> new ApiFailure(AUTH_REQUIRED));
     }
 }

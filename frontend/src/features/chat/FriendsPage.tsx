@@ -3,6 +3,7 @@ import { clearFriendInvite, friendFragment, friendInvite } from '../../teamEntry
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { TeamApiError, teamErrorMessage, write } from '../../shared/api/http';
+import { withTimeout } from '../../shared/api/session';
 import { usePageQuery, useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 import { PageHeading } from '../../shared/ui/PageHeading';
 import { RequestError } from '../../shared/ui/RequestError';
@@ -14,6 +15,43 @@ import { CheerIcon } from '../../shared/ui/CheerChoices';
 type Friend = { id: string; displayName: string; note: string | null; status: 'FRIEND' | 'RECEIVED' | 'SENT' };
 type Props = { accountId: string; checkSession: () => void };
 const phone = matchMedia('(max-width:767px)');
+const refreshMs = 12_000;
+type Contact = Pick<Friend, 'id' | 'displayName'>;
+
+// TeamWorkspace is keyed by account. Keep only names of accepted contacts for
+// one polling window. No notes, requests or chat data enter the preview.
+export function useRecentFriends(available: boolean) {
+  const [recent, setRecent] = useState<{ contacts: Contact[]; expires: number }>();
+  const remember = useCallback((items?: Friend[]) => {
+    const contacts = items?.filter(p => p.status === 'FRIEND').map(({ id, displayName }) => ({ id, displayName }));
+    setRecent(contacts?.length ? { contacts, expires: Date.now() + refreshMs } : undefined);
+  }, []);
+  useEffect(() => {
+    if (!recent) return;
+    const clear = () => setRecent(undefined);
+    if (!available || document.hidden) { clear(); return; }
+    const timer = window.setTimeout(clear, recent.expires - Date.now());
+    document.addEventListener('visibilitychange', clear);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', clear);
+    };
+  }, [available, recent]);
+  return { recent, remember };
+}
+
+export function FriendsLoading() {
+  return <div className="friends-loading" role="status" aria-label="친구를 불러오는 중이에요.">
+    <div className="team-page-heading chat-heading" aria-hidden="true"><h1>친구</h1></div>
+    <div className="friends-grid" aria-hidden="true">
+      <div className="friend-list">
+        <header><h2>내 친구</h2><span className="spinner" /></header>
+        <div className="friend-skeleton" /><div className="friend-skeleton" />
+      </div>
+      {!phone.matches && <div className="friend-conversation" />}
+    </div>
+  </div>;
+}
 
 function AddFriend({ accountId, checkSession, close, sent, token }: Props & {
   close: () => void; sent: () => void; token: string | null;
@@ -82,7 +120,9 @@ function AddFriend({ accountId, checkSession, close, sent, token }: Props & {
   </dialog>;
 }
 
-export function FriendsPage({ accountId, checkSession, verified }: Props & { verified: boolean }) {
+export function FriendsPage({ accountId, checkSession, verified, friends }: Props & {
+  verified: boolean; friends: ReturnType<typeof useRecentFriends>;
+}) {
   const [mobile, setMobile] = useState(phone.matches);
   const token = friendInvite();
   const [adding, add] = useState(!!token);
@@ -102,13 +142,19 @@ export function FriendsPage({ accountId, checkSession, verified }: Props & { ver
   const [sentTo, setSentTo] = useState('');
   const [notice, notify] = useState('');
   const [tick, refresh] = useState(0);
-  const read = useCallback((signal: AbortSignal) =>
-    readForViewer<{ items: Friend[] }>('/api/friends', accountId, signal), [accountId]);
+  const read = useCallback((signal: AbortSignal) => withTimeout(signal, 20_000, child =>
+    readForViewer<{ items: Friend[] }>('/api/friends', accountId, child)), [accountId]);
   const query = usePageQuery(read, verified, checkSession, true, tick);
   const action = useTeamAction(checkSession);
-  const people = query.result.kind === 'ready' ? query.result.data.items : [];
+  const { recent, remember } = friends;
+  const loaded = query.result.kind === 'ready' ? query.result.data.items : undefined;
+  const preview = verified && !token && !link && query.result.kind === 'loading'
+    && recent && recent.expires > Date.now() ? recent.contacts : undefined;
+  const people = loaded ?? [];
   const contacts = people.filter(p => p.status === 'FRIEND');
   const requests = people.filter(p => p.status !== 'FRIEND');
+  // A tap on a preview only records intent. Only live contacts can mount a room or dialog.
+  const displayed = preview?.map<Friend>(p => ({ ...p, status: 'FRIEND', note: null })) ?? contacts;
   const active = contacts.find(p => p.id === selected);
   const recipient = contacts.find(p => p.id === cheering);
   useEffect(() => {
@@ -119,12 +165,27 @@ export function FriendsPage({ accountId, checkSession, verified }: Props & { ver
   const failure = query.result.kind === 'error' ? query.result.error :
     query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
   useEffect(() => {
+    // A refresh or mutation must not renew an old list's lifetime.
+    if (loaded) remember(loaded);
+  }, [loaded, remember]);
+  useEffect(() => {
+    if (action.busy || failure) remember();
+  }, [action.busy, failure, remember]);
+  useEffect(() => {
     if (!verified) return;
     const resize = () => setMobile(phone.matches);
     phone.addEventListener('change', resize);
-    const timer = window.setInterval(() => { if (!document.hidden) refresh(v => v + 1); }, 12000);
-    return () => { window.clearInterval(timer); phone.removeEventListener('change', resize); };
+    return () => phone.removeEventListener('change', resize);
   }, [verified]);
+  // Never cancel an in-flight list request just because a poll is due.
+  useEffect(() => {
+    if (!verified || query.checking || action.busy) return;
+    const timer = window.setTimeout(() => { if (!document.hidden) refresh(v => v + 1); }, refreshMs);
+    return () => window.clearTimeout(timer);
+  }, [verified, query.checking, action.busy, tick]);
+  useEffect(() => {
+    if (query.result.kind === 'error') { select(''); cheer(''); }
+  }, [query.result.kind]);
   useEffect(() => {
     if (selected && !active && query.result.kind === 'ready') { select(''); notify('친구 목록이 변경됐어요.'); }
   }, [selected, active, query.result.kind]);
@@ -158,6 +219,7 @@ export function FriendsPage({ accountId, checkSession, verified }: Props & { ver
   }
 
   if (!verified) return null;
+  if (query.result.kind === 'loading' && !preview && !adding) return <FriendsLoading />;
   const close = () => select('');
   const room = active && <Room space="친구 채팅" title={active.displayName}
     audience={active.note ? '내 메모 · ' + active.note : '두 사람만 볼 수 있어요'}
@@ -165,15 +227,18 @@ export function FriendsPage({ accountId, checkSession, verified }: Props & { ver
   return <>
     <div className="team-page-heading chat-heading">
       <PageHeading>친구</PageHeading>
-      <button className="chat-launch" type="button" onClick={() => add(true)}><MobileIcon name="plus"/>친구 추가</button>
+      <button className="chat-launch" type="button" onClick={() => {
+        if (preview) { select(''); cheer(''); }
+        add(true);
+      }}><MobileIcon name="plus"/>친구 추가</button>
     </div>
     {notice && <p role="status" className="team-message">{notice}</p>}
     <RequestError error={action.error ?? failure}/>
     <div className="friends-grid">
       <section className="friend-list" aria-label="친구 목록">
-        <header><h2>내 친구 <span>{contacts.length}</span></h2>
-          <button type="button" className="chat-link" onClick={query.reload} disabled={query.checking}>새로고침</button></header>
-        {query.result.kind === 'loading' && <p role="status">친구를 불러오는 중이에요.</p>}
+        <header><h2>내 친구 <span>{preview?.length ?? (loaded ? contacts.length : '')}</span></h2>
+          {preview ? <span role="status">{selected || cheering ? '친구 확인 중…' : '업데이트 중…'}</span>
+            : <button type="button" className="chat-link" onClick={query.reload} disabled={query.checking}>새로고침</button>}</header>
         {requests.length > 0 && <div className="friend-requests">
           <h3>친구 요청</h3>
           {requests.map(p => <div key={p.id} role="group" aria-label={p.displayName + ' 친구 요청'}
@@ -191,18 +256,21 @@ export function FriendsPage({ accountId, checkSession, verified }: Props & { ver
         </div>}
         {!people.length && query.result.kind === 'ready' &&
           <p>친구 추가에서 링크나 QR 코드로 친구를 초대하세요.</p>}
-        {contacts.map(p => <div className="friend-row" key={p.id}>
-          <button type="button" className="friend-contact" aria-pressed={active?.id === p.id}
+        {displayed.map(p => <div className="friend-row" key={p.id}>
+          <button type="button" className="friend-contact" aria-pressed={selected === p.id}
             title={p.displayName + ' 님과 채팅'}
-            onClick={() => {select(p.id);notify('');remove('');}}>
+            onClick={() => {select(p.id);cheer('');notify('');remove('');}}>
             <span className="chat-avatar" aria-hidden="true">{[...p.displayName][0]}</span>
             <span>{p.displayName}{p.note && <small>{p.note}</small>}</span>
           </button>
           <button type="button" className="friend-cheer" data-sent={sentTo === p.id || undefined} aria-label={p.displayName + ' 님에게 응원'}
-            aria-haspopup="dialog" disabled={action.busy} onClick={() => { remove(''); notify(''); setSentTo(''); cheer(p.id); }}>
+            aria-haspopup="dialog" disabled={action.busy} onClick={() => {
+              if (preview) select('');
+              remove(''); notify(''); setSentTo(''); cheer(p.id);
+            }}>
             <CheerIcon name={sentTo === p.id ? 'check' : 'spark'} />응원
           </button>
-          <button className="friend-manage" type="button" aria-expanded={removing === p.id}
+          <button className="friend-manage" type="button" disabled={!!preview} aria-expanded={removing === p.id}
             aria-label={p.displayName+' 친구 관리'} onClick={() => { setConfirm(false); setNote(p.note ?? ''); remove(removing === p.id ? '' : p.id); }}>관리</button>
           {removing === p.id && <div className="friend-confirm">
             {confirm ? <>
@@ -231,12 +299,12 @@ export function FriendsPage({ accountId, checkSession, verified }: Props & { ver
       {room ? <ChatDock label="친구 채팅" close={close} inline={!mobile}>{room}</ChatDock>
         : !mobile && <div className="friend-conversation"><div className="friend-placeholder">
           <span className="chat-symbol"><MobileIcon name="chat"/></span><h2>둘만의 대화</h2>
-          <p>{contacts.length ? '이름을 누르면 대화가 열려요. 응원은 친구의 알림함에 도착해요.' : '친구 요청이 수락되면 여기서 대화할 수 있어요.'}</p>
+          <p>{displayed.length ? '이름을 누르면 대화가 열려요. 응원은 친구의 알림함에 도착해요.' : '친구 요청이 수락되면 여기서 대화할 수 있어요.'}</p>
         </div></div>}
     </div>
     {recipient && <FriendCheer key={recipient.id} friend={recipient} {...{accountId,checkSession}}
       close={() => cheer('')} sent={() => { cheer(''); setSentTo(recipient.id); notify(recipient.displayName + ' 님에게 응원을 보냈어요.'); }}
-      unavailable={() => { cheer(''); notify('더 이상 이 친구에게 응원을 보낼 수 없어요.'); query.reload(); }} />}
+      unavailable={() => { remember(); cheer(''); notify('더 이상 이 친구에게 응원을 보낼 수 없어요.'); query.reload(); }} />}
     {adding && <AddFriend key={token ?? 'create'} {...{accountId,checkSession,token}} close={closeInvite}
       sent={() => { closeInvite(); notify('친구 요청을 보냈어요.'); query.reload(); }}/>}
   </>;

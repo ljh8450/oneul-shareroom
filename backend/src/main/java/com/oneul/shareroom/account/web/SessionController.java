@@ -10,7 +10,6 @@ import com.oneul.shareroom.account.application.AccountService;
 import com.oneul.shareroom.api.ApiRequest;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.auth.ApiSecurityErrors;
-import com.oneul.shareroom.incident.IncidentAccess;
 import com.oneul.shareroom.push.application.PushSubscriptions;
 import com.oneul.shareroom.support.OperatorScope;
 import jakarta.servlet.http.HttpServletRequest;
@@ -41,18 +40,16 @@ class SessionController {
     private final ApiSecurityErrors errors;
     private final PushSubscriptions pushSubscriptions;
     private final OperatorScope operators;
-    private final IncidentAccess incidents;
     private final Clock clock;
     private final SecurityContextLogoutHandler logoutHandler = new SecurityContextLogoutHandler();
 
     SessionController(AccountService accountService, ApiSecurityErrors errors,
-            PushSubscriptions pushSubscriptions, OperatorScope operators, IncidentAccess incidents, Clock clock) {
+            PushSubscriptions pushSubscriptions, OperatorScope operators, Clock clock) {
         this.clock = clock;
         this.accountService = accountService;
         this.errors = errors;
         this.pushSubscriptions = pushSubscriptions;
         this.operators = operators;
-        this.incidents = incidents;
     }
 
     @GetMapping("/me")
@@ -80,15 +77,15 @@ class SessionController {
     ResponseEntity<Me> updateProfile(@AuthenticationPrincipal AccountOidcUser user, @RequestBody JsonNode body) {
         UUID id = ApiRequest.accountId(user);
         ApiRequest.requireObjectSize(body, 1);
-        accountService.updateDisplayName(id, ApiRequest.stringValue(body.path("displayName")));
-        return meResponse(user, accountService.profile(id).orElseThrow());
+        return meResponse(user, accountService.updateDisplayName(id, ApiRequest.stringValue(body.path("displayName"))));
     }
 
     private ResponseEntity<Me> meResponse(AccountOidcUser user, AccountService.Profile profile) {
-        UUID id = user.getAccountId();
+        boolean master = operators.isMaster(user);
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
-                .body(new Me(id, profile.displayName(), profile.guidePending(), LocalDate.ofInstant(clock.instant(), SEOUL), SEOUL.getId(), operators.hasAccess(id),
-                        operators.isMaster(user), operators.canReadAiUsage(user), incidents.canManage(id)));
+                .body(new Me(user.getAccountId(), profile.displayName(), profile.guidePending(),
+                        LocalDate.ofInstant(clock.instant(), SEOUL), SEOUL.getId(), profile.operator(),
+                        master, master || profile.aiReader(), profile.incidentOperator()));
     }
 
     @GetMapping("/csrf")

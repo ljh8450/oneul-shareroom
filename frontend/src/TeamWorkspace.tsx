@@ -2,7 +2,7 @@ import { FieldAssistant } from './features/ai/FieldAssistant';
 import { MobileHelp } from './features/push/MobileHelp';
 import { BrandLogo } from './BrandLogo';
 import { MobileIcon } from './MobileIcon';
-import { FriendsPage } from './features/chat/FriendsPage';
+import { FriendsLoading, FriendsPage, useRecentFriends } from './features/chat/FriendsPage';
 import { friendsPath } from './teamEntry';
 import { lazy, Suspense, useContext, useEffect, useState, type MouseEvent } from 'react';
 import type { Account } from './shared/api/session';
@@ -96,6 +96,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
 }) {
   const device = useDevicePush(account.id, active, checkSession);
   const { navigating } = useContext(WorkspaceRefresh);
+  const friends = useRecentFriends(active || navigating);
   // The workspace is keyed by account. Keep this one return link out of URLs and browser storage.
   const [reminderReturn, setReminderReturn] = useState<string>();
   useEffect(() => {
@@ -158,9 +159,9 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
           {(account.operator || account.aiUsage || account.incidentOperator) && <a href={operationsPath} aria-current={entry.kind === 'operations' ? 'page' : undefined}><MobileIcon name="operations" />운영</a>}
         </nav>
         <main className="team-main">
-          {!active && <p className="loading" role="status">
+          {!active && (navigating && entry.kind === 'friends' ? <FriendsLoading /> : <p className="loading" role="status">
             <span className="spinner" aria-hidden="true" />화면을 준비하고 있어요.
-          </p>}
+          </p>)}
           <DeviceState.Provider value={device.state}>
           <PlannerSession.Provider value={{ accountId: account.id, checkSession }}><div hidden={!active}>
             <FirstGuide account={account} active={active} kind={entry.kind} />
@@ -184,7 +185,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
               reminderReturn={reminderReturn} checkSession={checkSession} />}
             {entry.kind === 'inbox' && <NoticeInbox accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'friends' && (active || navigating) &&
-              <FriendsPage accountId={account.id} verified={active} checkSession={checkSession} />}
+              <FriendsPage accountId={account.id} verified={active} checkSession={checkSession} friends={friends} />}
             {entry.kind === 'support' && <SupportPage accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'operations' && <OperationsPage
               key={JSON.stringify([account.id, account.operator, account.aiUsage, account.incidentOperator, account.master])}
