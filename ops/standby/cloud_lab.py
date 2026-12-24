@@ -164,6 +164,18 @@ def _target(connect, admin):
     with connect('offline_trial', 'sr_trial_admin') as installer:
         _sealed_snapshot(installer)
         _run(installer, 'cipher-store.sql')
+        settings = """
+            SELECT set_config('sr.cloud_seconds','86400',true),
+                   set_config('sr.cloud_bytes','67108864',true)
+        """
+        with installer.transaction(force_rollback=True):
+            _run(installer, 'cloud-store.sql')
+            _run(installer, 'cloud-arm.sql', setup=settings)
+            if installer.execute("""
+                SELECT has_any_column_privilege('sr_cloud.parts','SELECT')
+            """).fetchone()[0]:
+                raise AssertionError('unexpected local payload access')
+        admin.execute('GRANT pg_read_all_data TO sr_trial_admin')
         _run(installer, 'cloud-store.sql', rollback=True)
         if admin.execute("""
             SELECT to_regnamespace('sr_cloud') IS NOT NULL OR to_regrole('sr_cloud_writer') IS NOT NULL
@@ -172,10 +184,26 @@ def _target(connect, admin):
         _run(installer, 'cloud-store.sql')
         _reject(installer, 'cloud-store.sql')
         _reject(installer, 'cloud-arm.sql')
-        _run(installer, 'cloud-arm.sql', setup="""
-            SELECT set_config('sr.cloud_seconds','86400',true),
-                   set_config('sr.cloud_bytes','67108864',true)
-        """)
+        for add, remove in [
+            ('GRANT SELECT ON sr_cloud.parts TO sr_trial_admin',
+             'REVOKE SELECT ON sr_cloud.parts FROM sr_trial_admin'),
+            ('GRANT SELECT (payload) ON sr_cloud.parts TO sr_trial_admin',
+             'REVOKE SELECT (payload) ON sr_cloud.parts FROM sr_trial_admin'),
+            ('GRANT pg_write_all_data TO sr_trial_admin',
+             'REVOKE pg_write_all_data FROM sr_trial_admin'),
+            ('GRANT USAGE ON SCHEMA sr_cipher TO sr_cloud_writer',
+             'REVOKE USAGE ON SCHEMA sr_cipher FROM sr_cloud_writer'),
+        ]:
+            admin.execute(add)
+            _reject(installer, 'cloud-arm.sql', settings)
+            admin.execute(remove)
+        _run(installer, 'cloud-arm.sql', setup=settings)
+        if installer.execute("""
+            SELECT pg_has_role('pg_read_all_data','USAGE') AND
+                   has_any_column_privilege('sr_cloud.parts','SELECT')
+        """).fetchone() != (True,):
+            raise AssertionError('managed reader not exercised')
+        print('CLOUD_ADMIN_CHECK ordinary=true managed=true refusals=4 rollback=true',flush=True)
     return _client(admin, 'sr_cloud_writer')
 
 

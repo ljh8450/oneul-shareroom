@@ -110,8 +110,8 @@ GRANT USAGE ON SCHEMA sr_cloud TO sr_cloud_writer;
 GRANT SELECT, INSERT, UPDATE (payload) ON TABLE sr_cloud.parts TO sr_cloud_writer;
 GRANT SELECT, UPDATE (used,last_nonce,last_ok,snapshot,prior_age_ms,root,pin,runs,changed,failures,reason)
     ON TABLE sr_cloud.state TO sr_cloud_writer;
--- The original, allowlisted installer also runs the schedule. Its reads
--- are limited to state while the separate owner holds administrative rights.
+-- This installer also runs the schedule. Only state access is granted here.
+-- A managed administrator can already read ciphertext via pg_read_all_data.
 GRANT USAGE ON SCHEMA sr_cloud TO SESSION_USER;
 GRANT SELECT ON TABLE sr_cloud.state TO SESSION_USER;
 
@@ -165,7 +165,9 @@ BEGIN
                       IS DISTINCT FROM (col.attname=ANY(mutable)))
        OR NOT has_schema_privilege(admin_id,ns,'USAGE')
        OR NOT has_table_privilege(admin_id,state_id,'SELECT')
-       OR has_any_column_privilege(admin_id,parts_id,'SELECT,INSERT,UPDATE,REFERENCES')
+       OR (has_any_column_privilege(admin_id,parts_id,'SELECT')
+           IS DISTINCT FROM pg_has_role(admin_id,'pg_read_all_data','USAGE'))
+       OR has_any_column_privilege(admin_id,parts_id,'INSERT,UPDATE,REFERENCES')
        OR has_any_column_privilege(admin_id,state_id,'INSERT,UPDATE,REFERENCES')
     THEN RAISE EXCEPTION 'unexpected cloud writer privileges'; END IF;
 END
