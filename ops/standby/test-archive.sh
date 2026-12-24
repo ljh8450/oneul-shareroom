@@ -69,7 +69,7 @@
     image="sr-archive-$(openssl rand -hex 10)"
     docker build --quiet --tag "$image" - >/dev/null <<'DOCKERFILE'
 FROM postgres:17.12
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 age && apt-get clean
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 age python3-psycopg python3-cryptography && apt-get clean
 DOCKERFILE
 
     # No published ports. Only the new server's own loopback accepts TCP.
@@ -77,6 +77,10 @@ DOCKERFILE
     client=$(POSTGRES_PASSWORD="$(openssl rand -hex 32)" docker create \
         --network "$LAB_NET" --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 \
         --mount "type=bind,source=$PWD/ops/standby/archive.py,target=/lab/ops/standby/archive.py,readonly" \
+        --mount "type=bind,source=$PWD/ops/standby/test_cipher_sync.py,target=/lab/ops/standby/test_cipher_sync.py,readonly" \
+        --mount "type=bind,source=$PWD/ops/standby/cipher_sync.py,target=/lab/ops/standby/cipher_sync.py,readonly" \
+        --mount "type=bind,source=$PWD/ops/standby/sync_lab.py,target=/lab/ops/standby/sync_lab.py,readonly" \
+        --mount "type=bind,source=$PWD/ops/standby/switch_trial.py,target=/lab/ops/standby/switch_trial.py,readonly" \
         --mount "type=bind,source=$PWD/ops/standby/stage_snapshot.py,target=/lab/ops/standby/stage_snapshot.py,readonly" \
         --mount "type=bind,source=$PWD/ops/standby/layout.sql,target=/lab/ops/standby/layout.sql,readonly" \
         --mount "type=bind,source=$PWD/ops/standby/connection_policy.py,target=/lab/ops/standby/connection_policy.py,readonly" \
@@ -418,5 +422,98 @@ OFFLINE
     expect_stage_refusal offline_psql sr_trial_admin offline_trial
     check_sample offline_trial
     printf 'OFFLINE_CHECK {"refused":6,"eofRollback":true,"incompleteRollback":true,"rehearsalRollback":true,"ownerNoLogin":true,"adminSetOrInherit":false,"probeExecute":false,"restored":true,"replayRejected":true,"productionAcceptance":"unassessed"}\n'
+
+    # The store installer receives neither a password nor access to the snapshot.
+    # Feed the same SQL on stdin under the non-superuser that sealed offline_trial.
+    cipher_install() {
+        run_archive psql -X -w -qAt -v ON_ERROR_STOP=1 -h /var/run/postgresql \
+            -U "$1" -d offline_trial -c 'BEGIN' -f - \
+            -c "SELECT to_regnamespace('sr_cipher') IS NOT NULL
+                AND to_regrole('sr_cipher_owner') IS NOT NULL AND to_regrole('sr_cipher_sync') IS NOT NULL" \
+            -c "$2" < ops/standby/cipher-store.sql
+    }
+    step=cipher-refuse
+    expect_stage_refusal cipher_install postgres COMMIT
+    offline_query 'GRANT USAGE ON SCHEMA shareroom_pilot TO restore_probe'
+    expect_stage_refusal cipher_install sr_trial_admin COMMIT
+    offline_query 'REVOKE USAGE ON SCHEMA shareroom_pilot FROM restore_probe'
+    step=cipher-rollback
+    [[ $(cipher_install sr_trial_admin ROLLBACK) == t ]]
+    [[ $(offline_query "SELECT to_regnamespace('sr_cipher') IS NULL
+        AND to_regrole('sr_cipher_owner') IS NULL AND to_regrole('sr_cipher_sync') IS NULL") == t ]]
+    step=cipher-install
+    [[ $(cipher_install sr_trial_admin COMMIT) == t ]]
+    step=cipher-membership
+    [[ $(offline_query "SELECT count(*)=2 AND bool_and(
+        NOT (r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolinherit
+             OR r.rolreplication OR r.rolbypassrls)
+        AND r.rolconnlimit=CASE r.rolname WHEN 'sr_cipher_sync' THEN 1 ELSE 0 END
+        AND NOT has_schema_privilege(r.oid,'shareroom_pilot','USAGE,CREATE')
+        AND NOT pg_has_role('sr_trial_admin',r.oid,'SET')
+        AND NOT pg_has_role('sr_trial_admin',r.oid,'USAGE')
+        AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid)
+        AND (SELECT count(*) FROM pg_auth_members WHERE roleid=r.oid)=1
+        AND EXISTS (SELECT FROM pg_auth_members WHERE roleid=r.oid
+                    AND member='sr_trial_admin'::regrole AND admin_option AND NOT (set_option OR inherit_option)))
+        FROM pg_roles r WHERE r.rolname IN ('sr_cipher_owner','sr_cipher_sync')") == t ]]
+    [[ $(offline_query "SELECT NOT has_schema_privilege('restore_probe','sr_cipher','USAGE,CREATE')
+        AND NOT has_schema_privilege('sr_snapshot_owner','sr_cipher','USAGE,CREATE')
+        AND NOT has_table_privilege('restore_probe','sr_cipher.parts','SELECT,INSERT,UPDATE,DELETE')") == t ]]
+    step=cipher-upsert
+    # Emulate the client without enabling LOGIN. SET SESSION AUTHORIZATION also
+    # removes the original session user's ability to SET ROLE during the checks.
+    run_archive "${restore_psql[@]}" -d offline_trial <<'SQL'
+SET SESSION AUTHORIZATION sr_cipher_sync;
+INSERT INTO sr_cipher.parts VALUES ('_', 'x'), (repeat('x',63), repeat('x',16777216)::bytea);
+INSERT INTO sr_cipher.parts VALUES ('_', 'updated')
+    ON CONFLICT (name) DO UPDATE SET payload=excluded.payload;
+DO $check$
+DECLARE
+    command text;
+    bad_name text;
+    bad_length integer;
+BEGIN
+    IF current_user <> 'sr_cipher_sync' OR session_user <> current_user
+       OR NOT EXISTS (SELECT FROM sr_cipher.parts WHERE name='_' AND payload='updated'::bytea)
+       OR NOT EXISTS (SELECT FROM sr_cipher.parts WHERE name=repeat('x',63) AND octet_length(payload)=16777216)
+    THEN RAISE EXCEPTION 'cipher upsert or inclusive bounds failed'; END IF;
+    FOREACH command IN ARRAY ARRAY[
+        'SELECT * FROM shareroom_pilot.accounts',
+        'UPDATE sr_cipher.parts SET name=''changed'' WHERE name=''_''',
+        'DELETE FROM sr_cipher.parts',
+        'TRUNCATE sr_cipher.parts',
+        'CREATE TABLE sr_cipher.unexpected(id int)'
+    ] LOOP
+        BEGIN
+            EXECUTE command;
+            RAISE EXCEPTION 'unauthorized operation succeeded';
+        EXCEPTION WHEN insufficient_privilege THEN NULL;
+        END;
+    END LOOP;
+    FOREACH bad_name IN ARRAY ARRAY['', '0name', 'Name', 'bad-name', repeat('a',64)] LOOP
+        BEGIN
+            INSERT INTO sr_cipher.parts VALUES (bad_name, 'x');
+            RAISE EXCEPTION 'invalid name accepted';
+        EXCEPTION WHEN check_violation THEN NULL;
+        END;
+    END LOOP;
+    FOREACH bad_length IN ARRAY ARRAY[0,16777217] LOOP
+        BEGIN
+            INSERT INTO sr_cipher.parts VALUES ('invalid_size', repeat('x',bad_length)::bytea);
+            RAISE EXCEPTION 'invalid payload length accepted';
+        EXCEPTION WHEN check_violation THEN NULL;
+        END;
+    END LOOP;
+END
+$check$;
+SQL
+    step=cipher-replay
+    expect_stage_refusal cipher_install sr_trial_admin COMMIT
+    [[ $(offline_query "SELECT count(*)=2 AND bool_or(name='_' AND payload='updated'::bytea)
+                        FROM sr_cipher.parts") == t ]]
+    check_sample offline_trial
+    printf 'CIPHER_STORE_CHECK {"installerRefusals":3,"rollback":true,"adminOnly":true,"rolesNoLogin":true,"upsert":true,"privilegeRefusals":5,"invalidNames":5,"invalidSizes":2,"replayRejected":true,"productionAcceptance":"unassessed"}\n'
+    step=cipher-sync
+    run_archive timeout 100 python3 -B /lab/ops/standby/test_cipher_sync.py /usr/lib/postgresql/17/bin
     step=cleanup
 ) 2>/dev/null
