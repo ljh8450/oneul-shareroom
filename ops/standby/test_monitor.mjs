@@ -93,30 +93,37 @@ Deno.test("synthetic external clock signals one outage and one recovery per seve
     if (down.delete(id)) events.push([now, id, "up"]);
     return new Response("OK");
   };
+  // OnCalendar at :30 UTC plus 3 minutes. Urgent stays relative to
+  // the last successful signal, with a 1-minute period and 3-minute grace.
+  const warningAt = (last) => (Math.floor((last - 30) / 60) + 1) * 60 + 210;
+  check(warningAt(2) === 210 && warningAt(29) === 210 && warningAt(31) === 270);
   const tick = () => {
     for (const [id, last] of times) {
-      if (now - last >= [120, 240][id] && !down.has(id)) {
+      if (now >= [warningAt(last), last + 240][id] && !down.has(id)) {
         down.add(id);
         events.push([now, id, "down"]);
       }
     }
   };
   await captureAndReport(commit, setting, send);
-  now = 60;
+  // Two planned waits send no heartbeat. A real save at minute 3 is safe.
+  for (now of [60, 120, 179, 180]) tick();
+  check(events.length === 0);
+  now = 180;
   await captureAndReport(commit, setting, send);
   // Neither a lost network response nor a failed commit resets the remote timer.
-  for (now of [120, 179, 180, 181, 240, 299, 300, 301, 360]) {
+  for (now of [240, 300, 360, 389, 390, 391, 419, 420, 421, 480]) {
     await captureAndReport(commit, setting, () => Promise.reject(new Error()));
     tick();
   }
-  now = 375;
+  now = 495;
   await captureAndReport(commit, setting, send);
-  now = 435;
+  now = 555;
   await captureAndReport(commit, setting, send);
   check(
     JSON.stringify(events) ===
-      JSON.stringify([[180, 0, "down"], [300, 1, "down"], [375, 0, "up"], [
-        375,
+      JSON.stringify([[390, 0, "down"], [420, 1, "down"], [495, 0, "up"], [
+        495,
         1,
         "up",
       ]]),
