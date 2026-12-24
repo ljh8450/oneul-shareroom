@@ -11,6 +11,7 @@ import com.oneul.shareroom.team.application.TeamService;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.team.domain.Team;
+import com.oneul.shareroom.team.domain.Team.Invitee;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -31,6 +32,8 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 import static com.oneul.shareroom.api.ApiRequest.accountId;
 import static com.oneul.shareroom.api.ApiRequest.parseUuid;
 import static com.oneul.shareroom.api.ApiRequest.requiredText;
+import static com.oneul.shareroom.api.ApiRequest.requireObjectSize;
+import static com.oneul.shareroom.api.ApiRequest.stringValue;
 import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 
 @RestController
@@ -83,10 +86,37 @@ class TeamController {
 
     @PostMapping("/teams/{teamId}/invitations")
     ResponseEntity<InviteLink> issueInvitation(@AuthenticationPrincipal AccountOidcUser user,
-            @PathVariable String teamId) {
-        var issued = teams.issueInvitation(parseUuid(teamId), accountId(user));
+            @PathVariable String teamId, @RequestBody(required = false) JsonNode body) {
+        if (body != null) requireObjectSize(body, 1);
+        UUID replacing = body == null || body.path("replacing").isNull() ? null
+                : parseUuid(stringValue(body.path("replacing")));
+        var issued = teams.issueInvitation(parseUuid(teamId), accountId(user), body == null, replacing);
         URI url = publicOrigin.resolve("/invite#token=" + issued.token());
         return response(HttpStatus.CREATED).body(new InviteLink(issued.id(), url, issued.expiresAt()));
+    }
+
+    @GetMapping("/teams/{teamId}/invitees")
+    ResponseEntity<Invitees> invitees(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String teamId) {
+        UUID actor = accountId(user);
+        return response(HttpStatus.OK).body(new Invitees(actor, teams.invitees(parseUuid(teamId), actor)));
+    }
+
+    private record Invitees(UUID viewer, List<Invitee> items) {}
+
+    @PostMapping("/teams/{teamId}/friend-invitations")
+    ResponseEntity<Void> inviteFriend(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String teamId,
+            @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
+        requireObjectSize(body, 2);
+        JsonNode replacing = body.path("replacing");
+        teams.inviteFriend(parseUuid(teamId), accountId(user), parseUuid(stringValue(body.path("friendshipId"))),
+                replacing.isNull() ? null : parseUuid(stringValue(replacing)), parseUuid(key));
+        return response(HttpStatus.NO_CONTENT).build();
+    }
+
+    @PostMapping("/invitations/{invitationId}/accept")
+    ResponseEntity<Team> acceptFriendInvitation(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String invitationId) {
+        return response(HttpStatus.OK).body(teams.acceptFriendInvitation(parseUuid(invitationId), accountId(user)));
     }
 
     @DeleteMapping("/teams/{teamId}/invitations/{invitationId}")

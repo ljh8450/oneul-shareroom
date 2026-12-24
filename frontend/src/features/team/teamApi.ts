@@ -3,7 +3,8 @@ import { readTeamJson, write } from '../../shared/api/http';
 export type TeamRole = 'LEADER' | 'MEMBER';
 export type Team = { id: string; name: string; role: TeamRole };
 export type TeamMember = { membershipId: string; accountId: string; displayName: string; role: TeamRole; positionLabel?: string | null };
-export type TeamDetail = { team: Team; members: TeamMember[]; activeInvitationId: string | null };
+export type TeamDetail = { team: Team; members: TeamMember[]; activeInvitationId: string | null;
+  invitedFriendshipId?: string | null; invitedFriendName?: string | null };
 export type IssuedInvite = { id: string; inviteUrl: string; expiresAt: string };
 
 export function teamApiPath(teamId: string) {
@@ -62,8 +63,22 @@ export async function transferTeamLeader(accountId: string, teamId: string, memb
   })).json());
 }
 
-export async function issueInvite(accountId: string, teamId: string, signal: AbortSignal): Promise<IssuedInvite> {
-  return (await write(teamApiPath(teamId) + '/invitations', accountId, signal, { method: 'POST' })).json();
+export async function issueInvite(accountId: string, teamId: string, replacing: string | null, signal: AbortSignal): Promise<IssuedInvite> {
+  return (await write(teamApiPath(teamId) + '/invitations', accountId, signal,
+    { method: 'POST', body: JSON.stringify({ replacing }) })).json();
+}
+
+export async function inviteFriend(accountId: string, teamId: string, friendshipId: string,
+    replacing: string | null, key: string, signal: AbortSignal) {
+  await write(teamApiPath(teamId) + '/friend-invitations', accountId, signal, {
+    method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ friendshipId, replacing }),
+  });
+}
+
+export async function acceptFriendInvite(accountId: string, id: string, signal: AbortSignal): Promise<Team> {
+  return (await write('/api/invitations/' + encodeURIComponent(id) + '/accept', accountId, signal, {
+    method: 'POST',
+  })).json();
 }
 
 export async function revokeInvite(accountId: string, teamId: string, invitationId: string, signal: AbortSignal) {

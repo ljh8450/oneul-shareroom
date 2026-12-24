@@ -5,7 +5,7 @@ import { androidApp, appleMobile, appleNeedsInstall, type useDevicePush } from '
 import { activePushWorker, installApp, useInstallState } from '../../pwa';
 import { teamPath } from '../../teamEntry';
 import { listTeams } from '../team/teamApi';
-import { useTeamQuery } from '../../shared/api/useTeamRequests';
+import { usePageQuery } from '../../shared/api/useTeamRequests';
 import { readTeamJson } from '../../shared/api/http';
 import { SeoulDate } from '../../shared/ui/SeoulDate';
 import './notifications.css';
@@ -64,8 +64,8 @@ const kinds = { PERSONAL_EVENT: '약속', ROUTINE_ENTRY: '루틴', TASK: '할 �
 const reminders = (signal: AbortSignal) => readTeamJson<{ items: Upcoming[] }>('/api/planner/reminders', signal);
 
 function AlertSources({ active, checkSession }: { active: boolean; checkSession: () => void }) {
-  const personal = useTeamQuery(reminders, active, checkSession);
-  const teams = useTeamQuery(listTeams, active, checkSession);
+  const personal = usePageQuery(reminders, active, checkSession);
+  const teams = usePageQuery(listTeams, active, checkSession);
   const [more, setMore] = useState(false);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {

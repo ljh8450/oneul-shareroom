@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { exerciseFriendTeamInvite } from './friend-team-invite-smoke.mjs';
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 const field = (scope, name) => scope.getByLabel(name, { exact: true });
@@ -385,9 +386,21 @@ export async function exerciseCollaboration({ page, signIn, address, output }) {
   }
   assert.equal((await get(leader,teamApi+'/chat')).items.filter(m=>m.file).length,2);
   console.log('PASS retry, conflict, invalid files');
+  await exerciseFriendTeamInvite({ leader, member, address, get, write, shot, friend, visibleRead, assertRead });
   await both(tab=>tab.goto(address+'/friends'));
   await both(tab=>tab.locator('.friend-contact').click());
   await conversation(member).getByText('둘만 보는 답장').waitFor();
+  await input(leader).fill('아직 보내지 않은 메시지');
+  await leader.locator('.friend-cheer').click();
+  const cheer = leader.locator('.friend-cheer-dialog');
+  await button(cheer,'달성을 축하해요').click();
+  await button(cheer,'응원 보내기').click();
+  await status(leader,'응원을 보냈어요.').waitFor();
+  await conversation(member).getByText('🏆 달성을 축하해요',{exact:true}).waitFor();
+  assert.equal(await input(leader).inputValue(),'아직 보내지 않은 메시지');
+  assert.equal((await bodies(friendship)).filter(body => body === '🏆 달성을 축하해요').length,1);
+  assert.ok(!(await bodies(teamApi)).includes('🏆 달성을 축하해요'));
+  console.log('PASS private friend cheer, draft preserved and no team message');
   const privateId = await share(member,leader,friendship,'파일','친구 메모.md',Buffer.from('친구에게만'));
   await button(leader,'채팅 닫기').click();
   await leader.locator('.friend-manage').click();

@@ -100,6 +100,46 @@ async function checkComposer(tab,width,button,posts) {
   assert.deepEqual(posts,['assist','월요일에 만나요.','file']);
   console.log('composer passed',width);
 }
+async function checkSending(tab,room,width) {
+  const path='**/api/**/chat';
+  const response=Promise.withResolvers();
+  const hold=async route=>{
+    if(route.request().method()!=='POST')return route.fallback();
+    await response.promise;
+    return route.fulfill({status:204});
+  };
+  await tab.route(path,hold);
+  const editor=tab.getByLabel('채팅 메시지');
+  const spinner=tab.locator('.chat-editor .spinner');
+  const status=tab.locator('.chat-editor').getByRole('status');
+  await editor.fill('응답 대기');
+  const action=await checkAction(tab,true);
+  const feed=await tab.locator('.chat-feed').boundingBox();
+  await tab.getByRole('button',{name:'채팅 보내기'}).click();
+  try {
+    await spinner.waitFor();
+    assert.equal(await status.textContent(),'메시지 보내는 중');
+    assert.ok(await status.evaluate(el=>getComputedStyle(el).clipPath!=='none'));
+    assert.equal(await tab.getByText('보내는 중…',{exact:true}).count(),0);
+    assert.deepEqual(await tab.locator('.chat-feed').boundingBox(),feed,'sending keeps chat height');
+    const ring=await spinner.evaluate(el=>getComputedStyle(el).animationName);
+    assert.notEqual(ring,'none');
+    const box=await spinner.boundingBox();
+    assert.ok(Math.abs(box.x+box.width/2-action.x-action.width/2)<=1 &&
+      Math.abs(box.y+box.height/2-action.y-action.height/2)<=1,'spinner replaces send icon in place');
+    await tab.screenshot({path:resolve(output,room+'-sending-'+width+'.png')});
+    await tab.emulateMedia({reducedMotion:'reduce'});
+    assert.equal(await spinner.evaluate(el=>getComputedStyle(el).animationName),'none');
+  } finally {
+    response.resolve();
+    await tab.emulateMedia({reducedMotion:'no-preference'});
+    await tab.unroute(path,hold);
+  }
+  await checkAction(tab,false);
+  assert.equal(await status.textContent(),'');
+  assert.equal(await spinner.count(),0);
+  console.log('PASS send indicator, stable layout, accessible status and reduced motion',room,width);
+}
 async function checkRotationAndRetry(tab,button) {
   const editor=tab.getByLabel('채팅 메시지');
   await editor.fill('회전 전 초안');
@@ -135,19 +175,22 @@ async function checkRotationAndRetry(tab,button) {
   await tab.route(path,intercept);
   const first=Promise.withResolvers(),second=Promise.withResolvers(),retry=Promise.withResolvers();
   responses.push(first,second,retry);
+  const spinner=tab.locator('.chat-editor .spinner');
   await editor.fill('첫 문장');
   await button('채팅 보내기').click();
-  await tab.getByText('보내는 중…',{exact:true}).waitFor();
+  await spinner.waitFor();
   assert.equal(await editor.inputValue(),'');
   await editor.pressSequentially('second');
   first.resolve(204);
   await checkAction(tab,true);
   assert.equal(await editor.inputValue(),'second');
   await button('채팅 보내기').click();
-  await tab.getByText('보내는 중…',{exact:true}).waitFor();
+  await spinner.waitFor();
   await editor.fill('세 번째 문장');
   second.resolve(503);
+  await spinner.waitFor({state:'hidden'});
   await button('다시 보내기').click();
+  await spinner.waitFor();
   retry.resolve(204);
   await checkAction(tab,true);
   assert.equal(await editor.inputValue(),'세 번째 문장');
@@ -156,15 +199,15 @@ async function checkRotationAndRetry(tab,button) {
   const dropped = Promise.withResolvers(), repeated = Promise.withResolvers();
   responses.push(dropped, repeated);
   await button('채팅 보내기').click();
-  await tab.getByText('보내는 중…',{exact:true}).waitFor();
+  await spinner.waitFor();
   await editor.fill('다음 입력');
   dropped.resolve(503);
   await button('이전 메시지 버리기').click();
   await editor.fill('세 번째 문장');
   await button('채팅 보내기').click();
-  await tab.getByText('보내는 중…',{exact:true}).waitFor();
+  await spinner.waitFor();
   repeated.resolve(204);
-  await tab.getByText('보내는 중…',{exact:true}).waitFor({state:'hidden'});
+  await spinner.waitFor({state:'hidden'});
   assert.deepEqual(bodies.slice(3),['세 번째 문장','세 번째 문장']);
   assert.ok(keys[3] && keys[4] && keys[3] !== keys[4]);
   console.log('PASS explicitly discarded draft does not suppress a new identical message');
@@ -343,6 +386,7 @@ try {
     }
    }
    await tab.screenshot({path:resolve(output,name+'-'+width+'.png')});
+   if(!before && [1440,390].includes(width))await checkSending(tab,name,width);
   };
   await go(meeting);
   const baseViewport=await viewport();

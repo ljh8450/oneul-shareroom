@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { readTeamJson, TeamApiError, write } from '../../shared/api/http';
-import { useTeamQuery } from '../../shared/api/useTeamRequests';
+import { usePageQuery } from '../../shared/api/useTeamRequests';
 import { cheersFragment, friendsPath, meetingPath, navigateTo, teamPath } from '../../teamEntry';
 
 export type Interaction = { id: string; eventId: string; scopeId: string;
@@ -29,7 +29,7 @@ export function useInteractions(accountId: string, active: boolean, checkSession
     if (data.viewer !== accountId) throw new TeamApiError(401,'AUTH_REQUIRED');
     return data.items;
   }, [accountId]);
-  const query = useTeamQuery(read, active, checkSession, true, tick);
+  const query = usePageQuery(read, active, checkSession, true, tick);
   const items = query.result.kind === 'ready' && !query.result.refreshFailure ? query.result.data : [];
   const error = query.result.kind === 'error' ? query.result.error :
     query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;

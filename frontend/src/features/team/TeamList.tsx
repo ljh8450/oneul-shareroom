@@ -4,14 +4,14 @@ import type { FormEvent } from 'react';
 import { createTeam, listTeams } from './teamApi';
 import { teamErrorMessage } from '../../shared/api/http';
 import { navigateTo, teamPath } from '../../teamEntry';
-import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
+import { usePageQuery, useTeamAction } from '../../shared/api/useTeamRequests';
 
 export function TeamList({ accountId, active, checkSession }: {
   accountId: string;
   active: boolean;
   checkSession: () => void;
 }) {
-  const { result, reload } = useTeamQuery(listTeams, active, checkSession);
+  const { result, reload } = usePageQuery(listTeams, active, checkSession);
   const action = useTeamAction(checkSession);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');

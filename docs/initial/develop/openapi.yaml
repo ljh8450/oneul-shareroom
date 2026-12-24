@@ -537,6 +537,7 @@ paths:
     post:
       tags: ["발표와 채팅"]
       summary: "친구 채팅 전송"
+      description: "친구 탭에서 선택한 응원 문구도 두 사람의 일반 채팅으로 전송한다. 팀 응원에는 기록하지 않는다."
       operationId: postFriendChat
       security:
         - sessionCookie: []
@@ -954,6 +955,15 @@ paths:
           csrfHeader: []
       parameters:
         - $ref: "#/components/parameters/TeamId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [replacing]
+              properties:
+                replacing: { $ref: "#/components/schemas/ReplacedInvitationId" }
       responses:
         "201":
           description: "새 초대 링크"
@@ -969,12 +979,101 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "팀장이 발급한다. 기존 미사용 초대를 폐기하고 24시간 1회 초대 링크를 생성한다. 원본 링크는 발급 응답에 담긴다."
+      description: "팀장이 확인한 기존 초대를 폐기하고 24시간 1회 초대 링크를 생성한다. 본문을 생략한 예전 클라이언트는 유효한 친구 초대를 교체하지 못한다. 원본 링크는 발급 응답에만 담긴다."
       x-priority: "상"
       x-feature-ids: [TEAM-02]
       x-design-status: "파일럿 계약"
+  /api/teams/{teamId}/invitees:
+    get:
+      tags: ["팀"]
+      summary: "팀장이 초대할 수 있는 친구와 이미 참여 중인 친구 조회"
+      operationId: listTeamInvitees
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+      responses:
+        "200":
+          description: "수락한 친구 목록과 본인에게만 보이는 메모. id는 친구 관계 식별자다."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [viewer, items]
+                properties:
+                  viewer: { type: string, format: uuid }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, displayName, note, member]
+                      properties:
+                        id: { type: string, format: uuid }
+                        displayName: { type: string }
+                        note: { type: [string, "null"], maxLength: 40 }
+                        member: { type: boolean }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+      x-priority: "상"
+      x-feature-ids: [TEAM-02]
+  /api/teams/{teamId}/friend-invitations:
+    post:
+      tags: ["팀"]
+      summary: "선택한 친구에게 팀 초대장 발송"
+      operationId: inviteFriendToTeam
+      description: "팀장만 발급한다. 활성 초대는 팀당 하나이며 표시한 초대가 바뀌면 409를 반환한다. 초대장과 친구 채팅을 함께 저장하고 원본 토큰을 보내지 않는다."
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [friendshipId, replacing]
+              properties:
+                friendshipId: { type: string, format: uuid }
+                replacing: { $ref: "#/components/schemas/ReplacedInvitationId" }
+      responses:
+        "204": { description: "발송 완료 또는 같은 요청이 이미 처리됨" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+      x-priority: "상"
+      x-feature-ids: [TEAM-02]
+  /api/invitations/{invitationId}/accept:
+    post:
+      tags: ["팀"]
+      summary: "친구 채팅에서 받은 팀 초대 수락"
+      operationId: acceptFriendTeamInvitation
+      description: "초대받은 친구가 채팅 메시지 ID로 수락한다. 친구 관계가 유지되어야 한다. 발급 후 24시간까지 유효하며 재수락으로 멤버십이 중복되지 않는다."
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      parameters:
+        - $ref: "#/components/parameters/InvitationId"
+      responses:
+        "200":
+          description: "참여 팀"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Team" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/InvitationGone" }
+      x-priority: "상"
+      x-feature-ids: [TEAM-02]
   /api/teams/{teamId}/invitations/{invitationId}:
     delete:
       tags: ["팀"]
@@ -8304,7 +8403,7 @@ components:
     TeamDetail:
       type: object
       additionalProperties: false
-      required: [team, members, activeInvitationId]
+      required: [team, members, activeInvitationId, invitedFriendshipId, invitedFriendName]
       properties:
         team:
           $ref: "#/components/schemas/Team"
@@ -8315,6 +8414,17 @@ components:
         activeInvitationId:
           type: [string, "null"]
           format: uuid
+        invitedFriendshipId:
+          type: [string, "null"]
+          format: uuid
+          description: "팀장에게만 보이는 활성 친구 초대의 관계 ID"
+        invitedFriendName:
+          type: [string, "null"]
+          description: "팀장에게만 보이는 초대 대상 이름"
+    ReplacedInvitationId:
+      type: [string, "null"]
+      format: uuid
+      description: "교체를 확인한 기존 초대 ID. 화면에 활성 초대가 없으면 null을 전달한다."
     InvitationCreated:
       type: object
       additionalProperties: false
@@ -10414,6 +10524,10 @@ components:
               mine: { type: boolean }
               name: { type: string }
               body: { type: string, maxLength: 2000 }
+              invitationStatus:
+                type: [string, "null"]
+                enum: [PENDING, EXPIRED, REVOKED, ACCEPTED, null]
+                description: "서버가 발급한 친구 채팅 초대장의 상태. 일반 메시지는 null이다."
               createdAt: { type: string, format: date-time }
         nextCursor:
           oneOf:

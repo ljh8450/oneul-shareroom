@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -18,6 +19,9 @@ import com.oneul.shareroom.team.domain.Team.Member;
 import com.oneul.shareroom.team.domain.Team.Role;
 import com.oneul.shareroom.team.infrastructure.TeamRepository;
 import com.oneul.shareroom.team.infrastructure.TeamRepository.ActiveMembership;
+import com.oneul.shareroom.team.infrastructure.TeamRepository.ActiveInvitation;
+import com.oneul.shareroom.team.domain.Team.Invitee;
+import com.oneul.shareroom.team.infrastructure.TeamRepository.InvitationTarget;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -70,11 +74,10 @@ public class TeamService {
     public TeamDetail detail(UUID teamId, UUID actor) {
         Team team = requireActiveMembership(teamId, actor).team();
         var members = repository.members(teamId);
-        UUID activeInvitation = null;
-        if (team.role() == Role.LEADER) {
-            activeInvitation = repository.activeInvitation(teamId, now());
-        }
-        return new TeamDetail(team, members, activeInvitation);
+        Optional<ActiveInvitation> active = team.role() == Role.LEADER
+                ? repository.activeInvitation(teamId, now()) : Optional.empty();
+        return new TeamDetail(team, members, active.map(ActiveInvitation::id).orElse(null),
+                active.map(ActiveInvitation::friendshipId).orElse(null), active.map(ActiveInvitation::friendName).orElse(null));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -118,17 +121,54 @@ public class TeamService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public IssuedInvitation issueInvitation(UUID teamId, UUID actor) {
+    public IssuedInvitation issueInvitation(UUID teamId, UUID actor, boolean legacy, UUID replacing) {
         lockForLeader(teamId, actor);
         Instant now = now();
-        repository.revokeOutstandingInvitations(teamId, now);
+        var active = repository.activeInvitation(teamId, now);
+        // Old clients may rotate links, but cannot knowingly replace a private invitation.
+        if (legacy ? active.map(ActiveInvitation::friendshipId).isPresent()
+                : !Objects.equals(active.map(ActiveInvitation::id).orElse(null), replacing)) {
+            throw new ApiFailure(VERSION_CONFLICT);
+        }
+        UUID id = UUID.randomUUID();
         byte[] secret = new byte[32];
         random.nextBytes(secret);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
+        return new IssuedInvitation(id, token, issue(teamId, actor, id, sha256(token), now));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<Invitee> invitees(UUID teamId, UUID actor) {
+        requireLeader(teamId, actor);
+        return repository.invitees(teamId, actor);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void inviteFriend(UUID teamId, UUID actor, UUID friendshipId, UUID replacing, UUID key) {
+        repository.lockTeam(teamId);
+        Team team = requireLeader(teamId, actor).team();
+        UUID recipient = repository.lockFriend(actor, friendshipId);
         UUID id = UUID.randomUUID();
+        // The null separator cannot occur in regular chat text. Apply the same chat budgets.
+        String request = friendshipId + "\n\0invite\0" + teamId + "\0" + replacing;
+        if (writes.claimSingle(actor, "postFriendChat", key, request, id).isPresent()) return;
+        Instant now = now();
+        var active = repository.activeInvitation(teamId, now);
+        if (repository.findActiveMembership(teamId, recipient).isPresent()
+                || !Objects.equals(active.map(ActiveInvitation::id).orElse(null), replacing)
+                || active.map(ActiveInvitation::friendshipId).filter(friendshipId::equals).isPresent()) {
+            throw new ApiFailure(VERSION_CONFLICT);
+        }
+        writes.checkChat(actor, "postFriendChat", friendshipId);
+        issue(teamId, actor, id, TeamRepository.friendMarker(id), now);
+        repository.sendFriendInvitation(id, friendshipId, actor, team.name(), now);
+    }
+
+    private Instant issue(UUID teamId, UUID actor, UUID id, byte[] digest, Instant now) {
+        repository.revokeOutstandingInvitations(teamId, now);
         Instant expiresAt = now.plus(INVITE_LIFETIME);
-        repository.insertInvitation(id, teamId, actor, sha256(token), expiresAt);
-        return new IssuedInvitation(id, token, expiresAt);
+        repository.insertInvitation(id, teamId, actor, digest, expiresAt);
+        return expiresAt;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -147,6 +187,20 @@ public class TeamService {
     public Team acceptInvitation(String token, UUID actor) {
         var target = repository.invitationTarget(sha256(token));
         repository.lockTeam(target.teamId());
+        return accept(target, actor);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Team acceptFriendInvitation(UUID invitationId, UUID actor) {
+        var target = repository.friendInvitation(invitationId, actor);
+        repository.lockTeam(target.teamId());
+        if (!repository.lockFriend(actor, target.friendshipId()).equals(target.sender())) {
+            throw new ApiFailure(NOT_FOUND);
+        }
+        return accept(new InvitationTarget(invitationId, target.teamId()), actor);
+    }
+
+    private Team accept(InvitationTarget target, UUID actor) {
         var invitation = repository.lockInvitation(target.teamId(), target.id());
         Optional<Team> current = repository.findActiveMembership(target.teamId(), actor).map(ActiveMembership::team);
         if (invitation.acceptedBy() != null) {
@@ -227,7 +281,8 @@ public class TeamService {
         return clock.instant().truncatedTo(ChronoUnit.MICROS);
     }
 
-    public record TeamDetail(Team team, List<Member> members, UUID activeInvitationId) {
+    public record TeamDetail(Team team, List<Member> members, UUID activeInvitationId,
+                             UUID invitedFriendshipId, String invitedFriendName) {
     }
 
     public record CreatedTeam(Team team, boolean created) {

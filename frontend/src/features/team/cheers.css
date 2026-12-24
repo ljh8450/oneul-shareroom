@@ -1,32 +1,49 @@
 .cheers { display: grid; gap: 1.25rem; align-items: start; }
-.cheer-compose, .cheer-feed { min-width: 0; display: grid; gap: .7rem; }
+.cheer-compose, .cheer-feed { min-width: 0; display: grid; }
 .cheer-compose {
-  padding: 1rem; background: #f2f8f6; border: 1px solid #d6e7e2;
-  border-radius: 1rem; font-size: .94rem; word-break: keep-all;
+  gap: .8rem; padding: 1rem; background: #f3f8f6; border-radius: 1rem;
+  font-size: .94rem; word-break: keep-all;
 }
-.cheer-compose select { width: 100%; background-color: white; }
-.cheer-compose button { display: flex; align-items: center; justify-content: center; gap: .4rem; }
-.cheer-choices button { padding: .35rem; }
-.cheer-choices svg { flex: none; }
-.cheer-hint, .cheer-heading :is(time, span), .cheer-empty { color: #50696a; font-size: .84rem; line-height: 1.5; }
+.cheer-compose .cheer-recipient { display: grid; grid-template-columns: auto minmax(0,1fr); gap: .75rem; align-items: center; }
+.cheer-compose .cheer-recipient select {
+  width: 100%; text-overflow: ellipsis; background-color: white; border-color: #b3cbc1; cursor: pointer;
+}
+.cheer-compose .team-primary { gap: .45rem; white-space: normal; }
+.cheer-hint {
+  display: flex; gap: .35rem; align-items: center; color: var(--team-muted);
+  font-size: .84rem; line-height: 1.45;
+}
+.cheer-hint .mobile-icon { display: block; width: 1rem; height: 1rem; margin: 0; flex: none; }
 .cheer-compose [role=status] { color: #075541; font-weight: 650; font-size: .88rem; }
-.cheer-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: .15rem .7rem; }
-.cheer-feed > .cheer-heading { justify-content: space-between; }
-.cheer-heading h3 { margin: 0; font-size: 1.05rem; }
-.cheer-heading time { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.cheer-empty { text-align: center; padding: 1.25rem .5rem; }
-.cheer-feed { gap: .5rem; }
-.board .cheer-feed .cheer-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
-  gap: .4rem .5rem; padding: .65rem .6rem; border-radius: .8rem; border: 1px solid #dfe9e6;
-}
-.cheer-details { display: grid; gap: .3rem; }
-.cheer-symbol { display: none; }
 .cheer-compose, .cheer-compose [role=status], .cheer-heart { scroll-margin-block: 5rem; }
-.cheer-people { font-size: .88rem; line-height: 1.45; color: #365356; }
-.cheer-me { color: #075541; font-weight: 750; }
+.cheer-feed { gap: .15rem; }
+.cheer-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .3rem; }
+.cheer-heading h3 { margin: 0; font-size: 1.08rem; }
+.cheer-heading span, .cheer-empty { color: var(--team-muted); font-size: .85rem; line-height: 1.5; }
+.cheer-empty { display: grid; justify-items: center; text-align: center; gap: .65rem; padding: 1.25rem .5rem; }
+.cheer-empty svg { width: 1.65rem; height: 1.65rem; color: #699587; }
+.cheer-feed .choice-bar { border-bottom: 1px solid var(--team-line); margin-bottom: .2rem; }
+.cheer-feed .choice-bar button {
+  position: relative; background: none; border: none; border-radius: 0; color: var(--team-muted);
+  font-weight: 600; font-size: .91rem; padding: .3rem 0;
+}
+.cheer-feed .choice-bar button:is([aria-pressed=true],:hover) { color: var(--team-primary); background: none; }
+.cheer-feed .choice-bar button[aria-pressed=true]::after {
+  content: ""; position: absolute; inset: auto 0 -1px; height: 3px; border-radius: 3px; background: currentColor;
+}
+.cheer-feed .choice-bar span { font-size: .85em; }
+.board .cheer-feed .cheer-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  gap: .4rem .8rem; padding: .85rem .4rem; border: 0;
+}
+.board .cheer-feed .cheer-row + .cheer-row { border-top: 1px solid #edf2ef; }
+.cheer-details { display: grid; gap: .3rem; font-size: .96rem; }
+.cheer-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: .15rem .7rem; line-height: 1.45; }
+.cheer-meta time { white-space: nowrap; font-size: .8rem; font-variant-numeric: tabular-nums; color: #59716b; }
+.cheer-people { font-size: .88rem; color: #365356; }
+.cheer-me { color: var(--team-primary); font-weight: 750; }
 .board .cheer-feed [data-linked-cheer] {
-  border: 1px solid #63a793; background: #effaf5; box-shadow: inset 3px 0 #237962;
+  background: #effaf5; box-shadow: inset 3px 0 #237962;
   border-radius: .8rem; padding: .75rem; scroll-margin-block: 6rem;
 }
 .cheer-feed [data-linked-cheer]:focus { outline: none; }
@@ -36,31 +53,33 @@
 }
 .cheer-total { color: #576767; }
 .cheer-total[data-liked=true] svg { color: #c74067; fill: currentColor; }
-.cheer-heart { background: white; border: 1px solid #e1cacf; border-radius: 1.25rem; color: #9a3253; cursor: pointer; }
+.cheer-heart { background: white; border: 1px solid #ead4da; border-radius: 1.5rem; color: #9a3253; cursor: pointer; }
 .cheer-heart[aria-pressed=true] { background: #ffedf2; border-color: #ec96ae; color: #af2149; }
 .cheer-heart[aria-pressed=true] svg { fill: currentColor; }
 .cheer-failure { grid-column: 1/-1; font-size: .87rem; color: #9e2647; }
 @media (hover:hover) {
   .cheer-heart:enabled:hover { border-color: #ac2c58; background-color: #fff3f6; }
 }
-@container (min-width: 27rem) {
-  .board .cheer-feed .cheer-row { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: .75rem; }
-  .cheer-symbol { display: grid; place-items: center; background: #e2f4ec; color: #12634a; width: 2.4rem; height: 2.4rem; border-radius: 50%; }
-  .cheer-symbol.trophy { background: #fff2d5; color: #854604; }
-  .cheer-symbol.heart { background: #fff0f4; color: #9a3253; }
-}
 @container (min-width: 44rem) {
-  .cheers { grid-template-columns: minmax(19rem, 2fr) minmax(0, 3fr); gap: 1.5rem; }
+  .cheers { grid-template-columns: minmax(19rem, 2fr) minmax(0, 3fr); gap: 1.75rem; }
 }
 @container (max-width: 23rem) {
-  .cheers { gap: .8rem; }
-  .cheer-compose { padding: .7rem; gap: .55rem; }
-  .cheer-compose .cheer-choices { grid-auto-columns: 2fr 3fr; }
-  .cheer-choices button { gap: .2rem; padding-inline: 0; }
-  .cheer-heading { column-gap: .45rem; }
-  .cheer-heading :is(time, span), .cheer-hint { font-size: .8rem; }
+  .cheers { gap: 1.1rem; }
+  .cheer-compose { padding: .75rem; gap: .6rem; }
+  .cheer-compose .cheer-recipient { gap: .5rem; font-size: .87rem; }
+  .board .cheer-feed .cheer-row { padding: .65rem .1rem; gap: .4rem .5rem; }
+  .board .cheer-feed [data-linked-cheer] { padding-inline: .5rem .25rem; }
+  .cheer-details { font-size: .91rem; gap: .18rem; }
+  .cheer-meta { column-gap: .5rem; }
+  .cheer-meta time { font-size: .75rem; }
+  .cheer-people { font-size: .81rem; }
+  .cheer-feed .choice-bar button { font-size: .85rem; }
 }
 @container (max-width: 18rem) {
-  .cheer-choices svg { display: none; }
-  .cheer-feed .choice-bar span { display: block; }
+  .cheer-compose { padding: .55rem; }
+  .cheer-compose .cheer-recipient select { padding-inline: .35rem; }
+  .cheer-feed .choice-bar { grid-template-columns: 3fr 4fr 4fr; }
+  .cheer-feed .choice-bar button { font-size: .8rem; }
+  .cheer-heart, .cheer-total { min-width: 3rem; padding-inline: .25rem; }
+  .cheer-row .cheer-symbol { width: 2rem; height: 2rem; }
 }

@@ -288,6 +288,9 @@
 .team-main .chat-editor :is(.chat-mic,.chat-plus,.chat-send):focus-visible { outline:2px solid #0b755e; outline-offset:2px; }
 .chat-thread button:disabled { cursor:default; }
 .team-main .chat-editor :is(.chat-send,.chat-mic,.chat-plus):disabled { background:#e4ede8; color:#526e63; cursor:default; }
+.chat-send-status { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.chat-sending { flex:none; display:grid; place-items:center; width:44px; height:44px; }
+.chat-sending .spinner { width:20px; height:20px; }
 .chat-count { font-size:12px; color:#587166; text-align:right; margin-top:4px; }
 .chat-retry { display:flex; align-items:center; flex-wrap:wrap; gap:0 12px; padding:4px 12px; background:#fff5df; font-size:.875rem; }
 .chat-retry > span { flex:1 1 100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

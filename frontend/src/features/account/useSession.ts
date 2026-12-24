@@ -6,7 +6,7 @@ import type { Account } from '../../shared/api/session';
 type SignedOutReason = 'signed-out' | 'expired' | 'login-failed' | 'account-deleted';
 
 type SessionState =
-  | { kind: 'checking' | 'unavailable'; account?: Account; logoutFailed?: boolean }
+  | { kind: 'checking' | 'unavailable'; account?: Account; logoutFailed?: boolean; navigating?: boolean }
   | { kind: 'signing-out' }
   | { kind: 'signed-in'; account: Account; logoutFailed: boolean }
   | { kind: 'signed-out'; reason?: SignedOutReason };
@@ -75,7 +75,7 @@ export function useSession() {
   const unconfirmedLogout = useRef<string | null>(null);
   const endingSession = useRef(false);
 
-  const refresh = useCallback(async ({ background = false } = {}) => {
+  const refresh = useCallback(async ({ background = false, navigation = false } = {}) => {
     if (endingSession.current || (background && request.current)) return;
     request.current?.abort();
     const controller = new AbortController();
@@ -84,6 +84,7 @@ export function useSession() {
     if (!background) {
       setState(previous => ({
         kind: 'checking',
+        navigating: navigation && (previous.kind === 'signed-in' || (previous.kind === 'checking' && previous.navigating)),
         account: 'account' in previous ? previous.account : undefined,
       }));
     }

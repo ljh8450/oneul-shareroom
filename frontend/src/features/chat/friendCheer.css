@@ -1,0 +1,27 @@
+.friends-grid .friend-list .friend-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+.friend-list { container-type: inline-size; }
+.friend-placeholder p { word-break: keep-all; text-wrap: balance; }
+.friend-row .friend-contact { padding-inline: 4px 8px; }
+.friend-cheer {
+  display: flex; gap: 4px; align-items: center; justify-content: center; min-height: 44px;
+  border: none; border-radius: 12px; font: inherit; font-size: .87rem; font-weight: 700;
+  color: var(--team-primary); background: #e8f7ef; cursor: pointer; padding-inline: 10px;
+}
+.friend-cheer svg { fill: #91debc; }
+.friend-cheer:enabled:hover { background: #d3f2e2; }
+.friend-row .friend-cheer[data-sent] { color: white; background: var(--team-primary); }
+.friend-cheer[data-sent] svg { fill: none; stroke-width: 2.5; }
+.friend-cheer-dialog { word-break: keep-all; overflow-wrap: anywhere; }
+.friend-cheer-dialog small { display: block; color: var(--team-muted); margin-top: .35rem; }
+.team-main .friend-cheer-dialog p { margin: .55rem 0 1.1rem; font-size: .93rem; }
+.friend-cheer-dialog .team-actions { display: grid; grid-template-columns: 1fr 2fr; margin-top: 0; }
+.team-main .friend-cheer-dialog .team-error { margin: 0; }
+.friend-cheer-dialog .team-primary { gap: .45rem; }
+.friend-cheer-dialog .spinner { width: 20px; height: 20px; border-color: #ffffff70; border-top-color: white; }
+@container (max-width: 17rem) {
+  .friend-row .friend-contact { gap: 6px; }
+  .friend-row .chat-avatar { width: 32px; height: 32px; }
+  .friend-cheer { padding-inline: 8px; min-width: 44px; }
+  .friend-cheer { flex-direction: column; gap: 0; font-size: .8rem; }
+  .friend-cheer svg { width: 16px; height: 16px; }
+}

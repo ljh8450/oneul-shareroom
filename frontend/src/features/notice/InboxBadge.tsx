@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import { readTeamJson, TeamApiError } from '../../shared/api/http';
-import { useTeamQuery } from '../../shared/api/useTeamRequests';
+import { usePageQuery, WorkspaceRefresh } from '../../shared/api/useTeamRequests';
 
 type Counts = { viewer: string; notices: number; interactions: number };
 const changeEvent = 'shareroom:inbox-changed';
@@ -10,8 +10,9 @@ export function refreshInbox() {
 
 export function useInboxRefresh(active: boolean, delay: number) {
   const [tick, setTick] = useState(0);
+  const listening = useContext(WorkspaceRefresh).navigating || active;
   useEffect(() => {
-    if (!active) return;
+    if (!listening) return;
     const refresh = () => { if (!document.hidden) setTick(value => value + 1); };
     const changed = (event: MessageEvent) => { if (event.data === 'inbox-changed') refresh(); };
     const timer = delay ? window.setInterval(refresh, delay) : undefined;
@@ -22,7 +23,7 @@ export function useInboxRefresh(active: boolean, delay: number) {
       navigator.serviceWorker?.removeEventListener?.('message', changed);
       window.removeEventListener(changeEvent, refresh);
     };
-  }, [active, delay]);
+  }, [listening, delay]);
   return tick;
 }
 
@@ -37,7 +38,7 @@ export function InboxBadge({ accountId, active, opened, checkSession }: {
     return data.interactions + data.notices;
   }, [accountId]);
   // Opening or leaving the inbox also rechecks items read from another screen.
-  const { result } = useTeamQuery(read, active, checkSession, true, tick * 2 + Number(opened));
+  const { result } = usePageQuery(read, active, checkSession, true, tick * 2 + Number(opened));
   const count = active && result.kind === 'ready' && !result.refreshFailure ? result.data : null;
 
   useEffect(() => {

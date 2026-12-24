@@ -668,6 +668,115 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void sendsPrivateTeamInvitationsOnlyToCurrentFriendsAndChecksEveryAcceptance() throws Exception {
+        var leader = signIn("team-invite-leader", "친구 팀장");
+        var friend = signIn("team-invite-friend", "초대 친구");
+        var other = signIn("team-invite-other", "외부인");
+        String l = csrfToken(leader), f = csrfToken(friend), o = csrfToken(other);
+        String team = createTeamPath(leader, l), send = team + "/friend-invitations", list = team + "/invitees";
+        String friends = "/api/friends";
+        assertThat(friend.write(friends, "POST", f, json.writeValueAsString(Map.of("accountId", accountId(leader))))
+                .statusCode()).isEqualTo(204);
+        String id = json.readTree(leader.get(friends).body()).get("items").get(0).get("id").asString();
+        String room = friends + "/" + id;
+        String body = "{\"friendshipId\":\"" + id + "\",\"replacing\":null}";
+        String key = UUID.randomUUID().toString();
+        assertThat(json.readTree(leader.get(list).body()).get("items")).isEmpty();
+        assertError(leader.postWithKey(send, key, l, body), 404, "NOT_FOUND");
+        assertThat(leader.write(room + "/accept", "POST", l, null).statusCode()).isEqualTo(204);
+        assertThat(leader.write(room, "PATCH", l, "{\"note\":\"나만 보는 메모\"}").statusCode()).isEqualTo(204);
+        var candidates = leader.get(list);
+        assertPrivateNoStore(candidates);
+        assertThat(candidates.body()).contains("초대 친구", "나만 보는 메모", "\"member\":false");
+        assertError(other.get(list), 404, "NOT_FOUND");
+        assertError(other.postWithKey(send, key, o, body), 404, "NOT_FOUND");
+        assertError(leader.postWithKey(send, key, null, body), 403, "CSRF_INVALID");
+        var old = issue(leader, team + "/invitations", l);
+        assertError(leader.postWithKey(send, key, l, body), 409, "VERSION_CONFLICT");
+        assertError(friend.write("/api/invitations/" + old.id() + "/accept", "POST", f, null), 404, "NOT_FOUND");
+        String replacing = body.replace("null", "\"" + old.id() + "\"");
+        for (int n = 0; n < 2; n++) {
+            assertThat(leader.postWithKey(send, key, l, replacing).statusCode()).isEqualTo(204);
+        }
+        assertError(friend.acceptInvitation(old.token(), f), 410, "INVITE_UNAVAILABLE");
+        var detail = json.readTree(leader.get(team).body());
+        assertThat(detail.get("invitedFriendshipId").asString()).isEqualTo(id);
+        String invitation = detail.get("activeInvitationId").asString();
+        String accept = "/api/invitations/" + invitation + "/accept";
+        assertError(leader.write(team + "/invitations", "POST", l, null), 409, "VERSION_CONFLICT");
+        assertError(leader.write(team + "/invitations", "POST", l, "{\"replacing\":null}"), 409, "VERSION_CONFLICT");
+        assertError(leader.write(team + "/invitations", "POST", l, "{\"replacing\":\"" + old.id() + "\"}"),
+                409, "VERSION_CONFLICT");
+        assertError(other.acceptInvitation("friend:" + invitation, o), 400, "VALIDATION_FAILED");
+        assertError(other.acceptInvitation(invitation, o), 404, "NOT_FOUND");
+        var history = friend.get(room + "/chat");
+        assertThat(json.readTree(history.body()).get("items")).hasSize(1);
+        assertThat(history.body()).contains(invitation, "PENDING", "초대 검증 팀")
+                .doesNotContain("/invite", "token", "나만 보는 메모");
+        assertThat(leader.write(team, "PATCH", l, "{\"name\":\"모임 이름 변경\"}").statusCode()).isEqualTo(200);
+        assertThat(friend.get(room + "/chat").body()).contains("모임 이름 변경").doesNotContain("초대 검증 팀");
+        assertError(leader.write(accept, "POST", l, null), 404, "NOT_FOUND");
+        assertError(other.write(accept, "POST", o, null), 404, "NOT_FOUND");
+        assertError(friend.get(team), 404, "NOT_FOUND");
+        assertError(friend.write(accept, "POST", null, null), 403, "CSRF_INVALID");
+        for (int n = 0; n < 2; n++) {
+            assertThat(friend.write(accept, "POST", f, null).statusCode()).isEqualTo(200);
+        }
+        assertThat(json.readTree(friend.get(team).body()).get("members")).hasSize(2);
+        assertThat(leader.get(list).body()).contains("\"member\":true");
+        assertThat(leader.get(room + "/chat").body()).contains("ACCEPTED");
+        assertError(friend.get(list), 403, "FORBIDDEN");
+        assertError(friend.postWithKey(send, key, f, body), 403, "FORBIDDEN");
+        assertError(leader.postWithKey(send, UUID.randomUUID().toString(), l, body), 409, "VERSION_CONFLICT");
+        assertThat(leader.write(team + "/members/" + membershipId(leader, team, 1), "DELETE", l, null)
+                .statusCode()).isEqualTo(204);
+        assertError(friend.write(accept, "POST", f, null), 409, "INVITE_USED");
+
+        for (String reason : List.of("expired", "replaced", "ended")) {
+            assertThat(leader.postWithKey(send, UUID.randomUUID().toString(), l, body).statusCode()).isEqualTo(204);
+            String latest = json.readTree(leader.get(team).body()).get("activeInvitationId").asString();
+            if (reason.equals("expired")) {
+                jdbc.update("UPDATE invitations SET expires_at = '2000-01-01' WHERE id=?", UUID.fromString(latest));
+                assertThat(friend.get(room + "/chat").body()).contains("EXPIRED");
+            } else if (reason.equals("replaced")) {
+                var link = leader.write(team + "/invitations", "POST", l, "{\"replacing\":\"" + latest + "\"}");
+                assertThat(link.statusCode()).isEqualTo(201);
+                assertThat(friend.get(room + "/chat").body()).contains("REVOKED");
+                assertThat(leader.write(team + "/invitations/" + json.readTree(link.body()).get("id").asString(), "DELETE", l, null)
+                        .statusCode()).isEqualTo(204);
+            } else {
+                assertThat(friend.write(room + "?accepted=true", "DELETE", f, null).statusCode()).isEqualTo(204);
+                assertThat(json.readTree(leader.get(team).body()).get("activeInvitationId").isNull()).isTrue();
+            }
+            var refused = friend.write("/api/invitations/" + latest + "/accept", "POST", f, null);
+            if (reason.equals("ended")) assertError(refused, 404, "NOT_FOUND");
+            else assertError(refused, 410, "INVITE_UNAVAILABLE");
+            assertError(friend.get(team), 404, "NOT_FOUND");
+        }
+    }
+
+    @Test
+    void doesNotMistakeAnErasedFriendsPrivateInvitationForAnActiveLink() throws Exception {
+        var leader = signIn("team-invite-erasure-leader", "초대한 팀장");
+        var friend = signIn("team-invite-erasure-member", "삭제할 계정");
+        String l = csrfToken(leader), f = csrfToken(friend), team = createTeamPath(leader, l);
+        UUID account = accountId(friend);
+        assertThat(leader.write("/api/friends", "POST", l, json.writeValueAsString(Map.of("accountId", account)))
+                .statusCode()).isEqualTo(204);
+        String id = json.readTree(friend.get("/api/friends").body()).get("items").get(0).get("id").asString();
+        assertThat(friend.write("/api/friends/" + id + "/accept", "POST", f, null).statusCode()).isEqualTo(204);
+        assertThat(leader.postWithKey(team + "/friend-invitations", UUID.randomUUID().toString(), l,
+                "{\"friendshipId\":\"" + id + "\",\"replacing\":null}").statusCode()).isEqualTo(204);
+        String invite = json.readTree(leader.get(team).body()).get("activeInvitationId").asString();
+        assertThat(invite).isNotBlank();
+        jdbc.update("UPDATE accounts SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", account);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM friend_chat_messages WHERE id = ?",
+                Integer.class, UUID.fromString(invite))).isZero();
+        assertThat(json.readTree(leader.get(team).body()).get("activeInvitationId").isNull()).isTrue();
+        assertThat(leader.write(team + "/invitations", "POST", l, "{\"replacing\":null}").statusCode()).isEqualTo(201);
+    }
+
+    @Test
     void isolatesFriendTeamAndMeetingChatIncludingRevocationAndRetries() throws Exception {
         var a = signIn("spaces-a", "하늘");
         var b = signIn("spaces-b", "한결");

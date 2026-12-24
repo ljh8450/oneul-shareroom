@@ -47,6 +47,7 @@ try {
       if (await guide.isVisible()) assert.equal(await guide.locator('.guide-scroll').evaluate(e => e.scrollWidth <= e.clientWidth), true);
     };
     await tab.goto(origin);
+    await button('거절').click();
     await welcome.waitFor();
     assert.equal(await welcome.locator('p').textContent(), '나의 계획부터 우리의 약속까지 오늘 하루를 함께하는 플래너');
     await snap('first');
@@ -57,6 +58,9 @@ try {
       '팀 운영', 'AI 초안', '알림과 설치', '계정과 내 데이터', '고객센터']) {
       await choose(name);
       await guide.getByRole('heading', { name, exact: true }).waitFor();
+      if (name === '친구 채팅') await guide.getByText('친구에게 응원해요', { exact: true }).waitFor();
+      if (name === '모임 참여') await guide.getByText(/친구 채팅에서 팀 초대장을/).waitFor();
+      if (name === '팀 운영') await guide.getByText(/친구를 고르거나 링크와 QR/).waitFor();
       assert.ok(await guide.getByRole('listitem').count() >= 2);
     }
     assert.equal(await guide.getByText('서비스 운영', { exact: true }).count(), 0);

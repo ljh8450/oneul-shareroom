@@ -4,7 +4,7 @@ import { BrandLogo } from './BrandLogo';
 import { MobileIcon } from './MobileIcon';
 import { FriendsPage } from './features/chat/FriendsPage';
 import { friendsPath } from './teamEntry';
-import { lazy, Suspense, useEffect, useState, type MouseEvent } from 'react';
+import { lazy, Suspense, useContext, useEffect, useState, type MouseEvent } from 'react';
 import type { Account } from './shared/api/session';
 import { DeviceState, useDevicePush } from './features/push/devicePush';
 import { TeamHome, TeamUnavailable } from './features/team/TeamHome';
@@ -23,7 +23,7 @@ import { acceptInvite } from './features/team/teamApi';
 import { TeamApiError, teamErrorMessage } from './shared/api/http';
 import { clearInvite, clearTeamReturn, navigateTo, inboxPath, notificationsPath, operationsPath, personalReminderPath, profilePath, teamPath, workspaceLink } from './teamEntry';
 import type { readTeamEntry } from './teamEntry';
-import { useTeamAction } from './shared/api/useTeamRequests';
+import { useTeamAction, WorkspaceRefresh } from './shared/api/useTeamRequests';
 import './features/team/teams.css';
 import './features/meeting/meetings.css';
 import './features/notice/notices.css';
@@ -95,6 +95,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
   accountDeleted: () => void;
 }) {
   const device = useDevicePush(account.id, active, checkSession);
+  const { navigating } = useContext(WorkspaceRefresh);
   // The workspace is keyed by account. Keep this one return link out of URLs and browser storage.
   const [reminderReturn, setReminderReturn] = useState<string>();
   useEffect(() => {
@@ -118,7 +119,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
   return (
     <div className="team-site" onClick={followWorkspaceLink}>
       {active && <FieldAssistant key={location.pathname} accountId={account.id} />}
-      <header className="team-header">
+      <header className="team-header" inert={!active}>
         <div className="team-header-inner">
           <a className="team-brand" href="/" onClick={() => {
             clearInvite();
@@ -182,7 +183,8 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {entry.kind === 'notifications' && <NotificationSettings device={device} active={active}
               reminderReturn={reminderReturn} checkSession={checkSession} />}
             {entry.kind === 'inbox' && <NoticeInbox accountId={account.id} active={active} checkSession={checkSession} />}
-            {entry.kind === 'friends' && active && <FriendsPage accountId={account.id} checkSession={checkSession} />}
+            {entry.kind === 'friends' && (active || navigating) &&
+              <FriendsPage accountId={account.id} verified={active} checkSession={checkSession} />}
             {entry.kind === 'support' && <SupportPage accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'operations' && <OperationsPage
               key={JSON.stringify([account.id, account.operator, account.aiUsage, account.incidentOperator, account.master])}
