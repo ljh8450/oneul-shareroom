@@ -22,6 +22,67 @@ def check(ok, problem):
         raise AssertionError(problem)
 
 
+def generated_fixture(db):
+    # Use the lab's account and real FK chains. No worker can claim this job.
+    with db.transaction():
+        db.execute("""
+            SET LOCAL search_path=shareroom_pilot;
+            DO $fixture$
+            DECLARE
+                actor uuid := '00000000-0000-4000-8000-000000000001';
+                team uuid := gen_random_uuid();
+                member_id uuid := gen_random_uuid();
+                message_id uuid := gen_random_uuid();
+                meeting uuid := gen_random_uuid();
+                preference uuid := gen_random_uuid();
+                subscription uuid := gen_random_uuid();
+            BEGIN
+                INSERT INTO teams(id,name) VALUES (team,'Synthetic');
+                INSERT INTO memberships(id,team_id,account_id,role,joined_at)
+                    VALUES (member_id,team,actor,'LEADER',now());
+                INSERT INTO team_chat_messages(id,team_id,author_membership_id,body,created_at)
+                    VALUES (message_id,team,member_id,'Synthetic attachment',now());
+                INSERT INTO chat_attachments(file_id,team_message_id,file_name,content_type,payload)
+                    VALUES (gen_random_uuid(),message_id,'자료'||chr(9)||'1.bin',
+                            'application/octet-stream',decode('00090a0d5cff','hex'));
+                INSERT INTO meetings(id,team_id,title,status,starts_at)
+                    VALUES (meeting,team,'Synthetic meeting','SCHEDULED',now()+interval '1 day');
+                INSERT INTO push_subscriptions(id,account_id,endpoint,endpoint_digest,p256dh,auth,
+                                               registered_session_id,revoked_at)
+                    VALUES (subscription,actor,'https://push.invalid/test',
+                            sha256(convert_to('https://push.invalid/test','UTF8')),
+                            'synthetic','synthetic',gen_random_uuid(),now());
+                INSERT INTO reminder_preferences(id,team_id,meeting_id,membership_id,account_id,updated_at)
+                    VALUES (preference,team,meeting,member_id,actor,now());
+                INSERT INTO reminder_jobs(id,preference_id,meeting_id,account_id,schedule_revision,
+                                          subscription_id,due_at,retry_after,status,attempt_count,last_error_code)
+                    VALUES (gen_random_uuid(),preference,meeting,actor,1,subscription,now(),
+                            now()+interval '1 minute','CANCELED',1,'TEST');
+            END
+            $fixture$;
+        """,prepare=False)
+        check(db.execute('SELECT byte_count FROM chat_attachments').fetchall()==[(6,)],'byte_count')
+        check(db.execute('SELECT ready_at=retry_after AND ready_at>due_at FROM reminder_jobs')
+              .fetchall()==[(True,)],'ready_at')
+
+
+def check_generated_copy(db,rows):
+    with cipher_sync.transaction(db,read=True):
+        for name,width in [('chat_attachments',8),('reminder_jobs',15)]:
+            # PostgreSQL COPY table omits stored generated columns, including
+            # the interior ready_at field. A nonempty native row is the oracle.
+            with db.cursor().copy('COPY shareroom_pilot.'+name+' TO STDOUT') as stream:
+                native=b''.join(stream)
+            check(native and native==rows[name] and native.count(b'\t')==width-2,
+                  'generated column COPY '+name)
+            for count in (width-1,width+1):
+                try:
+                    cloud_restore.copy_input(name,b'\t'.join([b'x']*count)+b'\n')
+                except archive.Refused:
+                    continue
+                raise AssertionError('accepted malformed COPY width '+name)
+
+
 def test(binaries, deno, parent):
     with cloud_lab.lab(binaries, parent) as (a, b, cfg):
         print('CLOUD_LAB_READY',flush=True)
@@ -69,6 +130,7 @@ def test(binaries, deno, parent):
                   {n for n in after if after[n]!=before[n]}=={'_head',ai_piece(job)},'AI delta scope')
             return after
 
+        generated_fixture(a)
         # The 448 KiB row has its own bucket. Jobs 3 and 5 share a different
         # bucket, so deleting just one must preserve the other on restore.
         large,removed=UUID(int=9),UUID(int=3)
@@ -107,6 +169,7 @@ def test(binaries, deno, parent):
         before=check_ai_delta(before,large)
         mt,rows=cloud_restore.read_cloud(b,keys,round(mt['at']*1000))
         check(b'b'*(448*1024) in rows['ai_jobs'],'AI large row')
+        check_generated_copy(a,rows)
         print('CLOUD_REPLAY',json.dumps(cloud_lab.replay((mt,rows),binaries,parent)),flush=True)
         check(a.execute('DELETE FROM shareroom_pilot.ai_jobs WHERE id=%s',(removed,)).rowcount==1,
               'AI source delete')
@@ -157,7 +220,7 @@ def test(binaries, deno, parent):
         check(call(12).get('error')=='paused' and stable==state(),'stopped')
         print('CLOUD_SYNC_CHECK',json.dumps(dict(initial=117,unchanged=0,modified=1,deleted=1,seq=13,
               authenticated=True,staleRejected=True,duplicateRejected=True,tamperRejected=True,budgetRejected=True,
-              unchangedWrongKeyRejected=True,copyRoundTrip=True,
+              unchangedWrongKeyRejected=True,copyRoundTrip=True,generatedColumns=2,
               aiPartitions=64,aiSinglePieceUpdate=True,aiSinglePieceDelete=True,
               aiPartitionReplay=True,aiOversizeRejected=True,aiSnapshotPreserved=True,
               disabled=True,schemaDriftRejected=True,productionAcceptance='unassessed')))
