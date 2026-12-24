@@ -27,6 +27,8 @@ def restore(receipt, bundle, identity, binaries, folder):
         with connect() as admin:
             admin.execute('CREATE DATABASE sr_replay')
         with connect('sr_replay') as db:
+            # pg_restore --schema selects schema contents and omits CREATE SCHEMA.
+            db.execute("CREATE SCHEMA shareroom_pilot")
             db.execute(pre, prepare=False)
             sync.replay(db, meta, tables)
             with db.transaction():

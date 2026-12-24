@@ -79,6 +79,7 @@ DOCKERFILE
         --mount "type=bind,source=$PWD/ops/standby/archive.py,target=/lab/ops/standby/archive.py,readonly" \
         --mount "type=bind,source=$PWD/ops/standby/test_cipher_sync.py,target=/lab/ops/standby/test_cipher_sync.py,readonly" \
         --mount "type=bind,source=$PWD/ops/standby/cipher_sync.py,target=/lab/ops/standby/cipher_sync.py,readonly" \
+        --mount "type=bind,source=$PWD/ops/standby/restore_cipher.py,target=/lab/ops/standby/restore_cipher.py,readonly" \
         --mount "type=bind,source=$PWD/ops/standby/sync_lab.py,target=/lab/ops/standby/sync_lab.py,readonly" \
         --mount "type=bind,source=$PWD/ops/standby/switch_trial.py,target=/lab/ops/standby/switch_trial.py,readonly" \
         --mount "type=bind,source=$PWD/ops/standby/stage_snapshot.py,target=/lab/ops/standby/stage_snapshot.py,readonly" \
@@ -515,5 +516,22 @@ SQL
     printf 'CIPHER_STORE_CHECK {"installerRefusals":3,"rollback":true,"adminOnly":true,"rolesNoLogin":true,"upsert":true,"privilegeRefusals":5,"invalidNames":5,"invalidSizes":2,"replayRejected":true,"productionAcceptance":"unassessed"}\n'
     step=cipher-sync
     run_archive timeout 100 python3 -B /lab/ops/standby/test_cipher_sync.py /usr/lib/postgresql/17/bin
+    step=cipher-replay-v48
+    run_archive timeout 100 python3 -I -B - <<'REPLAY'
+import sys, json
+from pathlib import Path
+sys.path.insert(0, '/lab/ops/standby')
+import psycopg, cipher_sync as sync, restore_cipher
+with psycopg.connect(host='/var/run/postgresql', dbname='archive_restore', user='postgres',
+                     autocommit=True) as db, sync.transaction(db, read=True):
+    meta = dict(shape=sync.catalog(db), data=sync.fingerprint(db), seq=sync.sequences(db))
+    tables = {}
+    for name in sync.TABLES:
+        with db.cursor().copy(f'COPY {sync.NS}{name} TO STDOUT') as cp:
+            tables[name] = b''.join(cp)
+report = restore_cipher.restore((meta, tables), Path(Path('verified').read_text()).parent,
+                                Path.cwd() / 'identity', '/usr/lib/postgresql/17/bin', Path.cwd())
+print('CIPHER_REPLAY_CHECK', json.dumps(report))
+REPLAY
     step=cleanup
 ) 2>/dev/null
