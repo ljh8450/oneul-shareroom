@@ -1,0 +1,54 @@
+# PC가 꺼진 동안 보존할 복원 사본
+
+[운영 검증 #226](https://github.com/ljh8450/oneul-shareroom/issues/226) · [구현 #254](https://github.com/ljh8450/oneul-shareroom/issues/254)
+
+A는 읽기 전용 원본이다. 서울 B의 [Cron과 pg_net](https://supabase.com/docs/guides/functions/schedule-functions)이 매분 같은 프로젝트의 Edge Function을 호출한다. 데이터와 신규 키를 다루는 주체는 이 함수 한 개다. B에 다른 함수 배포 권한을 가진 사람도 프로젝트 비밀에 접근할 수 있어 배포자를 제한한다. 운영 트래픽은 계속 A로 보낸다.
+
+```mermaid
+sequenceDiagram
+    participant B as B 예약
+    participant E as B Edge Function
+    participant A as A 읽기 전용
+    participant S as B 암호화 저장소
+    B->>E: 1분마다 단기 서명
+    E->>S: 중복과 예산 검사 후 예약
+    E->>A: 한 시점에 전체 검산
+    A-->>E: 전체 지문과 변경된 표
+    E->>S: 암호문 검산 후 시점과 함께 커밋
+```
+
+## 보호 범위
+
+- [플랫폼 JWT 검사](https://supabase.com/docs/guides/functions/auth)를 이 함수에서만 끈다. 공개 경로로 들어오는 POST는 42초 범위의 HMAC을 검증한 뒤에만 DB에 연결한다. B에서 중복·과거 시각을 거절한다. 큐에는 키와 DB 암호가 남지 않는다. 유효한 요청을 먼저 재전송해도 대상, SQL, 데이터를 지정할 수 없다. 잘못된 호출도 함수 호출량에 영향을 줄 수 있어 외부 호출 급증을 별도로 감시한다.
+- A와 B 모두 TLS 호스트 검증을 켠 세션 풀러를 쓴다. 전용 역할은 연결 1개로 제한한다. 기존 PC의 계정·키·사본, 초기 격리본과 분리한다. A의 V48 영속 표 117개와 시퀀스 13개만 보존한다. 휘발 표 3개는 복원 시 비운다. Supabase Auth와 Storage 객체, 외부 발송 결과는 별도로 대조해야 한다.
+- A의 반복 읽기 트랜잭션에서 행 해시를 정렬해 검산한다. 같은 행이 여러 개 있어도 개수를 반영한다. 무변경이면 지문만 확인하고, 변경 시 해당 표 전체를 복사하므로 행 삭제도 반영한다. 시퀀스는 MVCC 대상에서 빠져 승격 전에 다시 정렬한다. 열 정의와 Flyway 이력 변경 시 중단한다. 트리거·제약 등은 신뢰한 별도 스키마로 복원할 때 확인한다.
+- 각 표는 압축 후 AES-256-GCM으로 암호화한다. 이전 목록과 복원 키에 묶인 HMAC, 각 조각 및 전체 목록의 해시, 만료와 선점 상태를 확인한 뒤 B 트랜잭션 하나로 갱신한다. 전체 사본을 과거 상태로 되돌리는 위험은 별도 보관한 최종 시각과 비교한다. 최신 한 벌만 보관하므로 논리 삭제·오염도 따라간다. 독립 보관하는 일별 백업과 삭제·철회 원장을 유지한다. PC 전원이 꺼진 동안 로컬 백업 작업은 정지한다.
+
+## 설치 순서
+
+1. `bash ops/standby/test-cloud.sh`로 합성 PG17 세 대와 Deno를 검증한다. 컨테이너 실행 중 외부 네트워크는 차단한다. pg_cron, pg_net, Vault는 대역을 사용한다. 실제 함수 기동과 예약 실행은 아래에서 따로 확인한다.
+2. 두 프로젝트·리전·무료 플랜·사용량·잔여 디스크와 기존 객체 이름을 확인한다. 각 SQL은 명시적 트랜잭션에서 실행한다. A의 관리자가 `cloud-reader.sql`, 이관 소유자가 `cloud-reader-grant.sql`, B의 관리자가 `cloud-store.sql`을 실행한다. 예상과 다르면 중단하고 새 역할은 로그인 불가로 유지한다.
+3. 전용 암호 두 개, 암호화 키, 무결성 키, 호출 키를 각각 독립 난수 32바이트의 소문자 16진수로 만든다. 관리 암호와 토큰은 저장하지 않는다. 복원용 키 사본은 B 밖의 보호된 위치에 보관한다. 전용 로그인은 SCRAM으로 설정한다. B의 [함수 비밀](https://supabase.com/docs/guides/functions/secrets) `ONEUL_CLOUD_CONFIG`에는 원본과 대상 참조 a/b, 풀러 ah/bh, 전용 암호 ap/bp, encryption, pin, 검증한 V48 열·이력 지문 shape/history를 JSON으로 둔다. `ONEUL_CLOUD_TICK`과 B Vault의 `oneul_cloud_tick`에는 동일한 전용 호출 키만 넣는다. 비밀은 명령 인자·쿼리 본문·로그에 적지 않는다.
+4. B에서 pg_cron, pg_net, supabase_vault, pgcrypto를 확인한다. 검증한 B 참조만 `PROJECT_REF`에 치환하고 `cloud-cron.sql`과 `cloud-renew.sql`을 한 트랜잭션에서 실행한다. 예약은 꺼진 상태다. B에 `oneul-cloud-sync` 하나만 배포한다. 무서명 401과 상태 불변을 확인한다.
+5. B에서 트랜잭션 범위 설정 `sr.cloud_seconds`와 `sr.cloud_bytes`에 최초 기간과 누적 한도를 넣고 `cloud-arm.sql`을 실행한다. 예시 기간은 86400초, 최초 누적 한도는 64 MiB다. 한 번 `SELECT sr_cloud_clock.dispatch()`를 실행하고 커밋한다. 큐 등록과 HTTP 204만으로 성공 처리하지 않는다. 최신 원본 시각, 표·시퀀스 및 실제 재복원을 확인한다.
+6. 검증 직후 수동으로 한 번 더 호출해 최신 상태를 확인하고 `cloud-start.sql`로 1분 예약을 켠다. 예약 성공과 비용 여유를 확인한 뒤에만 `sr.cloud_daily_bytes`를 24~40 MiB 범위의 바이트 수로 지정해 `cloud-continuous.sql`로 24시간 단위 자동 갱신을 허용한다. 예시 32 MiB는 33554432다. 잔여 한도는 이월하지 않는다. 0은 다음 갱신을 중단한다. 미승인 상태는 자동 만료된다.
+
+## 비용과 중단 조건
+
+분당 1회면 30일 43,200회다. [무료 한도](https://supabase.com/pricing)는 조직 전체의 다른 함수와 전송량을 합쳐 검토한다. [함수 제한](https://supabase.com/docs/guides/functions/limits)과 실제 DB 부하도 확인한다. 최초 예약은 8 MiB, 최초 COPY 상한은 6 MiB다. 이후 호출당 최소 16 KiB, 변경 시 추가로 64 KiB와 COPY량을 계산한다. 변경 시 256 KiB까지 미리 확보하고 성공하면 미사용분을 돌려준다. 무변경만으로 하루 22.5 MiB를 계산하며, 32 MiB씩 31일이면 약 1.04 GB다. 이는 전송 추정치다. 연결·TLS·실패·다른 서비스의 실제 요금과 차이가 있어 대시보드 대조가 필요하다.
+
+큰 첨부가 있는 표 변경, CPU 초과, 무료 프로젝트 일시 중지, 네트워크 오류와 예산 고갈은 5분 초과 원인이 된다. DB를 매분 전체 검산하므로 규모가 커지면 분할 또는 변경 로그 방식으로 재설계한다. 반복 실패 5회에서 발송을 보류한다. B 자체 장애는 외부 감시가 필요하다. 다음 읽기 전용 조회에서 120초 경고, 240초 긴급, 300초 초과 시 목표 이탈로 본다. 시각 누락은 미확인이다. 원본 시각과 이전 사본의 최장 공백을 외부로 기록한다. 예약 실행 이력은 해당 작업에 한해 보존 기간을 정하고 디스크 증가율을 확인한다.
+
+```sql
+SELECT c.outcome,c.last_tick,c.queued,c.last_failure,c.windows,s.runs,s.changed,s.reason,
+       s.failures,s.last_ok,s.expires,s.budget-s.used AS remaining,
+       extract(epoch FROM clock_timestamp()-s.snapshot) AS age_seconds,
+       s.prior_age_ms
+FROM sr_cloud_clock.status c JOIN sr_cloud.state s USING(id);
+```
+
+장애 시 `cloud-stop.sql`로 해당 job만 정지하고 별도 트랜잭션의 `sr.cloud_seconds=0`과 `cloud-arm.sql`로 쓰기를 차단한다. 유출 의심 시 전용 역할의 로그인을 막고 키를 교체한다. 중단 잠금·연속 실패는 자동 해제하지 않는다. 원인과 마지막 정상 시점 확인, 권한 재검토, 복원 검증 후에만 관리자가 다시 허용한다. 기존 사본은 보존한다.
+
+## 인수 기준
+
+`cloud_restore.read_cloud`에 독립 보관한 최소 허용 시각을 밀리초로 전하고 `restore_cipher.restore`에 별도 검증한 일별 백업의 스키마와 함께 넘긴다. 빈 PG17에 복원해 시퀀스, 모든 행, 무결성 제약과 휘발 표를 확인한다. 원격에서 받은 SQL은 실행하지 않는다. 인증된 최신 사본도 바로 앱에 연결할 수 없다. PC 미접속 중 예약을 최소 24시간 관찰하고 각 구간에서 이전 시각과 현재 시각의 최대 공백을 검토한다. 장애 인지, 단일 쓰기 차단, 복원 및 서비스 연결, 로그인·저장·재조회, 철회·삭제 반영과 복귀까지 승인된 훈련에서 확인해야 복구 30분과 유실 5분 목표를 판정한다. 운영 무중단 조건에서는 격리 훈련만 수행한다.
