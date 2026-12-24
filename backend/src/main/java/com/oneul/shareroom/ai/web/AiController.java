@@ -2,6 +2,7 @@ package com.oneul.shareroom.ai.web;
 
 import com.oneul.shareroom.ai.application.AiJobs;
 import com.oneul.shareroom.ai.application.AiSources;
+import com.oneul.shareroom.api.ApiFailure;
 
 import static com.oneul.shareroom.api.ApiRequest.accountId;
 
@@ -9,6 +10,7 @@ import com.oneul.shareroom.auth.AccountOidcUser;
 
 import org.springframework.http.*;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
 
 import tools.jackson.databind.JsonNode;
@@ -119,8 +121,12 @@ class AiController {
     Object consent(
             @AuthenticationPrincipal AccountOidcUser user,
             @PathVariable UUID team,
-            @PathVariable UUID meeting) {
-        return sources.consentStatus(team, meeting, accountId(user));
+            @PathVariable UUID meeting,
+            @RequestParam MultiValueMap<String, String> parameters) {
+        var recording = parameters.get("record");
+        if (recording == null) return sources.consentStatus(team, meeting, accountId(user));
+        if (!recording.equals(List.of("1"))) throw new ApiFailure(ApiFailure.Reason.VALIDATION_FAILED);
+        return sources.recorderStatus(team, meeting, accountId(user));
     }
 
     @PutMapping(CONSENT)

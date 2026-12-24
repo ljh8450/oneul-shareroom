@@ -365,6 +365,227 @@ class OidcSessionIntegrationTest {
         assertThat(deleted.path("result").isNull()).isTrue();assertThat(deleted.path("input").path("text").asString()).isEqualTo("전체유형");
     }
 
+    private static final String RECORDING_ORIGIN = "http://localhost:5174";
+
+    private final class RecordingRoom {
+        final String subject;
+        final Browser leader;
+        final Browser member;
+        final UUID owner;
+        final String csrf;
+        final String memberCsrf;
+        final String team;
+        final String meeting;
+        final String consent;
+        final String watch;
+        final String epoch;
+
+        RecordingRoom(String tag) throws Exception {
+            subject = "watch-" + tag;
+            leader = signIn(subject, "녹음 팀장");
+            member = signIn(subject + "-member", "녹음 참가자");
+            owner = accountId(leader);
+            csrf = csrfToken(leader);
+            memberCsrf = csrfToken(member);
+            team = createTeamPath(leader, csrf);
+            join();
+            meeting = createMeetingPath(leader, csrf, team, UNSCHEDULED_MEETING);
+            consent = meeting + "/recording-consent/me";
+            watch = consent + "/watch";
+            assertThat(agree(leader, csrf, true).path("ready").asBoolean()).isFalse();
+            assertThat(agree(member, memberCsrf, true).path("ready").asBoolean()).isTrue();
+            epoch = readyEpoch(leader);
+        }
+
+        void join() throws Exception {
+            var link = issue(leader, team + "/invitations", csrf);
+            assertThat(member.acceptInvitation(link.token(), memberCsrf).statusCode()).isEqualTo(200);
+        }
+
+        JsonNode agree(Browser browser, String token, boolean allowed) throws Exception {
+            var body = json.createObjectNode().put("policyVersion", "meeting-audio-v1").put("allowed", allowed);
+            var response = browser.write(consent, "PUT", token, body.toString());
+            assertThat(response.statusCode()).isEqualTo(200);
+            return json.readTree(response.body());
+        }
+
+        String readyEpoch(Browser browser) throws Exception {
+            var response = browser.get(consent + "?record=1");
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertPrivateNoStore(response);
+            var status = json.readTree(response.body());
+            assertThat(status.path("ready").asBoolean()).isTrue();
+            assertThat(status.path("epoch").asString()).matches("[a-f0-9]{32}");
+            return status.path("epoch").asString();
+        }
+
+        SocketReader connect(Browser browser, UUID actor) throws Exception {
+            var reader = new SocketReader(browser, watch, RECORDING_ORIGIN);
+            assertThat(reader.next()).isEqualTo("ready:" + actor);
+            return reader;
+        }
+
+        SocketReader connect() throws Exception { return connect(leader, owner); }
+    }
+
+    private void rejectRecordingUpgrade(Browser browser, String path, String origin) {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> {
+            try (var socket = new SocketReader(browser, path, origin)) {
+                throw new AssertionError("Unexpected upgrade");
+            }
+        }).hasCauseInstanceOf(java.net.http.WebSocketHandshakeException.class);
+    }
+
+    @Test
+    void recordingWatchRequiresSameOriginLoginLeadershipAndMatchingMeeting() throws Exception {
+        var room = new RecordingRoom("access");
+        var outsider = signIn("watch-outsider", "다른 팀장");
+        String other = createTeamPath(outsider, csrfToken(outsider));
+        String wrongRoom = other + room.consent.substring(room.team.length());
+        assertError(new Browser().get(room.consent + "?record=1"), 401, "AUTH_REQUIRED");
+        assertError(outsider.get(room.consent + "?record=1"), 404, "NOT_FOUND");
+        assertError(outsider.get(wrongRoom + "?record=1"), 404, "NOT_FOUND");
+        assertError(room.member.get(room.consent + "?record=1"), 404, "NOT_FOUND");
+        assertThat(room.member.get(room.consent).statusCode()).isEqualTo(200);
+        for (String query : List.of("?record=0", "?record=1&record=1")) {
+            assertError(room.leader.get(room.consent + query), 400, "VALIDATION_FAILED");
+        }
+        rejectRecordingUpgrade(new Browser(), room.watch, RECORDING_ORIGIN);
+        rejectRecordingUpgrade(room.member, room.watch, RECORDING_ORIGIN);
+        rejectRecordingUpgrade(outsider, room.watch, RECORDING_ORIGIN);
+        rejectRecordingUpgrade(outsider, wrongRoom + "/watch", RECORDING_ORIGIN);
+        rejectRecordingUpgrade(room.leader, room.watch, "https://wrong.invalid");
+        rejectRecordingUpgrade(room.leader, room.watch + "?record=1", RECORDING_ORIGIN);
+
+        String target = ownMembershipId(room.member, room.team);
+        try (var reader = room.connect()) {
+            assertThat(reader.request("1:" + room.epoch)).isEqualTo("ok:1");
+            assertThat(room.leader.postWithKey(room.team + "/leadership/transfer",
+                    UUID.randomUUID().toString(), room.csrf, transferWrite(target)).statusCode()).isEqualTo(200);
+            Thread.sleep(800); // A normal interval ensures that only revoked access blocks this valid next request.
+            assertThat(reader.request("2:" + room.epoch)).isEqualTo("close:1008");
+        }
+        assertThat(room.leader.get(room.consent).statusCode()).isEqualTo(200);
+        assertError(room.leader.get(room.consent + "?record=1"), 404, "NOT_FOUND");
+        rejectRecordingUpgrade(room.leader, room.watch, RECORDING_ORIGIN);
+        String epoch = room.readyEpoch(room.member);
+        try (var reader = room.connect(room.member, accountId(room.member))) {
+            assertThat(reader.request("1:" + epoch)).isEqualTo("ok:1");
+        }
+    }
+
+    @Test
+    void recordingWatchInvalidatesStaleEpochOnWithdrawalReconsentAndPolicyChange() throws Exception {
+        var room = new RecordingRoom("withdraw");
+        String fresh;
+        try (var withdrawn = room.connect(); var regranted = room.connect()) {
+            assertThat(room.agree(room.member, room.memberCsrf, false).path("ready").asBoolean()).isFalse();
+            assertThat(withdrawn.request("1:" + room.epoch)).isEqualTo("close:1008");
+            room.agree(room.member, room.memberCsrf, true);
+            fresh = room.readyEpoch(room.leader);
+            assertThat(fresh).isNotEqualTo(room.epoch);
+            assertThat(regranted.request("1:" + room.epoch)).isEqualTo("close:1008");
+        }
+        try (var reader = room.connect()) {
+            assertThat(reader.request("1:" + fresh)).isEqualTo("ok:1");
+            assertThat(jdbc.update("""
+                    UPDATE recording_consents SET policy_version='retired'
+                    WHERE meeting_id=? AND membership_id=?
+                    """, pathId(room.meeting), UUID.fromString(ownMembershipId(room.member, room.team)))).isOne();
+            Thread.sleep(800);
+            assertThat(reader.request("2:" + fresh)).isEqualTo("close:1008");
+        }
+    }
+
+    @Test
+    void recordingWatchRechecksRosterAndExactViewerJoinTime() throws Exception {
+        var room = new RecordingRoom("return");
+        String memberPath = room.team + "/members/" + ownMembershipId(room.member, room.team);
+        try (var reader = room.connect()) {
+            assertThat(room.leader.write(memberPath, "DELETE", room.csrf, null).statusCode()).isEqualTo(204);
+            room.join();
+            room.agree(room.member, room.memberCsrf, true);
+            assertThat(room.readyEpoch(room.leader)).isNotEqualTo(room.epoch);
+            assertThat(reader.request("1:" + room.epoch)).isEqualTo("close:1008");
+        }
+        String epoch = room.readyEpoch(room.leader);
+        try (var reader = room.connect()) {
+            // Isolate the captured viewer grant from the roster/consent checks.
+            assertThat(jdbc.update("""
+                    UPDATE memberships SET joined_at=joined_at + interval '1 second'
+                    WHERE team_id=? AND account_id=?
+                    """, pathId(room.team), room.owner)).isOne();
+            assertThat(room.readyEpoch(room.leader)).isEqualTo(epoch);
+            assertThat(reader.request("1:" + epoch)).isEqualTo("close:1008");
+        }
+    }
+
+    @Test
+    void recordingWatchRechecksPrincipalExpiryLogoutAndDeletionLedgerAtEachTick() throws Exception {
+        var room = new RecordingRoom("session");
+        var browser = room.leader;
+        for (String invalidate : List.of(
+                "UPDATE spring_session SET expiry_time=0 WHERE principal_name=?",
+                "UPDATE spring_session SET push_logout_started=true WHERE principal_name=?",
+                "UPDATE spring_session SET principal_name=gen_random_uuid()::text WHERE principal_name=?",
+                """
+                DELETE FROM spring_session_attributes auth USING spring_session s
+                WHERE auth.session_primary_id=s.primary_id AND auth.attribute_name='SPRING_SECURITY_CONTEXT'
+                    AND s.principal_name=?
+                """,
+                "DELETE FROM spring_session WHERE principal_name=?")) {
+            try (var reader = room.connect(browser, room.owner)) {
+                assertThat(jdbc.update(invalidate, room.owner.toString())).isPositive();
+                assertThat(reader.request("1:" + room.epoch)).as(invalidate).isEqualTo("close:1008");
+            }
+            browser = signIn(room.subject, "녹음 팀장");
+        }
+        var deletion = UUID.randomUUID();
+        try (var reader = room.connect(browser, room.owner)) {
+            assertThat(jdbc.update("""
+                    INSERT INTO account_deletion_ledger (account_id, identity_hash, request_id, deleted_at)
+                    SELECT id, account_identity_hash(oidc_issuer, oidc_subject), ?, now()
+                    FROM accounts WHERE id=?
+                    """, deletion, room.owner)).isOne();
+            assertThat(reader.request("1:" + room.epoch)).isEqualTo("close:1008");
+        } finally {
+            // The archive replay test restores all deletion requests, including synthetic team leaders.
+            jdbc.update("DELETE FROM account_deletion_ledger WHERE account_id=? AND request_id=?", room.owner, deletion);
+        }
+    }
+
+    @Test
+    void recordingWatchRejectsMalformedSkippedAndBinaryTicks() throws Exception {
+        var room = new RecordingRoom("format");
+        for (String bad : List.of("0:" + room.epoch, "01:" + room.epoch, "2:" + room.epoch,
+                "1:short", "1:" + "g".repeat(32), "1:" + room.epoch + "\n", "1:" + room.epoch + ":extra")) {
+            try (var reader = room.connect()) {
+                assertThat(reader.request(bad)).as(bad).isEqualTo("close:1008");
+            }
+        }
+        try (var reader = room.connect()) {
+            reader.socket.sendBinary(java.nio.ByteBuffer.wrap(new byte[]{1}), true).get(5, TimeUnit.SECONDS);
+            assertThat(reader.next()).isEqualTo("close:1008");
+        }
+    }
+
+    @Test
+    void recordingWatchBoundsConnectionsAcrossSessionsRejectsFastAndDuplicateTicks() throws Exception {
+        var room = new RecordingRoom("limits");
+        var otherSession = signIn(room.subject, "녹음 팀장");
+        try (var fast = room.connect(); var paced = room.connect();
+             var excess = new SocketReader(otherSession, room.watch, RECORDING_ORIGIN)) {
+            assertThat(excess.next()).isEqualTo("close:1013");
+            assertThat(fast.request("1:" + room.epoch)).isEqualTo("ok:1");
+            assertThat(fast.request("2:" + room.epoch)).isEqualTo("close:1008");
+            assertThat(paced.request("1:" + room.epoch)).isEqualTo("ok:1");
+            Thread.sleep(800);
+            assertThat(paced.request("2:" + room.epoch)).isEqualTo("ok:2");
+            Thread.sleep(800); // A replay must still fail after the rate limit has elapsed.
+            assertThat(paced.request("2:" + room.epoch)).isEqualTo("close:1008");
+        }
+    }
+
     @Test
     void aiMeetingConsentFencesTranscriptionAndPreservesPublishedScope() throws Exception {
         var lead=signIn("ai-lead","팀장");var member=signIn("ai-member","참가자");
@@ -1107,13 +1328,19 @@ class OidcSessionIntegrationTest {
         }
     }
 
-    private final class ChatReader implements java.net.http.WebSocket.Listener, AutoCloseable {
+    private final class ChatReader extends SocketReader {
+        ChatReader(Browser browser, String path, String origin) throws Exception {
+            super(browser, path + "/live", origin);
+        }
+    }
+
+    private class SocketReader implements java.net.http.WebSocket.Listener, AutoCloseable {
         final java.net.http.WebSocket socket;
         final java.util.concurrent.BlockingQueue<String> frames = new java.util.concurrent.LinkedBlockingQueue<>();
         final StringBuilder frame = new StringBuilder();
 
-        ChatReader(Browser browser, String path, String origin) throws Exception {
-            URI url = URI.create(app(path + "/live").toString().replace("http:", "ws:"));
+        SocketReader(Browser browser, String path, String origin) throws Exception {
+            URI url = URI.create(app(path).toString().replace("http:", "ws:"));
             socket = browser.client.newWebSocketBuilder().header("Origin", origin).buildAsync(url, this)
                     .get(10, TimeUnit.SECONDS);
         }
@@ -1131,6 +1358,11 @@ class OidcSessionIntegrationTest {
         @Override public CompletableFuture<?> onClose(java.net.http.WebSocket ws, int status, String reason) {
             frames.add("close:" + status);
             return null;
+        }
+
+        String request(String text) throws Exception {
+            socket.sendText(text, true).get(5, TimeUnit.SECONDS);
+            return next();
         }
 
         String next() throws Exception { return frames.poll(5, TimeUnit.SECONDS); }

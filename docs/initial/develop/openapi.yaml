@@ -6962,12 +6962,24 @@ paths:
       parameters:
         - {"$ref": "#/components/parameters/TeamId"}
         - {"$ref": "#/components/parameters/MeetingId"}
+        - {"$ref": "#/components/parameters/ExpectedAccount"}
+        - name: record
+          in: query
+          required: false
+          description: "마이크 준비 전후와 종료 시 팀장 자격도 확인한다. 1을 한 번만 허용한다."
+          schema: {type: string, enum: ["1"]}
       responses:
         "200":
           description: "내 동의와 녹음 가능 상태"
           content:
             application/json:
               schema: {"$ref": "#/components/schemas/RecordingConsent"}
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
     put:
       tags: ["AI와 입력 원본"]
       summary: "내 회의 녹음·전사 동의"
@@ -7008,6 +7020,33 @@ paths:
       x-priority: "하"
       x-feature-ids: [AI-05]
       x-design-status: "구현 계약"
+  /api/teams/{teamId}/meetings/{meetingId}/recording-consent/me/watch:
+    get:
+      tags: ["AI와 입력 원본"]
+      operationId: watchRecordingConsent
+      summary: "회의 녹음 중 동의 재확인용 WebSocket"
+      description: >-
+        같은 출처에서 로그인한 회차 팀장만 연결할 수 있다. 질의 인자는 허용하지 않는다.
+        ready:<계정 UUID>를 대조한 뒤 매초 1부터 60까지의 순번과 32자리 동의 epoch를
+        콜론으로 구분해 보낸다. 해당 순번의 ok:<순번>만 유효하다. 녹음 파일은 이 연결로 보내지 않는다.
+        권한·동의 변경이나 잘못된 형식은 1008, 연결 초과는 1013으로 닫는다.
+        거부·연결 유실·응답 시간 초과 시 녹음을 폐기한다. 마이크 전후와 종료 확인은 기존 HTTP를 쓴다.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/TeamId"
+        - $ref: "#/components/parameters/MeetingId"
+      responses:
+        "101":
+          description: "WebSocket 전환"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/ai/planner-targets:
     get:
       tags: ["AI와 입력 원본"]
