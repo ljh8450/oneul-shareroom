@@ -66,7 +66,7 @@ def _check_receipt(a, b, keys, version, since):
     return meta, rows
 
 
-def exercise(binaries, deno, parent):
+def exercise(binaries, deno, parent, service=None):
     with cloud_lab.lab(binaries, parent) as (a, b, cfg):
         keys = dict(encryption=secrets.token_hex(32), pin=secrets.token_hex(32))
         with cipher_sync.transaction(a, read=True):
@@ -162,7 +162,7 @@ def exercise(binaries, deno, parent):
                'bucket collision')
         stable, rows, heartbeat = save(changed=0)
         _check(stable['parts'] == after_delete['parts'], 'unchanged')
-        replay = cloud_lab.replay((stable, rows), binaries, parent)
+        replay = cloud_lab.replay((stable, rows), binaries, parent, service=service)
 
         # The two small tables that changed alongside application activity
         # in the operating sample. Check mixed V2/V3 updates in one commit.
@@ -218,9 +218,22 @@ def exercise(binaries, deno, parent):
         empty, rows, cleared = save()
         _check(empty['rows'][TABLE] == [None] * 32 and rows[TABLE] == b'', 'clear all')
         save(changed=0)
+
+        # These narrow rows fit an ordinary copy, but adding two sets of row
+        # hashes during the first conversion would exhaust the reservation.
+        a.execute("""INSERT INTO shareroom_pilot.spring_session
+                     SELECT lpad(to_hex(n),36,'0'), lpad(to_hex(n),36,'0'),
+                            0,0,1800,1800000,NULL FROM generate_series(1,1600) f(n)""")
+        mixed, rows, dense = save()
+        _check('spring_session' not in mixed['rows'] and
+               100*1024 < len(rows['spring_session']) < 262144, 'dense fallback')
+        with cipher_sync.transaction(a, read=True):
+            with a.cursor().copy('COPY shareroom_pilot.spring_session TO STDOUT') as stream:
+                _check(b''.join(stream) == rows['spring_session'], 'dense content')
         means = {key: round(sum(m[key] for m in updates) / len(updates), 2) for key in updates[0]}
         return dict(copyBytes=size, initialRows=225, slots=32, baseline=baseline,
                     promotion=promotion, updates=updates, updateMean=means,
                     maxBucketsTouched=max(touches), insert=inserted, delete=deleted,
                     unchanged=heartbeat, cleared=cleared, sameBucketDelete=True,
-                    concurrent=concurrent, tamperRejected=True, oversizePreserved=True, commits=runs, replay=replay)
+                    concurrent=concurrent, denseFallback=dense, tamperRejected=True,
+                    oversizePreserved=True, commits=runs, replay=replay)

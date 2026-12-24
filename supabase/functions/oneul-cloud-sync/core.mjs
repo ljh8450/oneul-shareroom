@@ -577,7 +577,10 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
       ).join(" UNION ALL ");
       const sizes = await tx.unsafe(estimate);
       insist(sizes.length === chunksToCopy.length, "table");
+      // Process existing V3 patches first. A large packed table can have
+      // a tiny delta, so never reserve its entire source size again.
       let scanned = 0, frames = 0;
+      const candidates = [];
       for (const { idx, n, k, w } of sizes) {
         const chunk = chunksToCopy[idx];
         const count = Number(k);
@@ -585,9 +588,7 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
         // beyond the directory bound, try the original whole-table path
         // under its normal reservation. A failed copy leaves V3 untouched.
         if (
-          state.counter && chunk.table !== "ai_jobs" && count <= 4096 &&
-          (meta.rows?.[chunk.name] ||
-            (packRows && Number(n) >= 65536 && count > 1))
+          meta.rows?.[chunk.name] && count <= 4096
         ) {
           meta.v = 3;
           meta.rows ??= {};
@@ -612,9 +613,45 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
               meta.v = 2;
             }
           }
+          const framing = 1024 + 96 * w + count * (7 + 4 * w);
           scanned += Number(n);
-          frames += 1024 + 96 * w + count * (7 + 4 * w);
+          frames += framing;
+          if (
+            state.counter && packRows && chunk.table !== "ai_jobs" &&
+            Number(n) >= 65536 && count > 1 && count <= 4096
+          ) {
+            candidates.push({ chunk, count, n: Number(n), framing });
+          }
         }
+      }
+      // The first conversion fetches every row. Bound its extra hash
+      // lists, result columns and protocol envelopes across ALL tables
+      // before initiating any optional conversion. A narrow dense table
+      // that fits V2 must not fail just because we tried to partition it.
+      const settled = costs.finish();
+      let spare = cap + overheadLimit - settled.overhead - settled.transferred -
+        scanned - frames;
+      for (const { chunk, count, n, framing } of candidates) {
+        const extra = 2048 + rowGroups * (96 + 64) + count * (45 + 68);
+        if (extra > spare) continue;
+        spare -= extra;
+        scanned -= n;
+        frames -= framing;
+        meta.v = 3;
+        meta.rows ??= {};
+        patches.push(
+          await rowPatch(
+            tx,
+            dest,
+            aes,
+            meta,
+            chunk.name,
+            count,
+            costs,
+            started,
+          ),
+        );
+        chunk.packed = true;
       }
       costs.plan(scanned, frames);
     }
