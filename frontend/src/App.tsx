@@ -20,7 +20,7 @@ const signedOutMessages = {
 };
 
 export function App() {
-  const { state, refresh, signOut, finishSession, workspaceRevision, checkingSession, takeFriends, prepareFriends } = useSession();
+  const { state, refresh, signOut, finishSession, workspaceRevision, checkingSession, takeFriends, prepareFriends, takeToday } = useSession();
   const isBusy = state.kind === 'checking' || state.kind === 'signing-out';
   const active = state.kind === 'signed-in';
   const account = 'account' in state ? state.account : undefined;
@@ -143,6 +143,7 @@ export function App() {
           <WorkspaceRefresh.Provider value={{ workspaceRevision, checkingSession, navigating }}>
             <TeamWorkspace key={account.id} account={account} active={active} entry={entry} checkSession={checkSession}
               friends={friends} loadingFriends={state.kind === 'checking' && !!state.loadingFriends} takeFriends={takeFriends}
+              takeToday={takeToday}
               prepareFriends={prepareFriends}
               logoutFailed={state.kind === 'signed-in' && state.logoutFailed} signOut={() => void leaveAccount()}
               accountDeleted={() => {

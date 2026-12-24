@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.FileBodyCache;
 import com.oneul.shareroom.api.FileDelivery;
 import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.meeting.domain.CatalogPage;
@@ -40,8 +41,11 @@ public class ChatService {
     private final WriteRequests writes;
     private final Clock clock;
     private final ApplicationEventPublisher events;
+    private final FileBodyCache bodies;
 
-    ChatService(JdbcTemplate db, TeamService teams, WriteRequests writes, Clock clock, ApplicationEventPublisher events) {
+    ChatService(JdbcTemplate db, TeamService teams, WriteRequests writes, Clock clock, ApplicationEventPublisher events,
+            FileBodyCache bodies) {
+        this.bodies = bodies;
         this.db = db;
         this.teams = teams;
         this.writes = writes;
@@ -211,7 +215,7 @@ public class ChatService {
                 VALUES (?, ?, ?, ?, ?)
                 RETURNING sequence, COALESCE((SELECT max(sequence) FROM friend_chat_messages WHERE friendship_id = ?), 0), created_at
                 """, (row, n) -> ChatPosted.inserted(row, id, actor, text, file), id, friendship, actor, text, now(), friendship);
-        ChatFile.save(db, ChatFile.Room.FRIEND, id, file);
+        ChatFile.save(db, bodies, ChatFile.Room.FRIEND, id, file);
         events.publishEvent(new ChatPosted(ChatFile.Room.FRIEND, friendship, entry));
         return id;
     }
@@ -226,7 +230,7 @@ public class ChatService {
                 VALUES (?, ?, ?, ?, ?)
                 RETURNING sequence, COALESCE((SELECT max(sequence) FROM team_chat_messages WHERE team_id = ?), 0), created_at
                 """, (row, n) -> ChatPosted.inserted(row, id, actor, text, file), id, team, member, text, now(), team);
-        ChatFile.save(db, ChatFile.Room.TEAM, id, file);
+        ChatFile.save(db, bodies, ChatFile.Room.TEAM, id, file);
         events.publishEvent(new ChatPosted(ChatFile.Room.TEAM, team, entry));
         return id;
     }

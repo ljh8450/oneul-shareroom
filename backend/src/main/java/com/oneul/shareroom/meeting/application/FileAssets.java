@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.FileBodyCache;
 import com.oneul.shareroom.api.FileDelivery;
 import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload;
@@ -32,8 +33,11 @@ public class FileAssets {
     private final MeetingService meetings;
     private final WriteRequests writes;
     private final Clock clock;
+    private final FileBodyCache bodies;
 
-    FileAssets(FileVersionRepository repository, TeamService teams, MeetingService meetings, WriteRequests writes, Clock clock) {
+    FileAssets(FileVersionRepository repository, TeamService teams, MeetingService meetings, WriteRequests writes,
+            Clock clock, FileBodyCache bodies) {
+        this.bodies = bodies;
         this.repository = repository;
         this.teams = teams;
         this.meetings = meetings;
@@ -109,17 +113,19 @@ public class FileAssets {
         file = repository.find(id);
         requireManager(file, actor);
         repository.revoke(file.rootId(), clock.instant());
+        bodies.revoked(file.rootId());
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public FileDelivery.Content content(UUID id, UUID actor, UUID cachedVersion) {
         var file = findReadable(id, actor);
         byte[] bytes = id.equals(cachedVersion) ? null : repository.content(id);
-        return new FileDelivery.Content(id, file.name(), file.contentType(), bytes);
+        return new FileDelivery.Content(id, file.name(), file.contentType(), bytes, file.rootId());
     }
 
     private Stored insert(UUID id, UUID root, UUID parent, int version, UUID owner, UUID teamId, AttachmentUpload request) {
         repository.insert(id, root, parent, version, owner, teamId, request, clock.instant());
+        bodies.uploaded(FileBodyCache.Source.ASSET, id, id, root, request.bytes(), request.checksum());
         if (teamId != null && parent == null) repository.linkVersion(teamId, request.meetingId(), id);
         return repository.find(id);
     }

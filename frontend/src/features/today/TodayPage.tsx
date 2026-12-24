@@ -13,6 +13,7 @@ import { FocusTimer } from './FocusTimer';
 import { WeeklyStats } from './WeeklyStats';
 import { ReflectionPanel } from './ReflectionPanel';
 import { RoutinePanel } from './RoutinePanel';
+import type { TakeToday } from './entry';
 import { TaskShareDialog } from './TaskShareDialog';
 import { teamErrorMessage } from '../../shared/api/http';
 import { meetingPath, navigateTo } from '../../teamEntry';
@@ -64,14 +65,16 @@ function focusTask(id: string) {
   target?.scrollIntoView({ block: 'center' });
 }
 
-export function TodayPage({ accountId, accountToday, active, checkSession, taskId, date }: {
+export function TodayPage({ accountId, accountToday, active, checkSession, taskId, date, takeToday }: {
+  takeToday: TakeToday;
   accountId: string; accountToday: string; active: boolean; checkSession: () => void; taskId: string | null; date: string | null;
 }) {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const singlePanel = useSyncExternalStore(subscribeLayout, () => mobile.matches);
   const calendarFocus = useRef<{ date: string; headingId: string } | null>(null);
   const [aiRevision, setAiRevision] = useState(0);
-  const { query, data, error, visible, trackEditing, more, loadMore } = useTodayPage(date, taskId, active, checkSession, aiRevision);
+  const { query, data, error, visible, trackEditing, more, loadMore } = useTodayPage(
+    date, taskId, active, checkSession, aiRevision, accountId, takeToday);
   const countedVisit = useRef(false);
   useEffect(() => {
     if (!visible || taskId || date || countedVisit.current) return;

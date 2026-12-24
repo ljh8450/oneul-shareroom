@@ -4,6 +4,7 @@ import { readAccount, withTimeout } from '../../shared/api/session';
 import type { Account } from '../../shared/api/session';
 import { friendsPath } from '../../teamEntry';
 import { readFriendEntry, startFriendPress, type FriendList } from '../chat/friendEntry';
+import { isTodayStart, openingDay } from '../today/entry';
 
 type SignedOutReason = 'signed-out' | 'expired' | 'login-failed' | 'account-deleted';
 
@@ -98,7 +99,14 @@ export function useSession() {
     return data?.viewer === id ? data : undefined;
   }, []);
 
-  const refresh = useCallback(async ({ background = false, navigation = false, hasPreview = false } = {}) => {
+  const initialDay = useRef<ReturnType<typeof openingDay> | undefined>(undefined);
+  const takeToday = useCallback((id: string) => {
+    const data = initialDay.current;
+    initialDay.current = undefined;
+    return data?.viewer === id && isTodayStart() && performance.now() < data.until ? data.day : undefined;
+  }, []);
+
+  const refresh = useCallback(async ({ background = false, navigation = false, hasPreview = false, opening = false } = {}) => {
     if (endingSession.current || (background && request.current)) return;
     let combined = !background && !hasPreview && location.pathname === friendsPath;
     const pending = press.current;
@@ -110,6 +118,7 @@ export function useSession() {
     const controller = usePress ? pending.controller : new AbortController();
     request.current = controller;
     initialFriends.current = undefined;
+    initialDay.current = undefined;
     setCheckingSession(background);
     if (!background) {
       setState(previous => ({
@@ -121,6 +130,7 @@ export function useSession() {
     }
     try {
       let friends: FriendList | undefined;
+      let day: ReturnType<typeof openingDay> | undefined;
       const read = () => withTimeout(controller.signal, 20000, async signal => {
         if (combined) {
           const result = prepared;
@@ -136,7 +146,9 @@ export function useSession() {
           // Let the page start its original /friends request alongside /me.
           setState(prev => prev.kind === 'checking' ? { ...prev, loadingFriends: false } : prev);
         }
-        return readAccount(signal);
+        return readAccount(signal, opening && isTodayStart() ? (account, value) => {
+          day = openingDay(account, value);
+        } : undefined);
       });
       // A suspended request can fail while the device is restoring connectivity.
       // Recheck once without caching credentials or restoring an unverified account.
@@ -163,6 +175,7 @@ export function useSession() {
         const logoutFailed = unconfirmedLogout.current === account.id;
         signedIn.current = true;
         initialFriends.current = friends;
+        initialDay.current = day;
         rememberSession(true);
         setState({ kind: 'signed-in', account, logoutFailed });
         if (background) setWorkspaceRevision(value => value + 1);
@@ -190,9 +203,10 @@ export function useSession() {
   }, [cancelPress]);
 
   useEffect(() => {
-    void refresh();
+    void refresh({ opening: true });
     function onVisibilityChange() {
       cancelPress();
+      initialDay.current = undefined;
       if (document.visibilityState === 'visible') void refresh({ background: true });
     }
     function onPageShow(event: PageTransitionEvent) {
@@ -229,6 +243,7 @@ export function useSession() {
     endingSession.current = true;
     cancelPress();
     initialFriends.current = undefined;
+    initialDay.current = undefined;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -255,6 +270,7 @@ export function useSession() {
   function finishSession(reason: SignedOutReason) {
     cancelPress();
     initialFriends.current = undefined;
+    initialDay.current = undefined;
     unconfirmedLogout.current = null;
     request.current?.abort();
     request.current = null;
@@ -265,5 +281,5 @@ export function useSession() {
     notifySessionChange();
   }
 
-  return { state, refresh, signOut, finishSession, workspaceRevision, checkingSession, takeFriends, prepareFriends };
+  return { state, refresh, signOut, finishSession, workspaceRevision, checkingSession, takeFriends, prepareFriends, takeToday };
 }

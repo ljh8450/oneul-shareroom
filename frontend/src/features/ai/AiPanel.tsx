@@ -11,7 +11,7 @@ import { getFeedback } from '../meeting/live/liveMeetingApi';
 import { createAiWriter, exceedsAiLimit, getConsent, getCurrentTarget, getJob, getJobStatus, getJobs, getPlannerTargets, jobsPath, kinds, pollVisible, recordingConsentPath } from './aiApi';
 import type { Consent, Entry, Job, Kind, Source, Target, Value } from './aiApi';
 
-type Props={selectedView:boolean;dataRevision?:number;previousMeetingId?:string|null;date?:string;accountId:string;meetingId?:string;teamId?:string;memberId?:string;leader?:boolean;materials?:Source[];targets?:Target[];onApplied:()=>void};
+type Props={selectedView:boolean;dataRevision?:number;previousMeetingId?:string|null;date?:string;accountId:string;meetingId?:string;teamId?:string;memberId?:string;leader?:boolean;materials?:Source[];targets?:Target[];onApplied:()=>void;openExamples?:()=>void};
 const names:Record<string,string>={TASK:'할 일',EVENT:'일정',ROUTINE:'루틴',REFLECTION:'회고',MEETING_DRAFT:'팀 초안',
   DATE:'날짜',TIME:'시각',ASSIGNEE:'담당',SCOPE:'범위',CONFLICT:'충돌',PENDING:'대기',RUNNING:'처리 중',REVIEW:'검토 가능',FAILED:'처리 실패',CANCELED:'결과 없음'};
 
@@ -69,7 +69,7 @@ function TargetPicker({ items, target, choose }: {
   </fieldset>;
 }
 
-function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId,meetingId,memberId,leader,materials=[],targets=[],onApplied}:Props & {visible:boolean}) {
+function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId,meetingId,memberId,leader,materials=[],targets=[],onApplied,openExamples}:Props & {visible:boolean}) {
   const [page, setPage] = useState<'create'|'history'|'review'|'source'>('create');
   const [request, setRequest] = useState('');
   const [kind,setKind]=useState<Kind>(teamId?'TEAM_AGENDA':'PERSONAL_PLAN');
@@ -212,7 +212,9 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
   function send<T>(url: string, method: string, body?: unknown) {
     return writeRequest<T>(url, method, life.current.signal, body);
   }
-  const transcriptChanged = !!job?.result?.transcriptText && transcript !== job.result.transcriptText;
+  const transcriptChanged = !!job?.result?.transcriptText && transcript.trim() !== job.result.transcriptText.trim();
+  const canRegenerate = !!job && !busy && !!transcript.trim() && !exceedsAiLimit(transcript)
+    && !job.applications.length && !job.input?.deleted;
   const ids=(list:Source[])=>list.filter(s=>sources.includes(s.id)).map(s=>s.id);
   const openJob=async(id:string)=>show(await getJob(id,life.current.signal));
   const jobPath=jobsPath+'/'+job?.id;
@@ -225,6 +227,13 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
   const message = [text.trim(), request.trim() && (text.trim() ? '요청 · ' : '') + request.trim()].filter(Boolean).join('\n\n');
   const targetMissing = !!target && !allTargets.some(t => t.id === target);
   const missing = !message && !audio && !ink && !ids([...decisions,...materials,...files,...feedback]).length;
+  function examples(kind: Kind) {
+    if (!teamId || !openExamples || !['TEAM_AGENDA','TEAM_SLIDES'].includes(kind)) return null;
+    return <div>
+      <button type="button" className="team-secondary" disabled={busy} onClick={openExamples}>AI 없이 회의 준비 문서로 이동</button>
+      <p className="team-meta">‘{kind==='TEAM_AGENDA' ? '회의 문서 만들기' : '발표자료 인터뷰'}’에서 예시 초안을 만들 수 있어요. 이곳의 입력은 옮기지 않아요.</p>
+    </div>;
+  }
   if(accessLost) return <p role="alert">회차 접근 권한을 확인해 주세요.</p>;
   return <div className="ai-workbench">
     <div className="ai-pages" role="group" aria-label="AI 초안 메뉴">
@@ -241,6 +250,7 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
           onClick={()=>{if(k!==kind){setKind(k);setInk(null);setAudio(null);setApproved(false);}}}>{guidance[k][0]}</button>)}
       </div>
       <p className="team-meta">{guidance[kind][1]}</p>
+      {examples(kind)}
     </div>
     {teamId && <fieldset><legend>회의 녹음·전사 동의</legend>
       <p>이 회차의 모든 활성 멤버가 동의하면 팀장이 녹음할 수 있습니다. 외부 AI가 전사하며 원본과 결과는 최대 30일 보관합니다. 철회하면 이 회차의 녹음·전사 작업을 폐기합니다.</p>
@@ -303,12 +313,18 @@ function Workbench({visible,dataRevision,previousMeetingId,date,accountId,teamId
         job.errorCode==='EMPTY_TRANSCRIPT'?'말소리를 확인하지 못했어요. 가까이에서 다시 녹음해 주세요.':
         job.errorCode==='TRANSCRIPT_TOO_LONG'?'받아쓴 글이 12,000자를 넘었어요. 나누어 녹음해 주세요.':
         job.errorCode==='PROVIDER_UNCONFIGURED'?'AI 연결을 확인할 수 없어요. 운영자에게 문의한 뒤 다시 시도해 주세요.':'원본 접근과 공급자 연결 상태를 확인해 주세요.'}</p>
-        <button disabled={busy} onClick={()=>void run(async()=>show(await send<Job>(jobPath+'/retry','POST',{})))}>같은 작업 다시 시도</button></>}
+        <button disabled={busy} onClick={()=>void run(async()=>show(await send<Job>(jobPath+'/retry','POST',{})))}>같은 작업 다시 시도</button>
+        {examples(job.kind)}</>}
       {job.result && <>
         {job.result.transcriptText && <><label>전사 수정 <textarea readOnly={busy || job.applications.length>0 || job.input?.deleted} value={transcript} onChange={e=>setTranscript(e.target.value)}/></label>
           {exceedsAiLimit(transcript) && <p role="alert">전사를 12,000자 이내로 줄여 주세요.</p>}
           {transcriptChanged && <p role="status">아래 제안은 수정 전 전사를 기준으로 만들었어요. 수정한 전사로 다시 제안해 주세요.</p>}
-          <button disabled={busy || !transcript.trim() || exceedsAiLimit(transcript) || job.applications.length>0 || job.input?.deleted} onClick={()=>void run(async()=>show(await send<Job>(jobPath+'/retry','POST',{correctedTranscript:transcript})))}>수정한 전사로 다시 제안</button></>}
+          <button disabled={!transcriptChanged || !canRegenerate} onClick={()=>void run(async()=>show(await send<Job>(jobPath+'/retry','POST',{correctedTranscript:transcript})))}>수정한 전사로 다시 제안</button>
+          {!transcriptChanged && canRegenerate && <details key={job.id}>
+            <summary>같은 전사로 새 제안 받기</summary>
+            <p>현재 제안을 교체하고 AI 사용량을 추가로 써요. 녹음은 다시 보내지 않아요.</p>
+            <button type="button" onClick={()=>void run(async()=>show(await send<Job>(jobPath+'/retry','POST',{correctedTranscript:transcript})))}>전사를 외부 AI에 보내고 새 제안 요청</button>
+          </details>}</>}
         {job.result.clusters.map((c,i)=><p key={i}>{c.label} · {c.feedbackIds.map(id=>feedback.find(f=>f.id===id)?.title??'확인할 수 없는 의견').join(', ')}</p>)}
         {job.result.proposals.map(p=>{
           const value=selected[p.id]??p.after;
