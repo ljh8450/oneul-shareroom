@@ -53,6 +53,31 @@ FROM sr_cloud_clock.status c JOIN sr_cloud.state s USING(id);
 
 장애 시 `cloud-stop.sql`로 해당 job만 정지하고 별도 트랜잭션의 `sr.cloud_seconds=0`과 `cloud-arm.sql`로 쓰기를 차단한다. 유출 의심 시 전용 역할의 로그인을 막고 키를 교체한다. 중단 잠금·연속 실패는 자동 해제하지 않는다. 원인과 마지막 정상 시점 확인, 권한 재검토, 복원 검증 후에만 관리자가 다시 허용한다. 기존 사본은 보존한다.
 
+## 예산 갱신과 72시간 관찰
+
+예약 시작이 확인된 B에서 `cloud-window.sql`을 트랜잭션으로 한 번 적용한다. 설치 시 기존 예약의 이름, 명령, 소유자, 기존 함수 본문 지문을 확인한다. 대상이 다르거나 이미 적용된 경우 중단한다. 설치에 실패하면 트랜잭션 전체를 롤백하고 기존 예약을 확인한다.
+
+변경분 예산 부족이 이미 기록됐거나 실패가 4건 누적된 시점에 최소 호출량과 최대 변경 예약액의 합 1,163,264바이트가 남아 있지 않으면 발송을 보류한다. 승인된 일일 한도가 갱신되면 다시 시도한다. 실제 장애 5회 누적이나 수동 정지 상태는 해제하지 않는다. 보류 중에는 사본이 오래되므로 목표 위반 여부를 확인한다.
+
+서버가 매분 `sr_cloud_clock.samples`에 직전 HTTP 응답과 현재 확인된 저장 시각, 직전 커밋 전 공백, 이번 발송 판단을 남긴다. 원문·헤더·사용자 식별자는 제외한다. UTC 분을 기준으로 4,320칸을 순환해 사용한다. 24시간 창의 각 분에 기록이 있는지와 실제 저장 번호 증가량을 모두 확인한다. 최근 기록이 오래됐거나 관측을 빠뜨린 경우는 인수 보류다. B 자체 장애 감지와 알림 전송에는 외부 관찰자가 필요하다.
+
+```sql
+WITH bounds AS (SELECT date_trunc('minute',clock_timestamp()) AS edge),
+observations AS (
+    SELECT m.* FROM sr_cloud_clock.samples m CROSS JOIN bounds b
+    WHERE checked_at>=b.edge-interval '24 hours' AND checked_at<b.edge
+)
+SELECT count(*) AS minutes_seen, 1440-count(*) AS missing_minutes,
+       min(checked_at) AS first_seen, max(checked_at) AS last_seen,
+       max(greatest(age_ms,prior_age_ms)) AS worst_ms,
+       max(runs)-min(runs) AS commits_between_samples,
+       count(*) FILTER (WHERE outcome<>'queued') AS held_or_failed,
+       count(*) FILTER (WHERE timed_out OR last_http IS DISTINCT FROM 204) AS transport_unknown_or_failed,
+       count(*) FILTER (WHERE level='missing' OR prior_age_ms IS NULL) AS unknown,
+       count(*) FILTER (WHERE level='breach' OR prior_age_ms>300000) AS breaches
+FROM observations;
+```
+
 ## 인수 기준
 
 버전 2의 암호문은 원본 조회 열을 전부 담는다. 서명과 암호문·평문 크기를 먼저 검산한다. V48에서 PostgreSQL이 다시 계산하는 저장 생성 열은 `reminder_jobs.ready_at`과 `chat_attachments.byte_count`다. 두 열만 COPY 입력에서 제외하고 IDENTITY와 다른 열은 유지한다. 생성 열이 있는 행의 열 개수나 줄 끝이 다르면 복원을 중단한다. 재계산 후에는 생성 열까지 포함한 전체 행 지문을 원본과 비교한다. 스키마가 바뀌면 이 위치와 기준 서명을 함께 재검증한다.

@@ -1,5 +1,6 @@
 """Exercise the real clock SQL inside a rollback-only loopback lab. No HTTP."""
 import hmac
+import json
 import os
 from pathlib import Path
 import secrets
@@ -64,6 +65,7 @@ RETURNS void LANGUAGE sql AS $$
     UPDATE cron.job SET active=coalesce($6,cron.job.active) WHERE jobid=$1
 $$;
 CREATE SCHEMA net;
+CREATE TABLE net._http_response(id bigint PRIMARY KEY, status_code integer, timed_out boolean);
 CREATE TABLE net.queue(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     url text, body jsonb, headers jsonb, timeout_milliseconds integer);
 CREATE FUNCTION net.http_post(url text, body jsonb, headers jsonb, timeout_milliseconds integer)
@@ -76,6 +78,116 @@ BEGIN
     RETURN receipt;
 END $$;
 """
+
+
+def _window(db, fixture_state, tick, policy, stop):
+    """Upgrade a running mock job. Leave the existing cron regression untouched."""
+    patch = (ROOT / 'cloud-window.sql').read_text(encoding='utf8')
+
+    def original():
+        return db.execute("""
+            SELECT to_regclass('sr_cloud_clock.samples') IS NULL,
+                   pg_get_functiondef('sr_cloud_clock.dispatch()'::regprocedure)
+        """).fetchone()
+
+    def queue_count():
+        return db.execute("SELECT count(*) FROM net.queue").fetchone()[0]
+
+    def latest():
+        return db.execute("""
+            SELECT level,last_http,timed_out,outcome,consecutive,request_id
+            FROM sr_cloud_clock.samples ORDER BY checked_at DESC LIMIT 1
+        """).fetchone()
+
+    before = original()
+    with db.transaction(force_rollback=True):
+        db.execute(patch, prepare=False)
+        _check(not original()[0], 'window-created')
+    _check(before[0] and original() == before, 'window-rollback')
+    db.execute(patch, prepare=False)
+    try:
+        with db.transaction(force_rollback=True):
+            db.execute(patch, prepare=False)
+    except psycopg.errors.RaiseException:
+        pass
+    else:
+        raise RuntimeError('clock-lab-window-reapply')
+    _check(db.execute("""
+        SELECT NOT has_table_privilege('sr_cloud_writer','sr_cloud_clock.samples','SELECT')
+           AND NOT has_function_privilege('sr_cloud_writer','sr_cloud_clock.dispatch()','EXECUTE')
+    """).fetchone() == (True,), 'window-private')
+
+    # A transport success must not imply that the snapshot is current.
+    previous, = db.execute("SELECT request_id FROM sr_cloud_clock.status").fetchone()
+    db.execute("INSERT INTO net._http_response VALUES (%s,204,false)", (previous,))
+    fixture_state("""
+        budget=used+307200, reason='budget', failures=1, last_nonce=last_nonce-60,
+        snapshot=clock_timestamp()-interval '310 seconds', prior_age_ms=45000
+    """)
+    pending = db.execute("SELECT * FROM sr_cloud.state").fetchone()
+    queued = queue_count()
+    for _ in range(5):
+        tick('budget')
+        _check(latest() == ('breach', 204, False, 'budget', 1, previous), 'window-stale')
+    _check(queue_count() == queued and db.execute("SELECT * FROM sr_cloud.state").fetchone()
+           == pending, 'window-held')
+    # The five fast ticks may straddle a minute boundary.
+    _check(db.execute("""
+        SELECT count(*)=count(DISTINCT date_trunc('minute',checked_at))
+           AND bool_and(minute_slot BETWEEN 0 AND 4319 AND runs=2 AND age_ms>=310000
+                        AND prior_age_ms=45000 AND snapshot IS NOT NULL)
+        FROM sr_cloud_clock.samples
+    """).fetchone() == (True,), 'window-rotation')
+
+    for setting, expected in [
+        ("reason='transport', failures=4, budget=used+1163263", 'budget'),
+        ("reason='budget', failures=4, budget=used+1163264", 'queued'),
+        ("reason='transport', failures=5, budget=used+1163264", 'paused'),
+        ("reason='budget', failures=5", 'paused'),
+    ]:
+        with db.transaction(force_rollback=True):
+            fixture_state(setting)
+            tick(expected)
+            _check(queue_count() == queued + int(expected == 'queued'), 'window-threshold')
+
+    for snapshot, level, http, timeout in [
+        ("clock_timestamp()", 'ok', 503, False),
+        ("clock_timestamp()-interval '150 seconds'", 'warning', None, True),
+        ("clock_timestamp()-interval '250 seconds'", 'urgent', 204, False),
+        ("NULL", 'missing', None, True),
+    ]:
+        with db.transaction(force_rollback=True):
+            db.execute("UPDATE net._http_response SET status_code=%s,timed_out=%s", (http, timeout))
+            fixture_state("snapshot=" + snapshot)
+            tick('budget')
+            _check(latest() == (level, http, timeout, 'budget', 1, previous), 'window-observation')
+    with db.transaction(force_rollback=True):
+        db.execute("SET LOCAL sr.cloud_daily_bytes='0'")
+        db.execute(policy, prepare=False)
+        fixture_state('expires=now()')
+        tick('expired')
+        _check(queue_count() == queued, 'window-expired')
+
+    # Let dispatch itself renew the expired allowance. No operator changes
+    # the prior budget failure or clears the worker's consecutive counter.
+    db.execute("UPDATE sr_cloud_clock.status SET renew_at=clock_timestamp()-interval '1 second'")
+    fixture_state('expires=(SELECT renew_at FROM sr_cloud_clock.status)')
+    tick('queued')
+    _check(queue_count() == queued + 1 and db.execute("""
+        SELECT c.windows=1 AND s.expires=c.renew_at AND s.expires>clock_timestamp()
+           AND s.budget-s.used=33554432 AND s.used=8388608 AND s.failures=1 AND s.reason='budget'
+           AND c.request_id<>%s AND NOT pg_has_role('sr_cloud_owner','SET')
+           AND NOT pg_has_role('sr_cloud_owner','USAGE')
+        FROM sr_cloud.state s JOIN sr_cloud_clock.status c USING(id)
+    """, (previous,)).fetchone() == (True,), 'window-resume')
+    _check(latest() == ('breach', 204, False, 'queued', 1, previous), 'window-previous-response')
+    db.execute(stop, prepare=False)
+    frozen = db.execute("SELECT * FROM sr_cloud_clock.samples ORDER BY minute_slot").fetchall()
+    tick('stopped')
+    _check(queue_count() == queued + 1 and frozen ==
+           db.execute("SELECT * FROM sr_cloud_clock.samples ORDER BY minute_slot").fetchall(), 'window-stop')
+    return dict(rollback=True, reapplyRejected=True, private=True, heldTicks=5, thresholds=4,
+                levels=5, priorHttp=True, rotation=True, expired=True, dailyRecovery=True, stopped=True)
 
 
 def test(b_admin):
@@ -197,6 +309,8 @@ def test(b_admin):
             refused(policy)
             fixture_state('runs=2')
             db.execute(policy, prepare=False)
+            with db.transaction(force_rollback=True):
+                window = _window(db, fixture_state, tick, policy, stop)
             db.execute("UPDATE sr_cloud_clock.status SET renew_at=clock_timestamp()-interval '1 second'")
             fixture_state('expires=(SELECT renew_at FROM sr_cloud_clock.status),budget=used,last_nonce=last_nonce-60')
             db.execute("SELECT sr_cloud_clock.renew()")
@@ -221,6 +335,7 @@ def test(b_admin):
         _check(db.execute("SELECT count(*) FROM net.queue").fetchone() == (1,), 'stopped-queue')
     _check(db.execute("SELECT current_user='postgres' AND to_regnamespace('sr_cloud_clock') IS NULL")
            .fetchone() == (True,), 'rollback')
+    print('CLOUD_WINDOW_CHECK', json.dumps(window), flush=True)
     return dict(realPgcrypto=real, signedRequest=True, refusals=refusals, gates=len(gates), private=True,
                 chargeBoundaries=2, queueFailure=True, heartbeatUnchanged=True,
                 gatedStart=True, dailyRenewal=True, scopedStop=True, rollback=True)
