@@ -60,7 +60,21 @@ try {
   } catch (e) {
     eq(e.message, "endpoint");
   }
-  const { runs, changed } = await capture(a, b, stamp, obj.keys);
+  // Keep the actual DB gate. Simulate an old reservation surviving renewal by
+  // substituting the previous window in the returned client-side receipt.
+  const destination = obj.previousWindow
+    ? {
+      unsafe: (...args) => b.unsafe(...args),
+      async begin(fn) {
+        const result = await b.begin(fn);
+        if (Object.hasOwn(result, "charge")) {
+          result.term = "1";
+        }
+        return result;
+      },
+    }
+    : b;
+  const { runs, changed } = await capture(a, destination, stamp, obj.keys);
   console.log(JSON.stringify({ runs: Number(runs), changed }));
 } catch (e) {
   const allowed = [
