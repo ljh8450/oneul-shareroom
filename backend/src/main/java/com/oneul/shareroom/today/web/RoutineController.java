@@ -2,6 +2,7 @@ package com.oneul.shareroom.today.web;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -11,6 +12,7 @@ import com.oneul.shareroom.today.application.Reflections;
 import com.oneul.shareroom.today.application.Routines;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -19,6 +21,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
@@ -98,8 +101,14 @@ class RoutineController {
     }
 
     @GetMapping("/days/{day}/routine")
-    ResponseEntity<Routines.Day> routine(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String day) {
-        return response(OK).body(routines.day(accountId(user), date(day)));
+    ResponseEntity<?> routine(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String day,
+            @RequestParam MultiValueMap<String, String> parameters) {
+        var owner = accountId(user);
+        var requested = date(day);
+        var include = parameters.get("includeTemplates");
+        if (include == null) return response(OK).body(routines.day(owner, requested));
+        if (!include.equals(List.of("1"))) throw new ApiFailure(VALIDATION_FAILED);
+        return response(OK).body(routines.dayWithTemplates(owner, requested));
     }
 
     @PutMapping("/days/{day}/routine")

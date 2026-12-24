@@ -2597,6 +2597,8 @@ paths:
       tags: ["오늘"]
       summary: "내 루틴 템플릿·기본값 조회"
       operationId: listRoutineTemplates
+      parameters:
+        - $ref: "#/components/parameters/ExpectedAccount"
       x-access: "본인 또는 현재 세션"
       responses:
         "200":
@@ -2830,14 +2832,22 @@ paths:
       operationId: getRoutineDay
       parameters:
         - $ref: "#/components/parameters/Date"
+        - $ref: "#/components/parameters/ExpectedAccount"
+        - name: includeTemplates
+          in: query
+          required: false
+          description: "1을 한 번 지정하면 본인의 루틴 양식 목록도 같은 시점 기준으로 조회한다. 생략하면 기존 날짜별 루틴만 반환한다."
+          schema: { type: string, enum: ["1"] }
       x-access: "본인 또는 현재 세션"
       responses:
         "200":
-          description: "조회 결과"
+          description: "includeTemplates=1이면 templates 배열이 포함되며 양식이 없으면 빈 배열이다. 조회로 기본 루틴을 생성하지 않는다."
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RoutineDay"
+                oneOf:
+                  - $ref: "#/components/schemas/RoutineDay"
+                  - $ref: "#/components/schemas/RoutineDayWithTemplates"
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -8019,6 +8029,12 @@ components:
       schema:
         type: string
         format: uuid
+    ExpectedAccount:
+      name: X-Expected-Account
+      in: header
+      required: false
+      description: "화면을 연 계정과 세션의 계정이 다르면 401로 거절한다. 조회 대상은 항상 인증된 세션에서 결정한다."
+      schema: { type: string, format: uuid }
     Date:
       name: date
       in: path
@@ -9527,6 +9543,19 @@ components:
           items:
             $ref: "#/components/schemas/RoutineEntry"
           maxItems: 40
+    RoutineDayWithTemplates:
+      type: object
+      additionalProperties: false
+      required: [date, templateId, entries, templates]
+      properties:
+        date:
+          $ref: "#/components/schemas/RoutineDay/properties/date"
+        templateId:
+          $ref: "#/components/schemas/RoutineDay/properties/templateId"
+        entries:
+          $ref: "#/components/schemas/RoutineDay/properties/entries"
+        templates:
+          $ref: "#/components/schemas/RoutineTemplateList/properties/items"
     RoutineEntryWrite:
       type: object
       additionalProperties: false

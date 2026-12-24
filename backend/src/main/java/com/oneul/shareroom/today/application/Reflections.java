@@ -44,8 +44,8 @@ public class Reflections {
     public View view(UUID owner, LocalDate date) {
         var saved = find(owner, date);
         var moved = saved == null ? new HashSet<UUID>() : new HashSet<>(saved.movedTaskIds());
-        var candidates = today.day(owner, date).tasks().stream()
-                .filter(task -> task.completedAt() == null && !moved.contains(task.id())).toList();
+        var candidates = today.openPlannedTasks(owner, date).stream()
+                .filter(task -> !moved.contains(task.id())).toList();
         return new View(saved, candidates);
     }
 
@@ -99,7 +99,7 @@ public class Reflections {
         return get(owner, date);
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    // The entire week is read by one statement, including the routine selection.
     public Week week(UUID owner, LocalDate date) {
         LocalDate start = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         LocalDate end = start.plusDays(7);

@@ -4501,6 +4501,60 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void readsDayAndTemplatesInOnePrivateRoutineResponse() throws Exception {
+        String day = "/api/planner/days/2028-02-29/routine";
+        String combined = day + "?includeTemplates=1";
+        String templates = "/api/planner/routine-templates";
+        assertError(new Browser().get(combined), 401, "AUTH_REQUIRED");
+        var owner = signIn("routine-combined", "루틴 소유자");
+        var other = signIn("routine-combined-other", "다른 계정");
+        String csrf = csrfToken(owner);
+        when(clock.instant()).thenReturn(Instant.parse("2028-02-28T15:00:00Z"));
+        assertError(owner.get(combined.replace("2028-02-29", "2027-02-29")), 400, "VALIDATION_FAILED");
+        for (String value : List.of("", "true", "1&includeTemplates=1")) {
+            assertError(owner.get(day + "?includeTemplates=" + value), 400, "VALIDATION_FAILED");
+        }
+
+        var example = (ObjectNode) json.readTree("""
+                {"title":"기본 양식","items":[
+                  {"id":null,"title":"개인 독서","repeat":"DAILY","startsLocalTime":"09:00","quantity":"10쪽"}]}
+                """);
+        var base = postPlanner(owner, csrf, templates, example);
+        postPlanner(owner, csrf, templates, example.deepCopy().put("title", "다른 양식"));
+        var selection = json.createObjectNode().set("templateId", base.get("id")).toString();
+        assertThat(owner.write("/api/planner/routine-default", "PUT", csrf, selection).statusCode()).isEqualTo(200);
+
+        var unprepared = json.readTree(owner.get(combined).body());
+        assertThat(unprepared.path("date").asString()).isEqualTo("2028-02-29");
+        assertThat(unprepared.path("templateId").isNull()).isTrue();
+        assertThat(unprepared.path("templates")).hasSize(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM routine_days WHERE owner_id = ?",
+                Long.class, accountId(owner))).isZero();
+        var prepared = owner.write(day, "PUT", csrf, "{\"templateId\":null}");
+        assertThat(prepared.statusCode()).isEqualTo(200);
+        var response = owner.get(combined);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(response);
+        var result = (ObjectNode) json.readTree(response.body());
+        assertThat(result.path("templateId")).isEqualTo(base.get("id"));
+        assertThat(result.path("entries")).hasSize(1);
+        assertThat(result.path("templates").isArray()).isTrue();
+        assertThat(result.path("templates")).isEqualTo(json.readTree(owner.get(templates).body()).path("items"));
+        result.remove("templates");
+        assertThat(result).isEqualTo(json.readTree(owner.get(day).body()));
+        assertThat(result).isEqualTo(json.readTree(prepared.body()));
+
+        var hidden = other.get(combined);
+        assertThat(hidden.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(hidden.body())).isEqualTo(json.readTree("""
+                {"date":"2028-02-29","templateId":null,"entries":[],"templates":[]}
+                """));
+        assertError(other.client.send(HttpRequest.newBuilder(app(combined))
+                .header("X-Expected-Account", accountId(owner).toString()).build(),
+                HttpResponse.BodyHandlers.ofString()), 401, "AUTH_REQUIRED");
+    }
+
+    @Test
     void keepsEachRoutineDayAndTemplateIndependentAcrossSessions() throws Exception {
         var owner = signIn("routine-owner", "루틴 계정");
         var second = signIn("routine-owner", "루틴 계정");
@@ -4535,6 +4589,9 @@ class OidcSessionIntegrationTest {
         assertError(second.write(entry, "PATCH", secondCsrf, update), 409, "VERSION_CONFLICT");
         assertThat(owner.write(friday, "PUT", csrf, useAlternate).statusCode()).isEqualTo(200);
         var restored = json.readTree(owner.write(friday, "PUT", csrf, useBase).body());
+        var panel = (ObjectNode) json.readTree(second.get(friday + "?includeTemplates=1").body());
+        panel.remove("templates");
+        assertThat(panel).isEqualTo(restored);
         var existing = restored.get("entries").get(1);
         assertThat(existing.get("id")).isEqualTo(daily.get("id"));
         assertThat(existing.get("status").asString()).isEqualTo("DONE");
@@ -4553,6 +4610,9 @@ class OidcSessionIntegrationTest {
         assertThat(next.get("progressMemo").isNull()).isTrue();
         assertThat(next.get("recentDate").asString()).isEqualTo("2030-06-14");
         assertThat(next.get("recentMemo").asString()).isEqualTo("14쪽부터");
+        var withHistory = (ObjectNode) json.readTree(owner.get("/api/planner/days/2030-06-15/routine?includeTemplates=1").body());
+        withHistory.remove("templates");
+        assertThat(withHistory).isEqualTo(weekend);
         assertError(owner.write(entry, "PATCH", csrf, "{\"status\":\"DONE\",\"expectedVersion\":3}"), 400, "VALIDATION_FAILED");
     }
 

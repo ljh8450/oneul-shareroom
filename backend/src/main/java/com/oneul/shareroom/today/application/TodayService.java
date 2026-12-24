@@ -67,6 +67,10 @@ public class TodayService {
         return readDay(ownerId, date, false, pagedUnplanned);
     }
 
+    List<PersonalTask> openPlannedTasks(UUID ownerId, LocalDate date) {
+        return repository.openPlannedTasks(ownerId, date);
+    }
+
     @Transactional(readOnly = true)
     public List<CalendarDay> month(UUID ownerId, LocalDate firstDay) {
         return repository.month(ownerId, firstDay);

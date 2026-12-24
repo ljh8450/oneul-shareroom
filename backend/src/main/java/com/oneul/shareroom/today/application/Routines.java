@@ -130,6 +130,49 @@ public class Routines {
         return day(owner, date, selection(owner, date));
     }
 
+    // A single statement snapshot keeps the day's selection and both lists coherent.
+    // Return each template once, even if it has many entries or no entry on this date.
+    public DayWithTemplates dayWithTemplates(UUID owner, LocalDate date) {
+        return jdbc.query("""
+                WITH choices AS (
+                    SELECT t.id, t.title, t.version, t.items, d.template_id IS NOT NULL AS is_default,
+                           r.template_id IS NOT NULL AS selected
+                    FROM routine_templates t
+                    LEFT JOIN routine_defaults d ON d.owner_id = t.owner_id AND d.template_id = t.id
+                    LEFT JOIN routine_days r ON r.owner_id = t.owner_id AND r.template_id = t.id AND r.routine_date = ?
+                    WHERE t.owner_id = ?
+                ), daily AS (
+                    %s
+                    WHERE e.owner_id = ? AND e.routine_date = ? AND e.template_id = (SELECT id FROM choices WHERE selected)
+                ), panel AS (
+                    SELECT 0 AS section, id, title, version, items, is_default, selected,
+                           NULL::uuid AS routine_item_id, NULL AS status, NULL::integer AS position,
+                           NULL AS quantity, NULL AS progress_memo, NULL::date AS recent_date,
+                           NULL AS recent_memo, NULL::time AS starts_local_time
+                    FROM choices
+                    UNION ALL
+                    SELECT 1, id, title, version, NULL, NULL, NULL, routine_item_id, status, position, quantity,
+                           progress_memo, recent_date, recent_memo, starts_local_time
+                    FROM daily
+                )
+                SELECT * FROM panel ORDER BY section, position, CASE WHEN section = 0 THEN title END, id
+                """.formatted(SELECT_ENTRY), rows -> {
+            UUID selected = null;
+            var choices = new ArrayList<Template>();
+            var entries = new ArrayList<Entry>();
+            while (rows.next()) {
+                if (rows.getInt("section") == 0) {
+                    var item = template(rows, choices.size());
+                    choices.add(item);
+                    if (rows.getBoolean("selected")) selected = item.id();
+                } else {
+                    entries.add(entry(rows, entries.size()));
+                }
+            }
+            return new DayWithTemplates(date, selected, entries, choices);
+        }, date, owner, owner, date);
+    }
+
     private static final String START_REMINDER = """
             INSERT INTO personal_reminders(owner_id,target_type,target_id,enabled,lead)
             VALUES(?,'ROUTINE_ENTRY',?,true,interval '0 seconds')
@@ -292,6 +335,7 @@ public class Routines {
     public record Created(Template template, boolean created) {}
     public record Selection(UUID templateId) {}
     public record Day(LocalDate date, UUID templateId, List<Entry> entries) {}
+    public record DayWithTemplates(LocalDate date, UUID templateId, List<Entry> entries, List<Template> templates) {}
     public record Entry(UUID id, UUID routineItemId, String title, Status status, int position, String quantity,
                  String progressMemo, LocalDate recentDate, String recentMemo, int version, String startsLocalTime) {}
     public record Change(int version, String title, Status status, Integer position, boolean hasQuantity, String quantity, boolean hasMemo, String memo) {}

@@ -24,8 +24,22 @@ async function save<T>(path: string, method: string, body: unknown, owner: strin
     headers: key ? { 'Idempotency-Key': key } : undefined })).json();
 }
 
-export const getTemplates = (signal: AbortSignal) => readTeamJson<{ items: RoutineTemplate[] }>(planner + '/routine-templates', signal);
-export const getRoutine = (date: string, signal: AbortSignal) => readTeamJson<RoutineDay>(days(date) + '/routine', signal);
+const getTemplates = (signal: AbortSignal, owner: string) =>
+  readTeamJson<{ items: RoutineTemplate[] }>(planner + '/routine-templates', signal, owner);
+
+export async function getRoutineWithTemplates(date: string, owner: string, signal: AbortSignal) {
+  const response = await readTeamJson<RoutineDay & { templates?: RoutineTemplate[] }>(
+    days(date) + '/routine?includeTemplates=1', signal, owner);
+  if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+  if (response.date !== date || !Array.isArray(response.entries)) throw new Error('Invalid routine day');
+  // Only a successful older day response omits this field. An empty array is
+  // complete, and a malformed or failed response never triggers another read.
+  const { templates, ...day } = response;
+  const items = Object.hasOwn(response, 'templates') ? templates : (await getTemplates(signal, owner)).items;
+  if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+  if (!Array.isArray(items)) throw new Error('Invalid routine templates');
+  return { day, templates: items };
+}
 export const getReflection = (date: string, signal: AbortSignal) => readTeamJson<ReflectionView>(reflectionPath(date) + '/candidates', signal);
 export const getWeek = (date: string, signal: AbortSignal) => readTeamJson<Week>(planner + '/weeks/' + date, signal);
 export const createTemplate = (owner: string, title: string, items: RoutineItem[], key: string, signal: AbortSignal) =>
