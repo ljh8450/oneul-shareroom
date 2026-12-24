@@ -4,16 +4,16 @@ import type { useTeamQuery } from './useTeamRequests';
 import { TeamApiError } from './http';
 
 const delays = {
-  friends: [12_000, 60_000],
-  badge: [60_000, 180_000],
-  interactions: [20_000, 60_000],
-  liveStages: [10_000, 60_000],
+  friends: [12_000, 300_000],
+  badge: [60_000, 300_000],
+  interactions: [20_000, 120_000],
+  liveStages: [10_000, 120_000],
 } as const;
 
 type Query<T> = Pick<ReturnType<typeof useTeamQuery<T>>, 'checking' | 'result'>;
 
 // One timer per completed read. Only repeated, successful JSON responses
-// slow down. Pushes, manual refreshes and workspace revalidation stay immediate.
+// slow down. Manual refreshes and workspace revalidation stay immediate.
 export function useQuietPoll<T>(surface: keyof typeof delays, active: boolean,
     { checking, result }: Query<T>, refresh: Dispatch<SetStateAction<number>>, urgent = false) {
   const previous = useRef<{ result: Query<T>['result']; delay: number } | null>(null);
@@ -32,7 +32,10 @@ export function useQuietPoll<T>(surface: keyof typeof delays, active: boolean,
     previous.current = { result, delay };
     const retry = failure instanceof TeamApiError ? failure.retrySeconds ?? 0 : 0;
     const poll = () => { if (!document.hidden) refresh(n => n + 1); };
-    const timer = window.setTimeout(poll, Math.min(2_147_483_647, Math.max(delay, retry * 1000)));
+    // Desynchronise background timers after a shared login or tab restore. Never shorten
+    // Retry-After, delay a manual read or change the fast path for an active presentation.
+    const early = !failure && !urgent ? Math.floor(Math.random() * 1000) : 0;
+    const timer = window.setTimeout(poll, Math.min(2_147_483_647, Math.max(delay - early, retry * 1000)));
     // Returning to a visible tab already rechecks the account, then reloads
     // this query via WorkspaceRefresh. Avoid racing that check with another GET.
     if (failure && !retry) window.addEventListener('online', poll, { once: true });

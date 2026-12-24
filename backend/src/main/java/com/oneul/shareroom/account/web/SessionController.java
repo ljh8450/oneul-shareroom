@@ -105,8 +105,8 @@ class SessionController {
     }
 
     @GetMapping("/csrf")
-    ResponseEntity<Csrf> csrf(CsrfToken token) {
-        return privateData(new Csrf(token.getHeaderName(), token.getToken()));
+    ResponseEntity<Csrf> csrf(CsrfToken token, @AuthenticationPrincipal AccountOidcUser user) {
+        return privateData(new Csrf(token.getHeaderName(), token.getToken(), ApiRequest.accountId(user)));
     }
 
     @PostMapping("/logout")
@@ -128,6 +128,6 @@ class SessionController {
 
     private record FriendEntry(Me account, UUID viewer, List<ChatService.Friend> items) {}
 
-    private record Csrf(String headerName, String token) {
+    private record Csrf(String headerName, String token, UUID viewer) {
     }
 }

@@ -122,11 +122,11 @@ class LiveMeetingController {
     }
 
     @GetMapping(ROOM + "/chat")
-    ResponseEntity<CatalogPage<MeetingConversation.Chat>> chat(@AuthenticationPrincipal AccountOidcUser user,
+    ResponseEntity<MeetingConversation.ChatHistory> chat(@AuthenticationPrincipal AccountOidcUser user,
             @PathVariable String teamId, @PathVariable String meetingId, @RequestParam(required = false) String cursor,
-            @RequestParam(defaultValue = "20") String limit) {
+            @RequestParam(required = false) String after, @RequestParam(defaultValue = "20") String limit) {
         return privateResponse(HttpStatus.OK, conversation.listChat(parseUuid(teamId), parseUuid(meetingId), accountId(user),
-                LiveMeetingWrite.before(cursor), CatalogPage.limit(limit)));
+                LiveMeetingWrite.before(cursor), LiveMeetingWrite.after(after), CatalogPage.limit(limit)));
     }
 
     @PostMapping(ROOM + "/chat")

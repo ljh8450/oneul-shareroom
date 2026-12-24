@@ -1,17 +1,19 @@
 import { MobileHelp } from '../../push/MobileHelp';
 import { createPortal } from 'react-dom';
 import { ChatDock, ChatThread } from '../../chat/Chat';
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { roomHistory } from '../../chat/roomHistory';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { CatalogMore, CatalogStatus } from '../AttachmentPanel';
 import { useCatalog } from '../../../shared/api/useCatalog';
+import type { CatalogPage } from '../../../shared/api/useCatalog';
 import { useQuietPoll } from '../../../shared/api/useQuietPoll';
 import { withTimeout } from '../../../shared/api/session';
 import { useTeamAction, useTeamQuery } from '../../../shared/api/useTeamRequests';
 import { RequestError } from '../../../shared/ui/RequestError';
-import { chatPath, eventPath, getAgenda, getChat, getChatSource, getDecks, getStage, getTodayStages, setChatSource, setStage } from './liveMeetingApi';
-import type { Deck, Stage, StageMode } from './liveMeetingApi';
-import { TeamApiError } from '../../../shared/api/http';
+import { chatPath, eventPath, getAgenda, getChatSource, getDecks, getStage, getTodayStages, setChatSource, setStage } from './liveMeetingApi';
+import type { Chat, Deck, Stage, StageMode } from './liveMeetingApi';
+import { readTeamJson, TeamApiError } from '../../../shared/api/http';
 import type { TeamMember } from '../../team/teamApi';
 import { meetingPath } from '../../../teamEntry';
 import type { Material, Meeting } from '../meetingApi';
@@ -52,6 +54,10 @@ export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meet
 }) {
   const { teamId, meetingId, checkSession, verified } = access;
   const [revision, setRevision] = useState(0);
+  const [chatRevision, setChatRevision] = useState(0);
+  const refreshChat = useEffectEvent(() => {
+    if (chatOpen) setChatRevision(value => value + 1);
+  });
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'retrying' | 'denied'>('connecting');
   const recheckRef = useRef(recheck);
   useEffect(() => { recheckRef.current = recheck; }, [recheck]);
@@ -67,12 +73,27 @@ export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meet
     let refreshTimer: number | undefined;
     let retryTimer: number | undefined;
     let revoked = false;
-    function refresh() {
+    let fullRefresh = false;
+    function schedule() {
       if (refreshTimer !== undefined) return;
       refreshTimer = window.setTimeout(() => {
         refreshTimer = undefined;
-        setRevision(value => value + 1);
+        if (fullRefresh) setRevision(value => value + 1);
+        else refreshChat();
+        fullRefresh = false;
       }, 120);
+    }
+    function refresh() {
+      fullRefresh = true;
+      schedule();
+    }
+    function changed(event: MessageEvent) {
+      // A chat burst should not reload slides, agenda, decks and feedback.
+      // Unknown events and reconnects still reconcile all visible state.
+      try {
+        if (JSON.parse(event.data)?.kind === 'CHAT') { schedule(); return; }
+      } catch { /* legacy event */ }
+      refresh();
     }
     function disconnect() {
       stream?.close();
@@ -98,7 +119,7 @@ export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meet
       stream = source;
       source.onopen = () => { setConnection('connected'); refresh(); };
       source.addEventListener('ready', refresh);
-      source.addEventListener('change', refresh);
+      source.addEventListener('change', changed);
       source.addEventListener('access-ended', denied);
       source.onerror = async () => {
         setConnection('retrying');
@@ -174,7 +195,7 @@ export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meet
       </div>}
       {chatOpen && createPortal(<ChatDock label="통화 채팅" close={close}>
         <ChatPanel key={meetingId + access.accountId} {...access} title={meeting.title}
-          openFiles={openFiles} close={close} revision={revision} connected={connection === 'connected'}
+          openFiles={openFiles} close={close} revision={revision + chatRevision} connected={connection === 'connected'}
           canWrite={meeting.status !== 'CANCELED'}/>
       </ChatDock>, document.querySelector('.team-main')!)}
       <div className="view-panel" data-view-anchor="피드백" data-mobile-hidden={mobileView !== '피드백' || undefined}>
@@ -284,13 +305,22 @@ function ChatPanel({ openFiles, close, title, membershipId, teamId, meetingId, a
   const [selectedHere, setSelectedHere] = useState('');
   const roster = useRef(members);
   useEffect(() => { roster.current = members; }, [members]);
+  const history = useMemo(() => roomHistory<Chat>(async (query, signal) => {
+    const page = await withTimeout(signal, 20_000, child =>
+      readTeamJson<CatalogPage<Chat> & { viewer?: string }>(chatPath(teamId, meetingId) + query, child));
+    // A previous deployment cannot attest the viewer. Offer a retry without
+    // merging unverified history or repeatedly rechecking a valid session.
+    if (!page.viewer) throw new TeamApiError(503, 'CHAT_HISTORY_UNAVAILABLE');
+    if (page.viewer !== accountId) throw new TeamApiError(401, 'AUTH_REQUIRED');
+    return page;
+  }, undefined, 20), [teamId, meetingId, membershipId, accountId]);
   const read = useCallback(async (cursor: string | null, signal: AbortSignal) => {
-    const page = await getChat(teamId, meetingId, cursor, signal);
+    const page = await history.read(cursor, signal);
     return { ...page, items: page.items.map(message => ({ ...message,
       mine: membershipId === message.authorMembershipId,
       name: roster.current.find(member => member.membershipId === message.authorMembershipId)?.displayName ?? '이전 멤버',
     })) };
-  }, [teamId, meetingId, membershipId]);
+  }, [history, membershipId]);
   const sourceRead = useCallback((signal: AbortSignal) => getChatSource(teamId, meetingId, signal), [teamId, meetingId]);
   const source = useTeamQuery(sourceRead, leader, checkSession, true);
   const action = useTeamAction(checkSession);

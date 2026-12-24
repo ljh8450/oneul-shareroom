@@ -60,8 +60,6 @@ export const postFeedback = (teamId: string, meetingId: string, actor: string, b
 export const setFeedbackStatus = (teamId: string, meetingId: string, id: string, actor: string,
     body: { status: Feedback['status']; expectedVersion: number }, signal: AbortSignal) =>
   send<Feedback>(resource(teamId, meetingId, '/feedback/' + encodeURIComponent(id)), actor, signal, 'PATCH', body);
-export const getChat = (teamId: string, meetingId: string, cursor: string | null, signal: AbortSignal) =>
-  page<Chat>(resource(teamId, meetingId, '/chat'), cursor, signal);
 export const chatPath = (teamId: string, meetingId: string) => resource(teamId, meetingId, '/chat');
 export const getChatSource = (teamId: string, meetingId: string, signal: AbortSignal) =>
   readTeamJson<{ message: Chat | null }>(resource(teamId, meetingId, '/chat/notice-source'), signal);

@@ -56,7 +56,14 @@ final class LiveMeetingWrite {
     }
 
     static long before(String cursor) {
-        if (cursor == null) return Long.MAX_VALUE;
+        return cursor == null ? Long.MAX_VALUE : sequence(cursor);
+    }
+
+    static long after(String after) {
+        return after == null ? 0 : sequence(after);
+    }
+
+    private static long sequence(String cursor) {
         try {
             long value = Long.parseLong(cursor);
             if (value > 0) return value;

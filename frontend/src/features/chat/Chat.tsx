@@ -1,5 +1,5 @@
 import { InstantCall } from '../meeting/live/InstantCall';
-import { useMemo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { readTeamJson, TeamApiError, write } from '../../shared/api/http';
 import { withTimeout } from '../../shared/api/session';
@@ -8,12 +8,13 @@ import { useTeamAction } from '../../shared/api/useTeamRequests';
 import { useCatalog, type CatalogPage } from '../../shared/api/useCatalog';
 import { RequestError } from '../../shared/ui/RequestError';
 import { FieldReview } from '../ai/FieldAssistant';
-import { refreshInbox } from '../notice/InboxBadge';
+import { readReceipt } from '../notice/InboxBadge';
 import { RichText } from '../RichText';
 import { NoticeBubble } from './NoticeBubble';
 import { TeamInvitationCard, type InvitationStatus } from '../team/FriendInvites';
 import { ChatExtras, ChatFileCard, type SharedFile } from './ChatFiles';
 import { roomHistory } from './roomHistory';
+import { useChatSocket } from './useChatSocket';
 
 type Space = '친구 채팅' | '팀 채팅' | '통화 채팅';
 type Message = { id: string; sequence: number; mine: boolean; name: string; body: string; createdAt: string;
@@ -21,7 +22,7 @@ type Message = { id: string; sequence: number; mine: boolean; name: string; body
 type ThreadProps = {
   space: Space; title: string; audience: string; checkSession: () => void;
   read: (cursor: string | null, signal: AbortSignal) => Promise<CatalogPage<Message>>;
-  poll?: { delay: () => number; reset: () => void };
+  poll?: ReturnType<typeof roomHistory<Message>>;
   path: string; accountId: string;
   close: () => void; revision?: number; readOnly?: boolean; paused?: boolean;
   tools?: ReactNode; noticeAction?: { disabled: boolean; select: (id: string) => void }; notice?: ReactNode;
@@ -130,24 +131,42 @@ export function Room({ space, title, audience, accountId, path, close, checkSess
 function useSeenMessage(event: string | undefined, accountId: string, checkSession: () => void) {
   const message = useRef<HTMLDivElement>(null);
   const acknowledged = useRef('');
+  const pending = useRef<{ id: string; start: number; timer: number } | null>(null);
+  const verify = useEffectEvent(checkSession);
+  const flush = useEffectEvent(() => {
+    const seen = pending.current;
+    if (!seen) return;
+    clearTimeout(seen.timer);
+    pending.current = null;
+    acknowledged.current = seen.id;
+    void write('/api/interactions/read-chat/' + encodeURIComponent(seen.id), accountId, AbortSignal.timeout(10_000),
+      { method: 'POST', keepalive: true, headers: { 'X-Inbox-Count': '1' } }).then(readReceipt(accountId)).catch(error => {
+      // Do not acknowledge an unseen replacement on failure. Reopening the room can retry.
+      if (error instanceof TeamApiError && error.status === 401) verify();
+    });
+  });
+  useEffect(() => {
+    const hidden = () => { if (document.hidden) flush(); };
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      document.removeEventListener('visibilitychange', hidden);
+      flush();
+    };
+  }, []);
   useEffect(() => {
     const node = message.current;
+    if (!event) flush();
     if (!node || !event || acknowledged.current === event || !window.IntersectionObserver) return;
-    const controller = new AbortController();
     let visible = false;
-    let sent = false;
+    let observing = true;
     const read = () => {
-      if (!visible || sent || document.hidden || controller.signal.aborted) return;
-      sent = true;
-      void write('/api/interactions/read-chat/' + encodeURIComponent(event), accountId, controller.signal, { method: 'POST' })
-        .then(() => {
-          if (controller.signal.aborted) return;
-          acknowledged.current = event;
-          refreshInbox();
-        }).catch(error => {
-          if (!controller.signal.aborted && error instanceof TeamApiError && error.status === 401) checkSession();
-          // Leave the alert unread on failure. Reopening the room can retry it.
-        });
+      if (!visible || !observing || document.hidden || pending.current?.id === event || acknowledged.current === event) return;
+      // Only the latest actually seen event can clear this room's notification. Coalesce
+      // consecutive views for 6s, cap the wait at 12s, and flush on hide, minimize or close.
+      const now = performance.now();
+      const start = pending.current?.start ?? now;
+      clearTimeout(pending.current?.timer);
+      pending.current = { id: event, start, timer: window.setTimeout(flush, Math.min(6000, start + 12_000 - now)) };
     };
     const threshold = Math.min(.5, 24 / Math.max(1, node.offsetHeight));
     const observer = new IntersectionObserver(entries => {
@@ -157,18 +176,23 @@ function useSeenMessage(event: string | undefined, accountId: string, checkSessi
     observer.observe(node);
     document.addEventListener('visibilitychange', read);
     return () => {
-      controller.abort();
+      observing = false;
       observer.disconnect();
       document.removeEventListener('visibilitychange', read);
     };
-  }, [accountId, checkSession, event]);
+  }, [event]);
   return message;
 }
 
 export function ChatThread({ space, title, audience, read, poll, path, accountId, checkSession, close,
   revision, readOnly, paused, tools, noticeAction, notice }: ThreadProps) {
   const [tick, refresh] = useState(0);
-  const catalog = useCatalog(read, true, checkSession, revision ?? tick, cursorOf);
+  // Coalesce meeting revisions while history is loading, without starving a slow request.
+  const [accepted, accept] = useState(revision);
+  const catalog = useCatalog(read, true, checkSession, accepted ?? tick, cursorOf);
+  useEffect(() => {
+    if (!catalog.checking && accepted !== revision) accept(revision);
+  }, [catalog.checking, accepted, revision]);
   const [text, setText] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState(false);
@@ -190,9 +214,12 @@ export function ChatThread({ space, title, audience, read, poll, path, accountId
   const first = items.at(-1)?.id;
   const closed = catalog.error instanceof TeamApiError && [401,403,404].includes(catalog.error.status);
   const pendingPush = useRef(false);
+  const active = !paused && !minimized && !closed;
+  const { healthy, sent } = useChatSocket(path, accountId, active && !!catalog.data, catalog.checking, poll,
+    page => catalog.update(() => page), catalog.reload, checkSession);
 
   useEffect(() => {
-    if (revision !== undefined || closed) return;
+    if (revision !== undefined || !active) return;
     const update = () => {
       pendingPush.current = false;
       if (!document.hidden) refresh(value => value + 1);
@@ -216,7 +243,7 @@ export function ChatThread({ space, title, audience, read, poll, path, accountId
     // Coalesce pushes, including ones received during a read. Local read acknowledgements
     // emit a separate window event and must never trigger another room query.
     const pushed = (event: MessageEvent) => {
-      if (event.data !== 'inbox-changed' || document.hidden || catalog.error || pendingPush.current) return;
+      if (healthy || event.data !== 'inbox-changed' || document.hidden || catalog.error || pendingPush.current) return;
       pendingPush.current = true;
       schedule();
     };
@@ -228,7 +255,7 @@ export function ChatThread({ space, title, audience, read, poll, path, accountId
       if (poll) navigator.serviceWorker?.removeEventListener?.('message', pushed);
       document.removeEventListener('visibilitychange', resume);
     };
-  }, [poll, revision, closed, catalog.checking, catalog.error, tick]);
+  }, [poll, revision, active, healthy, catalog.checking, catalog.error, tick]);
 
   function bottom() {
     follow.current = true;
@@ -285,6 +312,7 @@ export function ChatThread({ space, title, audience, read, poll, path, accountId
     if (!pending.current) return;
     const draft = pending.current;
     void action.run(async signal => {
+      let messageId: string | null;
       let body: FormData | string;
       if (draft.file) {
         body = new FormData();
@@ -305,9 +333,10 @@ export function ChatThread({ space, title, audience, read, poll, path, accountId
           return;
         }
         setRecovered(null);
-        await write(draft.file ? path + '/files' : path, accountId, signal, {
+        const response = await write(draft.file ? path + '/files' : path, accountId, signal, {
           method: 'POST', headers: { 'Idempotency-Key': intent.key }, body,
         });
+        messageId = response.headers.get('X-Chat-Message');
         intent.complete();
       } catch (error) {
         if (!signal.aborted) {
@@ -325,7 +354,7 @@ export function ChatThread({ space, title, audience, read, poll, path, accountId
       pending.current = null;
       setFailedWhileTyping(false);
       follow.current = true;
-      catalog.reload();
+      sent(messageId);
     });
   }
 

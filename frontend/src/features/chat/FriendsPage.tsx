@@ -8,7 +8,7 @@ import { useQuietPoll } from '../../shared/api/useQuietPoll';
 import { usePageQuery, useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 import { PageHeading } from '../../shared/ui/PageHeading';
 import { RequestError } from '../../shared/ui/RequestError';
-import { refreshInbox } from '../notice/InboxBadge';
+import { refreshInbox, useChangeRefresh } from '../notice/InboxBadge';
 import { ChatDock, readForViewer, Room } from './Chat';
 import { FriendCheer } from './FriendCheer';
 import { CheerIcon } from '../../shared/ui/CheerChoices';
@@ -182,6 +182,7 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
     return () => phone.removeEventListener('change', resize);
   }, [verified]);
   useQuietPoll('friends', verified && !action.busy, query, refresh, adding || requests.length > 0);
+  useChangeRefresh('friends-changed', verified, query.checking || action.busy, refresh);
   useEffect(() => {
     if (query.result.kind === 'error') { select(''); cheer(''); }
   }, [query.result.kind]);

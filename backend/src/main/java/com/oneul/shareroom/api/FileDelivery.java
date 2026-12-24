@@ -3,6 +3,7 @@ package com.oneul.shareroom.api;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 import org.springframework.http.ContentDisposition;
@@ -21,6 +22,11 @@ public final class FileDelivery {
 
     public static ResponseEntity<byte[]> read(UUID actor, boolean preview, String previous,
             Function<UUID, Content> readAuthorized) {
+        return read(actor, preview, previous, readAuthorized, ImagePreview::compress);
+    }
+
+    static ResponseEntity<byte[]> read(UUID actor, boolean preview, String previous,
+            Function<UUID, Content> readAuthorized, BiFunction<String, byte[], byte[]> reduce) {
         // The validator can only suppress bytes. Always check the current owner/room and visibility.
         UUID cached = matchingVersion(actor, preview, previous);
         Content file = readAuthorized.apply(cached);
@@ -30,7 +36,7 @@ public final class FileDelivery {
                 .header("X-Content-Type-Options", "nosniff")
                 .eTag(tag(actor, file.id(), preview));
         if (unchanged) return response.build();
-        byte[] small = preview ? ImagePreview.compress(file.contentType(), file.bytes()) : null;
+        byte[] small = preview ? reduce.apply(file.contentType(), file.bytes()) : null;
         String name = small == null ? file.name() : "preview." + (file.contentType().equals("image/png") ? "png" : "jpg");
         return response.contentType(small == null ? MediaType.APPLICATION_OCTET_STREAM : MediaType.valueOf(file.contentType()))
                 .headers(headers -> headers.setContentDisposition(ContentDisposition.attachment()

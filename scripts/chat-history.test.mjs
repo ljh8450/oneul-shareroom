@@ -119,3 +119,54 @@ test('an aborted request does not move the cursor past an unseen message', async
   assert.deepEqual((await get()).items, state.items);
   assert.deepEqual(state.queries, ['', '?after=12', '?after=12']);
 });
+
+test('live messages follow the per-room predecessor, skip duplicates and never advance past gaps', async () => {
+  const { state, push, setLive, get, delay, reset } = fixture(rows(50, 31));
+  await get();
+  setLive(true);
+  assert.equal(delay(), 300_000);
+  const first = push({ sequence: 70 }, 50);
+  assert.deepEqual(first, { items: [{ sequence: 70 }, ...rows(50, 29)], nextCursor: '22' });
+  assert.strictEqual(push({ sequence: 70 }, 50), first);
+  assert.strictEqual(push({ sequence: 40 }, 39), first);
+  assert.equal(push({ sequence: 75 }, 74), null);
+  state.items.unshift({ sequence: 75 }, { sequence: 74 }, { sequence: 70 });
+  state.now = 300_000;
+  assert.deepEqual((await get()).items, state.items.slice(0, 30));
+  assert.equal(state.queries.at(-1), '?after=70');
+  state.now = 900_000;
+  await get();
+  assert.equal(state.queries.at(-1), '');
+  setLive(false);
+  assert.ok(delay() <= 24_000);
+  reset();
+  assert.equal(push({ sequence: 89 }, 75), null);
+});
+
+test('a push preserves explicitly loaded history and pending invitations keep their own refresh', async () => {
+  const { push, setLive, get, delay } = fixture(rows(40, 40));
+  await get();
+  await get('11');
+  setLive(true);
+  const page = push({ sequence: 90, invitationStatus: 'PENDING' }, 40);
+  assert.equal(page.items.length, 41);
+  assert.equal(page.nextCursor, null);
+  assert.ok(delay() <= 12_000);
+});
+
+test('a frame arriving before the checking render survives a stale delta or full HTTP response', async () => {
+  for (const now of [300_000, 900_000]) {
+    const { state, get, push, setLive } = fixture(rows(15, 3));
+    await get();
+    setLive(true);
+    state.now = now;
+    const stale = get();
+    assert.equal(state.queries.at(-1), now === 300_000 ? '?after=15' : '');
+    push({ sequence: 23 }, 15);
+    push({ sequence: 27 }, 23);
+    const expected = [{ sequence: 27 }, { sequence: 23 }, ...rows(15, 3)];
+    assert.deepEqual((await stale).items, expected);
+    assert.deepEqual((await get()).items, expected);
+    assert.equal(state.queries.at(-1), '?after=27');
+  }
+});

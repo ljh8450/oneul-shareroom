@@ -177,12 +177,12 @@ public class Notices {
 
     public record UnreadCount(UUID viewer, long notices, long interactions) {}
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public UnreadCount unreadCount(UUID actor) {
-        long interactions = jdbc.queryForObject(
-                "SELECT count(*) FROM current_interactions WHERE account_id=? AND read_at IS NULL",
-                Long.class, actor);
-        return new UnreadCount(actor, unreadNotices(actor), interactions);
+        // Both counts come from one PostgreSQL statement snapshot.
+        return jdbc.queryForObject("SELECT (SELECT count(*) " + ACTIVE_RECIPIENT + """
+                AND r.read_at IS NULL),
+                (SELECT count(*) FROM current_interactions WHERE account_id=? AND read_at IS NULL)
+                """, (row, index) -> new UnreadCount(actor, row.getLong(1), row.getLong(2)), actor, actor);
     }
 
     @Transactional

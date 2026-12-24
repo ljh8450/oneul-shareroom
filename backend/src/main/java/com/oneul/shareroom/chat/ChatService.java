@@ -16,6 +16,7 @@ import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.meeting.domain.CatalogPage;
 import com.oneul.shareroom.notice.application.FriendCheer;
 import com.oneul.shareroom.team.application.TeamService;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -38,12 +39,14 @@ public class ChatService {
     private final TeamService teams;
     private final WriteRequests writes;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
 
-    ChatService(JdbcTemplate db, TeamService teams, WriteRequests writes, Clock clock) {
+    ChatService(JdbcTemplate db, TeamService teams, WriteRequests writes, Clock clock, ApplicationEventPublisher events) {
         this.db = db;
         this.teams = teams;
         this.writes = writes;
         this.clock = clock;
+        this.events = events;
     }
 
     public Inbox friends(UUID actor) {
@@ -189,27 +192,33 @@ public class ChatService {
     }
 
     @Transactional
-    public void sendDirect(UUID actor, UUID friendship, UUID key, String text, ChatFile.Upload file) {
+    public UUID sendDirect(UUID actor, UUID friendship, UUID key, String text, ChatFile.Upload file) {
         requireFriend(actor, friendship, true);
         UUID id = UUID.randomUUID();
-        if (!claim(actor, "postFriendChat", friendship, key, text, file, id)) return;
-        db.update("""
+        if (!claim(actor, "postFriendChat", friendship, key, text, file, id)) return null;
+        var entry = db.queryForObject("""
                 INSERT INTO friend_chat_messages (id, friendship_id, author_id, body, created_at)
                 VALUES (?, ?, ?, ?, ?)
-                """, id, friendship, actor, text, now());
+                RETURNING sequence, COALESCE((SELECT max(sequence) FROM friend_chat_messages WHERE friendship_id = ?), 0), created_at
+                """, (row, n) -> ChatPosted.inserted(row, id, actor, text, file), id, friendship, actor, text, now(), friendship);
         ChatFile.save(db, ChatFile.Room.FRIEND, id, file);
+        events.publishEvent(new ChatPosted(ChatFile.Room.FRIEND, friendship, entry));
+        return id;
     }
 
     @Transactional
-    public void sendTeam(UUID actor, UUID team, UUID key, String text, ChatFile.Upload file) {
+    public UUID sendTeam(UUID actor, UUID team, UUID key, String text, ChatFile.Upload file) {
         UUID member = teams.lockForMember(team, actor);
         UUID id = UUID.randomUUID();
-        if (!claim(actor, "postTeamChat", team, key, text, file, id)) return;
-        db.update("""
+        if (!claim(actor, "postTeamChat", team, key, text, file, id)) return null;
+        var entry = db.queryForObject("""
                 INSERT INTO team_chat_messages (id, team_id, author_membership_id, body, created_at)
                 VALUES (?, ?, ?, ?, ?)
-                """, id, team, member, text, now());
+                RETURNING sequence, COALESCE((SELECT max(sequence) FROM team_chat_messages WHERE team_id = ?), 0), created_at
+                """, (row, n) -> ChatPosted.inserted(row, id, actor, text, file), id, team, member, text, now(), team);
         ChatFile.save(db, ChatFile.Room.TEAM, id, file);
+        events.publishEvent(new ChatPosted(ChatFile.Room.TEAM, team, entry));
+        return id;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)

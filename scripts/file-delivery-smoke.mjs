@@ -87,6 +87,7 @@ try {
   await close();
   await open();
   assert.equal(await width(), 512);
+  await download();
   await close();
   revoked = true;
   await open();
@@ -99,9 +100,10 @@ try {
   await download();
   await close();
   assert.deepEqual(reads, [[true,null,200], [true,'W/"preview"',304], [false,null,200],
-    [true,null,200], [true,'W/"preview"',404], [true,null,200]]);
+    [true,'W/"preview"',304], [false,'"original"',304], [true,'W/"preview"',404], [true,null,200]]);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ browser: browser.version(), reads, originalDownloads: 2, errors }));
+  console.log(JSON.stringify({ browser: browser.version(), reads, originalDownloads: 3,
+    avoidedRepeatBytes: full.length + small.length, errors }));
 } finally {
   await browser.close();
 }

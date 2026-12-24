@@ -8,9 +8,12 @@ const preparations = [
   '팀장 준비 · 진행 순서와 준비 상태를 확인하세요.',
   '멤버 준비 · 회차 자료와 내 담당 항목을 확인하세요.',
 ];
-const inboxMessages = [
+const friendChanges = [
   '친구 요청이 도착했어요.',
   '친구가 요청을 수락했어요.',
+];
+const inboxMessages = [
+  ...friendChanges,
   '친구 채팅에 새 메시지가 있어요.',
   '친구가 응원을 보냈어요.',
   '친구가 달성을 축하해 줬어요.',
@@ -61,7 +64,10 @@ self.addEventListener('push', event => {
   // The foreground inbox can update without waiting for its polling interval.
   event.waitUntil(inbox ? shown.then(async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const client of windows) client.postMessage('inbox-changed');
+    for (const client of windows) {
+      client.postMessage('inbox-changed');
+      if (friendChanges.includes(payload.body)) client.postMessage('friends-changed');
+    }
   }) : shown);
 });
 

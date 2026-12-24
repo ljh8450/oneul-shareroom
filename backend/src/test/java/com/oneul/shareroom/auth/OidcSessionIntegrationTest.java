@@ -993,6 +993,93 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void chatSocketDeliversOnlyCommittedAuthorizedMessages() throws Exception {
+        var a = signIn("live-a", "하늘");
+        var b = signIn("live-b", "한결");
+        String ca = csrfToken(a), cb = csrfToken(b);
+        String origin = "http://localhost:5174";
+        String team = createTeamPath(a, ca), room = team + "/chat";
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new ChatReader(a, room, "https://wrong.invalid"))
+                .hasCauseInstanceOf(java.net.http.WebSocketHandshakeException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new ChatReader(b, room, origin))
+                .hasCauseInstanceOf(java.net.http.WebSocketHandshakeException.class);
+        assertThat(b.acceptInvitation(issue(a, team + "/invitations", ca).token(), cb).statusCode()).isEqualTo(200);
+        String key = UUID.randomUUID().toString(), text = "{\"body\":\"실시간 대화\"}";
+        UUID other = accountId(b);
+        try (var sender = new ChatReader(a, room, origin); var reader = new ChatReader(b, room, origin)) {
+            assertThat(sender.next()).contains("\"ready\"", accountId(a).toString());
+            assertThat(reader.next()).contains("\"ready\"", other.toString());
+            var sent = a.postWithKey(room, key, ca, text);
+            assertThat(sent.statusCode()).isEqualTo(204);
+            String id = sent.headers().firstValue("X-Chat-Message").orElseThrow();
+            assertThat(sender.next()).contains(id, "\"mine\":true", "\"previous\":0");
+            assertThat(json.readTree(reader.next()).path("message"))
+                    .isEqualTo(json.readTree(b.get(room).body()).path("items").get(0));
+            assertThat(a.postWithKey(room, key, ca, text).headers().firstValue("X-Chat-Message")).isEmpty();
+            long sequence = json.readTree(b.get(room).body()).path("items").get(0).path("sequence").asLong();
+            assertThat(a.postWithKey(room, UUID.randomUUID().toString(), ca, text).statusCode()).isEqualTo(204);
+            assertThat(json.readTree(reader.next()).path("previous").asLong()).isEqualTo(sequence);
+            jdbc.update("UPDATE memberships SET revoked_at = now() WHERE account_id = ?", other);
+            assertThat(a.postWithKey(room, UUID.randomUUID().toString(), ca, text).statusCode()).isEqualTo(204);
+            assertThat(reader.next()).isEqualTo("close:1008");
+        }
+        var request = json.writeValueAsString(Map.of("accountId", other));
+        assertThat(a.write("/api/friends", "POST", ca, request).statusCode()).isEqualTo(204);
+        String friend = "/api/friends/" + json.readTree(b.get("/api/friends").body()).path("items").get(0).path("id").asString();
+        assertThat(b.write(friend + "/accept", "POST", cb, null).statusCode()).isEqualTo(204);
+        try (var reader = new ChatReader(b, friend + "/chat", origin)) {
+            assertThat(reader.next()).contains("\"ready\"");
+            assertThat(a.postWithKey(friend + "/chat", key, ca, text).statusCode()).isEqualTo(204);
+            assertThat(reader.next()).contains("\"mine\":false", "실시간 대화");
+            jdbc.update("DELETE FROM spring_session WHERE principal_name = ?", other.toString());
+            assertThat(a.postWithKey(friend + "/chat", UUID.randomUUID().toString(), ca, text).statusCode()).isEqualTo(204);
+            assertThat(reader.next()).isEqualTo("close:1008");
+        }
+        for (String revoke : List.of(
+                "UPDATE spring_session SET push_logout_started = true WHERE principal_name = ?",
+                "DELETE FROM spring_session_attributes WHERE attribute_name = 'SPRING_SECURITY_CONTEXT'"
+                        + " AND session_primary_id IN (SELECT primary_id FROM spring_session WHERE principal_name = ?)")) {
+            var otherBrowser = signIn("live-b", "한결");
+            try (var reader = new ChatReader(otherBrowser, friend + "/chat", origin)) {
+                assertThat(reader.next()).contains("\"ready\"");
+                assertThat(jdbc.update(revoke, other.toString())).isPositive();
+                assertThat(a.postWithKey(friend + "/chat", UUID.randomUUID().toString(), ca, text).statusCode()).isEqualTo(204);
+                assertThat(reader.next()).isEqualTo("close:1008");
+            }
+        }
+    }
+
+    private final class ChatReader implements java.net.http.WebSocket.Listener, AutoCloseable {
+        final java.net.http.WebSocket socket;
+        final java.util.concurrent.BlockingQueue<String> frames = new java.util.concurrent.LinkedBlockingQueue<>();
+        final StringBuilder frame = new StringBuilder();
+
+        ChatReader(Browser browser, String path, String origin) throws Exception {
+            URI url = URI.create(app(path + "/live").toString().replace("http:", "ws:"));
+            socket = browser.client.newWebSocketBuilder().header("Origin", origin).buildAsync(url, this)
+                    .get(10, TimeUnit.SECONDS);
+        }
+
+        @Override public CompletableFuture<?> onText(java.net.http.WebSocket ws, CharSequence data, boolean last) {
+            frame.append(data);
+            if (last) {
+                frames.add(frame.toString());
+                frame.setLength(0);
+            }
+            ws.request(1);
+            return null;
+        }
+
+        @Override public CompletableFuture<?> onClose(java.net.http.WebSocket ws, int status, String reason) {
+            frames.add("close:" + status);
+            return null;
+        }
+
+        String next() throws Exception { return frames.poll(5, TimeUnit.SECONDS); }
+        @Override public void close() { socket.abort(); }
+    }
+
+    @Test
     void isolatesFriendTeamAndMeetingChatIncludingRevocationAndRetries() throws Exception {
         var a = signIn("spaces-a", "하늘");
         var b = signIn("spaces-b", "한결");
@@ -1571,6 +1658,31 @@ class OidcSessionIntegrationTest {
         assertError(expired.get("/api/me"), 401, "AUTH_REQUIRED");
         assertError(expired.get("/api/friends/entry"), 401, "AUTH_REQUIRED");
         assertError(expired.postLogout("expired"), 401, "AUTH_REQUIRED");
+    }
+
+    @Test
+    void cachedWriteTokenRequiresTheCurrentAccountAndCurrentDatabaseAttribute() throws Exception {
+        var browser = signIn("binding-a", "사용자");
+        var token = json.readTree(browser.get("/api/csrf").body());
+        String viewer = accountId(browser).toString();
+        assertThat(token.get("viewer").asString()).isEqualTo(viewer);
+        var write = browser.writeRequest("/api/me/first-guide", "POST", token.get("token").asString(), "{}");
+        assertError(browser.client.send(write.setHeader("X-Expected-Account", UUID.randomUUID().toString()).build(),
+                HttpResponse.BodyHandlers.ofString()), 401, "AUTH_REQUIRED");
+        var request = write.setHeader("X-Expected-Account", viewer).build();
+        var other = signIn("binding-b", "다른 사용자");
+        assertError(other.client.send(request, HttpResponse.BodyHandlers.ofString()), 401, "AUTH_REQUIRED");
+        assertThat(json.readTree(other.get("/api/me").body()).path("guidePending").asBoolean()).isTrue();
+        assertError(other.client.send(write.setHeader("X-Expected-Account", accountId(other).toString()).build(),
+                HttpResponse.BodyHandlers.ofString()), 403, "CSRF_INVALID");
+        assertThat(browser.client.send(request, HttpResponse.BodyHandlers.ofString()).body()).isEqualTo("true");
+        assertThat(browser.client.send(request, HttpResponse.BodyHandlers.ofString()).body()).isEqualTo("false");
+        assertThat(jdbc.update("""
+                DELETE FROM spring_session_attributes a USING spring_session s
+                WHERE s.primary_id = a.session_primary_id AND s.principal_name = ?
+                  AND a.attribute_name = 'SPRING_SECURITY_CONTEXT'
+                """, viewer)).isOne();
+        assertError(browser.get("/api/me"), 401, "AUTH_REQUIRED");
     }
 
     @Test

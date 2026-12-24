@@ -1,4 +1,4 @@
-// node scripts/quiet-poll-smoke.mjs [frontend/dist] [--baseline] [--webkit]
+// node scripts/quiet-poll-smoke.mjs [frontend/dist] [--baseline|--previous] [--webkit]
 // Intercept everything. Freeze time so requests finish at their starting tick.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -8,6 +8,8 @@ import { pathToFileURL } from 'node:url';
 const { chromium, webkit } = await import(process.env.SHAREROOM_PLAYWRIGHT_MODULE
   ? pathToFileURL(process.env.SHAREROOM_PLAYWRIGHT_MODULE).href : 'playwright-core');
 const baseline = process.argv.includes('--baseline');
+const previous = process.argv.includes('--previous');
+const seconds = baseline ? 180 : 720;
 const useWebKit = process.argv.includes('--webkit');
 const dist = resolve(process.argv.slice(2).find(a => !a.startsWith('--')) ?? 'frontend/dist');
 const html = await readFile(resolve(dist, 'index.html'), 'utf8');
@@ -18,10 +20,15 @@ const friend = { id: 'guest', displayName: '겨울', status: 'FRIEND', note: nul
 const card = { meetingId: 'm', teamId: 't', title: '발표', stage: {title: '자료', slideCount: 3, slideIndex: 1} };
 const badge = '/api/inbox/unread-count';
 const targets = { friends: '/api/friends', today: '/api/today/live-stages', inbox: '/api/interactions' };
-const fixed = step => Array.from({ length: 180 / step }, (_, i) => step * (i + 1));
+function fixed(step, from = step) {
+  const reads = [];
+  for (let t = from; t <= seconds; t += step) reads.push(t);
+  return reads;
+}
+const badgePolls = baseline ? fixed(60) : previous ? [60, 180, 360, 540, 720] : [60, 180, 420, 720];
 const summary = {};
 
-async function run(tab, old, current) {
+async function run(tab, old, prior, current) {
   const page = await browser.newPage({ serviceWorkers: 'block' });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -50,13 +57,15 @@ async function run(tab, old, current) {
     [badge]: { viewer: actor.id, interactions: 0, notices: 0 },
   };
   let failure;
-  await page.route('**/*', route => {
+  let held;
+  await page.route('**/*', async route => {
     const { origin: host, pathname } = new URL(route.request().url());
     if (host !== origin) return route.abort();
     if (pathname === '/' + tab) return route.fulfill({ contentType: 'text/html', body: html });
     if (/^\/assets\/[\w.-]+\.(js|css)$/.test(pathname))
       return route.fulfill({ path: resolve(dist, pathname.slice(1)) });
     reads.get(pathname)?.push(second);
+    if (held && pathname === badge) await held.promise;
     if (failure && pathname === target) return route.fulfill(failure);
     return route.fulfill({ status: data[pathname] ? 200 : 404, json: data[pathname] ?? {} });
   });
@@ -94,18 +103,21 @@ async function run(tab, old, current) {
   assert.deepEqual(errors, []);
   assert.equal(count(), tab === 'friends' ? 0 : 1, tab); // combined /friends/entry at t=0
   assert.equal(count(badge), 1);
-  // Stop at every possible request boundary in either version.
-  for (const s of [...new Set([...old, ...current, ...fixed(60)])].sort((a, b) => a - b)) {
-    await advance(s - second, (baseline ? old : current).includes(s), (baseline ? fixed(60) : [60, 180]).includes(s));
+  // Stop at all boundaries in the two versions being compared.
+  const expected = baseline ? old : previous ? prior : current;
+  const boundaries = baseline ? [...old, ...fixed(60)] : [...prior, ...current, 60, 180, 360, 420, 540, 720];
+  for (const s of [...new Set(boundaries)].sort((a, b) => a - b)) {
+    await advance(s - second, expected.includes(s), badgePolls.includes(s));
   }
   const polls = path => reads.get(path).filter(t => t > 0);
-  assert.deepEqual(polls(target), baseline ? old : current, tab);
-  assert.deepEqual(polls(badge), baseline ? fixed(60) : [60, 180], 'badge');
+  assert.deepEqual(polls(target), expected, tab);
+  assert.deepEqual(polls(badge), badgePolls, 'badge');
   summary[tab] = { polls: polls(target), badge: polls(badge) };
-  if (!baseline) {
+  if (!baseline && !previous) {
     const before = count();
     const badges = count(badge);
     await visibility(true);
+    await page.evaluate(() => window.dispatchEvent(new Event('shareroom:inbox-changed')));
     await advance(300);
     assert.equal(count(), before, 'no hidden poll');
     assert.equal(count(badge), badges);
@@ -144,16 +156,47 @@ async function run(tab, old, current) {
         await page.locator('.mobile-views [data-view="일정"]').evaluate(button => button.click());
         await page.locator('.today-live-stages').waitFor();
         assert.equal(count(), before + 8, 'returning to schedule immediately reloads stages');
+      } else {
+        await page.evaluate(() => {
+          for (let n = 0; n < 5; n++)
+            navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: 'friends-changed' }));
+        });
+        await advance(0.5, true);
+        assert.equal(count(), before + 8, 'friend requests wake the list once per burst');
       }
     } else {
       const notices = count('/api/notices');
       data[badge].notices = 0;
-      await page.evaluate(() => window.dispatchEvent(new Event('shareroom:inbox-changed')));
-      await settle(before + 2, badges + 2);
+      const burst = () => page.evaluate(() => {
+        for (let n = 0; n < 10; n++) {
+          window.dispatchEvent(new Event('shareroom:inbox-changed'));
+          navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: 'inbox-changed' }));
+        }
+      });
+      await burst();
+      await advance(0.499);
+      assert.equal(count(badge), badges + 1);
+      await advance(0.001, true, true);
       assert.equal(count(), before + 2);
       assert.equal(count('/api/notices'), notices + 1);
       assert.equal(count(badge), badges + 2);
       assert.equal(await page.locator('#inbox-unread').count(), 0);
+      held = Promise.withResolvers();
+      const started = page.waitForRequest(request => request.url() === origin + badge);
+      await burst();
+      await page.clock.fastForward(500);
+      await started;
+      await burst();
+      await page.clock.fastForward(500);
+      await page.waitForTimeout(100);
+      assert.equal(count(badge), badges + 3, 'no cancellation loop during a slow count');
+      held.resolve();
+      held = undefined;
+      await settle(before + 4, badges + 4);
+      assert.equal(count(badge), badges + 4, 'one trailing read after the slow count');
+      await page.getByRole('button', { name: '알림함 새로고침' }).evaluate(button => button.click());
+      await settle(before + 5, badges + 5);
+      assert.equal(count(badge), badges + 5, 'manual refresh stays immediate');
     }
   }
   assert.deepEqual(errors, []);
@@ -161,11 +204,11 @@ async function run(tab, old, current) {
 }
 
 try {
-  await run('friends', fixed(12), [12, 36, 84, 144]);
-  await run('today', fixed(10), [10, 30, 70, 130]);
-  await run('inbox', fixed(20), [20, 60, 120, 180]);
-  console.log(JSON.stringify({ baseline, engine: useWebKit ? 'webkit' : 'chrome', version: browser.version(),
-    bundle: html.match(/\/assets\/(index-[^"]+\.js)/)?.[1], seconds: 180, summary }));
+  await run('friends', fixed(12), [12, 36, ...fixed(60, 84)], [12, 36, 84, 180, 372, 672]);
+  await run('today', fixed(10), [10, 30, ...fixed(60, 70)], [10, 30, 70, 150, ...fixed(120, 270)]);
+  await run('inbox', fixed(20), [20, ...fixed(60)], [20, 60, 140, ...fixed(120, 260)]);
+  console.log(JSON.stringify({ baseline, previous, engine: useWebKit ? 'webkit' : 'chrome', version: browser.version(),
+    bundle: html.match(/\/assets\/(index-[^"]+\.js)/)?.[1], seconds, summary }));
 } finally {
   await browser.close();
 }

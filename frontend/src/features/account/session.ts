@@ -1,8 +1,9 @@
-import { readAccount, readCsrfToken, sessionRequest } from '../../shared/api/session';
+import { clearWriteToken, readAccount, readCsrfToken, sessionRequest } from '../../shared/api/session';
 
 export const googleLoginPath = '/oauth2/authorization/google';
 
 export async function endSession(signal: AbortSignal, accountId: string, subscriptionId?: string): Promise<'signed-out' | 'expired'> {
+  clearWriteToken();
   const token = await readCsrfToken(signal);
   if (!token) return 'expired';
   const current = await readAccount(signal);
