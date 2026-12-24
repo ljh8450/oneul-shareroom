@@ -184,8 +184,8 @@ public class AiJobs {
         return locked(actor, id, false);
     }
 
-    // The lease carries the media to the provider once. Revalidate the current source
-    // references and recording epoch at each checkpoint without fetching that media again.
+    // Provider leases, full review and retry need the original media. Permission checks
+    // and review actions only need the references, policy epoch and versioned inputs.
     Job locked(UUID actor, UUID id, boolean omitMedia) {
         // Team writes, including consent withdrawal, lock the team before touching a job.
         var scope =
@@ -248,7 +248,7 @@ public class AiJobs {
                 job.errorCode,
                 job.createdAt,
                 job.input,
-                applications(id));
+                applications(id, null));
     }
 
     // The full read still rechecks all current source permissions. This probe returns
@@ -282,7 +282,7 @@ public class AiJobs {
 
     @Transactional
     public JsonNode current(UUID actor, UUID id) {
-        var job = locked(actor, id);
+        var job = locked(actor, id, true);
         authorize(job);
         var target = job.input.path("target");
         if (target.isObject())
@@ -309,7 +309,8 @@ public class AiJobs {
         requireActive();
         if (!Set.of("REVIEW", "FAILED").contains(job.status)
                 || job.input.path("deleted").asBoolean(false)
-                || !applications(id).isEmpty()) throw new ApiFailure(VERSION_CONFLICT);
+                || Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS (SELECT 1 FROM ai_applications WHERE job_id=?)",
+                        Boolean.class, id))) throw new ApiFailure(VERSION_CONFLICT);
         var input = (ObjectNode) job.input.deepCopy();
         if (body.path("refreshTarget").asBoolean(false)) {
             var current = current(actor, id);
@@ -339,7 +340,7 @@ public class AiJobs {
 
     @Transactional
     public void delete(UUID actor, UUID id, boolean original) {
-        var job = locked(actor, id);
+        var job = locked(actor, id, true);
         if (original) {
             // Keep only access references required by a retained review.
             var refs = json.createObjectNode().put("deleted", true);
@@ -633,33 +634,34 @@ public class AiJobs {
         return result;
     }
 
-    private List<Application> applications(UUID job) {
+    // One snapshot, including applications with no changes and repeated resource IDs.
+    private List<Application> applications(UUID job, UUID selected) {
         return db.query(
-                "SELECT * FROM ai_applications WHERE job_id=? ORDER BY applied_at",
-                (r, n) -> {
-                    UUID id = r.getObject("id", UUID.class);
-                    return new Application(
-                            id,
-                            job,
-                            db.queryForList(
-                                    "SELECT resource_id FROM ai_applied_changes WHERE application_id=? ORDER BY resource_id",
-                                    UUID.class,
-                                    id),
-                            db.queryForList(
-                                    "SELECT change_id FROM ai_applied_changes WHERE application_id=?",
-                                    UUID.class,
-                                    id),
-                            r.getTimestamp("applied_at").toInstant(),
-                            r.getTimestamp("undone_at") == null
-                                    ? null
-                                    : r.getTimestamp("undone_at").toInstant());
-                },
-                job);
+                """
+                SELECT a.id, a.applied_at, a.undone_at,
+                       coalesce(array_agg(c.resource_id ORDER BY c.resource_id,c.change_id)
+                           FILTER (WHERE c.change_id IS NOT NULL), '{}'::uuid[]) AS resources,
+                       coalesce(array_agg(c.change_id ORDER BY c.resource_id,c.change_id)
+                           FILTER (WHERE c.change_id IS NOT NULL), '{}'::uuid[]) AS changes
+                FROM ai_applications a
+                LEFT JOIN ai_applied_changes c ON c.job_id=a.job_id AND c.application_id=a.id
+                WHERE a.job_id=? AND (?::uuid IS NULL OR a.id=?)
+                GROUP BY a.id
+                ORDER BY a.applied_at, a.id
+                """,
+                (r, n) -> new Application(
+                        r.getObject("id", UUID.class),
+                        job,
+                        List.of((UUID[]) r.getArray("resources").getArray()),
+                        List.of((UUID[]) r.getArray("changes").getArray()),
+                        r.getTimestamp("applied_at").toInstant(),
+                        r.getTimestamp("undone_at") == null ? null : r.getTimestamp("undone_at").toInstant()),
+                job, selected, selected);
     }
 
     @Transactional
     public Applied apply(UUID actor, UUID jobId, UUID key, JsonNode body) {
-        var job = locked(actor, jobId);
+        var job = locked(actor, jobId, true);
         authorize(job);
         UUID application = UUID.randomUUID();
         var replay =
@@ -729,15 +731,15 @@ public class AiJobs {
     }
 
     private Application findApplication(UUID job, UUID id) {
-        return applications(job).stream()
-                .filter(v -> v.id.equals(id))
+        if (id == null) throw new ApiFailure(NOT_FOUND);
+        return applications(job, id).stream()
                 .findFirst()
                 .orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }
 
     @Transactional
     public Application undo(UUID actor, UUID id, UUID app, UUID key) {
-        var job = locked(actor, id);
+        var job = locked(actor, id, true);
         var application = findApplication(id, app);
         writes.claimSingle(actor, "undoAiApplication", key, id + "/" + app, app);
         if (application.undoneAt != null) return application;
