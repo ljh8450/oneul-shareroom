@@ -1,0 +1,3 @@
+# Dedicated scheduler only. index.ts verifies a time-bound HMAC before any connection.
+[functions.oneul-cloud-sync]
+verify_jwt = false

@@ -1,5 +1,7 @@
 # 대기 DB와 독립 백업 운영 절차
 
+[PC 미접속 시 Supabase Cron과 Edge Functions로 사본 갱신](cloud-sync.md)
+
 [#226](https://github.com/ljh8450/oneul-shareroom/issues/226) · [구현과 합성 검증 #236](https://github.com/ljh8450/oneul-shareroom/issues/236) · [복원 원칙](../../docs/reliability/recovery.md)
 
 A는 유일한 쓰기 원본, B는 평시 앱에 연결하지 않는 대기 DB다. 두 서버의 PostgreSQL 17 논리 복제가 커밋된 변경을 계속 전달한다. 매분 신호는 복제 경로의 지연을 관찰한다. 삭제도 전파되므로 별도로 암호화된 과거 사본을 유지한다. 배포 도구는 운영 DB나 유료 기능을 자동 변경하지 않는다.
