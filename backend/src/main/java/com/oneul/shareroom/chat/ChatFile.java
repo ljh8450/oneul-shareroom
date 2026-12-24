@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.FileBodyCache;
 import com.oneul.shareroom.api.FileDelivery;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -32,14 +33,16 @@ public record ChatFile(String name, String contentType, int size) {
         return file == null ? body : body + '\0' + file.name() + '\0' + file.checksum();
     }
 
-    public static void save(JdbcTemplate db, Room room, UUID message, Upload file) {
+    public static void save(JdbcTemplate db, FileBodyCache bodies, Room room, UUID message, Upload file) {
         if (file == null) return;
+        var version = UUID.randomUUID();
         db.update("""
                 INSERT INTO chat_attachments
                     (file_id, friend_message_id, team_message_id, meeting_message_id, file_name, content_type, payload)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, UUID.randomUUID(), room == Room.FRIEND ? message : null, room == Room.TEAM ? message : null,
+                """, version, room == Room.FRIEND ? message : null, room == Room.TEAM ? message : null,
                 room == Room.MEETING ? message : null, file.name(), file.contentType(), file.bytes());
+        bodies.uploaded(FileBodyCache.Source.valueOf(room.name()), message, version, version, file.bytes(), file.checksum());
     }
 
     public static FileDelivery.Content read(JdbcTemplate db, Room room, UUID scope, UUID message, UUID cachedVersion) {

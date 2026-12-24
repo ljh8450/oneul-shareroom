@@ -154,6 +154,7 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
   const trigger = useRef<HTMLButtonElement>(null);
   const scheduleOrigin = useRef<HTMLButtonElement | null>(null);
   const preparationHeading = useRef<HTMLHeadingElement>(null);
+  const draftPanel = useRef<HTMLDivElement>(null);
   const action = useTeamAction(checkSession);
   const currentPath = meetingPath(teamId, id);
   const fragment = window.location.hash;
@@ -335,9 +336,16 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
     </div>}
     <div className="view-panel" {...views.panel('AI')}>
         {verified && myMembership && meeting.status !== 'CANCELED' && <AiPanel selectedView={views.current === 'AI'} key={accountId+id} accountId={accountId} teamId={teamId} meetingId={id} memberId={myMembership.membershipId} previousMeetingId={meeting.previousMeetingId} leader={leader} materials={materials}
-        onApplied={()=>setCoordinationRevision(v=>v+1)}/>}
+        openExamples={() => {
+          views.select('초안');
+          requestAnimationFrame(() => {
+            const heading = draftPanel.current?.querySelector('h2');
+            heading?.focus({ preventScroll: true });
+            heading?.scrollIntoView({ block: 'center' });
+          });
+        }} onApplied={()=>setCoordinationRevision(v=>v+1)}/>}
     </div>
-    <div className="view-panel" {...views.panel('초안')}>
+    <div ref={draftPanel} className="view-panel" {...views.panel('초안')}>
       {myMembership && <MeetingDraftPanel key={coordinationRevision} teamId={teamId} meetingId={id} accountId={accountId}
         membershipId={myMembership.membershipId} verified={verified} checkSession={checkSession}
         canWrite={meeting.status !== 'CANCELED'} linkedMaterials={materials} />}

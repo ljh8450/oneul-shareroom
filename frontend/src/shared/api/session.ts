@@ -37,13 +37,27 @@ export function clearWriteToken() {
   generation++;
 }
 
-export async function readAccount(signal: AbortSignal): Promise<Account | null> {
-  const response = await sessionRequest('/api/me', signal);
+export async function readAccount(signal: AbortSignal,
+    receiveDay?: (account: Account, day: unknown) => void): Promise<Account | null> {
+  const response = await sessionRequest('/api/me', signal,
+    receiveDay ? { headers: { 'X-Include-Today': '1' } } : undefined);
   if (response.status === 401) { clearWriteToken(); return null; }
+  // A planner outage must not lock the user out of the rest of the workspace.
+  // Retry only the smaller session check, never a denial, invalid response or cancellation.
+  if (receiveDay && response.status >= 500 && !signal.aborted) return readAccount(signal);
   if (!response.ok) throw new Error('Could not check the session.');
 
-  const account = parseAccount(await response.json());
+  const result = await response.json();
+  signal.throwIfAborted();
+  // The previous server ignores the opt-in header and returns a plain account.
+  const combined = receiveDay && result && typeof result === 'object'
+    && ('account' in result || 'viewer' in result || 'day' in result);
+  const account = parseAccount(combined ? result.account : result);
   if (binding && account.id !== binding.viewer) clearWriteToken();
+  if (combined) {
+    if (!account.id || result.viewer !== account.id) throw new Error('Incorrect account in today entry.');
+    receiveDay!(account, result.day);
+  }
   return account;
 }
 

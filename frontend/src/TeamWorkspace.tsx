@@ -4,6 +4,7 @@ import { BrandLogo } from './BrandLogo';
 import { MobileIcon } from './MobileIcon';
 import { FriendsLoading, FriendsPage, type useRecentFriends } from './features/chat/FriendsPage';
 import type { FriendList } from './features/chat/friendEntry';
+import type { TakeToday } from './features/today/entry';
 import { friendsPath } from './teamEntry';
 import { lazy, Suspense, useContext, useEffect, useState, type MouseEvent } from 'react';
 import type { Account } from './shared/api/session';
@@ -87,11 +88,12 @@ function Invite({ token, account, checkSession }: {
 }
 
 export function TeamWorkspace({ account, active, entry, logoutFailed, checkSession, signOut, accountDeleted,
-  friends, loadingFriends, takeFriends, prepareFriends }: {
+  friends, loadingFriends, takeFriends, prepareFriends, takeToday }: {
   account: Account;
   friends: ReturnType<typeof useRecentFriends>;
   loadingFriends: boolean;
   takeFriends: (id: string) => FriendList | undefined;
+  takeToday: TakeToday;
   prepareFriends: (link: HTMLAnchorElement) => void;
   active: boolean;
   entry: ReturnType<typeof readTeamEntry>;
@@ -205,7 +207,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
               accountDeleted={accountDeleted} />}
             {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'today' && <Suspense fallback={<p role="status">오늘 목록을 불러오고 있어요.</p>}><TodayPage accountId={account.id} accountToday={account.today} active={active} checkSession={checkSession}
-              taskId={entry.taskId} date={entry.date} /></Suspense>}
+              taskId={entry.taskId} date={entry.date} takeToday={takeToday} /></Suspense>}
             {entry.kind === 'not-found' && <TeamUnavailable />}
           </div></PlannerSession.Provider>
           </DeviceState.Provider>

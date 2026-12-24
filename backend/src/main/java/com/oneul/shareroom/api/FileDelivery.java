@@ -18,7 +18,11 @@ import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 public final class FileDelivery {
     private FileDelivery() {}
 
-    public record Content(UUID id, String name, String contentType, byte[] bytes) {}
+    public record Content(UUID id, String name, String contentType, byte[] bytes, UUID root) {
+        public Content(UUID id, String name, String contentType, byte[] bytes) {
+            this(id, name, contentType, bytes, id);
+        }
+    }
 
     public static ResponseEntity<byte[]> read(UUID actor, boolean preview, String previous,
             Function<UUID, Content> readAuthorized) {

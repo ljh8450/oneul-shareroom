@@ -541,6 +541,38 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void todayEntryMatchesThePagedDayAndNeverSharesItBetweenViewers() throws Exception {
+        var owner = signIn("today-entry-owner", "가람");
+        var other = signIn("today-entry-other", "다온");
+        when(clock.instant()).thenReturn(Instant.parse("2026-12-24T15:00:00Z"));
+        UUID id = accountId(owner);
+        jdbc.update("""
+                INSERT INTO personal_tasks(id,owner_id,title,created_at)
+                SELECT gen_random_uuid(), ?, '비공개 항목 ' || n, now() - n * interval '1 hour'
+                FROM generate_series(1,22) AS n
+                """, id);
+        var old = owner.get("/api/me");
+        assertThat(old.headers().allValues("Vary").toString()).contains("X-Include-Today");
+        var entry = owner.todayEntry();
+        assertThat(entry.statusCode()).isEqualTo(200);
+        assertThat(entry.headers().allValues("Vary").toString()).contains("X-Include-Today");
+        assertThat(entry.headers().firstValue("Cache-Control").orElseThrow()).contains("private", "no-store");
+        var body = json.readTree(entry.body());
+        assertThat(body.path("viewer").asString()).isEqualTo(id.toString());
+        assertThat(body.path("account")).isEqualTo(json.readTree(old.body()));
+        assertThat(body.path("day")).isEqualTo(json.readTree(owner.get("/api/today?pagedUnplanned=true").body()));
+        assertThat(body.path("day").path("unplannedTasks")).hasSize(20);
+        assertThat(body.path("day").path("unplannedNextCursor").asString()).isNotBlank();
+        assertThat(body.path("day").path("date").asString()).isEqualTo("2026-12-25");
+        assertThat(other.todayEntry().body()).doesNotContain("비공개 항목");
+        jdbc.update("UPDATE accounts SET deleted_at=now() WHERE id=?", id);
+        assertError(owner.todayEntry(), 401, "AUTH_REQUIRED");
+        jdbc.update("UPDATE spring_session SET last_access_time=0,expiry_time=0 WHERE principal_name=?",
+                accountId(other).toString());
+        assertError(other.todayEntry(), 401, "AUTH_REQUIRED");
+    }
+
+    @Test
     void friendEntryMatchesTheCurrentSessionAndListWithoutReadingMessagesOrCheers() throws Exception {
         var sender = signIn("friend-entry-sender", "민지");
         var recipient = signIn("friend-entry-recipient", "다온");
@@ -6861,6 +6893,11 @@ class OidcSessionIntegrationTest {
 
         HttpResponse<String> get(String path) throws Exception {
             return client.send(HttpRequest.newBuilder(app(path)).build(), HttpResponse.BodyHandlers.ofString());
+        }
+
+        HttpResponse<String> todayEntry() throws Exception {
+            return client.send(HttpRequest.newBuilder(app("/api/me")).header("X-Include-Today", "1").build(),
+                    HttpResponse.BodyHandlers.ofString());
         }
 
         HttpResponse<String> conditional(String path, String tag) throws Exception {

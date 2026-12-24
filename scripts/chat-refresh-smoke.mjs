@@ -1,4 +1,4 @@
-// node scripts/chat-refresh-smoke.mjs <playwright-core/index.mjs> [frontend/dist]
+// node scripts/chat-refresh-smoke.mjs <playwright-core/index.mjs> [frontend/dist] [--before-badge]
 // Chrome, synthetic room, virtual clock. All HTTP requests are intercepted.
 import assert from 'node:assert/strict';
 import { resolve, sep } from 'node:path';
@@ -26,6 +26,8 @@ const incoming = new Set();
 const sockets = [];
 let csrfReads = 0;
 let countReads = 0;
+let readMode = 'valid';
+let heldReceipt;
 let live = false;
 let echo = true;
 function item(sequence) {
@@ -65,7 +67,13 @@ try {
       assert.equal(route.request().headers()['x-expected-account'], account.id);
       assert.equal(route.request().headers()['x-inbox-count'], '1');
       if (live) receipts.push(path.split('/').at(-1));
-      return route.fulfill({ status: 204, headers: { 'X-Inbox-Viewer': account.id, 'X-Inbox-Count': '2' } });
+      const answer = () => route.fulfill({ status: 204, headers: {
+        'X-Inbox-Viewer': readMode === 'wrong' ? 'other' : account.id,
+        'X-Inbox-Count': readMode === 'invalid' ? '-2' : '2',
+      } });
+      if (readMode === 'fail') return route.fulfill({ status: 503, json: {} });
+      if (heldReceipt) return heldReceipt.promise.then(answer);
+      return answer();
     }
     if (path !== room) return route.fulfill({ status: fixtures[path] ? 200 : 404, json: fixtures[path] ?? {} });
     if (route.request().method() === 'POST') {
@@ -225,7 +233,107 @@ try {
   assert.equal(sockets.length, 2);
   assert.deepEqual(errors, []);
   console.log('PASS Chrome · live frames, visible receipts, echo timeout, gap repair, reconnect and hidden suspension');
+
+  // New page, the same four inbound messages five seconds apart as one
+  // benchmark burst. Freeze time to separate frame, push, POST and response.
+  const before = process.argv.includes('--before-badge');
+  head = 1;
+  incoming.clear();
+  await page.goto('https://qa.invalid/friends?live=badge#chat-' + friend.id);
+  await check(['', '?after=1'], 1);
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1500));
+  const push = () => page.evaluate(() =>
+    navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: 'inbox-changed' })));
+  const advance = async ms => {
+    await page.clock.runFor(ms);
+    await wait(120);
+  };
+  const arrive = async () => {
+    incoming.add(++head);
+    sockets.at(-1).send(frame(head));
+    await page.locator('.chat-message').last().waitFor();
+    await check([], 1);
+    await page.locator('.chat-message').last().evaluate(el => el.scrollIntoView());
+    await advance(40);
+    await push();
+  };
+  const startReads = countReads;
+  receipts.length = 0;
+  for (let i = 0; i < 4; i++) {
+    await arrive();
+    // Routed HTTP responses run outside the virtual clock. Settle the old
+    // 500ms GET before the POST, and the POST before its t=14s deadline.
+    await advance(650);
+    if (i === 2) await advance(1550);
+    await advance(i === 2 ? 2760 : 4310);
+  }
+  await advance(2000);
+  assert.deepEqual(receipts, ['4', '5']);
+  assert.equal(countReads - startReads, before ? 4 : 0);
+  assert.equal(await page.locator('#inbox-unread').textContent(), '2');
+  console.log('BADGE', JSON.stringify({ before, frames: 4, pushes: 4, posts: receipts.length,
+    extraGets: countReads - startReads }));
+  if (!before) {
+    const expectOne = async activity => {
+      const start = countReads;
+      await activity();
+      assert.equal(countReads - start, 1);
+    };
+    await expectOne(async () => {
+      await push(); // no observed read
+      await advance(499);
+      assert.equal(countReads, startReads);
+      await advance(1);
+    });
+    await expectOne(async () => {
+      await arrive();
+      await advance(700);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('shareroom:inbox-changed',
+        { detail: { manual: true } })));
+      await wait(150);
+    });
+    await advance(6100);
+    for (readMode of ['wrong', 'invalid', 'fail']) {
+      await expectOne(async () => {
+        await arrive();
+        await advance(6200);
+        await advance(550);
+        assert.equal(await page.locator('#inbox-unread').count(), 0);
+      });
+    }
+    readMode = 'valid';
+    await expectOne(async () => {
+      heldReceipt = Promise.withResolvers();
+      await arrive();
+      await advance(6200);
+      assert.equal(receipts.at(-1), String(head));
+      await push(); // too late for the current POST to cover
+      heldReceipt.resolve();
+      heldReceipt = undefined;
+      await wait(120);
+      await advance(550);
+    });
+    heldReceipt = Promise.withResolvers();
+    await expectOne(async () => {
+      await arrive();
+      for (let i = 0; i < 7; i++) {
+        await advance(1900);
+        await push();
+      }
+      await advance(701); // a continuous stream must not starve the badge
+    });
+    await expectOne(async () => {
+      heldReceipt.resolve(); // POST started before the completed GET, recheck
+      heldReceipt = undefined;
+      await wait(120);
+      await advance(550);
+      assert.equal(await page.locator('#inbox-unread').count(), 0);
+    });
+    assert.deepEqual(errors, []);
+    console.log('PASS Chrome · manual, unobserved, wrong viewer, invalid count, 503, late push, capped wait and stale POST');
+  }
 } finally {
+  heldReceipt?.resolve();
   blocked.resolve();
   stale.resolve();
   await browser.close();

@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.FileBodyCache;
 import com.oneul.shareroom.api.FileDelivery;
 import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.chat.ChatFile;
@@ -49,9 +50,11 @@ public class MeetingConversation {
     private final WriteRequests writes;
     private final ObjectMapper json;
     private final Clock clock;
+    private final FileBodyCache bodies;
 
     MeetingConversation(JdbcTemplate jdbc, TeamService teams, MeetingService meetings, PresentationStages stages,
-            MeetingEvents events, WriteRequests writes, ObjectMapper json, Clock clock) {
+            MeetingEvents events, WriteRequests writes, ObjectMapper json, Clock clock, FileBodyCache bodies) {
+        this.bodies = bodies;
         this.jdbc = jdbc;
         this.teams = teams;
         this.meetings = meetings;
@@ -127,7 +130,7 @@ public class MeetingConversation {
                 INSERT INTO meeting_chat_messages (id, team_id, meeting_id, author_membership_id, body, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """, id, teamId, meetingId, member, body, Timestamp.from(clock.instant()));
-        ChatFile.save(jdbc, ChatFile.Room.MEETING, id, file);
+        ChatFile.save(jdbc, bodies, ChatFile.Room.MEETING, id, file);
         events.record(teamId, meetingId, MeetingEvents.Kind.CHAT, id);
         return new Written<>(requireChat(teamId, meetingId, id), true);
     }

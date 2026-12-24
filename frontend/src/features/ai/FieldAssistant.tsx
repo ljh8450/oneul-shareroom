@@ -48,12 +48,17 @@ export function FieldReview({ field, accountId, close, chat = false }: {
   const [useRaw,setUseRaw] = useState(false);
   const [pendingId,setPendingId] = useState('');
   const [retryId,setRetryId] = useState('');
+  // Only a reference to the last accepted job in this dialog. Reopening always
+  // reads it with current permissions and never starts another generation.
+  const [reviewId,setReviewId] = useState('');
+  const [local,setLocal] = useState(false);
+  const [checking,setChecking] = useState(false);
   const [submitted,setSubmitted] = useState(false);
   const busy = screen === 'busy';
   const reviewing = screen === 'review';
   const discard = screen === 'discard';
   const value = useRaw ? rawDraft : result;
-  const heading = discard ? '녹음을 버릴까요?' : reviewing ? (audio ? '받아쓰기 확인' : '제안 확인')
+  const heading = discard ? '녹음을 버릴까요?' : reviewing ? (local ? '입력값 확인' : audio ? '받아쓰기 확인' : '제안 확인')
     : busy ? '처리 중' : pendingId ? '결과 확인' : audio && !capturing ? '녹음 확인' : '받아쓰기와 AI 입력';
   useEffect(() => {
     const box = dialog.current!;
@@ -79,6 +84,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
   }
 
   function changeAudio(next: string) {
+    setReviewId('');
     setRetryId('');
     setAudio(next);
     setIncludeText(!!text);
@@ -97,14 +103,35 @@ export function FieldReview({ field, accountId, close, chat = false }: {
     return !!check.value && (stage === 'preview' || check.checkValidity());
   }
 
-  async function generate() {
-    if (busy || capturing || (!pendingId && (exceedsAiLimit(text.trim()) || (!audio && !(consent && text.trim()))))) return;
+  const localValue = !audio && isTemporal(kind) && validTemporal(kind, text.trim(),
+    field.getAttribute('min') ?? '', field.getAttribute('max') ?? '') ? text.trim() : '';
+
+  function previewLocal() {
+    if (!localValue || busy || capturing || pendingId) return;
+    if (!accepts(localValue, 'apply')) {
+      setMessage('입력칸에 맞는 날짜와 시간 간격을 확인해 주세요.');
+      return;
+    }
+    setLocal(true); setResult(localValue); setTranscript(''); setRawDraft(''); setUseRaw(false);
+    setMessage(''); setScreen('review');
+  }
+
+  async function generate(reopen = false) {
+    let id = pendingId || (reopen ? reviewId : '');
+    if (busy || capturing || (reopen && !id) ||
+        (!id && (exceedsAiLimit(text.trim()) || (!audio && !(consent && text.trim()))))) return;
     const request = new AbortController();
     controller.current = request;
+    setLocal(false); setChecking(!!id);
     setScreen('busy'); setMessage(''); setResult(''); setTranscript(''); setUseRaw(false);
-    let id = pendingId;
     try {
       const job = await withTimeout(request.signal, 90000, async signal => {
+        // A completed review usually needs just one authorized read. A job
+        // retried in another tab can still be in progress.
+        if (reopen) {
+          const latest = await getJob(id,signal);
+          if (latest.status !== 'PENDING' && latest.status !== 'RUNNING') return latest;
+        }
         const created = id ? null : retryId ? await send<Job>(jobsPath+'/'+retryId+'/retry','POST',signal,{})
           : await send<Job>(jobsPath,'POST',signal,{
           kind:audio ? 'PERSONAL_AUDIO' : 'PERSONAL_PLAN', fieldAssist:kind, externalConsent:true,
@@ -123,7 +150,13 @@ export function FieldReview({ field, accountId, close, chat = false }: {
       });
       if (request.signal.aborted) return;
       setPendingId('');
-      setRetryId(job.status === 'FAILED' && !job.input?.deleted ? job.id : '');
+      setReviewId('');
+      if (job.id !== id || job.input?.deleted || (reopen && !job.input) || job.status === 'CANCELED') {
+        setRetryId(''); setAudio(''); setText(''); setRawDraft(''); approve(false);
+        setMessage('원본이나 제안을 더 이상 확인할 수 없어요. 개인 AI 기록을 확인해 주세요.');
+        return;
+      }
+      setRetryId(job.status === 'FAILED' ? job.id : '');
       if (job.status !== 'REVIEW') {
         setMessage(job.errorCode === 'DAILY_API_LIMIT' ? '오늘의 AI 사용 한도에 도달했어요.' :
           job.errorCode === 'PROVIDER_UNKNOWN' ? '이전 처리 결과를 확인하지 못했어요. 다시 요청하면 사용량이 추가될 수 있어요.' :
@@ -139,7 +172,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
         setMessage(audio ? '받아쓴 글이 없어요. 녹음을 확인한 뒤 다시 시도해 주세요.' : '문장을 정리하지 못했어요. 원문을 확인해 주세요.');
         return;
       }
-      setScreen('review');
+      setReviewId(id); setScreen('review');
       setTranscript(structured || (draft && draft !== raw) ? raw : '');
       setRawDraft(raw);
       if (structured && !accepts(draft, 'preview')) {
@@ -154,6 +187,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
           return;
         }
         if (error instanceof TeamApiError && [401,403,404].includes(error.status)) {
+          setReviewId(''); approve(false);
           setRetryId(''); setPendingId(''); setAudio(''); setText(''); setRawDraft('');
           setMessage('이 작업에 접근할 수 없어요. 로그인 상태와 AI 기록을 확인해 주세요.');
           return;
@@ -195,7 +229,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
     </>}
     {showSource && <>
       {!capturing && !audio && <p>{chat ? '받아쓴 글은 입력칸에만 들어가요. 전송은 직접 해 주세요.' :
-        isTemporal(kind) ? '서울 기준으로 “내일 오후 3시”처럼 말해 보세요.' :
+        isTemporal(kind) ? '서울 기준으로 “내일 오후 3시”처럼 말하거나 ' + formatHint(kind) + ' 형식으로 적어 주세요.' :
         structured ? '입력할 숫자를 말하거나 직접 적어 주세요.' : '말로 입력하거나 작성한 글을 다듬을 수 있어요.'}</p>}
       <div className="assist-voice" data-active={capturing || undefined} data-ready={!!audio && !capturing || undefined}>
         {audio && !capturing && <audio src={audio} controls aria-label="녹음 듣기" />}
@@ -209,32 +243,39 @@ export function FieldReview({ field, accountId, close, chat = false }: {
       {!capturing && <>
         {(!audio || includeText) && <label>{audio ? '함께 보낼 글' : '직접 입력'}
           <textarea rows={2} value={text}
-            placeholder={audio ? '필요하면 내용을 덧붙이세요.' : '다듬고 싶은 내용을 적어 주세요.'}
-            onChange={e => { setText(e.target.value); setRetryId(''); approve(false); setMessage(''); }} />
+            placeholder={audio ? '필요하면 내용을 덧붙이세요.' : isTemporal(kind) ? formatHint(kind) : '다듬고 싶은 내용을 적어 주세요.'}
+            onChange={e => {
+              if (text.trim() !== e.target.value.trim()) { setRetryId(''); setReviewId(''); }
+              setText(e.target.value); approve(false); setMessage('');
+            }} />
         </label>}
         {exceedsAiLimit(text.trim()) && <p role="alert">원문을 12,000자 이내로 줄여 주세요.</p>}
+        {localValue && <button type="button" className="team-primary" onClick={previewLocal}>외부 전송 없이 입력값 확인</button>}
+        {reviewId && <button type="button" className="team-primary" onClick={() => void generate(true)}>이전 제안 다시 보기</button>}
         {!audio && (text || structured) && <>
           <label className="assist-consent"><input type="checkbox" checked={consent} onChange={e => approve(e.target.checked)} />
             원문을 외부 AI로 처리하는 데 동의해요. 개인 AI 기록에 최대 30일 보관돼요. 민감 정보는 제외해 주세요.</label>
-          <button type="button" className="team-primary" onClick={() => void generate()} disabled={!consent || !text.trim() || exceedsAiLimit(text.trim())}>
-            {structured ? '값 제안받기' : '문장 정리하기'}</button>
+          <button type="button" className={reviewId || localValue ? 'assist-edit' : 'team-primary'} onClick={() => void generate()} disabled={!consent || !text.trim() || exceedsAiLimit(text.trim())}>
+            {reviewId ? 'AI에 새 제안 요청' : structured ? '값 제안받기' : '문장 정리하기'}</button>
         </>}
       </>}
     </>}
     {busy && <p role="status" className="assist-processing">
-      <strong>{pendingId ? '기존 결과를 확인하고 있어요.' : audio ? '목소리를 글로 옮기고 있어요.' : '입력한 내용을 정리하고 있어요.'}</strong>
+      <strong>{checking ? '기존 결과를 확인하고 있어요.' : audio ? '목소리를 글로 옮기고 있어요.' : '입력한 내용을 정리하고 있어요.'}</strong>
       창을 닫아도 접수된 요청은 개인 AI 기록에서 확인할 수 있어요.</p>}
     {!discard && message && <p role="alert">{message}</p>}
     {showSource && audio && !capturing && <>
       <p className="assist-privacy" id="dictation-privacy">
         {text.trim() ? '녹음과 입력한 글을' : '녹음을'} 외부 AI로 처리하고 개인 AI 기록에 최대 30일 보관해요.
         다른 사람의 대화와 민감 정보는 제외해 주세요.</p>
-      <button type="button" className="team-primary" aria-describedby="dictation-privacy" disabled={exceedsAiLimit(text.trim())}
-        onClick={() => void generate()}>동의하고 받아쓰기</button>
+      <button type="button" className={reviewId ? 'assist-edit' : 'team-primary'} aria-describedby="dictation-privacy" disabled={exceedsAiLimit(text.trim())}
+        onClick={() => void generate()}>{reviewId ? '동의하고 새 받아쓰기 요청' : '동의하고 받아쓰기'}</button>
     </>}
     {!busy && pendingId && <>
       <button type="button" className="team-primary" onClick={() => void generate()}>결과 다시 확인</button>
-      <button type="button" className="assist-edit" onClick={() => { setPendingId(''); setMessage(''); approve(false); }}>원문 다시 편집</button>
+      <button type="button" className="assist-edit" onClick={() => {
+        setReviewId(pendingId); setRetryId(''); setPendingId(''); setMessage(''); approve(false);
+      }}>원문 다시 편집</button>
     </>}
     {reviewing && <>
       {chat && <p>{original ? '검토한 문장으로 입력칸을 바꿔요. 전송은 직접 해 주세요.' : '입력칸에 넣어도 바로 전송되지 않아요.'}</p>}
@@ -258,7 +299,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
       </label>
       {hint && <small>입력 형식은 {hint}입니다.</small>}
       <button type="button" className="team-primary" disabled={!value.trim()} onClick={confirm}>입력칸에 넣기</button>
-      <button type="button" className="assist-edit" onClick={() => { setScreen('source'); setMessage(''); }}>
+      <button type="button" className="assist-edit" onClick={() => { setScreen('source'); approve(false); setMessage(''); }}>
         {audio ? '녹음 화면으로 돌아가기' : '원문 다시 편집'}
       </button>
     </>}

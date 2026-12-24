@@ -8,7 +8,7 @@ import { useTeamAction } from '../../shared/api/useTeamRequests';
 import { useCatalog, type CatalogPage } from '../../shared/api/useCatalog';
 import { RequestError } from '../../shared/ui/RequestError';
 import { FieldReview } from '../ai/FieldAssistant';
-import { readReceipt } from '../notice/InboxBadge';
+import { planRead, refreshInbox } from '../notice/InboxBadge';
 import { RichText } from '../RichText';
 import { NoticeBubble } from './NoticeBubble';
 import { TeamInvitationCard, type InvitationStatus } from '../team/FriendInvites';
@@ -131,7 +131,7 @@ export function Room({ space, title, audience, accountId, path, close, checkSess
 function useSeenMessage(event: string | undefined, accountId: string, checkSession: () => void) {
   const message = useRef<HTMLDivElement>(null);
   const acknowledged = useRef('');
-  const pending = useRef<{ id: string; start: number; timer: number } | null>(null);
+  const pending = useRef<{ id: string; start: number; timer: number; receipt: ReturnType<typeof planRead> } | null>(null);
   const verify = useEffectEvent(checkSession);
   const flush = useEffectEvent(() => {
     const seen = pending.current;
@@ -139,11 +139,13 @@ function useSeenMessage(event: string | undefined, accountId: string, checkSessi
     clearTimeout(seen.timer);
     pending.current = null;
     acknowledged.current = seen.id;
+    const accept = seen.receipt.start();
     void write('/api/interactions/read-chat/' + encodeURIComponent(seen.id), accountId, AbortSignal.timeout(10_000),
-      { method: 'POST', keepalive: true, headers: { 'X-Inbox-Count': '1' } }).then(readReceipt(accountId)).catch(error => {
+      { method: 'POST', keepalive: true, headers: { 'X-Inbox-Count': '1' } }).then(accept).catch(error => {
       // Do not acknowledge an unseen replacement on failure. Reopening the room can retry.
       if (error instanceof TeamApiError && error.status === 401) verify();
-    });
+      else refreshInbox();
+    }).finally(seen.receipt.finish);
   });
   useEffect(() => {
     const hidden = () => { if (document.hidden) flush(); };
@@ -166,7 +168,8 @@ function useSeenMessage(event: string | undefined, accountId: string, checkSessi
       const now = performance.now();
       const start = pending.current?.start ?? now;
       clearTimeout(pending.current?.timer);
-      pending.current = { id: event, start, timer: window.setTimeout(flush, Math.min(6000, start + 12_000 - now)) };
+      const receipt = pending.current?.receipt ?? planRead(accountId);
+      pending.current = { id: event, start, receipt, timer: window.setTimeout(flush, Math.min(6000, start + 12_000 - now)) };
     };
     const threshold = Math.min(.5, 24 / Math.max(1, node.offsetHeight));
     const observer = new IntersectionObserver(entries => {

@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.oneul.shareroom.account.application.AccountService;
@@ -15,6 +16,8 @@ import com.oneul.shareroom.auth.ApiSecurityErrors;
 import com.oneul.shareroom.chat.ChatService;
 import com.oneul.shareroom.push.application.PushSubscriptions;
 import com.oneul.shareroom.support.OperatorScope;
+import com.oneul.shareroom.today.application.TodayService;
+import com.oneul.shareroom.today.domain.PlannerDay;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
@@ -39,17 +42,20 @@ import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 @RequestMapping("/api")
 class SessionController {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    private static final String INCLUDE_TODAY = "X-Include-Today";
     private final AccountService accountService;
+    private final TodayService today;
     private final ApiSecurityErrors errors;
     private final PushSubscriptions pushSubscriptions;
     private final OperatorScope operators;
     private final Clock clock;
     private final SecurityContextLogoutHandler logoutHandler = new SecurityContextLogoutHandler();
 
-    SessionController(AccountService accountService, ApiSecurityErrors errors,
+    SessionController(AccountService accountService, TodayService today, ApiSecurityErrors errors,
             PushSubscriptions pushSubscriptions, OperatorScope operators, Clock clock) {
         this.clock = clock;
         this.accountService = accountService;
+        this.today = today;
         this.errors = errors;
         this.pushSubscriptions = pushSubscriptions;
         this.operators = operators;
@@ -63,16 +69,32 @@ class SessionController {
             errors.loginRequired(response);
             return null;
         }
-        var snapshot = request.getAttribute(AccountService.VerifiedProfile.class.getName());
-        if (snapshot instanceof AccountService.VerifiedProfile verified && user.getAccountId().equals(verified.viewer())) {
-            return privateData(currentAccount(user, verified.profile()));
-        }
-        var profile = accountService.profile(user.getAccountId());
+        var profile = profile(user.getAccountId(), request);
         if (profile.isEmpty()) {
             errors.loginRequired(response);
             return null;
         }
-        return privateData(currentAccount(user, profile.orElseThrow()));
+        return sessionData(currentAccount(user, profile.orElseThrow()));
+    }
+
+    @GetMapping(value = "/me", headers = INCLUDE_TODAY + "=1")
+    ResponseEntity<TodayEntry> todayEntry(@AuthenticationPrincipal AccountOidcUser user, HttpServletRequest request) {
+        var actor = ApiRequest.accountId(user);
+        var profile = profile(actor, request).orElseThrow(() -> new ApiFailure(ApiFailure.Reason.AUTH_REQUIRED));
+        var day = today.get(actor, true);
+        return sessionData(new TodayEntry(currentAccount(user, profile, day.date()), actor, day));
+    }
+
+    private Optional<AccountService.Profile> profile(UUID actor, HttpServletRequest request) {
+        var snapshot = request.getAttribute(AccountService.VerifiedProfile.class.getName());
+        if (snapshot instanceof AccountService.VerifiedProfile verified && actor.equals(verified.viewer())) {
+            return Optional.of(verified.profile());
+        }
+        return accountService.profile(actor);
+    }
+
+    private static <T> ResponseEntity<T> sessionData(T data) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).varyBy(INCLUDE_TODAY).body(data);
     }
 
     @GetMapping("/friends/entry")
@@ -99,9 +121,13 @@ class SessionController {
     }
 
     private Me currentAccount(AccountOidcUser user, AccountService.Profile profile) {
+        return currentAccount(user, profile, LocalDate.ofInstant(clock.instant(), SEOUL));
+    }
+
+    private Me currentAccount(AccountOidcUser user, AccountService.Profile profile, LocalDate date) {
         boolean master = operators.isMaster(user);
         return new Me(user.getAccountId(), profile.displayName(), profile.guidePending(),
-                LocalDate.ofInstant(clock.instant(), SEOUL), SEOUL.getId(), profile.operator(),
+                date, SEOUL.getId(), profile.operator(),
                 master, master || profile.aiReader(), profile.incidentOperator());
     }
 
@@ -132,6 +158,7 @@ class SessionController {
     }
 
     private record FriendEntry(Me account, UUID viewer, List<ChatService.Friend> items) {}
+    private record TodayEntry(Me account, UUID viewer, PlannerDay day) {}
 
     private record Csrf(String headerName, String token, UUID viewer) {
     }
