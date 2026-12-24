@@ -1,7 +1,7 @@
 import { ChoiceBar } from '../../shared/ui/ChoiceBar';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ItemReminder, PersonalDeviceHint } from './ConnectedPlanner';
-import { chooseDefault, createTemplate, getRoutine, getTemplates, prepareRoutine, updateRoutine, updateRoutineReminder } from './routineApi';
+import { chooseDefault, createTemplate, getRoutineWithTemplates, prepareRoutine, updateRoutine, updateRoutineReminder } from './routineApi';
 import type { RoutineEntry, RoutineItem, RoutineTemplate } from './routineApi';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
@@ -18,14 +18,22 @@ function draftAfterSave(current: DraftField | null, submitted: DraftField | null
   return current === submitted ? null : { ...current, basis: saved };
 }
 
-export function RoutinePanel({ date, editable, accountId, checkSession, onChange, dataRevision }: {
+type RoutineProps = {
   date: string; editable: boolean; accountId: string; checkSession: () => void; onChange: () => void; dataRevision: number;
-}) {
+};
+
+export function RoutinePanel(props: RoutineProps) {
+  // A background reload keeps drafts. A different owner or day cannot inherit them.
+  return <RoutineView key={props.accountId + '/' + props.date} {...props} />;
+}
+
+function RoutineView({ date, editable, accountId, checkSession, onChange, dataRevision }: RoutineProps) {
   const read = useCallback(async (signal: AbortSignal) => {
-    const [templates, current] = await Promise.all([getTemplates(signal), getRoutine(date, signal)]);
-    const day = editable && current.templateId === null && templates.items.some(template => template.isDefault)
+    const { templates, day: current } = await getRoutineWithTemplates(date, accountId, signal);
+    if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+    const day = editable && current.templateId === null && templates.some(template => template.isDefault)
       ? await prepareRoutine(accountId, date, null, signal) : current;
-    return { templates: templates.items, day };
+    return { templates, day };
   }, [accountId, date, editable]);
   const query = useTeamQuery(read, true, checkSession, true, dataRevision);
   const action = useTeamAction(checkSession);

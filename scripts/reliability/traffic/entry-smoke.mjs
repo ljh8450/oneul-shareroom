@@ -24,7 +24,7 @@ async function run(mode, start = '/today') {
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', async route => {
     const req = route.request();
-    const {origin: host, pathname: path} = new URL(req.url());
+    const {origin: host, pathname: path, searchParams} = new URL(req.url());
     if (host !== origin) return route.abort();
     if (!path.startsWith('/api/')) {
       const file = resolve(dist, /^\/(assets|icons)\//.test(path) ? path.slice(1) : 'index.html');
@@ -53,7 +53,8 @@ async function run(mode, start = '/today') {
       '/api/ai/planner-targets': [],
       '/api/files': { items: [], nextCursor: null },
       '/api/planner/routine-templates': { items: [] },
-      ['/api/planner/days/' + date + '/routine']: { date, templateId: null, entries: [] },
+      ['/api/planner/days/' + date + '/routine']: { date, templateId: null, entries: [],
+        ...(mode !== 'old' && searchParams.get('includeTemplates') === '1' ? {templates:[]} : {}) },
       ['/api/planner/reflections/' + date + '/candidates']: { reflection: null, candidates: [] },
       ['/api/planner/weeks/' + date]: { days: [] },
       '/api/friends/entry': {account: account(actor), viewer: actor, items: []},
@@ -102,6 +103,11 @@ async function run(mode, start = '/today') {
       await absent('A');
       assert.deepEqual(core(), [...expected, '/api/me', '/api/today']);
     }
+  }
+  if (mode === 'new' || mode === 'old') {
+    await page.getByText('이 날짜에 준비된 루틴이 없어요.', {exact:true}).waitFor({state:'attached'});
+    assert.equal(calls.filter(path=>path.endsWith('/routine')).length,1);
+    assert.equal(calls.filter(path=>path.endsWith('/routine-templates')).length,mode==='old' ? 1 : 0);
   }
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({mode, core: core(), calls}));

@@ -89,16 +89,20 @@ public class PlannerRepository {
             WHERE t.owner_id=:owner AND t.deleted_at IS NULL AND t.planned_date IS NULL AND t.due_at IS NULL
             """;
     private static final String UNPLANNED_ORDER = " ORDER BY (t.completed_at IS NOT NULL),t.created_at,t.id";
+    private static final String DAY_TASKS = SELECT_PERSONAL_TASK + """
+            WHERE t.owner_id = :owner AND t.deleted_at IS NULL AND (
+                t.planned_date = :date OR (%s >= :start AND %s < :end)
+                OR (:includeOpen AND t.preparation_id IS NOT NULL
+                    AND (t.completed_at IS NULL OR (t.completed_at >= :start AND t.completed_at < :end))))
+            """.formatted(TASK_DUE, TASK_DUE);
+    private static final String TASK_ORDER = "(completed_at IS NOT NULL), created_at, id";
+    private static final String OPEN_PLANNED_TASKS = DAY_TASKS + "AND t.completed_at IS NULL ORDER BY " + TASK_ORDER;
 
     // Keep all four sections on one PostgreSQL statement snapshot. A capture can belong in
     // both task lists. Use UNION ALL so it appears in each, with the original sort keys.
     private static final String DAY_SECTIONS = """
             tasks AS (
                 %s
-                WHERE t.owner_id = :owner AND t.deleted_at IS NULL AND (
-                    t.planned_date = :date OR (%s >= :start AND %s < :end)
-                    OR (:includeOpen AND t.preparation_id IS NOT NULL
-                        AND (t.completed_at IS NULL OR (t.completed_at >= :start AND t.completed_at < :end))))
             ), waiting AS (
                 %s LIMIT :pageLimit
             ), agenda AS (
@@ -118,8 +122,8 @@ public class PlannerRepository {
                 FROM personal_events
                 WHERE owner_id = :owner AND starts_at < :end AND (starts_at >= :start OR ends_at > :start)
             )
-            """.formatted(SELECT_PERSONAL_TASK, TASK_DUE, TASK_DUE, UNPLANNED + UNPLANNED_ORDER);
-    private static final String DAY_ORDER = "ORDER BY section, (completed_at IS NOT NULL), created_at, id";
+            """.formatted(DAY_TASKS, UNPLANNED + UNPLANNED_ORDER);
+    private static final String DAY_ORDER = "ORDER BY section, " + TASK_ORDER;
     private static final String DAY = "WITH " + DAY_SECTIONS + " SELECT * FROM agenda " + DAY_ORDER;
     // No viewer produces zero rows. An empty day keeps its verified viewer. Attach
     // the profile only to the first row, even for long schedules and task lists.
@@ -151,13 +155,22 @@ public class PlannerRepository {
                 .query(rs -> { return readDay(rs, paged, rs.next()); });
     }
 
+    public List<PersonalTask> openPlannedTasks(UUID ownerId, LocalDate date) {
+        return datedQuery(OPEN_PLANNED_TASKS, ownerId, date, false).query(PlannerRepository::personalTask).list();
+    }
+
     private JdbcClient.StatementSpec dayQuery(String sql, UUID ownerId, LocalDate date,
                                                boolean includeOpenPreparations, boolean paged) {
+        return datedQuery(sql, ownerId, date, includeOpenPreparations)
+                .param("pageLimit", paged ? 21 : null, java.sql.Types.INTEGER);
+    }
+
+    private JdbcClient.StatementSpec datedQuery(String sql, UUID ownerId, LocalDate date,
+                                                boolean includeOpenPreparations) {
         Timestamp start = Timestamp.from(date.atStartOfDay(SEOUL).toInstant());
         Timestamp end = Timestamp.from(date.plusDays(1).atStartOfDay(SEOUL).toInstant());
         return queries.sql(sql).param("owner", ownerId).param("date", date)
-                .param("start", start).param("end", end).param("includeOpen", includeOpenPreparations)
-                .param("pageLimit", paged ? 21 : null, java.sql.Types.INTEGER);
+                .param("start", start).param("end", end).param("includeOpen", includeOpenPreparations);
     }
 
     private static DayRows readDay(ResultSet rs, boolean paged, boolean hasRow) throws SQLException {
