@@ -61,7 +61,7 @@ jobs:
         run: |
           node --test ../scripts/field-value.test.mjs ../scripts/ai-review.test.mjs \
             ../scripts/retry-storage.test.mjs ../scripts/reliability/qualify.test.mjs \
-            ../scripts/meeting-call.test.mjs
+            ../scripts/meeting-call.test.mjs ../scripts/chat-history.test.mjs
 
   openapi:
     name: OpenAPI syntax and internal references

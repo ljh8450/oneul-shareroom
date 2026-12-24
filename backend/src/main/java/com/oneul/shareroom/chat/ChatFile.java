@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.FileDelivery;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
@@ -20,7 +21,6 @@ public record ChatFile(String name, String contentType, int size) {
     }
 
     public enum Room { FRIEND, TEAM, MEETING }
-    public record Download(String name, byte[] bytes) {}
 
     public static ChatFile metadata(ResultSet row) throws SQLException {
         String name = row.getString("file_name");
@@ -42,25 +42,27 @@ public record ChatFile(String name, String contentType, int size) {
                 room == Room.MEETING ? message : null, file.name(), file.contentType(), file.bytes());
     }
 
-    public static Download read(JdbcTemplate db, Room room, UUID scope, UUID message) {
-        String sql = switch (room) {
+    public static FileDelivery.Content read(JdbcTemplate db, Room room, UUID scope, UUID message, UUID cachedVersion) {
+        String sql = """
+                SELECT f.file_id, f.file_name, f.content_type,
+                       CASE WHEN f.file_id = CAST(? AS uuid) THEN NULL ELSE f.payload END
+                FROM chat_attachments f
+                """ + switch (room) {
             case FRIEND -> """
-                    SELECT f.file_name, f.payload FROM chat_attachments f
                     JOIN friend_chat_messages m ON m.id = f.friend_message_id
                     WHERE m.friendship_id = ? AND m.id = ?
                     """;
             case TEAM -> """
-                    SELECT f.file_name, f.payload FROM chat_attachments f
                     JOIN team_chat_messages m ON m.id = f.team_message_id
                     WHERE m.team_id = ? AND m.id = ?
                     """;
             case MEETING -> """
-                    SELECT f.file_name, f.payload FROM chat_attachments f
                     JOIN meeting_chat_messages m ON m.id = f.meeting_message_id
                     WHERE m.meeting_id = ? AND m.id = ?
                     """;
         };
-        return db.query(sql, (row, index) -> new Download(row.getString(1), row.getBytes(2)), scope, message)
+        return db.query(sql, (row, index) -> new FileDelivery.Content(row.getObject(1, UUID.class),
+                row.getString(2), row.getString(3), row.getBytes(4)), cachedVersion, scope, message)
                 .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }
 }

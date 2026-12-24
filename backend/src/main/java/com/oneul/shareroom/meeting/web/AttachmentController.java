@@ -1,12 +1,10 @@
 package com.oneul.shareroom.meeting.web;
 
-import java.nio.charset.StandardCharsets;
-
+import com.oneul.shareroom.api.FileDelivery;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.meeting.application.FileAssets;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload;
 import com.oneul.shareroom.meeting.domain.CatalogPage;
-import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -26,7 +24,6 @@ import static com.oneul.shareroom.api.ApiRequest.accountId;
 import static com.oneul.shareroom.api.ApiRequest.enumValue;
 import static com.oneul.shareroom.api.ApiRequest.optionalUuid;
 import static com.oneul.shareroom.api.ApiRequest.parseUuid;
-import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 import static com.oneul.shareroom.meeting.web.TeamCatalogController.noContent;
 import static com.oneul.shareroom.meeting.web.TeamCatalogController.privateResponse;
 
@@ -62,14 +59,11 @@ class AttachmentController {
     }
 
     @GetMapping("/{fileId}/content")
-    ResponseEntity<byte[]> content(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String fileId) {
-        var content = files.content(parseUuid(fileId), accountId(user));
-        return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)
-                .header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE)
-                .header("X-Content-Type-Options", "nosniff")
-                .headers(headers -> headers.setContentDisposition(ContentDisposition.attachment()
-                        .filename(content.name(), StandardCharsets.UTF_8).build()))
-                .body(content.bytes());
+    ResponseEntity<byte[]> content(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String fileId,
+            @RequestParam(defaultValue = "false") boolean preview,
+            @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String previous) {
+        var actor = accountId(user);
+        return FileDelivery.read(actor, preview, previous, cached -> files.content(parseUuid(fileId), actor, cached));
     }
 
     @DeleteMapping("/{fileId}")

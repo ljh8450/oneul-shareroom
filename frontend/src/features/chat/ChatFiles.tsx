@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { MobileIcon } from '../../MobileIcon';
-import { readTeamFile } from '../../shared/api/http';
+import { useTeamFile } from '../../shared/api/useTeamFile';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 import { RequestError } from '../../shared/ui/RequestError';
 
@@ -118,7 +118,9 @@ export function ChatFileCard({ file, path, checkSession }: {
   file: SharedFile; path: string; checkSession: () => void;
 }) {
   const action = useTeamAction(checkSession);
-  const [url, setUrl] = useState('');
+  const readFile = useTeamFile(path);
+  const [view, setView] = useState<{ url: string; reduced: boolean } | null>(null);
+  const url = view?.url;
   const media = file.contentType.split('/')[0];
   const viewable = ['image', 'video', 'audio'].includes(media);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -132,10 +134,11 @@ export function ChatFileCard({ file, path, checkSession }: {
     <button className="chat-file-card" type="button" disabled={action.busy}
       aria-label={file.name + (viewable ? ' 열기' : ' 내려받기')}
       onClick={() => void action.run(async signal => {
-        const bytes = await readTeamFile(path, signal);
+        const preview = file.size >= 65536 && ['image/jpeg', 'image/png'].includes(file.contentType);
+        const bytes = await readFile(signal, preview);
         if (signal.aborted) return;
         const objectUrl = URL.createObjectURL(bytes.slice(0, bytes.size, file.contentType));
-        if (viewable) setUrl(objectUrl);
+        if (viewable) setView({ url: objectUrl, reduced: preview && bytes.type.startsWith('image/') });
         else {
           download(objectUrl, file.name);
           setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
@@ -145,15 +148,25 @@ export function ChatFileCard({ file, path, checkSession }: {
       <span><strong>{file.name}</strong><small>{size(file.size)} · {action.busy ? '불러오는 중' : viewable ? '열기' : '내려받기'}</small></span>
       <MobileIcon name="download"/>
     </button>
-    {action.error != null && <RequestError error={action.error}/>}
-    {url && <dialog className="team-dialog chat-media" ref={dialog} aria-label="첨부 미리보기"
-      onCancel={event => { event.preventDefault(); setUrl(''); }}>
+    {!view && action.error != null && <RequestError error={action.error}/>}
+    {view && <dialog className="team-dialog chat-media" ref={dialog} aria-label="첨부 미리보기"
+      onCancel={event => { event.preventDefault(); setView(null); }}>
       <div className="chat-media-heading"><strong>{file.name}</strong>
-        <button type="button" className="chat-close" aria-label="첨부 미리보기 닫기" onClick={() => setUrl('')}>×</button>
+        <button type="button" className="chat-close" aria-label="첨부 미리보기 닫기" onClick={() => setView(null)}>×</button>
       </div>
       {media === 'image' ? <img alt={file.name} src={url}/> :
         media === 'video' ? <video src={url} controls playsInline/> : <audio src={url} controls/>}
-      <button className="team-secondary" type="button" onClick={() => download(url, file.name)}>원본 내려받기</button>
+      {action.error != null && <RequestError error={action.error}/>}
+      <button className="team-secondary" type="button" disabled={action.busy} onClick={() => {
+        if (!view.reduced) return download(view.url, file.name);
+        void action.run(async signal => {
+          const original = await readFile(signal);
+          if (signal.aborted) return;
+          const href = URL.createObjectURL(original);
+          download(href, file.name);
+          setTimeout(() => URL.revokeObjectURL(href), 1000);
+        });
+      }}>{action.busy ? '불러오는 중' : '원본 내려받기'}</button>
     </dialog>}
   </>;
 }

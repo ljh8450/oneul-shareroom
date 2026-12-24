@@ -1,7 +1,8 @@
 import { InstantCall } from '../meeting/live/InstantCall';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { readTeamJson, TeamApiError, write } from '../../shared/api/http';
+import { withTimeout } from '../../shared/api/session';
 import { pendingWrite } from '../../shared/api/pendingWrite';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 import { useCatalog, type CatalogPage } from '../../shared/api/useCatalog';
@@ -12,6 +13,7 @@ import { RichText } from '../RichText';
 import { NoticeBubble } from './NoticeBubble';
 import { TeamInvitationCard, type InvitationStatus } from '../team/FriendInvites';
 import { ChatExtras, ChatFileCard, type SharedFile } from './ChatFiles';
+import { roomHistory } from './roomHistory';
 
 type Space = '친구 채팅' | '팀 채팅' | '통화 채팅';
 type Message = { id: string; sequence: number; mine: boolean; name: string; body: string; createdAt: string;
@@ -19,6 +21,7 @@ type Message = { id: string; sequence: number; mine: boolean; name: string; body
 type ThreadProps = {
   space: Space; title: string; audience: string; checkSession: () => void;
   read: (cursor: string | null, signal: AbortSignal) => Promise<CatalogPage<Message>>;
+  poll?: { delay: () => number; reset: () => void };
   path: string; accountId: string;
   close: () => void; revision?: number; readOnly?: boolean; paused?: boolean;
   tools?: ReactNode; noticeAction?: { disabled: boolean; select: (id: string) => void }; notice?: ReactNode;
@@ -116,10 +119,11 @@ export function Room({ space, title, audience, accountId, path, close, checkSess
   space: '팀 채팅' | '친구 채팅'; title: string; audience: string; accountId: string;
   path: string; close: () => void; checkSession: () => void;
 }) {
-  const read = useCallback((cursor: string | null, signal: AbortSignal) =>
-    readForViewer<CatalogPage<Message>>(path + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), accountId, signal),
+  const poll = useMemo(() => roomHistory<Message>((query, signal) =>
+    withTimeout(signal, 20_000, child => readForViewer<CatalogPage<Message>>(path + query, accountId, child))),
     [path, accountId]);
-  return <ChatThread key={accountId + path} {...{ space, title, audience, close, checkSession, read, path, accountId }} />;
+  return <ChatThread key={accountId + path} read={poll.read}
+    {...{ space, title, audience, close, checkSession, poll, path, accountId }} />;
 }
 
 // Opening a room or fetching history alone does not mean a message was seen.
@@ -161,7 +165,7 @@ function useSeenMessage(event: string | undefined, accountId: string, checkSessi
   return message;
 }
 
-export function ChatThread({ space, title, audience, read, path, accountId, checkSession, close,
+export function ChatThread({ space, title, audience, read, poll, path, accountId, checkSession, close,
   revision, readOnly, paused, tools, noticeAction, notice }: ThreadProps) {
   const [tick, refresh] = useState(0);
   const catalog = useCatalog(read, true, checkSession, revision ?? tick, cursorOf);
@@ -185,14 +189,46 @@ export function ChatThread({ space, title, audience, read, path, accountId, chec
   const latest = items[0]?.id;
   const first = items.at(-1)?.id;
   const closed = catalog.error instanceof TeamApiError && [401,403,404].includes(catalog.error.status);
+  const pendingPush = useRef(false);
 
   useEffect(() => {
-    if (revision !== undefined || closed || catalog.checking) return;
-    const update = () => { if (!document.hidden) refresh(value => value + 1); };
-    const timer = window.setTimeout(update, catalog.error ? 6000 : 2400);
-    document.addEventListener('visibilitychange', update);
-    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', update); };
-  }, [revision, closed, catalog.checking, catalog.error, tick]);
+    if (revision !== undefined || closed) return;
+    const update = () => {
+      pendingPush.current = false;
+      if (!document.hidden) refresh(value => value + 1);
+    };
+    const resume = () => {
+      if (document.hidden) return;
+      pendingPush.current = false;
+      // useSession rechecks the account and refreshes the workspace on return.
+      // Invalidate the delta cursor without racing that check with another GET.
+      if (poll) poll.reset();
+      else update();
+    };
+    const retry = catalog.error instanceof TeamApiError ? catalog.error.retrySeconds ?? 0 : 0;
+    const delay = catalog.error ? Math.max(6000, retry * 1000) : poll?.delay() ?? 2400;
+    let timer: number | undefined;
+    const schedule = () => {
+      clearTimeout(timer);
+      if (catalog.checking || document.hidden) return;
+      timer = window.setTimeout(update, pendingPush.current && !catalog.error ? 100 : Math.min(delay, 2_147_483_647));
+    };
+    // Coalesce pushes, including ones received during a read. Local read acknowledgements
+    // emit a separate window event and must never trigger another room query.
+    const pushed = (event: MessageEvent) => {
+      if (event.data !== 'inbox-changed' || document.hidden || catalog.error || pendingPush.current) return;
+      pendingPush.current = true;
+      schedule();
+    };
+    schedule();
+    if (poll) navigator.serviceWorker?.addEventListener?.('message', pushed);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      clearTimeout(timer);
+      if (poll) navigator.serviceWorker?.removeEventListener?.('message', pushed);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [poll, revision, closed, catalog.checking, catalog.error, tick]);
 
   function bottom() {
     follow.current = true;

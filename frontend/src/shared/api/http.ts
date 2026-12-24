@@ -68,6 +68,9 @@ export async function readTeamJson<T>(path: string, signal: AbortSignal): Promis
   return (await checked(await sessionRequest(path, signal))).json();
 }
 
-export async function readTeamFile(path: string, signal: AbortSignal) {
-  return (await checked(await sessionRequest(path, signal))).blob();
+export async function readTeamFile(path: string, signal: AbortSignal, tag?: string) {
+  const response = await sessionRequest(path, signal, tag ? { headers: { 'If-None-Match': tag } } : {});
+  if (response.status === 304 && tag && response.headers.get('ETag') === tag) return null;
+  const bytes = await (await checked(response)).blob();
+  return { bytes, tag: response.headers.get('ETag') };
 }

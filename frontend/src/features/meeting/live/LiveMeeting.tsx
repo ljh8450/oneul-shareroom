@@ -5,6 +5,8 @@ import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 
 import { QRCodeSVG } from 'qrcode.react';
 import { CatalogMore, CatalogStatus } from '../AttachmentPanel';
 import { useCatalog } from '../../../shared/api/useCatalog';
+import { useQuietPoll } from '../../../shared/api/useQuietPoll';
+import { withTimeout } from '../../../shared/api/session';
 import { useTeamAction, useTeamQuery } from '../../../shared/api/useTeamRequests';
 import { RequestError } from '../../../shared/ui/RequestError';
 import { chatPath, eventPath, getAgenda, getChat, getChatSource, getDecks, getStage, getTodayStages, setChatSource, setStage } from './liveMeetingApi';
@@ -24,14 +26,12 @@ export type LiveAccess = {
   leader: boolean; verified: boolean; checkSession: () => void;
 };
 
+const readStages = (signal: AbortSignal) => withTimeout(signal, 20_000, getTodayStages);
+
 export function TodayLiveStages({ active, checkSession }: { active: boolean; checkSession: () => void }) {
   const [revision, setRevision] = useState(0);
-  const query = useTeamQuery(getTodayStages, active, checkSession, true, revision);
-  useEffect(() => {
-    if (!active) return;
-    const timer = window.setInterval(() => setRevision(value => value + 1), 10_000);
-    return () => window.clearInterval(timer);
-  }, [active]);
+  const query = useTeamQuery(readStages, active, checkSession, true, revision);
+  useQuietPoll('liveStages', active, query, setRevision, query.result.kind === 'ready' && query.result.data.items.length > 0);
   if (!active || query.result.kind !== 'ready' || query.result.refreshFailure || !query.result.data.items.length) return null;
   return <section className="team-card catalog-panel today-live-stages" aria-label="진행 중인 발표">
     <h2>진행 중인 발표</h2>

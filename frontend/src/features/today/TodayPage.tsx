@@ -1,7 +1,7 @@
 import { useMobileViews } from '../../shared/ui/useMobileViews';
 import { MobileIcon } from '../../MobileIcon';
 import { AiPanel } from '../ai/AiPanel';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ChoiceBar } from '../../shared/ui/ChoiceBar';
 import { DayTime } from '../../shared/ui/SeoulDate';
 import { recordUsage } from '../entitlement/entitlementApi';
@@ -22,6 +22,12 @@ import { ItemReminder } from './ConnectedPlanner';
 import { useTodayPage } from './useTodayPage';
 import { TodayTask } from './TodayTask';
 import { MeetingPreview, preparationLabel, preparationTarget } from './MeetingPreview';
+
+const mobile = matchMedia('(max-width: 640px)');
+function subscribeLayout(changed: () => void) {
+  mobile.addEventListener('change', changed);
+  return () => mobile.removeEventListener('change', changed);
+}
 
 const weekday = new Intl.DateTimeFormat('ko-KR', { weekday: 'short', timeZone: 'Asia/Seoul' });
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {
@@ -62,6 +68,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   accountId: string; accountToday: string; active: boolean; checkSession: () => void; taskId: string | null; date: string | null;
 }) {
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const singlePanel = useSyncExternalStore(subscribeLayout, () => mobile.matches);
   const calendarFocus = useRef<{ date: string; headingId: string } | null>(null);
   const [aiRevision, setAiRevision] = useState(0);
   const { query, data, error, visible, trackEditing, more, loadMore } = useTodayPage(date, taskId, active, checkSession, aiRevision);
@@ -264,7 +271,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       {visible && data && <div className="planner-compact-actions" {...views.panel('일정', '할 일', '내 준비')}>{addTask}{addEvent}</div>}
       {active && <FocusTimer key={accountId} accountId={accountId} />}
       <div className="view-panel" {...views.panel('일정')}>
-        <TodayLiveStages active={active} checkSession={checkSession} />
+        {(!singlePanel || views.current === '일정') && <TodayLiveStages active={active} checkSession={checkSession} />}
       </div>
       {data && <div className="planner-date-nav" data-expanded={calendarOpen} aria-label="날짜 이동">
         <button className="team-secondary" type="button" aria-label="이전 날짜" disabled={!visible || data.date === '0001-01-01'}

@@ -8,7 +8,8 @@ import { RequestError } from '../../../shared/ui/RequestError';
 import { getFeedback, getTransfers, historyCursor, moveFeedback, postFeedback, setFeedbackStatus } from './liveMeetingApi';
 import type { Anchor, Feedback, FeedbackKind, Stage, TransferTarget } from './liveMeetingApi';
 import type { Material } from '../meetingApi';
-import { readTeamFile, TeamApiError } from '../../../shared/api/http';
+import { TeamApiError } from '../../../shared/api/http';
+import { useTeamFile } from '../../../shared/api/useTeamFile';
 import { teamApiPath } from '../../team/teamApi';
 import { meetingPath } from '../../../teamEntry';
 import { useCatalog } from '../../../shared/api/useCatalog';
@@ -275,7 +276,8 @@ function FeedbackComposer({ teamId, meetingId, accountId, verified, checkSession
 function CapturePreview({ file, x, y, checkSession, select }: {
   file: FileAsset; x: number | null; y: number | null; checkSession: () => void; select: (x: number, y: number) => void;
 }) {
-  const read = useCallback((signal: AbortSignal) => readTeamFile(fileContent(file.id), signal), [file.id]);
+  const readFile = useTeamFile(fileContent(file.id));
+  const read = useCallback((signal: AbortSignal) => readFile(signal, file.size >= 65536), [file.size, readFile]);
   const { result } = useTeamQuery(read, true, checkSession);
   const blob = result.kind === 'ready' ? result.data : null;
   const [url, setUrl] = useState<string | null>(null);

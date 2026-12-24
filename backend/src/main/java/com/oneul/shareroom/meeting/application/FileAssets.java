@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.FileDelivery;
 import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload.Info;
@@ -111,10 +112,10 @@ public class FileAssets {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Content content(UUID id, UUID actor) {
+    public FileDelivery.Content content(UUID id, UUID actor, UUID cachedVersion) {
         var file = findReadable(id, actor);
-        byte[] bytes = repository.content(id);
-        return new Content(file.name(), bytes);
+        byte[] bytes = id.equals(cachedVersion) ? null : repository.content(id);
+        return new FileDelivery.Content(id, file.name(), file.contentType(), bytes);
     }
 
     private Stored insert(UUID id, UUID root, UUID parent, int version, UUID owner, UUID teamId, AttachmentUpload request) {
@@ -169,6 +170,5 @@ public class FileAssets {
     }
 
     public record Written(Info value, boolean created) {}
-    public record Content(String name, byte[] bytes) {}
 
 }
