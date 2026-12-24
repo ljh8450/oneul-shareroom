@@ -308,6 +308,183 @@ class OidcSessionIntegrationTest {
         return selected;
     }
 
+    // Seed finished reviews only. These tests do not enqueue work or consume the shared daily call budget.
+    private JsonNode readReview(Browser actor, String job) throws Exception {
+        var response = actor.get(job);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(response);
+        return json.readTree(response.body());
+    }
+
+    @Test
+    void aiReviewReadPreservesOriginalAcrossCurrentApplyUndoAndReplays() throws Exception {
+        var actor = signIn("review-read-owner", "초안 작성자");
+        var outsider = signIn("review-read-other", "다른 사용자");
+        String csrf = csrfToken(actor), other = csrfToken(outsider);
+        UUID owner = accountId(actor), task = UUID.randomUUID(), id = UUID.randomUUID(), change = UUID.randomUUID();
+        String job = "/api/ai/jobs/" + id, applications = job + "/applications";
+        jdbc.update("INSERT INTO personal_tasks(id,owner_id,title,created_at) VALUES (?,?,'원래 제목',now())", task, owner);
+        var target = json.createObjectNode().put("id", task.toString()).put("resource", "TASK")
+                .put("version", 1).put("title", "원래 제목");
+        var input = json.createObjectNode().put("audio", "data:audio/webm;base64," + "AQID".repeat(4096));
+        input.set("target", target);
+        input.putArray("sources");
+        var result = json.createObjectNode();
+        var proposal = result.putArray("proposals").addObject().put("id", change.toString()).put("resource", "TASK")
+                .put("action", "UPDATE").put("expectedVersion", 1);
+        proposal.set("before", target);
+        proposal.putObject("after").put("title", "검토한 제목");
+        proposal.putArray("needsConfirmation");
+        jdbc.update("""
+                INSERT INTO ai_jobs(id,owner_id,kind,input,result,status)
+                VALUES (?,?,'PERSONAL_AUDIO',?::jsonb,?::jsonb,'REVIEW')
+                """, id, owner, input.toString(), result.toString());
+
+        assertThat(readReview(actor, job).path("applications")).isEmpty();
+        assertThat(readReview(actor, job + "/current").path("title").asString()).isEqualTo("원래 제목");
+        assertThat(readReview(actor, job).path("input")).isEqualTo(input);
+        String key = UUID.randomUUID().toString(), body = choose(proposal).toString();
+        assertError(outsider.get(job + "/current"), 404, "NOT_FOUND");
+        assertError(outsider.write(job + "/input", "DELETE", other, null), 404, "NOT_FOUND");
+        assertError(outsider.postWithKey(applications, key, other, body), 404, "NOT_FOUND");
+
+        var applied = actor.postWithKey(applications, key, csrf, body);
+        assertThat(applied.statusCode()).isEqualTo(201);
+        var receipt = json.readTree(applied.body());
+        assertThat(receipt.path("changedResourceIds").get(0).asString()).isEqualTo(task.toString());
+        assertThat(receipt.path("appliedChangeIds").get(0).asString()).isEqualTo(change.toString());
+        var replay = actor.postWithKey(applications, key, csrf, body);
+        assertThat(replay.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(replay.body())).isEqualTo(receipt);
+        assertThat(readReview(actor, job + "/current").path("title").asString()).isEqualTo("검토한 제목");
+        var after = readReview(actor, job);
+        assertThat(after.path("input")).isEqualTo(input);
+        assertThat(after.path("applications")).hasSize(1);
+        assertThat(after.path("applications").get(0)).isEqualTo(receipt);
+
+        String undo = applications + "/" + receipt.path("id").asString() + "/undo";
+        String undoKey = UUID.randomUUID().toString();
+        assertError(outsider.postWithKey(undo, undoKey, other, null), 404, "NOT_FOUND");
+        var undone = actor.postWithKey(undo, undoKey, csrf, null);
+        assertThat(undone.statusCode()).isEqualTo(200);
+        var restored = json.readTree(undone.body());
+        assertThat(restored.hasNonNull("undoneAt")).isTrue();
+        var repeatUndo = actor.postWithKey(undo, undoKey, csrf, null);
+        assertThat(repeatUndo.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(repeatUndo.body())).isEqualTo(restored);
+        assertThat(readReview(actor, job + "/current").path("title").asString()).isEqualTo("원래 제목");
+        var finalReview = readReview(actor, job);
+        assertThat(finalReview.path("input")).isEqualTo(input);
+        assertThat(finalReview.path("applications")).hasSize(1);
+        assertThat(finalReview.path("applications").get(0)).isEqualTo(restored);
+
+        assertThat(actor.write(job + "/result", "DELETE", csrf, null).statusCode()).isEqualTo(204);
+        var cleared = readReview(actor, job);
+        assertThat(cleared.path("input")).isEqualTo(input);
+        assertThat(cleared.path("result").isNull()).isTrue();
+        assertThat(actor.write(job + "/input", "DELETE", csrf, null).statusCode()).isEqualTo(204);
+    }
+
+    @Test
+    void aiReviewReadOrdersApplicationTiesKeepsDuplicateResourcesAndEmptyHistoryRows() throws Exception {
+        var actor = signIn("review-read-order", "적용 이력");
+        UUID owner = accountId(actor), id = UUID.randomUUID();
+        String job = "/api/ai/jobs/" + id;
+        long prefix = id.getMostSignificantBits();
+        UUID first = new UUID(prefix, 3), second = new UUID(prefix, 1), third = new UUID(prefix, 2);
+        UUID low = new UUID(prefix, 4), high = new UUID(prefix, 5);
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), c = UUID.randomUUID(), d = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO ai_jobs(id,owner_id,kind,input,result,status)
+                VALUES (?,?,'INK_OR_SKETCH','{"image":"demo","photo":"photo","ink":"[]"}','{}','REVIEW')
+                """, id, owner);
+        try {
+            // The oldest application sorts first despite having the highest ID. The other two tie exactly.
+            jdbc.update("""
+                    INSERT INTO ai_applications(id,job_id,applied_at,undone_at) VALUES
+                    (?,?,now(),NULL), (?,?,now()-interval '1 second',now()), (?,?,now(),NULL)
+                    """, third, id, first, id, second, id);
+            jdbc.update("""
+                    INSERT INTO ai_applied_changes(job_id,change_id,application_id,resource,resource_id,after_version,previous)
+                    VALUES (?, ?, ?, 'TASK', ?, 1, 'null'), (?, ?, ?, 'TASK', ?, 2, 'null'),
+                           (?, ?, ?, 'TASK', ?, 3, 'null'), (?, ?, ?, 'TASK', ?, 4, 'null')
+                    """, id, a, second, high, id, b, second, low, id, c, second, high, id, d, third, high);
+            var rows = readReview(actor, job).path("applications");
+            assertThat(rows.valueStream().map(row -> row.path("id").asString()).toList())
+                    .containsExactly(first.toString(), second.toString(), third.toString());
+            assertThat(rows.get(0).hasNonNull("undoneAt")).isTrue();
+            assertThat(rows.get(0).path("changedResourceIds")).isEmpty();
+            assertThat(rows.get(0).path("appliedChangeIds")).isEmpty();
+            assertThat(rows.get(1).path("undoneAt").isNull()).isTrue();
+            assertThat(rows.get(1).path("changedResourceIds").valueStream().map(v -> v.asString()).toList())
+                    .containsExactly(low.toString(), high.toString(), high.toString());
+            assertThat(rows.get(1).path("appliedChangeIds").valueStream().map(v -> v.asString()).toList())
+                    .containsExactlyInAnyOrder(a.toString(), b.toString(), c.toString());
+            assertThat(rows.get(2).path("appliedChangeIds").valueStream().map(v -> v.asString()).toList())
+                    .containsExactly(d.toString());
+
+            String csrf = csrfToken(actor);
+            assertThat(actor.write(job + "/input", "DELETE", csrf, null).statusCode()).isEqualTo(204);
+            var retained = readReview(actor, job);
+            assertThat(retained.path("input")).isEqualTo(json.createObjectNode().put("deleted", true));
+            assertThat(retained.path("applications")).isEqualTo(rows);
+            assertThat(retained.path("result").isObject()).isTrue();
+            assertThat(readReview(actor, job + "/status").path("inputDeleted").asBoolean()).isTrue();
+        } finally {
+            // Discard the intentionally artificial empty and repeated change records with their parent.
+            jdbc.update("DELETE FROM ai_jobs WHERE id=? AND owner_id=?", id, owner);
+        }
+    }
+
+    @Test
+    void aiReviewReadKeepsConsentFenceAfterOriginalDeletionAndRejectsChangedRoster() throws Exception {
+        var room = new RecordingRoom("ai-review");
+        UUID id = UUID.randomUUID();
+        String job = "/api/ai/jobs/" + id;
+        var input = json.createObjectNode().put("audio", "data:audio/webm;base64,AQID")
+                .put("recordingEpoch", room.epoch).put("minutesVersion", 1);
+        jdbc.update("""
+                INSERT INTO ai_jobs(id,owner_id,team_id,meeting_id,member_id,kind,input,result,status)
+                VALUES (?,?,?,?,?,'MEETING_TRANSCRIPT',?::jsonb,'{"proposals":[]}','REVIEW')
+                """, id, room.owner, pathId(room.team), pathId(room.meeting),
+                UUID.fromString(ownMembershipId(room.leader, room.team)), input.toString());
+        try {
+            assertError(room.member.get(job + "/current"), 404, "NOT_FOUND");
+            assertThat(readReview(room.leader, job + "/current").path("version").asInt()).isOne();
+            assertThat(readReview(room.leader, job).path("input")).isEqualTo(input);
+            assertThat(room.leader.write(job + "/input", "DELETE", room.csrf, null).statusCode()).isEqualTo(204);
+            var retained = readReview(room.leader, job);
+            assertThat(retained.path("input").has("audio")).isFalse();
+            assertThat(retained.path("input").path("recordingEpoch").asString()).isEqualTo(room.epoch);
+            assertThat(retained.path("input").path("minutesVersion").asInt()).isOne();
+            assertThat(retained.path("result").isObject()).isTrue();
+            assertError(room.leader.write(job + "/retry", "POST", room.csrf, "{}"), 409, "VERSION_CONFLICT");
+
+            // Change just the epoch first to exercise authorization independently of the V25 purge trigger.
+            assertThat(jdbc.update("UPDATE ai_team_roster_epochs SET epoch=epoch+1 WHERE team_id=?",
+                    pathId(room.team))).isOne();
+            assertThat(room.readyEpoch(room.leader)).isNotEqualTo(room.epoch);
+            assertError(room.leader.get(job), 403, "FORBIDDEN");
+            assertError(room.leader.get(job + "/current"), 403, "FORBIDDEN");
+            assertError(room.leader.postWithKey(job + "/applications", UUID.randomUUID().toString(),
+                    room.csrf, "{\"items\":[]}"), 403, "FORBIDDEN");
+
+            // A real roster change also cancels the review. Later agreement cannot restore it.
+            var newcomer = signIn("review-read-newcomer", "새 참가자");
+            String csrf = csrfToken(newcomer);
+            var link = issue(room.leader, room.team + "/invitations", room.csrf);
+            assertThat(newcomer.acceptInvitation(link.token(), csrf).statusCode()).isEqualTo(200);
+            room.agree(newcomer, csrf, true);
+            assertThat(room.readyEpoch(room.leader)).isNotEqualTo(room.epoch);
+            var canceled = readReview(room.leader, job);
+            assertThat(canceled.path("status").asString()).isEqualTo("CANCELED");
+            assertThat(canceled.path("input").isNull()).isTrue();
+            assertThat(canceled.path("result").isNull()).isTrue();
+        } finally {
+            jdbc.update("DELETE FROM ai_jobs WHERE id=? AND owner_id=?", id, room.owner);
+        }
+    }
+
     @Test
     void aiFieldAssistanceRequiresConsentAndReturnsDraftsOnly() throws Exception {
         var actor = signIn("field-helper","입력 도움");
