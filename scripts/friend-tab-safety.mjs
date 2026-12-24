@@ -186,9 +186,13 @@ try {
     const first = await guard();
     const firstSession = hold(me);
     await enter(); // The full list arrives before session verification.
+    const headerBottom = () => page.locator('.friend-list header').evaluate(node => node.getBoundingClientRect().bottom);
+    const pendingBottom = await headerBottom();
+    assert.equal(await page.locator('.team-account h2').isVisible(), false);
     await first();
     await firstSession();
     await full();
+    assert.ok(Math.abs(pendingBottom - await headerBottom()) <= 1, 'Mobile friend list shifted after verification');
     await teams();
 
     const repeat = await guard();
@@ -199,6 +203,7 @@ try {
     const privateData = await guard(privateFields);
     await session();
     await previewTap();
+    assert.ok(Math.abs(pendingBottom - await headerBottom()) <= 1, 'Preview moved the list header');
     await privateData();
     await latest();
     await page.getByRole('dialog', {name: '친구 채팅'}).waitFor();
