@@ -34,7 +34,7 @@ class AiWorker {
             Thread.startVirtualThread(
                     () -> {
                         try {
-                            process();
+                            if (jobs.hasClaimable()) process();
                         } catch (RuntimeException failure) {
                             org.slf4j.LoggerFactory.getLogger(AiWorker.class)
                                     .warn(

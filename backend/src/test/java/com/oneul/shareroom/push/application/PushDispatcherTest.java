@@ -17,6 +17,35 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class PushDispatcherTest {
     @Test
+    void emptyPollAdvancesOnlyIdleLanes() throws Exception {
+        var clock = Clock.fixed(Instant.parse("2028-02-29T00:00:00Z"), ZoneOffset.UTC);
+        var metrics = new SimpleMeterRegistry();
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var blocked = new ReminderWorker(null, null, clock) {
+            @Override public void runBatch(BooleanSupplier running, Consumer<WebPushSender.Result> observe)
+                    throws InterruptedException {
+                started.countDown();
+                release.await(10, TimeUnit.SECONDS);
+            }
+        };
+        var dispatcher = new PushDispatcher(blocked, null, null, null, clock, metrics);
+        try {
+            dispatcher.dispatch(true, false);
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+            dispatcher.dispatch(false, false);
+            assertThat(metrics.get("shareroom.push.worker.last.success").tag("queue", "meeting").gauge().value())
+                    .isNaN();
+            assertThat(metrics.get("shareroom.push.worker.last.success").tag("queue", "notice_delivery").gauge().value())
+                    .isEqualTo(clock.instant().getEpochSecond());
+        } finally {
+            release.countDown();
+            dispatcher.stop();
+            metrics.close();
+        }
+    }
+
+    @Test
     void slowProviderCoalescesTicksButOtherQueuesCanFinish() throws Exception {
         var clock = Clock.fixed(Instant.parse("2028-02-29T00:00:00Z"), ZoneOffset.UTC);
         var metrics = new SimpleMeterRegistry();

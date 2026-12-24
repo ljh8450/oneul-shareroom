@@ -275,15 +275,21 @@ class AiReliabilityTest {
 
     @Test
     void leaseIsStrictlyOlderThanThreeMinutesAndOldAttemptCannotWrite() {
+        assertThat(jobs.hasClaimable()).isFalse();
         var id = voice().id();
+        assertThat(jobs.hasClaimable()).isTrue();
         var first = jobs.claim();
         new TransactionTemplate(transactions).executeWithoutResult(tx -> {
             db.update("UPDATE ai_jobs SET leased_at=now()-interval '3 minutes'+interval '1 microsecond' WHERE id=?",id);
+            assertThat(jobs.hasClaimable()).isFalse();
             assertThat(jobs.claim()).isNull();
             db.update("UPDATE ai_jobs SET leased_at=now()-interval '3 minutes' WHERE id=?",id);
+            assertThat(jobs.hasClaimable()).isFalse();
             assertThat(jobs.claim()).isNull();
             db.update("UPDATE ai_jobs SET leased_at=leased_at-interval '1 microsecond' WHERE id=?",id);
+            assertThat(jobs.hasClaimable()).isTrue();
             var newWork = jobs.claim();
+            assertThat(jobs.hasClaimable()).isFalse();
             assertThat(newWork.token()).isNotEqualTo(first.token());
             assertThat(jobs.finish(first,null,"PROVIDER_FAILED")).isNull();
             assertThatThrownBy(() -> jobs.beginTransfer(first,"TRANSCRIPTION","mock"))
@@ -341,6 +347,7 @@ class AiReliabilityTest {
             new TransactionTemplate(transactions).executeWithoutResult(tx -> {
                 db.update("UPDATE ai_jobs SET created_at=now()-interval '30 days'-?*interval '1 microsecond' WHERE id=?",
                         us,id);
+                assertThat(jobs.hasClaimable()).isEqualTo(us < 0);
                 if (us<0) {
                     assertThat(jobs.status(owner,id).status()).isEqualTo("PENDING");
                     assertThat(jobs.get(owner,id).id()).isEqualTo(id);

@@ -27,6 +27,11 @@ import java.util.*;
 
 @Service
 public class AiJobs {
+    private static final String CLAIMABLE = """
+            FROM ai_jobs WHERE created_at>now()-interval '30 days' AND
+            (status='PENDING' OR (status='RUNNING' AND
+                (leased_at IS NULL OR leased_at<now()-interval '3 minutes')))
+            """;
     private final JdbcTemplate db;
     private final ObjectMapper json;
     private final WriteRequests writes;
@@ -355,17 +360,16 @@ public class AiJobs {
                     id);
     }
 
+    boolean hasClaimable() {
+        // Select the prepared-statement overload even though the lease uses the database clock.
+        return !paused && Boolean.TRUE.equals(db.queryForObject(
+                "SELECT EXISTS (SELECT 1 " + CLAIMABLE + ")", Boolean.class, new Object[0]));
+    }
+
     @Transactional
     public Work claim() {
         if (paused) return null;
-        var candidates =
-                db.queryForList(
-                        """
-                        SELECT id,owner_id FROM ai_jobs WHERE created_at>now()-interval '30 days' AND
-                        (status='PENDING' OR (status='RUNNING' AND
-                            (leased_at IS NULL OR leased_at<now()-interval '3 minutes')))
-                        ORDER BY created_at LIMIT 1
-                        """);
+        var candidates = db.queryForList("SELECT id,owner_id " + CLAIMABLE + " ORDER BY created_at LIMIT 1");
         if (candidates.isEmpty()) return null;
         UUID id = (UUID) candidates.getFirst().get("id"),
                 actor = (UUID) candidates.getFirst().get("owner_id"),

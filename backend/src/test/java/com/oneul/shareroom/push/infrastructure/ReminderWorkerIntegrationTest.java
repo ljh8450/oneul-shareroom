@@ -18,6 +18,7 @@ import com.oneul.shareroom.ShareroomApplication;
 import com.oneul.shareroom.api.ApiRequest;
 import com.oneul.shareroom.chat.ChatService;
 import com.oneul.shareroom.notice.application.FriendCheer;
+import com.oneul.shareroom.push.application.DeliverySchedule;
 import com.oneul.shareroom.push.application.InteractionPushWorker;
 import com.oneul.shareroom.push.application.MeetingReminders;
 import com.oneul.shareroom.push.application.NoticePushWorker;
@@ -80,6 +81,27 @@ class ReminderWorkerIntegrationTest {
         jdbc.update("DELETE FROM reminder_jobs");
         jdbc.update("DELETE FROM notice_delivery_attempts");
         when(clock.instant()).thenReturn(NOW);
+    }
+
+    @Test
+    void emptyPollDoesNotHideNewWorkOrARecoverableReminderLease() {
+        assertThat(DeliverySchedule.readDue(jdbc, clock).meeting()).isFalse();
+        assertThat(DeliverySchedule.readDue(jdbc, clock).notice()).isFalse();
+        var fixture = fixture(NOW.plusSeconds(120));
+        jdbc.update("UPDATE reminder_jobs SET retry_after = ? WHERE id = ?",
+                Timestamp.from(NOW.plusSeconds(1)), fixture.job());
+        assertThat(DeliverySchedule.readDue(jdbc, clock).meeting()).isFalse();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(1));
+        assertThat(DeliverySchedule.readDue(jdbc, clock).meeting()).isTrue();
+        var first = jobs.claimNext().orElseThrow();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(31).minusNanos(1000));
+        assertThat(DeliverySchedule.readDue(jdbc, clock).meeting()).isFalse();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(31));
+        assertThat(DeliverySchedule.readDue(jdbc, clock).meeting()).isTrue();
+        worker(request -> new WebPushSender.Response(201, null)).poll();
+        assertThat(job(fixture).status()).isEqualTo("ACCEPTED");
+        assertThat(jobs.beginAttempt(first)).isEmpty();
+        assertThat(DeliverySchedule.readDue(jdbc, clock).meeting()).isFalse();
     }
 
     @Test
@@ -286,10 +308,25 @@ class ReminderWorkerIntegrationTest {
     @Test
     void recordsUncertainNoticeDeliveryWithoutSendingAgain() {
         UUID attempt = noticeAttempt(fixture(NOW.plusSeconds(120)));
+        assertThat(DeliverySchedule.readDue(jdbc, clock).notice()).isTrue();
         assertThat(noticeJobs.claim()).contains(attempt);
-        when(clock.instant()).thenReturn(NOW.plusSeconds(61));
-        assertThat(noticeJobs.claim()).isEmpty();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(60));
+        assertThat(DeliverySchedule.readDue(jdbc, clock).notice()).isFalse();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(60).plusNanos(1000));
+        assertThat(DeliverySchedule.readDue(jdbc, clock).notice()).isTrue();
+        new NoticePushWorker(noticeJobs, null).poll();
         assertThat(noticeStatus(attempt)).isEqualTo("UNKNOWN");
+        assertThat(DeliverySchedule.readDue(jdbc, clock).notice()).isFalse();
+    }
+
+    @Test
+    void anExpiredPendingNoticeStillTriggersCleanup() {
+        UUID attempt = noticeAttempt(fixture(NOW.plusSeconds(120)));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(86_400));
+        assertThat(DeliverySchedule.readDue(jdbc, clock).notice()).isTrue();
+        new NoticePushWorker(noticeJobs, null).poll();
+        assertThat(noticeStatus(attempt)).isEqualTo("FAILED");
+        assertThat(DeliverySchedule.readDue(jdbc, clock).notice()).isFalse();
     }
 
     private UUID noticeAttempt(Fixture fixture) {
@@ -1016,6 +1053,10 @@ class ReminderWorkerIntegrationTest {
             return new WebPushSender.Response(201, null);
         });
         var worker = new com.oneul.shareroom.push.application.InteractionPushWorker(jdbc, fake);
+        jdbc.update("UPDATE interaction_push SET ready_at=now()+interval '1 microsecond' WHERE event_id=?", event);
+        worker.poll();
+        assertThat(calls).hasValue(0);
+        jdbc.update("UPDATE interaction_push SET ready_at=now() WHERE event_id=?", event);
         int expected = failures == 0 ? 1 : Math.min(failures+1, 4);
         for (int i=1; i<=expected; i++) {
             worker.poll();
