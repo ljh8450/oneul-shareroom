@@ -60,8 +60,20 @@ class NoticeController {
     }
 
     @GetMapping("/api/inbox/unread-count")
-    ResponseEntity<Notices.UnreadCount> unreadCount(@AuthenticationPrincipal AccountOidcUser user) {
-        return respond(HttpStatus.OK, notices.unreadCount(accountId(user)));
+    Notices.UnreadCount unreadCount(@AuthenticationPrincipal AccountOidcUser user,
+            jakarta.servlet.http.HttpServletResponse response,
+            @RequestHeader(value = "X-Expected-Account", required = false) String expected,
+            @RequestHeader(value = "X-Current-View", required = false) String previous) {
+        var current = notices.unreadCount(accountId(user));
+        response.setHeader(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE);
+        // A client hint never skips the authoritative read or changes its scope.
+        if (current.viewer().toString().equals(expected)
+                && (current.notices() + ":" + current.interactions()).equals(previous)) {
+            response.setStatus(HttpStatus.NO_CONTENT.value());
+            response.setHeader("X-Same-View", "1");
+            return null;
+        }
+        return current;
     }
 
     @GetMapping("/api/notices")

@@ -10,12 +10,53 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import com.oneul.shareroom.push.infrastructure.WebPushSender;
+import com.oneul.shareroom.support.IdlePoll;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class PushDispatcherTest {
+    @Test
+    void staleOrUnavailableProbeCannotCoverAnIndependentTimer() {
+        var timer = new IdlePoll();
+        assertThat(timer.covered(0)).isFalse();
+        assertThat(timer.observe(false, 0)).isFalse();
+        assertThat(timer.covered(1_249_999_999L)).isTrue();
+        assertThat(timer.covered(1_250_000_000L)).isFalse();
+        assertThat(timer.observe(true, 1_300_000_000L)).isTrue();
+        assertThat(timer.covered(1_300_000_001L)).isFalse();
+        assertThat(timer.observe(true, 1_300_000_002L)).isFalse();
+    }
+
+    @Test
+    void emptyQueuesHandOffAndWakeOnTheNextPositiveProbe() throws Exception {
+        var metrics = new SimpleMeterRegistry();
+        var deliveries = new CountDownLatch(2);
+        var personal = new PersonalPushWorker(null, null) {
+            @Override public void runBatch(BooleanSupplier running, Consumer<WebPushSender.Result> observe) {
+                deliveries.countDown();
+            }
+        };
+        var interaction = new InteractionPushWorker(null, null) {
+            @Override public void runBatch(BooleanSupplier running, Consumer<WebPushSender.Result> observe) {
+                deliveries.countDown();
+            }
+        };
+        var dispatcher = new PushDispatcher(null, personal, null, interaction, Clock.systemUTC(), metrics);
+        try {
+            dispatcher.observeQueues(false, false, System.nanoTime());
+            dispatcher.personal();
+            dispatcher.interactions();
+            assertThat(deliveries.getCount()).isEqualTo(2);
+            dispatcher.observeQueues(true, true, System.nanoTime());
+            assertThat(deliveries.await(5,TimeUnit.SECONDS)).isTrue();
+        } finally {
+            dispatcher.stop();
+            metrics.close();
+        }
+    }
+
     @Test
     void emptyPollAdvancesOnlyIdleLanes() throws Exception {
         var clock = Clock.fixed(Instant.parse("2028-02-29T00:00:00Z"), ZoneOffset.UTC);

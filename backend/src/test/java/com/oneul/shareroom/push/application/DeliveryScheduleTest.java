@@ -16,6 +16,8 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 
 class DeliveryScheduleTest {
     @Test
@@ -30,7 +32,7 @@ class DeliveryScheduleTest {
         var db = new JdbcTemplate() {
             @Override @SuppressWarnings("unchecked")
             public <T> T query(String sql, PreparedStatementSetter setter, ResultSetExtractor<T> extractor) {
-                return (T) new DeliverySchedule.Due(true, false, false, false);
+                return (T) new DeliverySchedule.Due(true, false, false, false, false, false, false);
             }
         };
         var publications = mock(NoticeSchedule.class);
@@ -38,6 +40,7 @@ class DeliveryScheduleTest {
         new DeliverySchedule(db, Clock.systemUTC(), Optional.of(publications), Optional.of(push)).tick();
         var order = inOrder(push, publications);
         order.verify(push).dispatch(false, false);
+        order.verify(push).observeQueues(eq(false), eq(false), anyLong());
         order.verify(publications).publishAutomatic();
         order.verify(push).publicationsReady();
         order.verifyNoMoreInteractions();
@@ -56,6 +59,7 @@ class DeliveryScheduleTest {
         var schedule = new DeliverySchedule(db, Clock.systemUTC(), Optional.of(publications), Optional.of(push));
         assertThatThrownBy(schedule::tick).isInstanceOf(IllegalStateException.class);
         verify(push).dispatch(true, true);
+        verify(push).observeQueues(eq(true), eq(true), anyLong());
         verify(publications).publishDue();
         verify(push).publicationsReady();
     }

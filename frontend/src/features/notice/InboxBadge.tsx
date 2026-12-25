@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { readTeamJson, TeamApiError } from '../../shared/api/http';
+import { refreshView, TeamApiError } from '../../shared/api/http';
 import { useQuietPoll } from '../../shared/api/useQuietPoll';
 import { withTimeout } from '../../shared/api/session';
 import { usePageQuery, WorkspaceRefresh } from '../../shared/api/useTeamRequests';
@@ -127,6 +127,7 @@ export function InboxBadge({ accountId, active, opened, checkSession }: {
   const [poll, refresh] = useState(0);
   const panel = useOpeningPanels();
   const lastCount = useRef(0);
+  const counts = useRef<Counts | undefined>(undefined);
   const pendingBadge = useRef<ReturnType<typeof requestLiveBadge>>(null);
   const { workspaceRevision, checkingSession, navigating } = useContext(WorkspaceRefresh);
   // Workspace checks, visibility restoration, navigation and ordinary HTTP
@@ -139,9 +140,13 @@ export function InboxBadge({ accountId, active, opened, checkSession }: {
   }, [accountId, active, opened, poll, workspaceRevision, checkingSession, navigating]);
   useLayoutEffect(() => () => { pendingBadge.current = null; }, []);
   const read = useCallback(async (signal: AbortSignal) => {
+    const previous = counts.current?.viewer === accountId ? counts.current : undefined;
     const data = await withTimeout(signal, 20_000, child =>
-      panel('badge', child, () => readTeamJson<Counts>('/api/inbox/unread-count', child), undefined, accountId));
+      panel('badge', child, () => refreshView('/api/inbox/unread-count', child, accountId, previous,
+        value => value.notices + ':' + value.interactions), undefined, accountId));
+    signal.throwIfAborted();
     if (data.viewer !== accountId) throw new TeamApiError(403, 'FORBIDDEN');
+    counts.current = data;
     lastCount.current = ++order;
     return data.interactions + data.notices;
   }, [accountId, panel]);

@@ -1917,6 +1917,46 @@ class OidcSessionIntegrationTest {
         }
     }
 
+    @Test
+    void directPairRechecksBothSessionsAndClaimsConcurrentRetriesOnlyOnce() throws Exception {
+        var a = signIn("pair-claim-a", "친구 하나");
+        var b = signIn("pair-claim-b", "친구 둘");
+        String csrf = csrfToken(a), otherCsrf = csrfToken(b);
+        UUID recipient = accountId(b);
+        var request = json.writeValueAsString(Map.of("accountId", recipient));
+        assertThat(a.write("/api/friends", "POST", csrf, request).statusCode()).isEqualTo(204);
+        String friend = "/api/friends/" + json.readTree(b.get("/api/friends").body()).path("items").get(0).path("id").asString();
+        String room = friend + "/chat", origin = "http://localhost:5174";
+        String key = UUID.randomUUID().toString(), text = "{\"body\":\"동시 재전송\"}";
+        assertError(a.postWithKey(room, key, csrf, "{\"body\":\" \"}"), 404, "NOT_FOUND");
+        assertThat(b.write(friend + "/accept", "POST", otherCsrf, null).statusCode()).isEqualTo(204);
+        assertError(a.postWithKey(room, key, csrf, "{\"body\":\" \"}"), 400, "VALIDATION_FAILED");
+        try (var sender = new ChatReader(a, room, origin); var reader = new ChatReader(b, room, origin)) {
+            assertThat(sender.next()).contains("\"ready\"");
+            assertThat(reader.next()).contains("\"ready\"");
+            var first = a.postWithKeyAsync(room, key, csrf, text);
+            var second = a.postWithKeyAsync(room, key, csrf, text);
+            var responses = List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS));
+            assertThat(responses).allMatch(r -> r.statusCode() == 204);
+            var ids = responses.stream().flatMap(r -> r.headers().firstValue("X-Chat-Message").stream()).toList();
+            assertThat(ids).hasSize(1);
+            assertThat(sender.next()).contains(ids.getFirst(), "\"mine\":true", "\"previous\":0");
+            var event = json.readTree(reader.next()).path("message");
+            assertThat(event.path("id").asString()).isEqualTo(ids.getFirst());
+            assertThat(event).isEqualTo(json.readTree(b.get(room).body()).path("items").get(0));
+            assertError(a.postWithKey(room, key, csrf, "{\"body\":\"다른 내용\"}"), 409, "IDEMPOTENCY_KEY_REUSED");
+            assertThat(jdbc.update("UPDATE spring_session SET push_logout_started = true WHERE principal_name = ?",
+                    recipient.toString())).isPositive();
+            var next = a.postWithKey(room, UUID.randomUUID().toString(), csrf, text);
+            assertThat(next.statusCode()).isEqualTo(204);
+            var sent = json.readTree(sender.next());
+            assertThat(sent.path("previous").asLong()).isEqualTo(event.path("sequence").asLong());
+            assertThat(sent.path("message").path("id").asString())
+                    .isEqualTo(next.headers().firstValue("X-Chat-Message").orElseThrow());
+            assertThat(reader.next()).isEqualTo("close:1008");
+        }
+    }
+
     private final class ChatReader extends SocketReader {
         ChatReader(Browser browser, String path, String origin) throws Exception {
             super(browser, path + "/live", origin);

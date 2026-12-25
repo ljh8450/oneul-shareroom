@@ -37,21 +37,30 @@ public class AiSources {
         return member;
     }
 
-    record Consent(
+    public record Consent(
             boolean allowed,
             boolean ready,
             String policyVersion,
             String epoch,
-            java.time.Instant updatedAt) {}
+            java.time.Instant updatedAt) {
+        // Compare every field used by the display, even if the epoch alone still matches.
+        public boolean sameView(String previous) {
+            return previous != null && (policyVersion + ":" + epoch + ":" + allowed + ":" + ready).equals(previous);
+        }
+    }
 
-    // Only the viewer ID expression differs. A locked operation already resolved it.
-    private static final String CONSENT = """
+    // Only SQL expressions from this class are interpolated, never request values.
+    private static final String CONSENT_QUERY = """
             SELECT coalesce(bool_or(c.allowed) FILTER(WHERE m.id=%1$s),false),bool_and(coalesce(c.allowed,false)),
-                md5(coalesce((SELECT epoch::text FROM ai_team_roster_epochs WHERE team_id=?),'0') || ':' || string_agg(m.id::text || ':' || coalesce(c.updated_at::text,'-'),',' ORDER BY m.id)),
+                md5(coalesce((SELECT epoch::text FROM ai_team_roster_epochs WHERE team_id=%2$s),'0') || ':' || string_agg(m.id::text || ':' || coalesce(c.updated_at::text,'-'),',' ORDER BY m.id)),
                 max(c.updated_at) FILTER(WHERE m.id=%1$s)
-            FROM memberships m LEFT JOIN recording_consents c ON c.membership_id=m.id AND c.meeting_id=? AND c.policy_version=?
-            WHERE m.team_id=? AND m.revoked_at IS NULL
+            FROM memberships m LEFT JOIN recording_consents c ON c.membership_id=m.id AND c.meeting_id=%3$s AND c.policy_version=?
+            WHERE m.team_id=%2$s AND m.revoked_at IS NULL
             """;
+    private static final String LOCKED_CONSENT = CONSENT_QUERY.formatted("?", "?", "?");
+    private static final String RECORDER_TICK = CONSENT_QUERY.formatted("(SELECT id FROM viewer)", "?", "?");
+    private static final String DISPLAY = CONSENT_QUERY.formatted("(SELECT id FROM viewer)",
+            "(SELECT team_id FROM viewer)", "(SELECT meeting_id FROM viewer)");
     private static final RowMapper<Consent> CONSENT_ROW = (r, n) -> new Consent(
             r.getBoolean(1), r.getBoolean(2), POLICY, r.getString(3),
             r.getTimestamp(4) == null ? null : r.getTimestamp(4).toInstant());
@@ -68,13 +77,13 @@ public class AiSources {
     private Consent readStatus(UUID team, UUID meeting, UUID actor, boolean leader) {
         return db.query("""
                 WITH viewer AS (
-                    SELECT m.id FROM memberships m
+                    SELECT m.id, m.team_id, v.id AS meeting_id FROM memberships m
                     JOIN visible_team_meetings v ON v.team_id=m.team_id AND v.id=?
                     WHERE m.team_id=? AND m.account_id=? AND m.revoked_at IS NULL %s
                 )
                 """.formatted(leader ? "AND m.role='LEADER'" : "")
-                + CONSENT.formatted("(SELECT id FROM viewer)") + " HAVING EXISTS (SELECT 1 FROM viewer)",
-                CONSENT_ROW, meeting, team, actor, team, meeting, POLICY, team)
+                + DISPLAY + " HAVING EXISTS (SELECT 1 FROM viewer)",
+                CONSENT_ROW, meeting, team, actor, POLICY)
                 .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
     }
 
@@ -106,7 +115,7 @@ public class AiSources {
                       AND EXISTS (SELECT 1 FROM spring_session_attributes auth
                           WHERE auth.session_primary_id=s.primary_id AND auth.attribute_name='SPRING_SECURITY_CONTEXT')
                 ), state(allowed,ready,revision,updated) AS (
-                """ + CONSENT.formatted("(SELECT id FROM viewer)") + """
+                """ + RECORDER_TICK + """
                 )
                 SELECT allowed AND ready AND revision=? FROM state
                 """, Boolean.class, viewer.meeting(), session, System.currentTimeMillis(), viewer.membership(),
@@ -132,7 +141,7 @@ public class AiSources {
                     write.path("allowed").asBoolean(),
                     POLICY);
         }
-        return db.queryForObject(CONSENT.formatted("?"), CONSENT_ROW, member, team, member, meeting, POLICY, team);
+        return db.queryForObject(LOCKED_CONSENT, CONSENT_ROW, member, team, member, meeting, POLICY, team);
     }
 
     List<Map<String, Object>> resolve(

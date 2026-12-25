@@ -131,6 +131,13 @@ try {
           return respond(state);
         }
         stats.reads++;
+        const headers=new Headers(options.headers);
+        const version=[state.policyVersion,state.epoch,state.allowed,state.ready].join(':');
+        if(!window.hold && headers.get('X-Current-View')===version) {
+          if (!headers.has('X-Expected-Account')) throw Error('missing viewer');
+          stats.matches=(stats.matches??0)+1;
+          return new Response(null,{status:204,headers:{'X-Same-View':'1'}});
+        }
         const response=respond(state);
         if(!window.hold) return response;
         // Ignore cancellation on purpose. Late results must not restore a revoked decision.
@@ -180,6 +187,8 @@ try {
   await page.evaluate(()=>window.fire(2000));
   await waitTimer(2000);
   assert.equal(await reads(),legacy+1);
+  assert.equal(await page.evaluate(()=>stats.matches),1);
+  await button('녹음 동의 철회').waitFor();
   await push('check');
   await waitTimer(120000);
   const connected=await reads();
@@ -346,6 +355,7 @@ try {
   }
   const total=await reads();
   assert.equal(total-initial,1500);
+  assert.equal(await page.evaluate(()=>stats.matches),1400);
   assert.equal((await status()).writes,0);
   assert.deepEqual(errors,[]);
   console.log('PASS AI_CONSENT_COHORT '+JSON.stringify({clients:100,rooms:10,seconds:1800,

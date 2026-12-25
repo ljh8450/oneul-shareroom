@@ -72,6 +72,22 @@ export async function readTeamJson<T>(path: string, signal: AbortSignal, expecte
   return (await checked(await sessionRequest(path, signal, options))).json();
 }
 
+// The server rechecks the actor and the exact displayed fields on every GET.
+// Never infer a match from a bodyless response, a failure or a browser cache.
+export async function refreshView<T>(path: string, signal: AbortSignal, account: string,
+    previous: T | undefined, version: (value: T) => string): Promise<T> {
+  const headers = new Headers({ 'X-Expected-Account': account });
+  if (previous !== undefined) headers.set('X-Current-View', version(previous));
+  const response = await checked(await sessionRequest(path, signal, { headers }));
+  if (response.status === 204) {
+    if (previous === undefined || response.headers.get('X-Same-View') !== '1')
+      throw new Error('Unconfirmed display response');
+    return previous;
+  }
+  // Older servers ignore the hint and always return the complete view.
+  return response.json();
+}
+
 export async function readTeamFile(path: string, signal: AbortSignal, tag?: string) {
   const response = await sessionRequest(path, signal, tag ? { headers: { 'If-None-Match': tag } } : {});
   if (response.status === 304 && tag && response.headers.get('ETag') === tag) return null;

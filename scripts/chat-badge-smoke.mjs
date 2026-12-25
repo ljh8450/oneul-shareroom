@@ -42,6 +42,14 @@ async function setup(capability=true) {
     if(path==='/api/teams')return json({items:[]});
     if(path==='/api/inbox/unread-count'){
       state.counts++;
+      if(state.confirmView) {
+        const headers=req.headers();
+        assert.equal(headers['x-expected-account'],account.id);
+        if(headers['x-current-view']===state.httpCount+':0'){
+          state.matches=(state.matches??0)+1;
+          return route.fulfill({status:204,headers:state.unconfirmed?{}:{'X-Same-View':'1'}});
+        }
+      }
       return json({viewer:account.id,notices:state.httpCount,interactions:0});
     }
     if(path.startsWith('/api/interactions/read-chat/')){
@@ -191,6 +199,23 @@ try {
     }
     assert.equal(state.counts,2,mode);
     console.log('PASS',mode,'HTTP initial=1 fresh=1');
+    await page.close();
+  }
+  {
+    const {page,state,extra,check}=await setup(false);
+    state.confirmView=true;
+    await extra();
+    await until(()=>state.matches===1,'authorized HTTP count unchanged');
+    await check(1);
+    state.httpCount=7;
+    await extra();
+    await check(7);
+    state.unconfirmed=true;
+    await extra();
+    await until(()=>state.matches===2,'missing confirmation');
+    await check(0);
+    assert.equal(state.counts,4);
+    console.log('PASS fallback HTTP unchanged, changed, missing confirmation hides stale badge');
     await page.close();
   }
   assert.deepEqual(errors,[]);

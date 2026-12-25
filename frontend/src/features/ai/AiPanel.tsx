@@ -3,7 +3,7 @@ import { WorkspaceRefresh } from '../../shared/api/useTeamRequests';
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ConsentStream } from '../meeting/live/consentStream';
 import { SeoulDate, fromInputTime, toInputTime } from '../../shared/ui/SeoulDate';
-import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
+import { refreshView, TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { AudioCapture, InkCapture } from './AiCapture';
 import type { RecordingCheck } from './recordingWatch';
 import { sketchKey } from './sketchStorage';
@@ -182,14 +182,19 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
       setRefreshConsent(true);
       return;
     }
+    // Only the same polling loop can reuse a confirmed display. Reconnection,
+    // room switches and stream invalidations all start with a complete read.
+    let previous: Consent | undefined;
     return pollVisible(delay, async signal => {
       const live=recording.current;
       // Only the periodic display read can be redundant. Stream invalidations,
       // opt-ins, reviews and the recorder's own checks always read fresh state.
       if (live && lastRead.current===hint && job?.kind!=='MEETING_TRANSCRIPT'
           && performance.now()-live.last<1900) return;
-      const value = await getConsent(agreement,signal);
+      const value = await refreshView(agreement, signal, accountId, previous,
+        value => [value.policyVersion, value.epoch, value.allowed, value.ready].join(':'));
       if (!signal.aborted && hint===snapshot()) {
+        previous = value;
         lastRead.current=hint;
         setChecked(hint);
         setRefreshConsent(false);
@@ -198,6 +203,7 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
         if (delay===30_000 && (value.allowed || value.ready)) return 2_000;
       }
     }, error => {
+      previous = undefined;
       if (hint!==snapshot()) return;
       // Hide the workbench until the next consent check. A transient outage
       // should not discard local edits when the same epoch is still authorized.
@@ -208,7 +214,7 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
         setInk(null);
       }
     });
-  }, [agreement,teamId,visible,busy,job?.kind,delay,offscreen,hint,snapshot]);
+  }, [agreement,accountId,teamId,visible,busy,job?.kind,delay,offscreen,hint,snapshot]);
   async function toggleConsent() {
     if (!consent) return;
     if (!consent.allowed) {
