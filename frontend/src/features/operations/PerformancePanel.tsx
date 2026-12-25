@@ -20,7 +20,7 @@ type Report = {
 const labels: Record<string,string> = {
   GOOGLE: 'Google', NAVER: '네이버', BING: 'Bing', CHATGPT: 'ChatGPT', GEMINI: 'Gemini',
   PERPLEXITY: 'Perplexity', COPILOT: 'Copilot', CLAUDE: 'Claude', GITHUB: 'GitHub',
-  SOCIAL: '소셜 미디어', INVITE: '팀 초대', ANDROID: 'Android', GUIDE: '서비스 소개',
+  DISCORD: '디스코드', SOCIAL: '소셜 미디어', INVITE: '팀 초대', ANDROID: 'Android', GUIDE: '서비스 소개',
   OTHER: '기타 외부 사이트', DIRECT: '직접 방문 · 미상',
 };
 const count = (n: number) => n.toLocaleString('ko-KR');
@@ -50,7 +50,7 @@ function ChannelPerformance({ data, all }: { data: Report; all: boolean }) {
         </td>)}
       </tr>)}</tbody>
     </table>}
-    <p className="team-meta">같은 브라우저는 경로별로 한 번씩 세요. 가입 전환율은 신규 가입 수를 비로그인 진입 세션 수로 나눈 값이에요. 가입은 30분 동안 처음 들어온 경로에 반영해요.</p>
+    <p className="team-meta">앱에서 분석을 허용한 브라우저를 경로별로 한 번씩 세요. 소개 사이트만 방문한 경우는 제외해요. 가입 전환율은 신규 가입 수를 비로그인 진입 세션 수로 나눈 값이에요. 가입은 30분 동안 처음 들어온 경로에 반영해요.</p>
     <details><summary>경로별 리텐션 계산 기준</summary>
       <p className="team-meta">{all ? '집계 시작부터 어제까지' : '어제까지 4주간'} 가입 후 해당 날짜를 맞은 계정 중 그날 활동한 비율이에요. 아래 숫자는 활동 인원과 대상 인원이에요. 가입 경로가 기록된 계정만 반영해요. {all ? '집계가 끝난 후 탈퇴한 계정은 이전 합계에 포함돼요.' : '탈퇴한 계정은 제외해요.'}</p>
       {data.acquisitions[0]?.retention.map(r => <p key={r.offsetDays} className="team-meta">

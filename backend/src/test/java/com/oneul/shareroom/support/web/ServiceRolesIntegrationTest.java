@@ -6,11 +6,17 @@ import java.util.UUID;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.ai.web.AiUsageController;
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.support.ServicePerformance.Channel;
+import jakarta.servlet.Filter;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -30,6 +36,39 @@ class ServiceRolesIntegrationTest {
     @Autowired JdbcTemplate db;
     @Autowired PerformanceController performance;
     @Autowired com.oneul.shareroom.support.ServicePerformance metrics;
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void discordCountsConsentingBrowsersSeparatelyFromSocial(
+            @Autowired @Qualifier("performanceTracking") Filter tracking) throws Exception {
+        var master = principal(UUID.randomUUID(), "master@example.org", true, "https://accounts.google.com");
+        var request = new MockHttpServletRequest("GET", "/");
+        request.addHeader("Sec-Fetch-Dest", "document");
+        request.addHeader("User-Agent", "Chrome");
+        request.addHeader("Referer", "https://oneul-shareroom-guide.dev-miniberry.workers.dev/");
+        request.setParameter("utm_source", "discord");
+        var initial = new MockHttpServletResponse();
+        tracking.doFilter(request, initial, (req, res) -> {});
+        assertThat(initial.getCookie("sr_visitor")).isNull();
+
+        var consent = new Cookie("sr_analytics_v1", "yes");
+        request.setCookies(consent);
+        var accepted = new MockHttpServletResponse();
+        tracking.doFilter(request, accepted, (req, res) -> {});
+        var visitor = accepted.getCookie("sr_visitor");
+        assertThat(visitor).isNotNull();
+        request.setCookies(consent, visitor);
+        tracking.doFilter(request, new MockHttpServletResponse(), (req, res) -> {});
+        request.setParameter("utm_source", "social");
+        tracking.doFilter(request, new MockHttpServletResponse(), (req, res) -> {});
+
+        var data = performance.report(master, 7).getBody();
+        assertThat(data.sources()).anyMatch(row -> row.channel() == Channel.DISCORD && row.entries() == 2);
+        assertThat(data.acquisitions()).anyMatch(row -> row.channel() == Channel.DISCORD
+                && row.visitors() == 1 && row.sessions() == 1);
+        assertThat(data.acquisitions()).anyMatch(row -> row.channel() == Channel.SOCIAL
+                && row.visitors() == 1 && row.sessions() == 0);
+    }
 
     @Test
     @org.springframework.transaction.annotation.Transactional

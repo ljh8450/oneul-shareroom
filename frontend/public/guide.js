@@ -4,6 +4,7 @@
     blackmango: ['mangomarket.ai.kr'], gemini: ['gemini.google.com'], google: ['google.com','google.co.kr'], naver: ['naver.com'],
     chatgpt: ['chatgpt.com','chat.openai.com'], bing: ['bing.com'], github: ['github.com'],
     perplexity: ['perplexity.ai'], claude: ['claude.ai'], copilot: ['copilot.microsoft.com'],
+    discord: ['discord.com','discord.gg','discordapp.com'],
     social: ['kakao.com','instagram.com','facebook.com','x.com','t.co','threads.com'],
   };
   const params = new URLSearchParams(location.search);

@@ -167,6 +167,7 @@ class PerformanceTracking extends OncePerRequestFilter {
             if (domain(host,"claude.ai")) return Channel.CLAUDE;
             if (domain(host,"copilot.microsoft.com")) return Channel.COPILOT;
             if (domain(host,"github.com")) return Channel.GITHUB;
+            if (domain(host,"discord.com","discord.gg","discordapp.com")) return Channel.DISCORD;
             if (domain(host,"kakao.com","instagram.com","facebook.com","x.com","t.co","threads.com")) return Channel.SOCIAL;
             return Channel.OTHER;
         } catch (IllegalArgumentException ignored) {

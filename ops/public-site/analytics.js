@@ -28,8 +28,10 @@
     // guide.js has already mapped referrers to a small set of source labels.
     const source = new URL(start.href).searchParams.get('utm_source');
     const page = { page_location: location.origin + location.pathname, page_referrer: '',
-      page_title: document.title, campaign_source: source, campaign_medium: 'referral' };
-    if (location.search || location.hash) history.replaceState(null, '', location.pathname);
+      page_title: document.title, campaign_source: source, campaign_medium: source === 'discord' ? 'social' : 'referral' };
+    // Keep just the known Discord label for reloads or opening the guide in an external browser.
+    const path = location.pathname + (source === 'discord' ? '?utm_source=discord' : '');
+    if (location.search || location.hash || source === 'discord') history.replaceState(null, '', path);
     window.dataLayer = window.dataLayer || [];
     gtag('consent', 'default', { analytics_storage:'granted', ad_storage:'denied',
       ad_user_data:'denied', ad_personalization:'denied' });
