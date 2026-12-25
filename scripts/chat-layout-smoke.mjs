@@ -238,7 +238,10 @@ async function checkRotationAndRetry(tab,button) {
   }
   console.log('PASS identical chat after re-entry waits for retry or new intent and preserves the following reply');
   const emoji = '😀'.repeat(2000);
+  await editor.fill(emoji.slice(0,2000));
+  assert.equal(await tab.locator('.chat-count').count(),0,'1,000 emoji stay below the warning threshold');
   await editor.fill(emoji);
+  assert.equal(await tab.locator('.chat-count').innerText(),'2000 / 2000');
   assert.equal(await editor.inputValue(),emoji);
   assert.equal(await button('채팅 보내기').isEnabled(),true);
   await editor.fill(emoji + '가');
@@ -444,10 +447,15 @@ try {
     const list=tab.locator('.chat-feed');
     const key='/api'+team+'/chat';
     const original=data[key];
-    data[key]=history('team',24);
+    // Check scrolling on delivery, independent of the idle polling backoff.
+    const deliver=async count=>{
+     data[key]=history('team',count);
+     await tab.evaluate(()=>navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data:'inbox-changed'})));
+    };
+    await deliver(24);
     await list.locator('.chat-line').nth(23).waitFor();
     await list.evaluate(el=>{el.scrollTop=0});
-    data[key]=history('team',25);
+    await deliver(25);
     await button('새 메시지 ↓').click();
     assert.ok(await list.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop<2));
     data[key]=original;
@@ -463,7 +471,10 @@ try {
    if(width===320||width===1440)await tab.screenshot({path:resolve(output,'add-'+width+'.png')});
    await button('닫기').click();
    await tab.getByText('저녁 스터디',{exact:true}).waitFor();
-   await tab.locator('.friend-contact').first().click();
+   const contact=button('민서 님과 채팅 · 내 메모 저녁 스터디');
+   assert.equal(await contact.locator('.mobile-icon').isVisible(),width<768);
+   assert.ok(await contact.evaluate(node=>node.scrollWidth<=node.clientWidth));
+   await contact.click();
    await snap('friend');
    if([1440,390,320].includes(width))await checkComposer(tab,width,button,posts);
    if(width===390){
@@ -482,6 +493,11 @@ try {
     await (await bad).setFiles({name:'크기초과.jpg',mimeType:'image/jpeg',buffer:Buffer.alloc(10485761)});
     await tab.getByText(/10 MiB 이하의 파일/).waitFor();
     await checkAction(tab,false);
+    await tab.getByLabel('채팅 메시지').fill('첨부 없이 보낼게요.');
+    await button('채팅 보내기').click();
+    await checkAction(tab,false);
+    assert.equal(posts.at(-1),'첨부 없이 보낼게요.');
+    assert.equal(await tab.locator('.chat-file-error').count(),0,'clear the stale file error after a plain reply');
     await tab.getByLabel('채팅 메시지').fill('작성 중인 메시지');
     await button('첨부 및 도구').click();
     const invalid=tab.waitForEvent('filechooser');

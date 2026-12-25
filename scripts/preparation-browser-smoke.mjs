@@ -159,6 +159,8 @@ export async function exercisePreparationAddition({ page, signIn, expire, addres
   assert.equal(await capture(desktopMember, assigned), fixedTask);
   await member.goto(address + '/today' + commonTask);
   const saved = task(member, common);
+  const showDetails = saved.locator('.preparation-toggle[aria-expanded="false"]');
+  await showDetails.click();
   await field(saved, '개인 메모').fill(privateMemo);
   await button(saved, '메모 저장').click();
   await exact(saved, '메모를 저장했어요.').waitFor();
@@ -169,6 +171,7 @@ export async function exercisePreparationAddition({ page, signIn, expire, addres
   await saved.locator('time[datetime="' + movedStart + '"]').waitFor();
   assert.equal(await task(member, common).count(), 1);
   assert.equal(await role(saved, 'checkbox', '완료').isChecked(), true);
+  await showDetails.click();
   assert.equal(await field(saved, '개인 메모').inputValue(), privateMemo);
   await desktopMember.reload();
   await task(desktopMember, assigned).locator('time[datetime="' + fixedDue + '"]').waitFor();
@@ -191,6 +194,7 @@ export async function exercisePreparationAddition({ page, signIn, expire, addres
   await preparation(leader, '담당 변경이 필요한 준비').waitFor();
   await member.reload();
   await saved.waitFor();
+  await showDetails.click();
   assert.equal(await role(saved, 'link', '출처 회차 열기').count(), 0);
   assert.equal(await saved.locator('time[datetime]').count(), 0);
   assert.equal(await role(saved, 'checkbox', '완료').isChecked(), true);

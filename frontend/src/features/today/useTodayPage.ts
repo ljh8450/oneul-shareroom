@@ -20,11 +20,14 @@ async function readTodayPage(date: string | null, taskId: string | null, editing
   const retained = new Set(editingIds);
   if (taskId) retained.add(taskId);
   for (const task of [...today.tasks, ...today.unplannedTasks]) retained.delete(task.id);
-  const [extra, labels] = await Promise.all([
-    Promise.all([...retained].map(id => readOutsideToday(id, signal))),
-    today.meetings.length ? teamLabels(signal) : new Map<string, string>(),
-  ]);
-  return { ...today, labels, extra: extra.filter(task => task !== null), taskId, selectedDate: date };
+  const outside = Promise.all([...retained].map(id => readOutsideToday(id, signal)))
+    .then(tasks => tasks.filter(task => task !== null));
+  // A captured preparation may be the only team item on this date.
+  const directory = today.meetings.length || today.tasks.some(task => task.source)
+    ? teamLabels(signal)
+    : outside.then(tasks => tasks.some(task => task.source) ? teamLabels(signal) : new Map<string, string>());
+  const [extra, labels] = await Promise.all([outside, directory]);
+  return { ...today, labels, extra, taskId, selectedDate: date };
 }
 
 export function useTodayPage(date: string | null, taskId: string | null, active: boolean, checkSession: () => void,

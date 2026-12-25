@@ -304,6 +304,18 @@ li:nth-child(3n) .team-initial { background: #fff0d4; color: #80541b; }
   .planner-focus .focus-controls { gap: .25rem; }
   .focus-controls .team-text-button { color: white; padding-inline: .35rem; font-size: .85rem; }
   .focus-controls .team-secondary { padding-inline: .65rem; }
+  .planner-focus[data-running=false] {
+    background: #e2f2eb;
+    color: #0c5143;
+    box-shadow: none;
+  }
+  .planner-focus[data-running=false] :is(.focus-controls .team-text-button, h2, p) { color: #0c5143; }
+  .planner-focus[data-running=false] .focus-dial { stroke: var(--team-primary); }
+  .planner-focus[data-running=false] .focus-controls .team-secondary {
+    background: white;
+    border: 1px solid #abcfc0;
+    color: var(--team-primary);
+  }
   .planner-focus .focus-settings { background: white; }
   .planner-focus .focus-settings .team-secondary { background: #eef5f1; }
   .planner-focus .focus-settings [aria-pressed=true] { background: var(--team-primary); color: white; }

@@ -273,7 +273,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   assert.match(await carryToggle.innerText(), /1건 선택/);
   await carryToggle.click();
   assert.ok(await originalChoice.isChecked());
-  await button(leader, '준비 추가').click();
+  await button(leader, '직접 입력').click();
   await field(leader, '준비 제목').fill('실습 문제 한 개 풀기');
   await field(leader, '담당자').selectOption({ label: '김가을' });
   await member.bringToFront();
@@ -328,7 +328,7 @@ export async function exerciseMeetings({ leader, member, team, address, output, 
   }
 
   await button(leader, '저장 결과 확인').click();
-  await button(leader, '같은 요청으로 확인').click();
+  await button(leader, '내 저장 결과 다시 확인').click();
   await leader.waitForURL(detail);
   await text(leader, summary).waitFor();
   assert.equal(leader.url(), detail);

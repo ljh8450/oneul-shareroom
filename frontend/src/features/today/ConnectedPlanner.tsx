@@ -132,7 +132,7 @@ function TargetView({ path, detail = false }: { path: string; detail?: boolean }
 }
 export function ItemReminder({ kind, id }: { kind: Kind; id: string }) {
   const [open, setOpen] = useState(false);
-  return <div className="item-reminder"><button className="team-text-button" type="button" aria-expanded={open} onClick={() => setOpen(!open)} aria-label="개인 알림 설정">알림 설정</button>
+  return <div className="item-reminder"><button className="team-text-button" type="button" aria-expanded={open} onClick={() => setOpen(!open)} aria-label="개인 알림 설정">개인 알림</button>
     {open && <TargetView key={kind + id} path={'/api/planner/reminder-targets/' + kind + '/' + id}/>}</div>;
 }
 export function ReminderDestination({ id }: { id: string }) {

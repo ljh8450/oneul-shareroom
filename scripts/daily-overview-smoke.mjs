@@ -164,8 +164,12 @@ try {
       console.log('meeting time y',await within(preview.locator('time')),'action y',await within(preview.locator('button')));
       await preview.getByRole('button',{name:'남은 준비 4건'}).click();
       await focus(captured[0].id);
-      await page.locator('#task-'+captured[0].id+' input[type=checkbox]').click();
-      await page.getByText('완료로 표시했어요.').waitFor();
+      const firstPreparation = page.locator('#task-'+captured[0].id);
+      const firstCheck = firstPreparation.getByRole('checkbox',{name:'완료'});
+      await firstCheck.click();
+      await firstPreparation.getByRole('status').filter({hasText:'완료로 표시했어요.'}).waitFor({state:'attached'});
+      assert.ok(await firstCheck.isChecked());
+      assert.equal(await firstPreparation.locator('.preparation-title').evaluate(el => getComputedStyle(el).textDecorationLine),'line-through');
       await view('일정');
       await preview.getByRole('button',{name:'남은 준비 3건'}).click();
       await focus(captured[1].id);

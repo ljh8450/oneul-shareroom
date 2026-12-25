@@ -4,16 +4,15 @@
 .today-schedule li { display: grid; grid-template-columns: minmax(0,1fr); padding-block: .85rem; }
 .today-schedule li + li, .today-item:not([hidden]) ~ .today-item { border-top: 1px solid var(--team-line); }
 .today-schedule .team-text-link { text-align: start; white-space: normal; overflow-wrap: anywhere; }
-.today-schedule time, .today-source { color: var(--team-muted); font-size: .88rem; }
+.today-schedule time { color: var(--team-muted); font-size: .88rem; }
 .today-task { padding-block: 1rem; overflow-wrap: anywhere; scroll-margin-block: 1rem 6rem; }
 .today-item:last-child .today-task { padding-bottom: 0; }
 .today-task h3 { margin: 0; font-size: 1.05rem; }
-.today-task-heading, .today-source { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem .8rem; }
+.today-task-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem .8rem; }
 .today-check { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; cursor: pointer; }
 .team-main .today-check input { width: 1.15rem; min-height: 0; height: 1.15rem; margin: 0; accent-color: var(--team-primary); }
-.today-memo { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: .35rem .55rem; margin-top: .45rem; }
-.today-memo :is(label,p) { grid-column: 1 / -1; }
-.today-memo textarea:not(:has(~ button)) { grid-column: 1 / -1; }
+.today-memo { display: grid; grid-template-columns: minmax(0,1fr); gap: .35rem; margin-top: .6rem; }
+.today-memo button { justify-self: end; }
 .today-memo label { font-size: .9rem; }
 .today-memo textarea { min-width: 0; resize: vertical; min-height: 3.3rem; width: 100%; border: 1px solid #82978b; border-radius: .55rem; padding: .55rem .75rem; font: inherit; line-height: 1.45; color: inherit; background: white; }
 .today-conflict { margin-block: .75rem; padding: .65rem .85rem; border-inline-start: 3px solid #8a6332; background: #faf4e8; }
@@ -85,8 +84,6 @@
   outline: 2px solid var(--team-primary); outline-offset: 4px; border-radius: .5rem;
   background: #f2faf6; box-shadow: 0 0 0 4px #f2faf6;
 }
-
-.today-source .team-text-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 
 /* Keep both actions before the timer and any live presentations on short phones. */
 .planner-compact-actions { display: none; }
@@ -175,8 +172,46 @@
 .personal-heading { font-size: .95rem; margin: .85rem 0 .35rem; }
 .preparation-links { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .preparation-links .team-text-button { padding-inline: .25rem; font-size: .86rem; white-space: normal; }
-.today-preparations .today-task { padding-bottom: 0; }
-.today-preparations .today-task > button.team-text-button { font-size: .88rem; padding-inline: .25rem; }
+.today-columns .today-preparations .today-task { padding-block: 0; }
+.today-preparations > h2 { margin-bottom: .5rem; }
+.today-preparations .today-task:focus { outline-offset: 0; box-shadow: none; }
+.preparation-summary {
+  display: grid; grid-template-columns: 44px minmax(0,1fr); align-items: center; margin-inline-start: -.65rem;
+}
+.preparation-summary .today-check { justify-content: center; }
+.preparation-toggle {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .18rem .4rem; align-items: center;
+  width: 100%; min-height: 44px; padding: .65rem 0; border: none; background: none; text-align: start;
+  color: inherit; font: inherit; font-size: 1rem; line-height: 1.35; overflow-wrap: anywhere; cursor: pointer;
+}
+.preparation-toggle:focus-visible { outline: 2px solid var(--team-primary); outline-offset: 1px; border-radius: .35rem; }
+.preparation-toggle .mobile-icon {
+  display: block; width: 1.15rem; height: 1.15rem; grid-area: 1 / 2 / 3; color: var(--team-muted); transform: rotate(90deg);
+}
+.preparation-toggle[aria-expanded=true] .mobile-icon { transform: rotate(270deg); }
+.preparation-meta {
+  display: flex; flex-wrap: wrap; gap: .12rem .7rem; font-weight: 400; font-size: .83rem;
+  color: var(--team-muted); font-variant-numeric: tabular-nums; word-break: keep-all;
+}
+.preparation-meta:empty { display: none; }
+.preparation-memo-state { color: var(--team-primary); }
+.preparation-details { padding-bottom: .4rem; }
+.preparation-details .today-memo { margin-top: 0; }
+.preparation-details .team-text-link { font-size: .88rem; margin-right: .5rem; }
+.today-preparations .today-task > .preparation-status { margin: 0; font-size: .86rem; }
+/* The checkmark already shows completion. Announce it without moving the next target. */
+.preparation-details[hidden] ~ .preparation-status, .preparation-status:empty {
+  position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap;
+}
+.preparation-details:not([hidden]) ~ .preparation-status:not(:empty) { padding-bottom: .4rem; }
+.today-preparations .today-memo label { font-size: .87rem; }
+.today-preparations .today-task .team-actions .team-text-button { padding-inline: .2rem; }
+.planner-editor .planner-form select { min-width: 0; }
+.planner-editor .planner-form section { overflow-wrap: anywhere; word-break: keep-all; }
+.today-schedule > .team-meta { word-break: keep-all; text-wrap: pretty; }
+.team-main .today-schedule .team-meta { margin-top: .3rem; }
+.today-schedule > p:has(+ .team-meta) { margin-bottom: 0; }
+.planner-quick-entry #planner-title-error { margin: 0; font-size: .9rem; }
 @media (min-width: 951px) {
   .today-columns { grid-template-rows: min-content 1fr; }
   .today-tasks { grid-area: 1 / 2 / span 2; }
@@ -279,10 +314,49 @@
 }
 .empty-shortcut .mobile-icon { display: inline-block; width: 1rem; height: 1rem; }
 .today-columns .empty-shortcut:hover { text-decoration: underline; }
+.remaining-preview { border-top: 1px solid var(--team-line); margin-top: .875rem; padding-top: .8rem; }
+.today-schedule .remaining-title {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: .4rem; margin: 0 0 .6rem;
+  color: #16352d; font-size: 1.0625rem;
+}
+.remaining-title small { font-size: .875rem; color: #0c6a54; font-weight: 650; }
+.today-schedule .remaining-row {
+  display: grid; grid-template-columns: 3.4rem minmax(0,1fr) auto 1rem; align-items: center; gap: .5rem;
+  width: 100%; min-height: 3.625rem; padding: .625rem .5rem .625rem .75rem;
+  color: #203c33; background: none; border: 0; font: inherit; font-size: .9375rem; line-height: 1.45;
+  font-weight: 600; text-align: start; word-break: keep-all; overflow-wrap: anywhere; cursor: pointer;
+}
+.remaining-row:nth-of-type(n+3) { border-top: 1px solid #e3ebe7; }
+.remaining-row:first-of-type { background: #e4f5ec; border-radius: .75rem; color: #0a513e; }
+.remaining-row strong, .remaining-row span:nth-child(2) small {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.remaining-row strong { font-weight: 600; }
+.remaining-row:first-of-type strong { font-weight: 700; }
+.remaining-row small { display: block; font-size: .8rem; color: #546a61; font-weight: 500; margin-top: .125rem; }
+.remaining-row time { font-variant-numeric: tabular-nums; color: #304f45; font-size: .9375rem; font-weight: 650; }
+.remaining-row:first-of-type time { font-weight: 700; color: #06624b; }
+.remaining-row:first-of-type small { color: #0c694f; font-weight: 600; }
+.remaining-kind {
+  border-radius: .625rem; padding: .18rem .5rem; background: #e9f4ef; color: #126248; line-height: 1.35;
+  font-size: .8rem; font-weight: 650;
+}
+.remaining-row:first-of-type .remaining-kind { background: #fff; }
+.remaining-row[data-kind="내 준비"] .remaining-kind { background: #edf2fc; color: #405d8d; }
+.remaining-row .mobile-icon { display: block; margin: 0; width: 1rem; height: 1rem; color: #66867a; }
+.remaining-row:first-of-type .mobile-icon { color: #056047; }
+.remaining-row:hover strong { text-decoration: underline; text-underline-offset: .18rem; }
+.remaining-row:focus-visible, .planner-routine-row:focus { outline: 2px solid var(--team-primary); outline-offset: 2px; border-radius: .5rem; }
+@media (max-width: 360px) {
+  .today-schedule .remaining-row { padding-inline: .35rem; gap: .3rem; grid-template-columns: 3rem minmax(0,1fr) auto 1rem; }
+  .remaining-kind { padding-inline: .3rem; }
+}
 .today-columns h2 .mobile-icon {
   display: block; margin: 0; width: 1.25rem; height: 1.25rem; color: var(--team-primary); stroke-width: 2;
 }
-.today-task:has(.today-check input:checked) h3 { text-decoration: line-through; text-decoration-color: #86a197; }
+.today-task:has(.today-check input:checked) :is(.today-task-heading h3, .preparation-title) {
+  text-decoration: line-through; text-decoration-color: #86a197;
+}
 .team-main .planner-notice, .task-undo {
   display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .65rem; padding: .4rem .8rem;
   background: #e6f5ee; color: #125140; border-radius: .75rem; font-size: .92rem;

@@ -1,17 +1,29 @@
-import { useEffect, useRef, useState } from 'react';
-import { DayTime } from '../../shared/ui/SeoulDate';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { MobileIcon } from '../../MobileIcon';
+import { toInputTime } from '../../shared/ui/SeoulDate';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { meetingPath } from '../../teamEntry';
 import { getPersonalTask, updatePersonalTask } from './todayApi';
 import type { PersonalTask, TaskChanges } from './todayApi';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
+import { ItemReminder } from './ConnectedPlanner';
 
 type Conflict = { changes: TaskChanges; loaded: boolean };
 
-export function TodayTask({ task, day, teamLabel, accountId, checkSession, onUpdate, trackEditing, reload, share }: {
+function PreparationDue({ value, day }: { value: string; day: string }) {
+  const local = toInputTime(value);
+  const sameYear = local.slice(0, 4) === day.slice(0, 4);
+  const date = local.startsWith(day) ? '' : local.slice(sameYear ? 5 : 0, 10).replaceAll('-', '.') + ' ';
+  return <time dateTime={value} aria-label={local.replace('T', ' ') + ' 서울'}>{date}{local.slice(11)}</time>;
+}
+
+export function TodayTask({ task, day, teamLabel, accountId, checkSession, onUpdate, trackEditing, reload, share, nextPreparation }: {
   task: PersonalTask; day: string; teamLabel?: string; accountId: string; checkSession: () => void;
   onUpdate: (task: PersonalTask) => void; trackEditing: (id: string, editing: boolean) => void; reload: () => void; share: () => void;
+  nextPreparation: ReactNode;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState<{ text: string; version: number } | null>(null);
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const [notice, setNotice] = useState('');
@@ -32,10 +44,11 @@ export function TodayTask({ task, day, teamLabel, accountId, checkSession, onUpd
   useEffect(() => {
     if (!action.busy && focusAfter.current) {
       if (conflict && focusAfter.current === 'completion') recover.current?.focus();
-      else (focusAfter.current === 'memo' ? memoInput : checkbox).current?.focus();
+      else if (focusAfter.current === 'memo') (expanded ? memoInput : toggle).current?.focus();
+      else checkbox.current?.focus();
       focusAfter.current = null;
     }
-  }, [action.busy, conflict]);
+  }, [action.busy, conflict, expanded]);
 
   function focusField(changes: TaskChanges) {
     focusAfter.current = 'memo' in changes ? 'memo' : 'completion';
@@ -84,35 +97,52 @@ export function TodayTask({ task, day, teamLabel, accountId, checkSession, onUpd
 
   const id = 'task-' + task.id;
   return <article className="today-task" id={id} aria-labelledby={id + '-title'} tabIndex={-1}>
-    <div className="today-task-heading">
-      <h3 id={id + '-title'}>{task.title}</h3>
+    <div className="preparation-summary">
       <label className="today-check">
-        <input ref={checkbox} type="checkbox" checked={!!task.completedAt} disabled={action.busy || !!conflict}
-          onChange={event => save({ isCompleted: event.target.checked }, task.version)} />완료
+        <input ref={checkbox} type="checkbox" aria-label="완료" aria-describedby={id + '-title ' + id + '-meta'}
+          checked={!!task.completedAt} disabled={action.busy || !!conflict}
+          onChange={event => save({ isCompleted: event.target.checked }, task.version)} />
       </label>
+      <h3>
+        <button type="button" className="preparation-toggle" ref={toggle} aria-expanded={expanded}
+          aria-controls={id + '-details'} aria-labelledby={id + '-title'} aria-describedby={id + '-meta'}
+          onClick={() => { setExpanded(open => !open); setNotice(''); }}>
+          <span className="preparation-title" id={id + '-title'}>{task.title}</span>
+          <span className="preparation-meta" id={id + '-meta'}>
+            {task.source && teamLabel && <span id={id + '-team'}>{teamLabel}</span>}
+            {task.source && <span>기한 {task.dueAt ? <PreparationDue value={task.dueAt} day={day} /> : '미정'}</span>}
+            {(draft || memo) && <span className="preparation-memo-state">{draft ? '메모 작성 중' : '메모 있음'}</span>}
+          </span>
+          <MobileIcon name="right" />
+        </button>
+      </h3>
     </div>
-    {task.source && <div className="today-source">
-      <span>{task.dueAt ? <>기한 <DayTime value={task.dueAt} date={day} /></> : '기한 미정'}</span>
-      {teamLabel && <span id={id + '-team'}>{teamLabel}</span>}
-      <a className="team-text-link" aria-describedby={teamLabel ? id + '-team' : undefined} href={meetingPath(task.source.teamId, task.source.meetingId)}>출처 회차 열기</a>
-    </div>}
-    <form className="today-memo" onSubmit={event => {
-      event.preventDefault();
-      if (draft && !conflict && memoLength <= 1000) save({ memo: memo || null }, draft.version);
-    }}>
-      <label htmlFor={id + '-memo'}>개인 메모</label>
-      <textarea ref={memoInput} id={id + '-memo'} rows={2} value={memo} readOnly={action.busy}
-        aria-invalid={memoLength > 1000 || undefined}
-        aria-describedby={memoLength > 1000 ? id + '-limit' : undefined}
-        onChange={event => {
-          const text = event.target.value;
-          setDraft(previous => ({ text, version: previous?.version ?? task.version }));
-          setNotice('');
-        }} />
-      {memoLength > 1000 && <p className="team-error" id={id + '-limit'} role="alert">메모는 1,000자까지 저장할 수 있어요. 현재 {memoLength}자예요.</p>}
-      {!conflict && <button className="team-secondary" type="submit"
-        disabled={!draft || memoLength > 1000 || action.busy}>메모 저장</button>}
-    </form>
+    <div id={id + '-details'} hidden={!expanded} className="preparation-details">
+      <form className="today-memo" onSubmit={event => {
+        event.preventDefault();
+        if (draft && !conflict && memoLength <= 1000) save({ memo: memo || null }, draft.version);
+      }}>
+        <label htmlFor={id + '-memo'}>개인 메모</label>
+        <textarea ref={memoInput} id={id + '-memo'} rows={2} value={memo} readOnly={action.busy}
+          aria-invalid={memoLength > 1000 || undefined}
+          aria-describedby={memoLength > 1000 ? id + '-limit' : undefined}
+          onChange={event => {
+            const text = event.target.value;
+            setDraft(previous => ({ text, version: previous?.version ?? task.version }));
+            setNotice('');
+          }} />
+        {memoLength > 1000 && <p className="team-error" id={id + '-limit'} role="alert">메모는 1,000자까지 저장할 수 있어요. 현재 {memoLength}자예요.</p>}
+        {draft && !conflict && <button className="team-secondary" type="submit"
+          disabled={memoLength > 1000 || action.busy}>메모 저장</button>}
+      </form>
+      <div className="team-actions">
+        {task.source && <a className="team-text-link" aria-describedby={teamLabel ? id + '-team' : undefined}
+          href={meetingPath(task.source.teamId, task.source.meetingId)}>출처 회차 열기</a>}
+        <button className="team-text-button" type="button" aria-label={task.title + ' 공유'} onClick={share}>회차에 공유</button>
+        {task.dueAt && !task.completedAt && <ItemReminder key={task.dueAt} kind="TASK" id={task.id} />}
+      </div>
+      {nextPreparation && <div className="preparation-links">{nextPreparation}</div>}
+    </div>
     {conflict && <div className="today-conflict">
       <p role="alert">다른 기기에서 이 준비를 수정했어요.</p>
       {conflict.loaded ? <>
@@ -129,7 +159,7 @@ export function TodayTask({ task, day, teamLabel, accountId, checkSession, onUpd
             setConflict(null);
             action.setError(null);
             setNotice('최신 값을 유지했어요.');
-            if ('memo' in conflict.changes) memoInput.current?.focus();
+            if ('memo' in conflict.changes) (expanded ? memoInput : toggle).current?.focus();
             else requestAnimationFrame(() => checkbox.current?.focus());
           }}>최신 값 사용</button>
         </div>
@@ -140,7 +170,6 @@ export function TodayTask({ task, day, teamLabel, accountId, checkSession, onUpd
         }}>최신 값 다시 불러오기</button>}
     </div>}
     {action.error != null && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
-    {notice && <p className="team-meta" role="status">{notice}</p>}
-    <button className="team-text-button" type="button" aria-label={task.title + ' 공유'} onClick={share}>회차에 공유</button>
+    <p className="team-meta preparation-status" role="status">{notice}</p>
   </article>;
 }

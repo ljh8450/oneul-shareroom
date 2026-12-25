@@ -1240,6 +1240,8 @@ class OidcSessionIntegrationTest {
         assertThat(sender.write("/api/friends", "POST", a, request).statusCode()).isEqualTo(204);
         var pending = friendEntryItems(recipient).get(0);
         assertThat(pending.path("status").asString()).isEqualTo("RECEIVED");
+        assertThat(pending.get("unreadMessages").asLong()).isZero();
+        assertThat(pending.hasNonNull("unreadThrough")).isFalse();
         assertThat(friendEntryItems(sender).get(0).path("status").asString()).isEqualTo("SENT");
         assertThat(friendEntryItems(other)).isEmpty();
         String friend = "/api/friends/" + pending.path("id").asString();
@@ -1257,6 +1259,8 @@ class OidcSessionIntegrationTest {
         assertThat(mine.path("note").asString()).isEqualTo("다온 메모");
         assertThat(mine.path("status").asString()).isEqualTo("FRIEND");
         assertThat(mine.path("displayName").asString()).isEqualTo("민지");
+        assertThat(mine.get("unreadMessages").asLong()).isOne(); // A cheer is not a second message.
+        assertThat(mine.hasNonNull("unreadThrough")).isTrue();
         assertThat(json.readTree(recipient.get("/api/interactions").body()).path("items")).isEqualTo(before);
         assertThat(unreadInteractions(recipient)).isEqualTo(2);
 
@@ -1362,9 +1366,13 @@ class OidcSessionIntegrationTest {
         String first = json.readTree(recipient.get(chat).body()).path("items").get(0).path("id").asString();
         assertThat(sender.postWithKey(chat, UUID.randomUUID().toString(), a, message).statusCode()).isEqualTo(204);
         String latest = json.readTree(recipient.get(chat).body()).path("items").get(0).path("id").asString();
+        assertFriendUnread(recipient, 2, latest);
+        assertFriendUnread(sender, 0, null);
         assertError(recipient.write(read + latest, "POST", null, null), 403, "CSRF_INVALID");
         assertThat(recipient.write(read + first, "POST", b, null).statusCode()).isEqualTo(204);
         assertThat(outsider.write(read + latest, "POST", c, null).statusCode()).isEqualTo(204);
+        assertThat(sender.write(read + latest, "POST", a, null).statusCode()).isEqualTo(204);
+        assertFriendUnread(recipient, 1, latest);
         assertThat(unreadInteractions(recipient)).isOne();
         String pending = "SELECT pending FROM interaction_push WHERE subscription_id=? AND event_id=?";
         assertThat(jdbc.queryForObject(pending, Boolean.class, device, UUID.fromString(latest))).isTrue();
@@ -1374,6 +1382,115 @@ class OidcSessionIntegrationTest {
         assertThat(unreadInteractions(recipient)).isZero();
         assertThat(jdbc.queryForObject(pending, Boolean.class, device, UUID.fromString(latest))).isFalse();
         assertThat(unreadInteractions(sender)).isOne(); // The separate acceptance notification is unchanged.
+        assertFriendUnread(recipient, 0, null);
+        assertThat(jdbc.queryForList("""
+                SELECT actor_id FROM write_requests WHERE operation='readFriendChat' AND request_key=?
+                """, UUID.class, UUID.fromString(latest))).containsExactly(accountId(recipient));
+    }
+
+    private void assertFriendUnread(Browser viewer, long count, String latest) throws Exception {
+        var items = friendEntryItems(viewer);
+        assertThat(items).hasSize(1);
+        var friend = items.get(0);
+        assertThat(friend.get("unreadMessages").asLong()).isEqualTo(count);
+        if (latest == null) assertThat(friend.hasNonNull("unreadThrough")).isFalse();
+        else assertThat(friend.get("unreadThrough").asString()).isEqualTo(latest);
+    }
+
+    @Test
+    void friendUnreadIsDirectionalAndIndependentOfInboxAndReceiptOrder() throws Exception {
+        var sender = signIn("badge-from", "지우");
+        var recipient = signIn("badge-to", "민서");
+        String a = csrfToken(sender), b = csrfToken(recipient);
+        String request = json.writeValueAsString(Map.of("accountId", accountId(recipient)));
+        assertThat(sender.write("/api/friends", "POST", a, request).statusCode()).isEqualTo(204);
+        String friend = "/api/friends/" + friendEntryItems(recipient).get(0).get("id").asString();
+        assertThat(recipient.write(friend + "/accept", "POST", b, null).statusCode()).isEqualTo(204);
+        String chat = friend + "/chat", text = "{\"body\":\"메시지\"}";
+        String key = UUID.randomUUID().toString();
+        String first = sender.postWithKey(chat, key, a, text).headers().firstValue("X-Chat-Message").orElseThrow();
+        assertThat(sender.postWithKey(chat, key, a, text).statusCode()).isEqualTo(204);
+        String reply = recipient.postWithKey(chat, UUID.randomUUID().toString(), b, text)
+                .headers().firstValue("X-Chat-Message").orElseThrow();
+        String second = sender.postWithKey(chat, UUID.randomUUID().toString(), a, text)
+                .headers().firstValue("X-Chat-Message").orElseThrow();
+        assertFriendUnread(sender, 1, reply);
+        assertFriendUnread(recipient, 2, second);
+        var notification = json.readTree(recipient.get("/api/interactions").body()).get("items").get(0);
+        String mark = "/api/interactions/" + notification.get("id").asString() + "/read/" + second;
+        assertThat(recipient.write(mark, "POST", b, null).statusCode()).isEqualTo(204);
+        assertThat(unreadInteractions(recipient)).isZero();
+        assertFriendUnread(recipient, 2, second);
+        var otherDevice = signIn("badge-to", "민서");
+        String read = "/api/interactions/read-chat/";
+        assertThat(otherDevice.write(read + second, "POST", csrfToken(otherDevice), null).statusCode()).isEqualTo(204);
+        String third = sender.postWithKey(chat, UUID.randomUUID().toString(), a, text)
+                .headers().firstValue("X-Chat-Message").orElseThrow();
+        assertThat(recipient.write(read + first, "POST", b, null).statusCode()).isEqualTo(204);
+        assertFriendUnread(recipient, 1, third);
+        assertFriendUnread(otherDevice, 1, third);
+        assertFriendUnread(sender, 1, reply);
+        assertThat(recipient.write(friend + "?accepted=true", "DELETE", b, null).statusCode()).isEqualTo(204);
+        assertThat(recipient.write(read + third, "POST", b, null).statusCode()).isEqualTo(204);
+        assertThat(friendEntryItems(otherDevice)).isEmpty();
+        assertThat(jdbc.queryForList("""
+                SELECT actor_id FROM write_requests WHERE operation='readFriendChat' AND request_key=?
+                """, UUID.class, UUID.fromString(third))).isEmpty();
+    }
+
+    @Test
+    void upgradeCountsOnlyOneLegacyUnreadThenAllNewMessages() throws Exception {
+        var sender = signIn("upgrade-from", "지우");
+        var recipient = signIn("upgrade-to", "민서");
+        var from = accountId(sender);
+        var to = accountId(recipient);
+        UUID room = UUID.randomUUID(), newest = UUID.randomUUID();
+        jdbc.update("INSERT INTO friendships(id,sender,recipient,created_at,accepted_at) VALUES (?,?,?,now(),now())",
+                room, from, to);
+        // Simulate the previous version's writes with just one inbox notification per direction.
+        jdbc.update("""
+                INSERT INTO friend_chat_messages(id,friendship_id,author_id,body,created_at) VALUES
+                    (gen_random_uuid(),?,?,'older',now()), (?, ?,?,'newer',now()),
+                    (gen_random_uuid(),?,?,'reply',now())
+                """, room, from, newest, room, from, room, to);
+        jdbc.update("UPDATE interaction_inbox SET read_at=now() WHERE account_id=? AND scope_id=?", from, room);
+        assertFriendUnread(sender, 0, null);
+        assertFriendUnread(recipient, 1, newest.toString());
+        String chat = "/api/friends/" + room + "/chat", text = "{\"body\":\"새 메시지\"}";
+        String received = sender.postWithKey(chat, UUID.randomUUID().toString(), csrfToken(sender), text)
+                .headers().firstValue("X-Chat-Message").orElseThrow();
+        String reply = recipient.postWithKey(chat, UUID.randomUUID().toString(), csrfToken(recipient), text)
+                .headers().firstValue("X-Chat-Message").orElseThrow();
+        assertFriendUnread(recipient, 2, received);
+        assertFriendUnread(sender, 1, reply);
+    }
+
+    @Test
+    void openingALegacyNotificationDoesNotAcknowledgeTheMessage() throws Exception {
+        var sender = signIn("legacy-from", "지우");
+        var recipient = signIn("legacy-to", "민서");
+        UUID room = UUID.randomUUID(), old = UUID.randomUUID();
+        var from = accountId(sender);
+        jdbc.update("INSERT INTO friendships(id,sender,recipient,created_at,accepted_at) VALUES (?,?,?,now(),now())",
+                room, from, accountId(recipient));
+        jdbc.update("""
+                INSERT INTO friend_chat_messages(id,friendship_id,author_id,body,created_at)
+                VALUES (?, ?,?,'legacy',now())
+                """, old, room, from);
+        var notification = json.readTree(recipient.get("/api/interactions").body()).get("items").get(0);
+        String mark = "/api/interactions/" + notification.get("id").asString() + "/read/" + old;
+        var token = csrfToken(recipient);
+        assertThat(recipient.write(mark, "POST", token, null).statusCode()).isEqualTo(204);
+        assertThat(unreadInteractions(recipient)).isZero();
+        assertFriendUnread(recipient, 1, old.toString());
+        String chat = "/api/friends/" + room + "/chat";
+        String latest = sender.postWithKey(chat, UUID.randomUUID().toString(), csrfToken(sender),
+                "{\"body\":\"이번 주 독서 모임\"}").headers().firstValue("X-Chat-Message").orElseThrow();
+        assertFriendUnread(recipient, 2, latest);
+        assertError(recipient.write(mark, "POST", token, null), 404, "NOT_FOUND");
+        assertThat(recipient.write("/api/interactions/read-chat/" + old, "POST", token, null).statusCode()).isEqualTo(204);
+        assertFriendUnread(recipient, 1, latest);
+        assertThat(unreadInteractions(recipient)).isOne();
     }
 
     @Test

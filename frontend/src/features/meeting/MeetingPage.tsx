@@ -120,7 +120,8 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, device, ac
     </section>}
     <div hidden={!visible}>
       {finalize ? leader
-        ? <MeetingFinalization meeting={detail.meeting} materials={carryForwardMaterials} members={team.members} accountId={accountId}
+        ? <MeetingFinalization meeting={detail.meeting} preparations={detail.preparations} materials={carryForwardMaterials}
+          members={team.members} accountId={accountId}
           checkSession={checkSession} refresh={refresh} recheck={recheck} />
         : <section className="team-card">
           <PageHeading>팀장만 회차를 마무리할 수 있어요</PageHeading>
@@ -312,7 +313,7 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
             setNotice('준비를 추가했어요.');
           }}
           onAccessDenied={() => setNotice('현재 계정으로는 준비를 추가할 수 없어요.')} />}
-        <PreparationList items={preparations} members={team.members} renderAction={item => <>
+        <PreparationList items={preparations} members={team.members} accountId={accountId} renderAction={item => <>
           {open && myMembership && (item.assigneeMembershipId === null || item.assigneeMembershipId === myMembership.membershipId)
             ? <CaptureButton preparationId={item.id} checkSession={checkSession}
               capture={signal => captureItem(item.id, signal)} /> : null}

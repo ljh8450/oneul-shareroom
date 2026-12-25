@@ -219,6 +219,8 @@ try {
     await button('원문 다시 편집').click();
     assert.equal(await dialog.getByRole('alert').count(), 0);
     assert.equal(await dialog.locator('textarea').first().inputValue(), '다음 모임 오후 한시');
+    assert.ok(await button('값 제안받기').isDisabled());
+    await dialog.getByRole('checkbox').check();
     await button('값 제안받기').click();
     const confirm = button('입력칸에 넣기');
     await dialog.getByRole('alert').waitFor();

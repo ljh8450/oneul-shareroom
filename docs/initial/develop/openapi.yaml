@@ -864,7 +864,7 @@ paths:
       tags: ["알림"]
       operationId: readVisibleChat
       summary: "현재 사용자가 채팅에서 본 최신 메시지의 알림을 읽음 처리"
-      description: "친구·팀·회차 채팅의 최신 이벤트와 일치할 때만 해당 알림을 읽고 대기 푸시를 취소한다. 친구 응원, 이전 메시지와 다른 계정의 이벤트로는 상태가 바뀌지 않는다."
+      description: "친구·팀·회차 채팅의 최신 이벤트와 일치할 때만 해당 알림을 읽고 대기 푸시를 취소한다. 친구 대화는 별도로 본인이 본 상대 메시지까지 읽음으로 기록한다. 늦게 도착한 확인은 새 메시지를 지우지 않는다. 친구 응원과 다른 계정의 이벤트는 제외한다."
       security:
         - sessionCookie: []
           csrfHeader: []
@@ -8606,6 +8606,8 @@ components:
               displayName: { type: string }
               note: { type: [string, "null"], maxLength: 40, description: "본인에게만 보이는 메모" }
               status: { type: string, enum: [SENT, RECEIVED, FRIEND] }
+              unreadMessages: { type: integer, format: int64, minimum: 0, description: "친구 대화에서 확인하지 않은 상대 메시지 수. 응원 및 알림함 읽음과 별도다." }
+              unreadThrough: { type: [string, "null"], format: uuid, description: "안 읽은 마지막 상대 메시지 ID. 이 메시지까지 읽었는지 확인하는 데 쓴다." }
     Me:
       type: object
       additionalProperties: false

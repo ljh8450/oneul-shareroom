@@ -109,6 +109,7 @@ try {
   if (!baseline) {
     assert.equal(badgeReads, 6);
     await page.locator('[data-view="내 준비"]').click();
+    await page.locator('.today-preparations .preparation-toggle[aria-expanded="false"]').click();
     const memo = page.getByRole('textbox', {name: '개인 메모'});
     await memo.fill('아직 저장하지 않은 메모');
     failSession = true;
