@@ -1,8 +1,8 @@
 import { teamLabels } from '../team/teamLabels';
-import { useCallback, useRef } from 'react';
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { TeamApiError } from '../../shared/api/http';
-import { usePageQuery, useTeamAction } from '../../shared/api/useTeamRequests';
-import { getPersonalTask, getPlannerDay, getToday, getUnplannedPage, type Today } from './todayApi';
+import { usePageQuery, useTeamAction, WorkspaceRefresh } from '../../shared/api/useTeamRequests';
+import { getPersonalTask, getPlannerDay, getToday, getUnplannedPage, type PersonalTask, type Today } from './todayApi';
 import type { TakeToday } from './entry';
 
 async function readOutsideToday(id: string, signal: AbortSignal) {
@@ -30,9 +30,20 @@ async function readTodayPage(date: string | null, taskId: string | null, editing
 export function useTodayPage(date: string | null, taskId: string | null, active: boolean, checkSession: () => void,
     revision: number, accountId: string, takeToday: TakeToday) {
   const editingIds = useRef(new Set<string>());
-  const read = useCallback((signal: AbortSignal) =>
-    readTodayPage(date, taskId, editingIds.current, signal, takeToday(accountId)), [date, taskId, accountId, takeToday]);
-  const query = usePageQuery(read, active, checkSession, true, revision);
+  const { workspaceRevision, checkingSession } = useContext(WorkspaceRefresh);
+  const [pageRevision, setPageRevision] = useState(0);
+  const confirm = useRef<{ day: Awaited<ReturnType<typeof readTodayPage>>; accountId: string;
+    revision: number; workspaceRevision: number } | null>(null);
+  const read = useCallback(async (signal: AbortSignal) => {
+    const pending = confirm.current;
+    confirm.current = null;
+    if (pending && pending.accountId === accountId && !date && !taskId) {
+      const page = await getUnplannedPage(null, signal, accountId);
+      return { ...pending.day, unplannedTasks: page.items, unplannedNextCursor: page.nextCursor };
+    }
+    return readTodayPage(date, taskId, editingIds.current, signal, takeToday(accountId));
+  }, [date, taskId, accountId, takeToday]);
+  const query = usePageQuery(read, active, checkSession, true, revision + pageRevision);
   const data = query.result.kind === 'ready' ? query.result.data : null;
   const error = query.result.kind === 'error' ? query.result.error :
     query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
@@ -43,11 +54,32 @@ export function useTodayPage(date: string | null, taskId: string | null, active:
   }, []);
 
   const more = useTeamAction(checkSession);
+  // Consume this handoff once, on the next query only. A simultaneous refresh, navigation or
+  // write takes the full path. useTeamQuery aborts superseded reads and retries after a write.
+  useLayoutEffect(() => {
+    const pending = confirm.current;
+    if (pending && (!active || checkingSession || pending.day !== data || pending.revision !== revision
+        || pending.workspaceRevision !== workspaceRevision)) confirm.current = null;
+  });
+  function createdUnplanned(task: PersonalTask) {
+    if (data && visible && !query.checking && !more.busy && !date && !taskId && !data.extra.length
+        && !data.unplannedNextCursor && data.unplannedTasks.length < 20) {
+      const items = [...data.unplannedTasks];
+      // Display the committed row immediately. The server supplies the exact creation order and cursor.
+      const done = items.findIndex(item => item.completedAt);
+      if (!items.some(item => item.id === task.id)) items.splice(done < 0 ? items.length : done, 0, task);
+      const day = { ...data, unplannedTasks: items };
+      confirm.current = { day, accountId, revision, workspaceRevision };
+      query.update(previous => previous === data ? day : previous);
+    }
+    setPageRevision(value => value + 1);
+  }
+
   function loadMore() {
     const cursor = data?.unplannedNextCursor;
     if (!cursor || !data) return;
     void more.run(async signal => {
-      const page = await getUnplannedPage(cursor, signal);
+      const page = await getUnplannedPage(cursor, signal, accountId);
       if (signal.aborted) return;
       query.update(previous => {
         if (previous.selectedDate !== data.selectedDate || previous.unplannedNextCursor !== cursor) return previous;
@@ -61,5 +93,5 @@ export function useTodayPage(date: string | null, taskId: string | null, active:
     });
   }
 
-  return { query, data, error, visible, trackEditing, more, loadMore };
+  return { query, data, error, visible, trackEditing, more, loadMore, createdUnplanned };
 }

@@ -75,8 +75,10 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   const singlePanel = useSyncExternalStore(subscribeLayout, () => mobile.matches);
   const calendarFocus = useRef<{ date: string; headingId: string } | null>(null);
   const [aiRevision, setAiRevision] = useState(0);
-  const { query, data, error, visible, trackEditing, more, loadMore } = useTodayPage(
-    date, taskId, active, checkSession, aiRevision, accountId, takeToday);
+  const [taskRevision, setTaskRevision] = useState(0);
+  const [taskStatsRevision, setTaskStatsRevision] = useState(0);
+  const { query, data, error, visible, trackEditing, more, loadMore, createdUnplanned } = useTodayPage(
+    date, taskId, active, checkSession, aiRevision + taskRevision, accountId, takeToday);
   const countedVisit = useRef(false);
   useEffect(() => {
     if (!visible || taskId || date || countedVisit.current) return;
@@ -122,10 +124,26 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     }
     focused.current = taskId ? location.hash : null;
     restoreFocus.current = false;
-  }, [taskId, linkedTask, visible, eventId, data?.events]);
+  }, [taskId, linkedTask, visible, eventId, data?.events, notice]);
 
   function refreshReflection() {
     setReflectionRevision(current => current + 1);
+  }
+
+  function savedTask(task: PersonalTask | null, created: boolean) {
+    setTaskFilter({ date, taskId, value: 'all' });
+    // A new undated manual task affects neither completion statistics nor reflection candidates.
+    // A replay (200), edit, deletion or reminder retry must reconcile against the server.
+    const undated = created && task && task.plannedDate === null && task.dueAt === null
+      && task.completedAt === null && !task.capturedDate && !task.source;
+    if (!undated) setTaskStatsRevision(value => value + 1);
+    if (undated && data?.date === seoulDay.format(new Date())) {
+      createdUnplanned(task);
+    } else {
+      // Refresh the day in place. Remounting the AI workbench also discards drafts and re-reads
+      // jobs and unrelated routine/reflection targets. Its task choices already come from this day.
+      setTaskRevision(value => value + 1);
+    }
   }
 
   function replaceTask(updated: PersonalTask) {
@@ -440,11 +458,11 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
           <ReflectionPanel schedule={schedule.map(({ item, type }) => ({
             id: item.id, title: item.title, startsAt: item.startsAt, origin: type === 'meeting' ? data.labels.get(item.teamId) ?? '팀 회차' : '개인 약속',
           }))} date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}
-            accountId={accountId} checkSession={checkSession} reloadToday={() => { query.reload(); refreshReflection(); }} dataRevision={reflectionRevision} />
+            accountId={accountId} checkSession={checkSession} reloadToday={() => { query.reload(); refreshReflection(); }} dataRevision={reflectionRevision + taskStatsRevision} />
         </div>
       </div>
       <div className="view-panel" {...views.panel('통계')}>
-        <WeeklyStats key={data.date} date={data.date} checkSession={checkSession} revision={reflectionRevision} />
+        <WeeklyStats key={data.date} date={data.date} checkSession={checkSession} revision={reflectionRevision + taskStatsRevision} />
       </div>
       <div className="view-panel" {...views.panel('AI 초안')}>
         {visible && <AiPanel fileEntry={fileEntry.read} selectedView={views.current === 'AI 초안' && !calendarOpen} key={accountId} accountId={accountId} date={data.date} dataRevision={reflectionRevision} targets={[
@@ -457,11 +475,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       </div>
     </div>}
     {editor && active && data && <PlannerEditor kind={editor.kind} item={editor.item} date={data.date} today={accountToday} accountId={accountId}
-      checkSession={checkSession} close={() => setEditor(null)} onSaved={(message, saved) => {
-        if (editor.kind === 'task') {
-          setTaskFilter({ date, taskId, value: 'all' });
-          refreshReflection();
-        }
+      checkSession={checkSession} close={() => setEditor(null)} onSaved={(message, saved, created) => {
         if (saved) views.select(editor.kind === 'task' ? '할 일' : '일정');
         setCalendarOpen(false);
         setEditor(null);
@@ -472,7 +486,8 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
             task.plannedDate ?? (task.dueAt ? seoulDay.format(new Date(task.dueAt)) : null) } : undefined,
           event: saved && day && day !== data.date ? { date: day, id: saved.id } : undefined });
         restoreFocus.current = true;
-        query.reload();
+        if (editor.kind === 'task') savedTask(task, !!created);
+        else query.reload();
       }} />}
     {sharingTaskId && active && <TaskShareDialog taskId={sharingTaskId} accountId={accountId} checkSession={checkSession}
       onClose={() => setSharingTaskId(null)} />}
