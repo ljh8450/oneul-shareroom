@@ -628,24 +628,29 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
         helpers,
       }, table);
     }
+    // The two file tables share one allowance across V5, V3 and ordinary
+    // COPY. Never borrow from a simultaneous AI job's larger reservation.
+    const fileCap = state.counter ? 262144 : cap;
+    let fileBytes = 0;
+    const checkFiles = (n) => insist(fileBytes + n <= fileCap, "transfer");
+    const fileCosts = {
+      add: costs.add,
+      plan(n, frames) {
+        checkFiles(n);
+        costs.plan(n, frames);
+      },
+      copy(n) {
+        checkFiles(n);
+        fileBytes += n;
+        costs.copy(n);
+      },
+    };
+    const limited = (table) =>
+      keys.fileBodies === true && fileTables.includes(table);
+    const costFor = (table) => limited(table) ? fileCosts : costs;
     // Promote only on a changed file table, after V4 has been established.
     // Unconverted tables, including existing V3 packs, retain their formats.
     if (files && meta.segments) {
-      // A simultaneous AI job must not increase the allowance for files.
-      const fileCap = state.counter ? 262144 : cap;
-      let fileBytes = 0;
-      const fileCosts = {
-        add: costs.add,
-        plan(n, frames) {
-          insist(fileBytes + n <= fileCap, "transfer");
-          costs.plan(n, frames);
-        },
-        copy(n) {
-          fileBytes += n;
-          insist(fileBytes <= fileCap, "transfer");
-          costs.copy(n);
-        },
-      };
       for (const name of fileTables) {
         const i = chunksToCopy.findIndex((chunk) => chunk.name === name);
         if (i < 0) continue;
@@ -671,7 +676,7 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
       insist(sizes.length === chunksToCopy.length, "table");
       // Process existing V3 patches first. A large packed table can have
       // a tiny delta, so never reserve its entire source size again.
-      let scanned = 0, frames = 0;
+      let scanned = 0, frames = 0, rawFiles = 0;
       const candidates = [];
       for (const { idx, n, k, w } of sizes) {
         const chunk = chunksToCopy[idx];
@@ -692,7 +697,7 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
               meta,
               chunk.name,
               count,
-              costs,
+              costFor(chunk.table),
               started,
             ),
           );
@@ -707,6 +712,7 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
           }
           const framing = 1024 + 96 * w + count * (7 + 4 * w);
           scanned += Number(n);
+          if (limited(chunk.table)) rawFiles += Number(n);
           frames += framing;
           if (
             state.counter && packRows && chunk.table !== "ai_jobs" &&
@@ -728,6 +734,7 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
         if (extra > spare) continue;
         spare -= extra;
         scanned -= n;
+        if (limited(chunk.table)) rawFiles -= n;
         frames -= framing;
         meta.v = 3;
         meta.rows ??= {};
@@ -739,12 +746,13 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
             meta,
             chunk.name,
             count,
-            costs,
+            costFor(chunk.table),
             started,
           ),
         );
         chunk.packed = true;
       }
+      checkFiles(rawFiles);
       costs.plan(scanned, frames);
     }
     for (const { name: t, table, filter, packed } of chunksToCopy) {
@@ -754,7 +762,7 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
         "SELECT r.* FROM " + schema + table + " r" + filter,
       ).raw();
       const raw = bytes(rows.map(copyRow).join(""));
-      costs.copy(raw.length);
+      costFor(table).copy(raw.length);
       const blob = await seal(aes, t, raw);
       meta.parts[t] = await sha(blob);
       meta.sizes[t] = raw.length;

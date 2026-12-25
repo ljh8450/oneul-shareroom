@@ -78,11 +78,15 @@ class AiReliabilityTest {
     }
 
     private AiWorker worker(boolean failGeneration) {
+        return worker(failGeneration, json.createArrayNode());
+    }
+
+    private AiWorker worker(boolean failGeneration, tools.jackson.databind.JsonNode segments) {
         AudioTranscriber transcribe = (audio, meter) -> {
             var end = meter.begin("TRANSCRIPTION", "mock-speech");
             transcriptions.incrementAndGet();
             end.accept(true, new AiMeter.Usage(null, null, 1.0));
-            return new AudioTranscriber.Transcript("전사 원문",json.createArrayNode());
+            return new AudioTranscriber.Transcript("전사 원문",segments);
         };
         DraftGenerator generate = (kind, context, files, meter) -> {
             var end = meter.begin("GENERATION", "mock-draft");
@@ -178,6 +182,48 @@ class AiReliabilityTest {
         assertThat(generations).hasValue(1);
         assertThat(usage.report(null).total()).isEqualTo(2);
         System.out.println("AI remaining=1,0 transfers=0 next_day=TRANSCRIPTION+GENERATION");
+    }
+
+    @Test
+    void failedAndCompletedRetriesKeepOnlyValidatedTimingUntilTheWordsChange() {
+        var id = voice().id();
+        var parts = json.createArrayNode();
+        parts.addObject().put("start", 0.125).put("end", 1.234).put("text", "전사").put("private", "discard");
+        parts.addObject().put("start", -1).put("end", 2).put("text", "음수");
+        parts.addObject().put("start", 2).put("end", 1).put("text", "역순");
+        parts.addObject().put("start", "1").put("end", 2).put("text", "문자");
+        parts.addObject().put("start", 1).put("end", Double.POSITIVE_INFINITY).put("text", "무한");
+        parts.addObject().put("start", 1).put("end", 2).put("text", "가".repeat(4001));
+        parts.addObject().put("start", 1.235).put("end", 2.001).put("text", "원문");
+        worker(true, parts).process();
+        var saved = json.readTree(db.queryForObject(
+                "SELECT result::text FROM ai_jobs WHERE id=?", String.class, id)).at("/speech/segments");
+        assertThat(saved).hasSize(2);
+        assertThat(saved.get(0).size()).isEqualTo(3);
+        assertThat(saved.get(0).has("private")).isFalse();
+        when(clock.instant()).thenReturn(BEFORE_MIDNIGHT.plusSeconds(1));
+        jobs.retry(owner, id, json.createObjectNode());
+        worker(false).process();
+        var first = jobs.get(owner, id).result().path("transcript");
+        assertThat(first).hasSize(2);
+        assertThat(first.at("/0/startMs").asLong()).isEqualTo(125);
+        assertThat(first.at("/0/endMs").asLong()).isEqualTo(1234);
+        assertThat(first.at("/1/endMs").asLong()).isEqualTo(2001);
+        assertThat(first.at("/1/text").asString()).isEqualTo("원문");
+        jobs.retry(owner, id, json.createObjectNode());
+        worker(false).process();
+        assertThat(jobs.get(owner, id).result().path("transcript")).isEqualTo(first);
+        when(clock.instant()).thenReturn(BEFORE_MIDNIGHT.plusSeconds(86401));
+        jobs.retry(owner, id, json.createObjectNode().put("correctedTranscript", "전사 원문"));
+        worker(false).process();
+        assertThat(jobs.get(owner, id).result().path("transcript")).isEqualTo(first);
+        jobs.retry(owner, id, json.createObjectNode().put("correctedTranscript", "다른 문장"));
+        worker(false).process();
+        var corrected = jobs.get(owner, id).result();
+        assertThat(corrected.path("transcriptText").asString()).isEqualTo("다른 문장");
+        assertThat(corrected.path("transcript")).isEmpty();
+        assertThat(transcriptions).hasValue(1);
+        assertThat(generations).hasValue(5);
     }
 
     @Test

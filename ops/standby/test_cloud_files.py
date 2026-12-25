@@ -219,6 +219,16 @@ def exercise(binaries, deno, parent):
         out['empty'] = minute(action)
         check(compare(action, 'file_assets')['v'] == 4, 'empty format')
         out['afterErasure'] = cloud_lab.replay(action.receipt(), binaries, parent)
+        # 12 KiB stays on the existing small-file path. With an AI job in
+        # the same tick, twelve new rows still exceed 256 KiB of COPY hex.
+        empty = action.receipt()
+        with a.transaction():
+            a.execute("UPDATE ai_jobs SET status='FAILED'")
+            for i in range(12):
+                asset(a, 700+i, bytes([i])*12288)
+        out['smallAiLimit'] = minute(action, {'transfer'})
+        check(cloud_restore.read_cloud(b, action.keys)[1] == empty[1], 'small file AI spill')
+        a.execute('DELETE FROM file_assets')
         asset(a, 7, body)
         minute(action)
         b.execute("""UPDATE sr_cloud.parts SET payload=set_byte(payload,0,255-get_byte(payload,0))

@@ -348,7 +348,11 @@ public class AiJobs {
             String text = AiValues.required(body, "correctedTranscript", 12000);
             if (!Set.of("PERSONAL_AUDIO", "MEETING_TRANSCRIPT").contains(job.kind))
                 throw new ApiFailure(VALIDATION_FAILED);
-            patch.put("correctedTranscript", text);
+            // An explicit regeneration may send the same words. Only an actual
+            // edit invalidates the alignment of the original audio.
+            if (!text.equals(job.result.path("transcriptText").asString(""))
+                    && !text.equals(job.result.path("speech").path("text").asString("")))
+                patch.put("correctedTranscript", text);
         }
         writes.checkAiAdmission(actor);
         // A retry cannot replace the original audio. A corrected transcript always wins.
@@ -357,11 +361,13 @@ public class AiJobs {
                     result='{"clusters":[],"proposals":[]}'::jsonb || CASE WHEN ? THEN NULL
                                 WHEN result->'speech' IS NOT NULL THEN jsonb_build_object('speech',result->'speech')
                                 WHEN result->>'transcriptText' IS NOT NULL THEN
-                                    jsonb_build_object('speech',jsonb_build_object('text',result->>'transcriptText'))
+                                    jsonb_build_object('speech',jsonb_build_object('text',result->>'transcriptText',
+                                        'segments',?::jsonb))
                            END,
                     error_code=NULL,attempt=NULL WHERE id=?
                 """, patch.toString(), patch.hasNonNull("correctedTranscript")
-                        || job.input.hasNonNull("correctedTranscript"), id);
+                        || job.input.hasNonNull("correctedTranscript"),
+                        speechSegments(job.result.path("transcript"), true).toString(), id);
         return get(actor, id, omitMedia);
     }
 
@@ -488,11 +494,43 @@ public class AiJobs {
     @Transactional
     public void checkpoint(Work work, AudioTranscriber.Transcript speech) {
         checkBeforeTransfer(work);
+        var saved = json.createObjectNode().put("text", boundedText(speech.text(), 12000));
+        var segments = speechSegments(speech.segments(), false);
+        if (!segments.isEmpty()) saved.set("segments", segments);
         if (db.update("""
-                UPDATE ai_jobs SET result=(result-'transfer') || jsonb_build_object('speech',jsonb_build_object('text',?::text))
+                UPDATE ai_jobs SET result=(result-'transfer') || jsonb_build_object('speech',?::jsonb)
                 WHERE id=? AND attempt=? AND status='RUNNING' AND result->>'transfer'='TRANSCRIPTION'
-                """, speech.text(), work.job.id, work.token) != 1)
+                """, saved.toString(), work.job.id, work.token) != 1)
             throw new ApiFailure(FORBIDDEN);
+    }
+
+    // The provider and checkpoint use seconds. Public reviews use integer milliseconds.
+    // Copy only alignment fields, with a separate text budget equal to one transcript.
+    private ArrayNode speechSegments(JsonNode rows, boolean fromReview) {
+        var clean = json.createArrayNode();
+        if (rows == null || !rows.isArray()) return clean;
+        int remaining = 12000;
+        for (var row : rows) {
+            if (clean.size() >= 2000 || remaining == 0) break;
+            var start = row.path(fromReview ? "startMs" : "start");
+            var end = row.path(fromReview ? "endMs" : "end");
+            if (!start.isNumber() || !end.isNumber() || !row.path("text").isString()) continue;
+            if (fromReview && (!start.isIntegralNumber() || !end.isIntegralNumber())) continue;
+            double scale = fromReview ? 1000.0 : 1.0;
+            double a = start.asDouble() / scale, b = end.asDouble() / scale;
+            if (!Double.isFinite(a) || !Double.isFinite(b) || a < 0 || b < a
+                    || b * 1000 >= Long.MAX_VALUE) continue;
+            String part;
+            try {
+                part = AiValues.field(row, "text", Math.min(remaining, 4000));
+            } catch (ApiFailure invalid) {
+                continue;
+            }
+            if (part == null || part.isBlank()) continue;
+            remaining -= part.codePointCount(0, part.length());
+            clean.addObject().put("start", a).put("end", b).put("text", part);
+        }
+        return clean;
     }
 
     @Transactional
@@ -546,20 +584,12 @@ public class AiJobs {
         String transcript = AiValues.field(response, "transcriptText", 12000);
         if (transcript != null) {
             result.put("transcriptText", transcript);
-            for (var segment : response.path("segments")) {
-                String part = AiValues.field(segment, "text", 4000);
-                long start = Math.round(segment.path("start").asDouble(-1) * 1000),
-                        end = Math.round(segment.path("end").asDouble(-1) * 1000);
-                if (part != null
-                        && !part.isBlank()
-                        && start >= 0
-                        && end >= start
-                        && segments.size() < 2000)
-                    segments.addObject()
-                            .put("startMs", start)
-                            .put("endMs", end)
-                            .putNull("speaker")
-                            .put("text", part);
+            for (var segment : speechSegments(response.path("segments"), false)) {
+                segments.addObject()
+                        .put("startMs", Math.round(segment.path("start").asDouble() * 1000))
+                        .put("endMs", Math.round(segment.path("end").asDouble() * 1000))
+                        .putNull("speaker")
+                        .put("text", segment.path("text").asString());
             }
         }
         var clusters = result.putArray("clusters");
