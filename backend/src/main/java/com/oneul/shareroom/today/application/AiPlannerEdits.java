@@ -3,6 +3,7 @@ package com.oneul.shareroom.today.application;
 import java.time.*;
 import java.util.*;
 
+import com.oneul.shareroom.api.PreparedRead;
 import com.oneul.shareroom.ai.domain.AiValues;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.today.domain.PlannerChanges;
@@ -42,7 +43,11 @@ public class AiPlannerEdits {
     }
 
     public List<Map<String, Object>> candidates(UUID owner, LocalDate date) {
-        return db.queryForList(
+        return candidateRead(owner, date).read(db);
+    }
+
+    PreparedRead<List<Map<String, Object>>> candidateRead(UUID owner, LocalDate date) {
+        return PreparedRead.maps(
                 """
                 SELECT r.id,r.title,'ROUTINE' AS resource FROM routine_entries r JOIN routine_days d USING(owner_id,routine_date,template_id)
                 WHERE r.owner_id=? AND r.routine_date=?

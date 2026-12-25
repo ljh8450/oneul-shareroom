@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.oneul.shareroom.api.PreparedRead;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -133,7 +134,11 @@ public class Routines {
     // A single statement snapshot keeps the day's selection and both lists coherent.
     // Return each template once, even if it has many entries or no entry on this date.
     public DayWithTemplates dayWithTemplates(UUID owner, LocalDate date) {
-        return jdbc.query("""
+        return dayRead(owner, date).read(jdbc);
+    }
+
+    PreparedRead<DayWithTemplates> dayRead(UUID owner, LocalDate date) {
+        return new PreparedRead<>("""
                 WITH choices AS (
                     SELECT t.id, t.title, t.version, t.items, d.template_id IS NOT NULL AS is_default,
                            r.template_id IS NOT NULL AS selected

@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.oneul.shareroom.api.PreparedRead;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload.Info;
@@ -34,7 +35,11 @@ public class FileVersionRepository {
     }
 
     public List<Stored> privateFiles(UUID actor, UUID after, int limit) {
-        return jdbc.query(SELECT_FILE + "WHERE " + PUBLISHED + """
+        return privateRead(actor, after, limit).read(jdbc);
+    }
+
+    public PreparedRead<List<Stored>> privateRead(UUID actor, UUID after, int limit) {
+        return PreparedRead.rows(SELECT_FILE + "WHERE " + PUBLISHED + """
                  AND f.team_id IS NULL AND f.owner_id = ? AND (CAST(? AS uuid) IS NULL OR f.id > ?)
                  ORDER BY f.id LIMIT ?
                 """, FileVersionRepository::stored, actor, after, after, limit + 1);

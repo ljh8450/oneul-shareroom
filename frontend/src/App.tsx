@@ -1,3 +1,4 @@
+import { OpeningPanels } from './features/today/openingPanels';
 import { MobileHelp } from './features/push/MobileHelp';
 import { AnalyticsConsent, AnalyticsSettings } from './features/account/AnalyticsConsent';
 import { BrandLogo } from './BrandLogo';
@@ -20,7 +21,7 @@ const signedOutMessages = {
 };
 
 export function App() {
-  const { state, refresh, signOut, finishSession, workspaceRevision, checkingSession, takeFriends, prepareFriends, takeToday } = useSession();
+  const { state, refresh, signOut, finishSession, workspaceRevision, checkingSession, takeFriends, prepareFriends, takeToday, panels } = useSession();
   const isBusy = state.kind === 'checking' || state.kind === 'signing-out';
   const active = state.kind === 'signed-in';
   const account = 'account' in state ? state.account : undefined;
@@ -141,16 +142,18 @@ export function App() {
       {account && (
         <div hidden={!active && !checkingWorkspace} inert={!active && !navigating}>
           <WorkspaceRefresh.Provider value={{ workspaceRevision, checkingSession, navigating }}>
-            <TeamWorkspace key={account.id} account={account} active={active} entry={entry} checkSession={checkSession}
-              friends={friends} loadingFriends={state.kind === 'checking' && !!state.loadingFriends} takeFriends={takeFriends}
-              takeToday={takeToday}
-              prepareFriends={prepareFriends}
-              logoutFailed={state.kind === 'signed-in' && state.logoutFailed} signOut={() => void leaveAccount()}
-              accountDeleted={() => {
-                finishSession('account-deleted');
-                try { localStorage.removeItem('shareroom.today-visited.' + account.id); } catch { /* Storage can be blocked. */ }
-                resetWorkspace();
-              }} />
+            <OpeningPanels.Provider value={panels.read}>
+              <TeamWorkspace key={account.id} account={account} active={active} entry={entry} checkSession={checkSession}
+                friends={friends} loadingFriends={state.kind === 'checking' && !!state.loadingFriends} takeFriends={takeFriends}
+                takeToday={takeToday}
+                prepareFriends={prepareFriends}
+                logoutFailed={state.kind === 'signed-in' && state.logoutFailed} signOut={() => void leaveAccount()}
+                accountDeleted={() => {
+                  finishSession('account-deleted');
+                  try { localStorage.removeItem('shareroom.today-visited.' + account.id); } catch { /* Storage can be blocked. */ }
+                  resetWorkspace();
+                }} />
+            </OpeningPanels.Provider>
           </WorkspaceRefresh.Provider>
         </div>
       )}

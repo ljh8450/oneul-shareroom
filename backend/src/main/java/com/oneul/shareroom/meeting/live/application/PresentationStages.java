@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
+import com.oneul.shareroom.api.PreparedRead;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.meeting.application.MeetingService;
 import com.oneul.shareroom.meeting.domain.CatalogPage;
@@ -80,14 +81,17 @@ public class PresentationStages {
 
     // One statement snapshot checks membership and reads the associated presentation.
     public LiveStages today(UUID actor) {
-        var cards = jdbc.query(SELECT_STAGE + """
+        return todayRead(actor).read(jdbc);
+    }
+
+    public PreparedRead<LiveStages> todayRead(UUID actor) {
+        return PreparedRead.rows(SELECT_STAGE + """
                 JOIN memberships member ON member.team_id = s.team_id
                 WHERE member.account_id = ? AND member.revoked_at IS NULL AND s.status = 'LIVE'
                     AND m.status IN ('UNSCHEDULED', 'SCHEDULED')
                 ORDER BY s.updated_at DESC, s.meeting_id LIMIT 50
                 """, (row, index) -> new LiveCard(row.getObject("team_id", UUID.class),
-                row.getObject("meeting_id", UUID.class), row.getString("meeting_title"), stage(row)), actor);
-        return new LiveStages(cards);
+                row.getObject("meeting_id", UUID.class), row.getString("meeting_title"), stage(row)), actor).map(LiveStages::new);
     }
 
     @Transactional

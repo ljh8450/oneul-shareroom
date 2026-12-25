@@ -1,3 +1,4 @@
+import { useOpeningPanels } from '../../today/openingPanels';
 import { MobileHelp } from '../../push/MobileHelp';
 import { createPortal } from 'react-dom';
 import { ChatDock, ChatThread } from '../../chat/Chat';
@@ -29,9 +30,10 @@ export type LiveAccess = {
   leader: boolean; verified: boolean; checkSession: () => void;
 };
 
-const readStages = (signal: AbortSignal) => withTimeout(signal, 20_000, getTodayStages);
-
 export function TodayLiveStages({ active, checkSession }: { active: boolean; checkSession: () => void }) {
+  const panel = useOpeningPanels();
+  const readStages = useCallback((signal: AbortSignal) =>
+    withTimeout(signal, 20_000, child => panel('stages', child, () => getTodayStages(child))), [panel]);
   const [revision, setRevision] = useState(0);
   const query = useTeamQuery(readStages, active, checkSession, true, revision);
   useQuietPoll('liveStages', active, query, setRevision, query.result.kind === 'ready' && query.result.data.items.length > 0);

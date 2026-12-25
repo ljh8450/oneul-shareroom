@@ -1,5 +1,6 @@
 package com.oneul.shareroom.ai.application;
 
+import com.oneul.shareroom.api.PreparedRead;
 import com.oneul.shareroom.monitoring.ObservedJob;
 import com.oneul.shareroom.monitoring.ObservedJob.Outcome;
 import com.oneul.shareroom.ai.domain.AiJobRequest;
@@ -271,7 +272,15 @@ public class AiJobs {
     public List<Map<String, Object>> list(UUID actor, UUID team, UUID meeting) {
         if ((team == null) != (meeting == null)) throw new ApiFailure(VALIDATION_FAILED);
         if (team != null) sources.member(team, meeting, actor);
-        return db.queryForList(
+        return listRead(actor, meeting).read(db);
+    }
+
+    public PreparedRead<List<Map<String, Object>>> personalRead(UUID actor) {
+        return listRead(actor, null);
+    }
+
+    private PreparedRead<List<Map<String, Object>>> listRead(UUID actor, UUID meeting) {
+        return PreparedRead.maps(
                 """
                 SELECT id,kind,status,created_at AS "createdAt" FROM ai_jobs WHERE owner_id=? AND meeting_id IS NOT DISTINCT FROM ? AND created_at>now()-interval '30 days'
                 ORDER BY created_at DESC LIMIT 50

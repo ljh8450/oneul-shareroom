@@ -4,6 +4,7 @@ import { readTeamJson, TeamApiError } from '../../shared/api/http';
 import { useQuietPoll } from '../../shared/api/useQuietPoll';
 import { withTimeout } from '../../shared/api/session';
 import { usePageQuery, WorkspaceRefresh } from '../../shared/api/useTeamRequests';
+import { useOpeningPanels } from '../today/openingPanels';
 import { requestLiveBadge } from '../chat/liveBadge';
 
 type Counts = { viewer: string; notices: number; interactions: number };
@@ -124,6 +125,7 @@ export function InboxBadge({ accountId, active, opened, checkSession }: {
   accountId: string; active: boolean; opened: boolean; checkSession: () => void;
 }) {
   const [poll, refresh] = useState(0);
+  const panel = useOpeningPanels();
   const lastCount = useRef(0);
   const pendingBadge = useRef<ReturnType<typeof requestLiveBadge>>(null);
   const { workspaceRevision, checkingSession, navigating } = useContext(WorkspaceRefresh);
@@ -137,11 +139,12 @@ export function InboxBadge({ accountId, active, opened, checkSession }: {
   }, [accountId, active, opened, poll, workspaceRevision, checkingSession, navigating]);
   useLayoutEffect(() => () => { pendingBadge.current = null; }, []);
   const read = useCallback(async (signal: AbortSignal) => {
-    const data = await withTimeout(signal, 20_000, child => readTeamJson<Counts>('/api/inbox/unread-count', child));
+    const data = await withTimeout(signal, 20_000, child =>
+      panel('badge', child, () => readTeamJson<Counts>('/api/inbox/unread-count', child), undefined, accountId));
     if (data.viewer !== accountId) throw new TeamApiError(403, 'FORBIDDEN');
     lastCount.current = ++order;
     return data.interactions + data.notices;
-  }, [accountId]);
+  }, [accountId, panel]);
   // Opening or leaving the inbox also rechecks items read from another screen.
   const query = usePageQuery(read, active, checkSession, true, poll * 2 + Number(opened));
   useChangeRefresh('inbox-changed', active, query.checking, refresh, accountId, receipt => {

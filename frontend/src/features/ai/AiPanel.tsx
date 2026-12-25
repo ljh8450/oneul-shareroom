@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { OpeningInterrupted, useOpeningPanels } from '../today/openingPanels';
+import { WorkspaceRefresh } from '../../shared/api/useTeamRequests';
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ConsentStream } from '../meeting/live/consentStream';
 import { SeoulDate, fromInputTime, toInputTime } from '../../shared/ui/SeoulDate';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
@@ -108,23 +110,39 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
   const writeRequest = useMemo(() => createAiWriter(accountId), [accountId]);
   const agreement = recordingConsentPath(teamId, meetingId);
   const inkKey=sketchKey(accountId,memberId,meetingId);
+  const panel=useOpeningPanels();
+  // These two lists use plain effects. Retry only an interrupted handoff,
+  // after the same workspace has actually passed the next session check.
+  const {workspaceRevision}=useContext(WorkspaceRefresh);
+  const [interrupted,setInterrupted]=useState<number|null>(null);
+  const resumed=interrupted!==null && workspaceRevision>interrupted;
+  function initialFailure(error:unknown) {
+    if (error instanceof OpeningInterrupted) setInterrupted(workspaceRevision);
+    else setError(teamErrorMessage(error));
+  }
   useEffect(()=>{
     if (!date) return;
     const ctrl = new AbortController();
-    void getPlannerTargets(date,ctrl.signal)
+    void panel('targets',ctrl.signal,()=>getPlannerTargets(date,ctrl.signal),date,accountId)
       .then(items => { if (!ctrl.signal.aborted) setAdditionalTargets(items); })
-      .catch(e => { if (!ctrl.signal.aborted) setError(teamErrorMessage(e)); });
+      .catch(e => { if (!ctrl.signal.aborted) initialFailure(e); });
     return () => ctrl.abort();
-  },[date,dataRevision]);
+  },[date,dataRevision,panel,accountId,resumed]);
   useEffect(()=>{
     const ctrl=new AbortController();life.current=ctrl;
-    void Promise.all([getJobs(teamId,meetingId,ctrl.signal).then(setEntries),
+    return ()=>ctrl.abort();
+  },[teamId,meetingId,agreement,date,previousMeetingId,accountId]);
+  useEffect(()=>{
+    const ctrl=new AbortController();
+    const read = () => getJobs(teamId,meetingId,ctrl.signal);
+    const jobs = teamId || meetingId ? read() : panel('jobs',ctrl.signal,read,date,accountId);
+    void Promise.all([jobs.then(items=>{if (!ctrl.signal.aborted) setEntries(items);}),
       teamId && previousMeetingId && getMinutes(teamId,previousMeetingId,ctrl.signal).then(p=>{
         const decision=p?.blocks.find(b=>b.title==='결정');setDecisions(p && decision?[{id:p.id,title:decision.body}]:[]);}),
       teamId && getFeedback(teamId,meetingId!,null,ctrl.signal).then(v=>setFeedback(v.items.map(f=>({id:f.id,title:f.body}))))])
-      .catch(e=>{if(!ctrl.signal.aborted) setError(teamErrorMessage(e));});
+      .catch(e=>{if(!ctrl.signal.aborted) initialFailure(e);});
     return ()=>ctrl.abort();
-  },[teamId,meetingId,agreement,date,previousMeetingId]);
+  },[teamId,meetingId,agreement,date,previousMeetingId,panel,accountId,resumed]);
   function forget() {
     setStatusUnavailable(false);
     activeJob.current='';

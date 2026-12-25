@@ -938,6 +938,237 @@ class OidcSessionIntegrationTest {
         assertThat(json.readTree(actor.get("/api/ai/jobs").body()).isEmpty()).isTrue();
     }
 
+    private HttpResponse<String> panelResponse(Browser actor, UUID expected, String day) throws Exception {
+        var request = HttpRequest.newBuilder(app("/api/today/panels?date=" + day))
+                .header("X-Expected-Account", expected.toString()).build();
+        return actor.client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode assertTodayPanelsMatch(Browser actor, UUID viewer, String day) throws Exception {
+        var response = panelResponse(actor, viewer, day);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        assertPrivateNoStore(response);
+        var expected = json.createObjectNode().put("viewer", viewer.toString()).put("date", day);
+        var endpoints = Map.of(
+                "badge", "/api/inbox/unread-count",
+                "stages", "/api/today/live-stages",
+                "routine", "/api/planner/days/" + day + "/routine?includeTemplates=1",
+                "reflection", "/api/planner/reflections/" + day + "/candidates",
+                "week", "/api/planner/weeks/" + day,
+                "targets", "/api/ai/planner-targets?date=" + day,
+                "jobs", "/api/ai/jobs",
+                "files", "/api/files");
+        for (var item : endpoints.entrySet()) {
+            var part = actor.get(item.getValue());
+            assertThat(part.statusCode()).as(item.getValue()).isEqualTo(200);
+            expected.set(item.getKey(), json.readTree(part.body()));
+        }
+        var panels = json.readTree(response.body());
+        assertThat(panels).isEqualTo(expected);
+        return panels;
+    }
+
+    @Test
+    void todayPanelsAdvertisesOnlyOnTodayEntryAndRejectsMissingOrStaleViewers() throws Exception {
+        var owner = signIn("panels-empty", "첫 방문");
+        var other = signIn("panels-different", "다른 계정");
+        UUID id = accountId(owner), otherId = accountId(other);
+        when(clock.instant()).thenReturn(Instant.parse("2028-02-28T15:00:00Z"));
+        var ordinary = owner.get("/api/me");
+        assertThat(ordinary.headers().firstValue("X-Today-Panels")).isEmpty();
+        var entry = owner.todayEntry();
+        assertThat(entry.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(entry);
+        assertThat(entry.headers().allValues("X-Today-Panels")).containsExactly("1");
+        var expected = json.createObjectNode().put("viewer", id.toString());
+        expected.set("account", json.readTree(ordinary.body()));
+        expected.set("day", json.readTree(owner.get("/api/today?pagedUnplanned=true").body()));
+        assertThat(json.readTree(entry.body())).isEqualTo(expected);
+        String day = "2028-02-29";
+        assertThat(expected.path("day").path("date").asString()).isEqualTo(day);
+        assertError(panelResponse(new Browser(), id, day), 401, "AUTH_REQUIRED");
+        assertError(owner.get("/api/today/panels?date=" + day), 403, "FORBIDDEN");
+        assertError(panelResponse(owner, otherId, day), 401, "AUTH_REQUIRED");
+        assertError(panelResponse(other, id, day), 401, "AUTH_REQUIRED");
+        var undated = HttpRequest.newBuilder(app("/api/today/panels"))
+                .header("X-Expected-Account", id.toString()).build();
+        assertError(owner.client.send(undated, HttpResponse.BodyHandlers.ofString()), 400, "VALIDATION_FAILED");
+        for (String invalid : List.of("", "2027-02-29", "2028-13-01", "bad-date", day + "&date=2028-03-01")) {
+            assertError(panelResponse(owner, id, invalid), 400, "VALIDATION_FAILED");
+        }
+        var panels = assertTodayPanelsMatch(owner, id, day);
+        assertThat(panels.path("jobs")).isEmpty();
+        assertThat(panels.path("files").path("items")).isEmpty();
+        assertThat(panels.path("reflection").path("candidates")).isEmpty();
+        assertThat(panels.path("week").path("days")).hasSize(7);
+        assertThat(owner.postLogout(csrfToken(owner)).statusCode()).isEqualTo(204);
+        assertError(panelResponse(owner, id, day), 401, "AUTH_REQUIRED");
+        assertTodayPanelsMatch(other, otherId, day);
+    }
+
+    @Test
+    void todayPanelsRetainsPrivatePageBoundariesAndDoesNotPrepareDefaultRoutine() throws Exception {
+        var owner = signIn("panels-planner", "계획자");
+        var other = signIn("panels-empty-neighbor", "다른 사용자");
+        String csrf = csrfToken(owner), day = "2028-02-29";
+        UUID id = accountId(owner);
+        when(clock.instant()).thenReturn(Instant.parse("2028-02-28T15:00:00Z"));
+        var template = postPlanner(owner, csrf, "/api/planner/routine-templates", (ObjectNode) json.readTree("""
+                {"title":"개인 양식","items":[
+                 {"id":null,"title":"혼자 독서","repeat":"DAILY","startsLocalTime":"09:00","quantity":"10쪽"}]}
+                """));
+        String choice = json.createObjectNode().set("templateId", template.get("id")).toString();
+        assertThat(owner.write("/api/planner/routine-default", "PUT", csrf, choice).statusCode()).isEqualTo(200);
+        var unprepared = assertTodayPanelsMatch(owner, id, day);
+        assertThat(unprepared.path("routine").path("templates")).hasSize(1);
+        assertThat(unprepared.path("routine").path("templateId").isNull()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM routine_days WHERE owner_id=?", Long.class, id)).isZero();
+        assertThat(owner.write("/api/planner/days/" + day + "/routine", "PUT", csrf, "{\"templateId\":null}")
+                .statusCode()).isEqualTo(200);
+        jdbc.update("""
+                INSERT INTO personal_tasks(id,owner_id,title,planned_date,created_at)
+                VALUES (gen_random_uuid(),?,'오늘만 할 일','2028-02-29',now()),
+                       (gen_random_uuid(),?,'다음날 할 일','2028-03-01',now())
+                """, id, id);
+        jdbc.update("""
+                INSERT INTO reflections(id,owner_id,reflection_date,target_date,note,updated_at)
+                VALUES(gen_random_uuid(),?,'2028-02-29','2028-03-01','개인 회고',now())
+                """, id);
+        try {
+            // Unique timestamps make the first 50 job IDs and their order independently checkable.
+            jdbc.update("""
+                    INSERT INTO ai_jobs(id,owner_id,kind,status,created_at)
+                    SELECT gen_random_uuid(),?,'PERSONAL_PLAN','CANCELED',now()-n*interval '1 second'
+                    FROM generate_series(1,51) n
+                    """, id);
+            jdbc.update("""
+                    WITH docs AS (SELECT gen_random_uuid() AS file_id,n FROM generate_series(1,21) n)
+                    INSERT INTO file_assets(id,root_id,version,owner_id,kind,name,content_type,content,size,created_at)
+                    SELECT file_id,file_id,1,?,'ATTACHMENT','panel-only-'||n||'.txt','text/plain',
+                           decode('41','hex'),1,now() FROM docs
+                    """, id);
+            var panels = assertTodayPanelsMatch(owner, id, day);
+            assertThat(panels.path("routine").path("entries")).hasSize(1);
+            assertThat(panels.path("reflection").path("reflection").path("note").asString()).isEqualTo("개인 회고");
+            assertThat(panels.path("reflection").path("candidates").get(0).path("title").asString()).isEqualTo("오늘만 할 일");
+            assertThat(panels.path("targets")).hasSize(2);
+            assertThat(panels.path("jobs")).hasSize(50);
+            assertThat(panels.path("files").path("items")).hasSize(20);
+            assertThat(panels.path("files").path("nextCursor").asString()).isNotBlank();
+            var tomorrow = assertTodayPanelsMatch(owner, id, "2028-03-01");
+            assertThat(tomorrow.path("routine").path("entries")).isEmpty();
+            assertThat(tomorrow.path("reflection").path("candidates").get(0).path("title").asString()).isEqualTo("다음날 할 일");
+            var neighbor = assertTodayPanelsMatch(other, accountId(other), day);
+            assertThat(neighbor.toString()).doesNotContain("혼자 독서", "개인 회고", "panel-only-", "오늘만 할 일");
+            assertThat(neighbor.path("jobs")).isEmpty();
+        } finally {
+            jdbc.update("DELETE FROM file_assets WHERE owner_id=? AND name LIKE 'panel-only-%'", id);
+            jdbc.update("DELETE FROM ai_jobs WHERE owner_id=? AND kind='PERSONAL_PLAN' AND status='CANCELED'", id);
+        }
+    }
+
+    @Test
+    void todayPanelsMatchesSavedMovesLinkedSchedulesAndWeeklyCompletions() throws Exception {
+        var owner = signIn("panels-moves", "회고 작성자");
+        UUID viewer = accountId(owner);
+        String csrf = csrfToken(owner), day = "2030-06-12", next = "2030-06-13";
+        when(clock.instant()).thenReturn(Instant.parse("2030-06-12T10:00:00Z"));
+
+        var template = postPlanner(owner, csrf, "/api/planner/routine-templates", (ObjectNode) json.readTree("""
+                {"title":"매일 읽기","items":[
+                 {"id":null,"title":"신문 읽기","repeat":"DAILY","startsLocalTime":"08:00","quantity":"한 편"}]}
+                """));
+        String routine = "/api/planner/days/" + day + "/routine";
+        var selection = json.createObjectNode().set("templateId", template.get("id"));
+        var prepared = owner.write(routine, "PUT", csrf, selection.toString());
+        assertThat(prepared.statusCode()).isEqualTo(200);
+        String entry = json.readTree(prepared.body()).at("/entries/0/id").asString();
+        assertThat(owner.write(routine + "-entries/" + entry, "PATCH", csrf,
+                "{\"status\":\"DONE\",\"expectedVersion\":1}").statusCode()).isEqualTo(200);
+
+        String tasks = "/api/planner/tasks";
+        var plan = json.createObjectNode().put("title", "내일 계속할 일").put("plannedDate", day)
+                .put("dueAt", "2030-06-12T11:00:00Z").put("memo", "기한 유지");
+        var moved = postPlanner(owner, csrf, tasks, plan);
+        var pending = postPlanner(owner, csrf, tasks, plan.deepCopy().put("title", "남은 일"));
+        var done = postPlanner(owner, csrf, tasks, plan.deepCopy().put("title", "끝낸 일"));
+        assertThat(owner.write("/api/today/tasks/" + done.get("id").asString(), "PATCH", csrf,
+                "{\"isCompleted\":true,\"expectedVersion\":1}").statusCode()).isEqualTo(200);
+        var event = postPlanner(owner, csrf, "/api/planner/events",
+                json.createObjectNode().put("title", "독서 모임").put("startsAt", "2030-06-12T01:00:00Z")
+                        .putNull("endsAt").putNull("memo"));
+        var save = json.createObjectNode().put("note", "다음 날 이어서").put("targetDate", next);
+        save.putArray("moveTasks").addObject().put("taskId", moved.get("id").asString()).put("expectedVersion", 1);
+        save.putArray("scheduleIds").add(event.get("id").asString());
+        var saved = owner.putWithKey("/api/planner/reflections/" + day, UUID.randomUUID().toString(), csrf, save.toString());
+        assertThat(saved.statusCode()).isEqualTo(200);
+
+        var panels = assertTodayPanelsMatch(owner, viewer, day);
+        assertThat(panels.at("/routine/entries/0/status").asString()).isEqualTo("DONE");
+        var reflection = panels.at("/reflection/reflection");
+        assertThat(reflection).isEqualTo(json.readTree(saved.body()));
+        assertThat(reflection.get("scheduleIds")).isEqualTo(save.get("scheduleIds"));
+        assertThat(reflection.get("movedTaskIds")).containsExactly(moved.get("id"));
+        assertThat(reflection.at("/movedTasks/0/title")).isEqualTo(moved.get("title"));
+        assertThat(reflection.at("/movedTasks/0/targetDate").asString()).isEqualTo(next);
+        assertThat(panels.at("/reflection/candidates")).containsExactly(pending);
+        assertThat(panels.at("/week/days/2")).isEqualTo(json.createObjectNode().put("date", day)
+                .put("planned", 2).put("completed", 1).put("routineCompleted", 1));
+        assertThat(panels.at("/week/days/3/planned").asInt()).isOne();
+        assertThat(panels.path("targets")).hasSize(2);
+        assertThat(panels.path("targets").toString()).contains(entry, "ROUTINE", "REFLECTION");
+
+        var tomorrow = assertTodayPanelsMatch(owner, viewer, next);
+        assertThat(tomorrow.get("week")).isEqualTo(panels.get("week"));
+        assertThat(tomorrow.at("/reflection/candidates")).hasSize(1);
+        var transferred = tomorrow.at("/reflection/candidates/0");
+        assertThat(transferred.get("id")).isEqualTo(moved.get("id"));
+        assertThat(transferred.get("plannedDate").asString()).isEqualTo(next);
+        assertThat(transferred.get("dueAt")).isEqualTo(moved.get("dueAt"));
+        assertThat(tomorrow.path("targets")).isEmpty();
+    }
+
+    @Test
+    void todayPanelsRechecksLiveStageAndUnreadMembershipAfterRemoval() throws Exception {
+        var leader = signIn("panels-host", "발표자");
+        var member = signIn("panels-viewer", "참여자");
+        String a = csrfToken(leader), b = csrfToken(member);
+        UUID id = accountId(member);
+        String team = createTeamPath(leader, a);
+        assertThat(member.acceptInvitation(issue(leader, team + "/invitations", a).token(), b)
+                .statusCode()).isEqualTo(200);
+        String membership = ownMembershipId(member, team);
+        String meeting = createMeetingPath(leader, a, team, UNSCHEDULED_MEETING);
+        var draft = postPlanner(leader, a, meeting + "/drafts", (ObjectNode) json.readTree("""
+                {"kind":"PRESENTATION","title":"팀 한정 발표","meetingPurpose":"PROJECT",
+                 "templateVersionId":null,"sourceMaterialIds":[],
+                 "interview":{"role":"PRESENTER","topic":"공유 주제","message":"공유 요점","evidence":"검토할 근거"}}
+                """));
+        String deck = draft.get("id").asString();
+        assertThat(leader.write(meeting + "/drafts/" + deck + "/share", "PUT", a, versionWrite(1))
+                .statusCode()).isEqualTo(200);
+        var stage = json.createObjectNode().put("status", "LIVE").put("mode", "SLIDES").put("materialId", deck)
+                .put("materialVersion", 1).put("slideIndex", 1).put("expectedVersion", 1);
+        String stagePath = meeting + "/stage";
+        assertThat(leader.write(stagePath, "PUT", a, stage.toString()).statusCode()).isEqualTo(200);
+        try {
+            assertThat(leader.postWithKey(team + "/chat", UUID.randomUUID().toString(), a, "{\"body\":\"새 알림\"}")
+                    .statusCode()).isEqualTo(204);
+            String day = LocalDate.now(SEOUL).toString();
+            var before = assertTodayPanelsMatch(member, id, day);
+            assertThat(before.path("stages").path("items")).hasSize(1);
+            assertThat(before.path("badge").path("interactions").asInt()).isOne();
+            assertThat(leader.write(team + "/members/" + membership, "DELETE", a, null).statusCode()).isEqualTo(204);
+            var after = assertTodayPanelsMatch(member, id, day);
+            assertThat(after.path("stages").path("items")).isEmpty();
+            assertThat(after.path("badge").path("interactions").asInt()).isZero();
+            assertThat(after.toString()).doesNotContain(deck);
+        } finally {
+            stage.put("status", "ENDED").put("expectedVersion", 2);
+            assertThat(leader.write(stagePath, "PUT", a, stage.toString()).statusCode()).isEqualTo(200);
+        }
+    }
+
     @Test
     void todayEntryKeepsAnEmptyDayButNeverReusesPriorRightsOrIgnoresTheLedger() throws Exception {
         var user = signIn("today-entry-rights", "나래");

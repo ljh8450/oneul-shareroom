@@ -5,6 +5,7 @@ import type { Account } from '../../shared/api/session';
 import { friendsPath } from '../../teamEntry';
 import { readFriendEntry, startFriendPress, type FriendList } from '../chat/friendEntry';
 import { isTodayStart, openingDay } from '../today/entry';
+import { createOpeningPanels } from '../today/openingPanels';
 
 type SignedOutReason = 'signed-out' | 'expired' | 'login-failed' | 'account-deleted';
 
@@ -70,6 +71,7 @@ function consumeLoginError() {
 }
 
 export function useSession() {
+  const [panels] = useState(createOpeningPanels);
   const [state, setState] = useState<SessionState>({ kind: 'checking' });
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [checkingSession, setCheckingSession] = useState(false);
@@ -118,6 +120,7 @@ export function useSession() {
     const controller = usePress ? pending.controller : new AbortController();
     request.current = controller;
     initialFriends.current = undefined;
+    panels.close();
     initialDay.current = undefined;
     setCheckingSession(background);
     if (!background) {
@@ -131,6 +134,7 @@ export function useSession() {
     try {
       let friends: FriendList | undefined;
       let day: ReturnType<typeof openingDay> | undefined;
+      let supportsPanels = false;
       const read = () => withTimeout(controller.signal, 20000, async signal => {
         if (combined) {
           const result = prepared;
@@ -146,8 +150,9 @@ export function useSession() {
           // Let the page start its original /friends request alongside /me.
           setState(prev => prev.kind === 'checking' ? { ...prev, loadingFriends: false } : prev);
         }
-        return readAccount(signal, opening && isTodayStart() ? (account, value) => {
+        return readAccount(signal, opening && isTodayStart() ? (account, value, supported) => {
           day = openingDay(account, value);
+          supportsPanels = supported;
         } : undefined);
       });
       // A suspended request can fail while the device is restoring connectivity.
@@ -176,6 +181,8 @@ export function useSession() {
         signedIn.current = true;
         initialFriends.current = friends;
         initialDay.current = day;
+        if (supportsPanels && day?.viewer === account.id && account.today === day.day.date)
+          panels.open(account.id, account.today, day.until);
         rememberSession(true);
         setState({ kind: 'signed-in', account, logoutFailed });
         if (background) setWorkspaceRevision(value => value + 1);
@@ -200,11 +207,12 @@ export function useSession() {
         setCheckingSession(false);
       }
     }
-  }, [cancelPress]);
+  }, [cancelPress, panels]);
 
   useEffect(() => {
     void refresh({ opening: true });
     function onVisibilityChange() {
+      panels.close();
       cancelPress();
       initialDay.current = undefined;
       if (document.visibilityState === 'visible') void refresh({ background: true });
@@ -222,6 +230,7 @@ export function useSession() {
     window.addEventListener('storage', onSessionChange);
     return () => {
       cancelPress();
+      panels.close();
       request.current?.abort();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pointercancel', cancelPress, true);
@@ -229,7 +238,7 @@ export function useSession() {
       window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('storage', onSessionChange);
     };
-  }, [refresh, cancelPress]);
+  }, [refresh, cancelPress, panels]);
 
   useEffect(() => {
     if (state.kind !== 'unavailable') return;
@@ -241,6 +250,7 @@ export function useSession() {
   async function signOut(accountId: string, subscriptionId?: string) {
     if (endingSession.current) return false;
     endingSession.current = true;
+    panels.close();
     cancelPress();
     initialFriends.current = undefined;
     initialDay.current = undefined;
@@ -268,6 +278,7 @@ export function useSession() {
   }
 
   function finishSession(reason: SignedOutReason) {
+    panels.close();
     cancelPress();
     initialFriends.current = undefined;
     initialDay.current = undefined;
@@ -281,5 +292,5 @@ export function useSession() {
     notifySessionChange();
   }
 
-  return { state, refresh, signOut, finishSession, workspaceRevision, checkingSession, takeFriends, prepareFriends, takeToday };
+  return { state, refresh, signOut, finishSession, workspaceRevision, checkingSession, takeFriends, prepareFriends, takeToday, panels };
 }

@@ -9,6 +9,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
+import com.oneul.shareroom.api.PreparedRead;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.notice.infrastructure.NoticePublicationRepository;
@@ -184,8 +185,12 @@ public class Notices {
             """;
 
     public UnreadCount unreadCount(UUID actor) {
-        return jdbc.queryForObject(UNREAD_COUNTS,
-                (row, index) -> new UnreadCount(actor, row.getLong(1), row.getLong(2)), actor, actor);
+        return unreadRead(actor).read(jdbc);
+    }
+
+    public PreparedRead<UnreadCount> unreadRead(UUID actor) {
+        return PreparedRead.rows(UNREAD_COUNTS,
+                (row, index) -> new UnreadCount(actor, row.getLong(1), row.getLong(2)), actor, actor).map(List::getFirst);
     }
 
     @Transactional

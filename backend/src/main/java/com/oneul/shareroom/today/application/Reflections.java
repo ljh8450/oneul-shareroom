@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 
+import com.oneul.shareroom.api.PreparedRead;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.today.domain.PlannerDay.PersonalTask;
@@ -43,8 +44,12 @@ public class Reflections {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public View view(UUID owner, LocalDate date) {
         var saved = find(owner, date);
+        return view(saved, today.openPlannedTasks(owner, date));
+    }
+
+    View view(Reflection saved, List<PersonalTask> tasks) {
         var moved = saved == null ? new HashSet<UUID>() : new HashSet<>(saved.movedTaskIds());
-        var candidates = today.openPlannedTasks(owner, date).stream()
+        var candidates = tasks.stream()
                 .filter(task -> !moved.contains(task.id())).toList();
         return new View(saved, candidates);
     }
@@ -101,9 +106,13 @@ public class Reflections {
 
     // The entire week is read by one statement, including the routine selection.
     public Week week(UUID owner, LocalDate date) {
+        return weekRead(owner, date).read(jdbc);
+    }
+
+    PreparedRead<Week> weekRead(UUID owner, LocalDate date) {
         LocalDate start = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         LocalDate end = start.plusDays(7);
-        var days = jdbc.query("""
+        return PreparedRead.rows("""
                 WITH days AS (SELECT (?::date + n) AS day FROM generate_series(0, 6) AS n),
                 plans AS (SELECT planned_date, count(*) AS total FROM personal_tasks
                     WHERE owner_id = ? AND deleted_at IS NULL AND planned_date >= ? AND planned_date < ? GROUP BY planned_date),
@@ -117,18 +126,22 @@ public class Reflections {
                 LEFT JOIN completions ON completions.done_date = day LEFT JOIN routines ON routines.routine_date = day ORDER BY day
                 """, (row, index) -> new Count(row.getObject("day", LocalDate.class), row.getLong("planned"),
                 row.getLong("completed"), row.getLong("routine_completed")), start, owner, start, end, owner,
-                Timestamp.from(start.atStartOfDay(SEOUL).toInstant()), Timestamp.from(end.atStartOfDay(SEOUL).toInstant()), owner, start, end);
-        return new Week(start, end, days);
+                Timestamp.from(start.atStartOfDay(SEOUL).toInstant()), Timestamp.from(end.atStartOfDay(SEOUL).toInstant()), owner, start, end)
+                .map(days -> new Week(start, end, days));
     }
 
     private Reflection find(UUID owner, LocalDate date) {
-        return jdbc.query("""
+        return savedRead(owner, date).read(jdbc);
+    }
+
+    PreparedRead<Reflection> savedRead(UUID owner, LocalDate date) {
+        return PreparedRead.rows("""
                 SELECT id, note, target_date, updated_at, schedule_ids FROM reflections WHERE owner_id = ? AND reflection_date = ?
                 """, (row, index) -> new Saved(row.getObject("id", UUID.class), row.getString("note"),
                 row.getObject("target_date", LocalDate.class), row.getTimestamp("updated_at").toInstant(),
                 List.of(json.readValue(row.getString("schedule_ids"), UUID[].class))), owner, date)
-                .stream().findFirst().map(saved -> new Reflection(date, saved.note(), saved.target(), movedIds(saved.id()),
-                        saved.updated(), saved.scheduleIds(), movedTasks(saved.id(), owner))).orElse(null);
+                .map(rows -> rows.stream().findFirst().map(saved -> new Reflection(date, saved.note(), saved.target(), movedIds(saved.id()),
+                        saved.updated(), saved.scheduleIds(), movedTasks(saved.id(), owner))).orElse(null));
     }
 
     private List<MovedTask> movedTasks(UUID reflectionId, UUID owner) {

@@ -1,3 +1,4 @@
+import { useOpeningPanels } from './openingPanels';
 import { ChoiceBar } from '../../shared/ui/ChoiceBar';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ItemReminder, PersonalDeviceHint } from './ConnectedPlanner';
@@ -28,13 +29,14 @@ export function RoutinePanel(props: RoutineProps) {
 }
 
 function RoutineView({ date, editable, accountId, checkSession, onChange, dataRevision }: RoutineProps) {
+  const panel = useOpeningPanels();
   const read = useCallback(async (signal: AbortSignal) => {
-    const { templates, day: current } = await getRoutineWithTemplates(date, accountId, signal);
+    const { templates, day: current } = await getRoutineWithTemplates(date, accountId, signal, panel);
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
     const day = editable && current.templateId === null && templates.some(template => template.isDefault)
       ? await prepareRoutine(accountId, date, null, signal) : current;
     return { templates, day };
-  }, [accountId, date, editable]);
+  }, [accountId, date, editable, panel]);
   const query = useTeamQuery(read, true, checkSession, true, dataRevision);
   const action = useTeamAction(checkSession);
   const [filter, setFilter] = useState<'ALL' | RoutineEntry['status']>('ALL');

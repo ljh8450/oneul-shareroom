@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.TestPropertySource;
+import tools.jackson.databind.node.ObjectNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -21,7 +22,11 @@ class DesktopTrafficTest extends ServiceReliabilityTest {
     private final LongAdder body = new LongAdder(), fields = new LongAdder();
     private final List<FixtureApi.Session> people = new ArrayList<>();
     private final Map<String,Queue<Long>> routes = new ConcurrentHashMap<>();
+    private final AtomicInteger errors = new AtomicInteger();
     private final String mode = System.getenv().getOrDefault("SR_ROUTINE", "legacy");
+    private static final String PANELS = "/api/today/panels?date=";
+    private record PanelSample(String viewer, String date, byte[] data, boolean gzip) {}
+    private final Queue<PanelSample> samples = new ConcurrentLinkedQueue<>();
 
     @Override @Test
     void verifySyntheticWorkload() throws Exception {
@@ -35,7 +40,7 @@ class DesktopTrafficTest extends ServiceReliabilityTest {
             case "one" -> false;
             default -> throw new IllegalArgumentException("Set SR_FILES to one or two");
         };
-        assertThat(mode).isIn("legacy", "split", "combined");
+        assertThat(mode).isIn("legacy", "split", "combined", "panels");
         if (!mode.equals("legacy")) db.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
         tx.execute(status -> seed(Instant.parse("2026-12-25T00:00:00Z"), 0, 7));
         db.update("""
@@ -74,8 +79,45 @@ class DesktopTrafficTest extends ServiceReliabilityTest {
                     measure(api, round, false, 1000, 100);
                     measure(api, round, false, 5000, 100);
                 }
+                if (mode.equals("panels")) verifyPanels(api);
             }
         }
+    }
+
+    // These 100 viewers have identical auxiliary data apart from their IDs. Compare
+    // every response after the timed runs so reference reads cannot warm the baseline.
+    private void verifyPanels(FixtureApi api) throws Exception {
+        var viewer = people.getFirst();
+        var paths = requests("combined", false);
+        var names = List.of("badge", "stages", "routine", "reflection", "week", "targets", "jobs", "files");
+        assertThat(paths).hasSize(names.size());
+        var references = new HashMap<String,ObjectNode>();
+        var viewers = new HashSet<String>();
+        int mismatches = 0;
+        for (var sample : samples) {
+            var reference = references.get(sample.date);
+            if (reference == null) {
+                reference = json.createObjectNode().put("date", sample.date);
+                for (int i = 0; i < paths.size(); i++) {
+                    String path = paths.get(i).replace("DATE", sample.date);
+                    var request = viewer.authenticated(path).header("X-Expected-Account", viewer.owner.toString());
+                    var result = api.client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+                    assertThat(result.statusCode()).as(path).isEqualTo(200);
+                    reference.set(names.get(i), json.readTree(result.body()));
+                }
+                assertThat(reference.path("badge").path("viewer").asString()).isEqualTo(viewer.owner.toString());
+                references.put(sample.date, reference);
+            }
+            var expected = reference.deepCopy().put("viewer", sample.viewer);
+            ((ObjectNode) expected.path("badge")).put("viewer", sample.viewer);
+            if (!expected.equals(json.readTree(decode(sample.data, sample.gzip)))) mismatches++;
+            viewers.add(sample.viewer);
+        }
+        assertThat(viewers).hasSize(people.size());
+        System.out.println("PANEL_CHECK " + json.writeValueAsString(Map.of(
+                "samples", samples.size(), "viewers", viewers.size(), "referenceRequests", references.size() * names.size(),
+                "dates", references.size(), "errors", mismatches)));
+        assertThat(mismatches).as("bundled responses differing from the eight individual reads").isZero();
     }
 
     private void consentChecks(FixtureApi api) throws Exception {
@@ -126,20 +168,28 @@ class DesktopTrafficTest extends ServiceReliabilityTest {
         }
     }
 
-    private void measure(FixtureApi api, int round, boolean duplicate, int spread, int count) throws Exception {
-        var gate = new CyclicBarrier(count);
+    private static List<String> requests(String variant, boolean duplicate) {
+        if (variant.equals("panels")) return List.of(PANELS + "DATE");
         var requests = new ArrayList<>(List.of("/api/inbox/unread-count", "/api/today/live-stages",
                 "/api/planner/routine-templates", "/api/planner/days/DATE/routine",
                 "/api/planner/reflections/DATE/candidates", "/api/planner/weeks/DATE",
                 "/api/ai/planner-targets?date=DATE", "/api/ai/jobs", "/api/files"));
         if (duplicate) requests.add("/api/files");
-        if (mode.equals("combined")) {
+        if (variant.equals("combined")) {
             requests.remove("/api/planner/routine-templates");
             requests.replaceAll(path -> path.endsWith("/routine") ? path+"?includeTemplates=1" : path);
         }
+        return requests;
+    }
+
+    private void measure(FixtureApi api, int round, boolean duplicate, int spread, int count) throws Exception {
+        var gate = new CyclicBarrier(count);
+        var requests = requests(mode, duplicate);
+        int previousSamples = samples.size();
         if (!mode.equals("legacy")) db.execute("SELECT pg_stat_statements_reset()");
         var pool = db.getDataSource().unwrap(com.zaxxer.hikari.HikariDataSource.class).getHikariPoolMXBean();
         var waiting = new AtomicInteger();
+        errors.set(0);
         routes.clear();
         CountingSockets.sent.reset();
         CountingSockets.received.reset();
@@ -172,9 +222,15 @@ class DesktopTrafficTest extends ServiceReliabilityTest {
                 return null;
             }));
             for (var job : jobs) job.get(45, TimeUnit.SECONDS);
+        } catch (Exception | AssertionError failure) {
+            System.out.println("PANEL_FAILURE " + json.writeValueAsString(Map.of(
+                    "variant", mode, "round", round, "people", count, "spread", spread,
+                    "httpErrors", errors.get(), "responses", latency.size())));
+            throw failure;
         }
         assertThat(latency).hasSize((1 + requests.size()) * count);
         assertThat(journey).hasSize(count);
+        if (mode.equals("panels")) assertThat(samples.size() - previousSamples).isEqualTo(count);
         if (!mode.equals("legacy")) {
             Map<String,Object> stats = new TreeMap<>();
             Map<String,Long> results = new TreeMap<>();
@@ -192,6 +248,7 @@ class DesktopTrafficTest extends ServiceReliabilityTest {
             stats.put("api95us",p95(latency));
             stats.put("journey95us",p95(journey));
             stats.put("requests",latency.size());
+            stats.put("errors",errors.get());
             stats.put("toDb",CountingSockets.sent.sum());
             stats.put("fromDb",CountingSockets.received.sum());
             stats.put("body",body.sum());
@@ -216,32 +273,47 @@ class DesktopTrafficTest extends ServiceReliabilityTest {
         boolean me = path.equals("/api/me");
         if (me) request.header("X-Include-Today", "1");
         else if (!path.endsWith("/recording-consent/me")) request.header("Accept-Encoding", "gzip");
-        if (path.contains("?includeTemplates=")) request.header("X-Expected-Account",user.owner.toString());
+        boolean panels = path.startsWith(PANELS);
+        if (panels || path.contains("?includeTemplates=")) request.header("X-Expected-Account",user.owner.toString());
         long start = System.nanoTime();
-        var result = api.client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+        HttpResponse<byte[]> result;
+        try {
+            result = api.client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+        } catch (java.io.IOException | InterruptedException failure) {
+            errors.incrementAndGet();
+            throw failure;
+        }
         long nanos = System.nanoTime() - start;
         latency.add(nanos);
         if (!mode.equals("legacy")) {
             String label = path.replaceAll("[0-9]{4}-[0-9]{2}-[0-9]{2}", "DATE");
             routes.computeIfAbsent(label, ignored -> new ConcurrentLinkedQueue<>()).add(nanos);
         }
+        if (result.statusCode() != 200) errors.incrementAndGet();
         assertThat(result.statusCode()).as(path).isEqualTo(200);
         body.add(result.body().length);
         result.headers().map().forEach((k,v) -> v.forEach(s -> fields.add(k.length()+s.length()+4)));
+        if (me && mode.equals("panels")) assertThat(result.headers().firstValue("X-Today-Panels")).contains("1");
+        boolean gzip = result.headers().firstValue("Content-Encoding").orElse("").equalsIgnoreCase("gzip");
+        if (panels) {
+            assertThat(result.headers().firstValue("Cache-Control").orElseThrow()).contains("private", "no-store");
+            samples.add(new PanelSample(user.owner.toString(), path.substring(PANELS.length()), result.body(), gzip));
+        }
         if (path.contains("?includeTemplates=")) {
-            byte[] data = result.body();
-            if (result.headers().firstValue("Content-Encoding").orElse("").equals("gzip")) {
-                try (var input = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(data))) {
-                    data = input.readAllBytes();
-                }
-            }
-            var routine = json.readTree(data);
+            var routine = json.readTree(decode(result.body(), gzip));
             assertThat(routine.has("templateId")).isTrue();
             assertThat(routine.path("entries").isArray()).isTrue();
             assertThat(routine.path("templates").isArray()).isTrue();
             assertThat(routine.path("templates")).isEmpty();
         }
         return result.body();
+    }
+
+    private static byte[] decode(byte[] data, boolean gzip) throws java.io.IOException {
+        if (!gzip) return data;
+        try (var input = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(data))) {
+            return input.readAllBytes();
+        }
     }
 
     private static long p95(Queue<Long> values) {
