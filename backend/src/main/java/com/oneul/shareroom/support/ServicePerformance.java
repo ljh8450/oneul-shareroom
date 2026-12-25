@@ -30,7 +30,7 @@ public class ServicePerformance {
     }
 
     public enum Channel { BLACKMANGO, GOOGLE, NAVER, BING, CHATGPT, GEMINI, PERPLEXITY, COPILOT, CLAUDE,
-        GITHUB, SOCIAL, INVITE, ANDROID, GUIDE, OTHER, DIRECT }
+        GITHUB, DISCORD, SOCIAL, INVITE, ANDROID, GUIDE, OTHER, DIRECT }
 
     public static boolean consented(HttpServletRequest request) {
         if ("1".equals(request.getHeader("DNT")) || "1".equals(request.getHeader("Sec-GPC"))) return false;

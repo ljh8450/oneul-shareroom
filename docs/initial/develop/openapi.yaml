@@ -5305,7 +5305,7 @@ paths:
                       type: object
                       required: [channel, visitors, sessions, signups, retention]
                       properties:
-                        channel: { type: string, enum: [BLACKMANGO, GOOGLE, NAVER, BING, CHATGPT, GEMINI, PERPLEXITY, COPILOT, CLAUDE, GITHUB, SOCIAL, INVITE, ANDROID, GUIDE, OTHER, DIRECT] }
+                        channel: { type: string, enum: [BLACKMANGO, GOOGLE, NAVER, BING, CHATGPT, GEMINI, PERPLEXITY, COPILOT, CLAUDE, GITHUB, DISCORD, SOCIAL, INVITE, ANDROID, GUIDE, OTHER, DIRECT] }
                         visitors: { type: integer, minimum: 0 }
                         sessions: { type: integer, minimum: 0 }
                         signups: { type: integer, minimum: 0 }
@@ -5353,7 +5353,7 @@ paths:
                       type: object
                       required: [channel, entries]
                       properties:
-                        channel: { type: string, enum: [BLACKMANGO, GOOGLE, NAVER, BING, CHATGPT, GEMINI, PERPLEXITY, COPILOT, CLAUDE, GITHUB, SOCIAL, INVITE, ANDROID, GUIDE, OTHER, DIRECT] }
+                        channel: { type: string, enum: [BLACKMANGO, GOOGLE, NAVER, BING, CHATGPT, GEMINI, PERPLEXITY, COPILOT, CLAUDE, GITHUB, DISCORD, SOCIAL, INVITE, ANDROID, GUIDE, OTHER, DIRECT] }
                         entries: { type: integer, minimum: 0 }
         "400": { description: "지원하지 않는 집계 기간" }
         "401": { description: "로그인 필요" }

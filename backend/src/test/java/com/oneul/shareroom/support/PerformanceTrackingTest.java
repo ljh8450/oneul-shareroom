@@ -118,6 +118,42 @@ class PerformanceTrackingTest {
         assertThat(PerformanceTracking.channel("/","arbitrary","broken url","local")).isEqualTo(Channel.DIRECT);
     }
 
+    @Test void discordUsesExplicitSourceOrKnownReferrerHostsOnly() {
+        assertThat(PerformanceTracking.channel("/", "Discord", "https://x.com/", "local")).isEqualTo(Channel.DISCORD);
+        for (String host : java.util.List.of("discord.com", "canary.discord.com", "discord.gg", "discordapp.com")) {
+            assertThat(PerformanceTracking.channel("/today", null, "https://" + host + "/channels/123", "local"))
+                    .isEqualTo(Channel.DISCORD);
+        }
+        assertThat(PerformanceTracking.channel("/", null, "https://notdiscord.com/", "local")).isEqualTo(Channel.OTHER);
+        assertThat(PerformanceTracking.channel("/", null, "https://discord.com.example.org/", "local")).isEqualTo(Channel.OTHER);
+        assertThat(PerformanceTracking.channel("/", "social", "https://discord.com/", "local")).isEqualTo(Channel.SOCIAL);
+        assertThat(PerformanceTracking.channel("/invite", "discord", null, "local")).isEqualTo(Channel.INVITE);
+    }
+
+    @Test void discordPreviewAndPrivacyExclusionsNeverCreateSamples() throws Exception {
+        var service = mock(ServicePerformance.class);
+        var filter = new PerformanceTracking(service, Clock.systemUTC());
+        var req = new MockHttpServletRequest("GET", "/");
+        req.addHeader("Sec-Fetch-Dest", "document");
+        req.setParameter("utm_source", "discord");
+        req.setCookies(new jakarta.servlet.http.Cookie("sr_analytics_v1", "yes"));
+        var res = new MockHttpServletResponse();
+        req.addHeader("User-Agent", "Discordbot/2.0");
+        filter.doFilter(req, res, (r,s) -> {});
+        req.removeHeader("User-Agent");
+        req.addHeader("User-Agent", "Chrome");
+        req.addHeader("Sec-GPC", "1");
+        filter.doFilter(req, res, (r,s) -> {});
+        req.removeHeader("Sec-GPC");
+        req.setParameter("no_analytics", "1");
+        filter.doFilter(req, res, (r,s) -> {});
+        req.removeParameter("no_analytics");
+        req.addParameter("utm_source", "blackmango");
+        filter.doFilter(req, res, (r,s) -> {});
+        assertThat(res.getCookie("sr_visitor")).isNull();
+        verifyNoInteractions(service);
+    }
+
     @Test void signupWindowIsFixedAndCreditedToTheEntryDay() {
         var db = mock(JdbcTemplate.class);
         var clock = mock(Clock.class);
