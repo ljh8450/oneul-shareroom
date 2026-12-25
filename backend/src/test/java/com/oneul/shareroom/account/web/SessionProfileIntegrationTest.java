@@ -5,13 +5,17 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 import com.oneul.shareroom.account.application.AccountService;
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.api.PreparedRead;
 import com.oneul.shareroom.auth.AccountOidcUser;
+import com.oneul.shareroom.today.application.TodayPanels;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +24,8 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.oauth2.core.oidc.OidcIdToken;
@@ -52,6 +58,38 @@ class SessionProfileIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired TransactionTemplate business;
     @Autowired SessionRepository<?> sessions;
+    @Autowired TodayPanels panels;
+
+    @Test
+    void panelSettingsAreTransactionLocalAndNeverJoinBusinessWrites() throws Exception {
+        var actor = account().getAccountId();
+        var day = java.time.LocalDate.of(2028, 2, 29);
+        business.executeWithoutResult(status -> {
+            assertThatThrownBy(() -> panels.load(actor, day)).isInstanceOf(IllegalStateException.class);
+            assertThat(db.queryForObject("SHOW transaction_read_only", String.class)).isEqualTo("off");
+            status.setRollbackOnly();
+        });
+        try (var connection = db.getDataSource().getConnection()) {
+            var local = new SingleConnectionDataSource(connection, true);
+            var client = new JdbcTemplate(local);
+            var tx = new TransactionTemplate(new JdbcTransactionManager(local));
+            String flags = "SELECT current_setting('transaction_isolation') || '/' || current_setting('transaction_read_only')";
+            var query = new PreparedRead<String>(flags, rows -> rows.next() ? rows.getString(1) : null);
+            assertThatThrownBy(() -> PreparedRead.snapshot(client, query)).isInstanceOf(DataAccessException.class);
+            tx.executeWithoutResult(status -> {
+                PreparedRead.snapshot(client, query);
+                assertThat(query.result()).isEqualTo("repeatable read/on");
+                assertThat(client.queryForObject(flags, String.class)).isEqualTo("repeatable read/on");
+            });
+            assertThat(client.queryForObject(flags, String.class)).isEqualTo("read committed/off");
+            assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+                PreparedRead.snapshot(client, query);
+                client.update("UPDATE accounts SET guide_pending=false WHERE id=?", actor);
+            })).isInstanceOf(DataAccessException.class).hasRootCauseInstanceOf(java.sql.SQLException.class);
+            assertThat(client.queryForObject(flags, String.class)).isEqualTo("read committed/off");
+            assertThat(client.queryForObject("SELECT guide_pending FROM accounts WHERE id=?", Boolean.class, actor)).isTrue();
+        }
+    }
 
     @Test
     void lateTouchNeverUndoesANewerTouchRotationExpiryOrDeletion() {
@@ -110,6 +148,144 @@ class SessionProfileIntegrationTest {
         store.deleteById(fresh.getId());
         store.save(pending);
         assertThat(store.findById(fresh.getId())).isNull();
+    }
+
+    @Test
+    void oneLockedSessionDoesNotHoldTheOtherTouchUntilUnlock() throws Exception {
+        checkLockedTouch(sessions);
+    }
+
+    private <S extends Session> void checkLockedTouch(SessionRepository<S> store) throws Exception {
+        var pool = db.getDataSource().unwrap(HikariDataSource.class);
+        var touches = new ArrayList<S>();
+        long stamp = Instant.now().plusSeconds(30).toEpochMilli();
+        for (int i = 0; i < 2; i++) {
+            var session = store.createSession();
+            store.save(session);
+            var touch = store.findById(session.getId());
+            touch.setLastAccessedTime(Instant.ofEpochMilli(stamp));
+            touches.add(touch);
+        }
+        // Lock the first row in the batch's ordering so the other UPDATE cannot run ahead of it.
+        touches.sort(java.util.Comparator.comparing(Session::getId));
+        var locked = touches.getFirst();
+        var healthy = touches.getLast();
+        var blocked = new FutureTask<Void>(() -> store.save(locked), null);
+        var other = new FutureTask<Void>(() -> store.save(healthy), null);
+        String read = "SELECT last_access_time FROM spring_session WHERE session_id=?";
+        try (var locker = pool.getConnection()) {
+            locker.setAutoCommit(false);
+            var observer = new JdbcTemplate(new SingleConnectionDataSource(locker, true));
+            observer.queryForObject(read + " FOR UPDATE", Long.class, locked.getId());
+            try {
+                try (var a = pool.getConnection(); var b = pool.getConnection(); var c = pool.getConnection()) {
+                    var first = Thread.startVirtualThread(blocked);
+                    var second = Thread.startVirtualThread(other);
+                    var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                    // One leader waiting for a pool slot and one follower waiting on the batch.
+                    while ((first.getState() != Thread.State.TIMED_WAITING || second.getState() != Thread.State.TIMED_WAITING)
+                            && System.nanoTime() < deadline) Thread.sleep(5);
+                    assertThat(first.getState()).isEqualTo(Thread.State.TIMED_WAITING);
+                    assertThat(second.getState()).isEqualTo(Thread.State.TIMED_WAITING);
+                    assertThat(pool.getHikariPoolMXBean().getThreadsAwaitingConnection()).isOne();
+                }
+                other.get(8, TimeUnit.SECONDS);
+                assertThat(observer.queryForObject(read, Long.class, healthy.getId())).isEqualTo(stamp);
+                assertThat(blocked.isDone()).isFalse();
+            } finally {
+                locker.rollback();
+            }
+        }
+        blocked.get(5, TimeUnit.SECONDS);
+        assertThat(db.queryForObject(read, Long.class, locked.getId())).isEqualTo(stamp);
+    }
+
+    @Test
+    void queuedTouchesRespectRevocationAndOverlappingRequests() throws Exception {
+        checkQueuedTouches(sessions, false);
+    }
+
+    @Test
+    void failedTouchDoesNotDiscardOtherSessionsInTheBatch() throws Exception {
+        checkQueuedTouches(sessions, true);
+    }
+
+    private <S extends Session> void checkQueuedTouches(SessionRepository<S> store, boolean rejectOne) throws Exception {
+        var pool = db.getDataSource().unwrap(HikariDataSource.class);
+        var touches = new ArrayList<S>();
+        long stamp = Instant.now().plusSeconds(60).toEpochMilli();
+        for (int i = 0; i < 40; i++) {
+            var session = store.createSession();
+            session.setMaxInactiveInterval(Duration.ofMinutes(25));
+            store.save(session);
+            var touch = store.findById(session.getId());
+            touch.setLastAccessedTime(Instant.ofEpochMilli(stamp + i));
+            touches.add(touch);
+        }
+        var stale = store.findById(touches.getFirst().getId());
+        stale.setLastAccessedTime(Instant.ofEpochMilli(stamp - 1));
+        touches.add(stale);
+        var rotated = UUID.randomUUID().toString();
+        var started = new CountDownLatch(touches.size());
+        var saves = new ArrayList<Future<?>>();
+        if (rejectOne) db.execute("ALTER TABLE spring_session ADD CONSTRAINT reject_touch CHECK (last_access_time <> "
+                + (stamp + 1) + ") NOT VALID");
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            try (var a = pool.getConnection(); var b = pool.getConnection();
+                 var c = pool.getConnection(); var d = pool.getConnection()) {
+                // The rejected row must participate in the first batch even on a busy host.
+                var rejected = new FutureTask<Void>(() -> store.save(touches.get(1)), null);
+                var first = Thread.startVirtualThread(rejected);
+                started.countDown();
+                var until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (first.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < until) Thread.sleep(5);
+                assertThat(first.getState()).isEqualTo(Thread.State.TIMED_WAITING);
+                for (var touch : touches) {
+                    if (touch == touches.get(1)) {
+                        saves.add(rejected);
+                        continue;
+                    }
+                    saves.add(executor.submit(() -> {
+                        started.countDown();
+                        store.save(touch);
+                    }));
+                }
+                assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+                var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (pool.getHikariPoolMXBean().getThreadsAwaitingConnection() < 2
+                        && System.nanoTime() < deadline) Thread.sleep(5);
+                // Two leaders for 41 saves. Allow background jobs to wait for a slot as well.
+                assertThat(pool.getHikariPoolMXBean().getThreadsAwaitingConnection()).isBetween(2, 5);
+                assertThat(saves).noneMatch(Future::isDone);
+                var held = new JdbcTemplate(new SingleConnectionDataSource(a, true));
+                held.update("UPDATE spring_session SET expiry_time=0 WHERE session_id=?", touches.get(36).getId());
+                held.update("UPDATE spring_session SET push_logout_started=true WHERE session_id=?", touches.get(37).getId());
+                held.update("UPDATE spring_session SET session_id=? WHERE session_id=?", rotated, touches.get(38).getId());
+                held.update("DELETE FROM spring_session WHERE session_id=?", touches.get(39).getId());
+            }
+            for (int i = 0; i < saves.size(); i++) {
+                var save = saves.get(i);
+                if (rejectOne && i == 1) {
+                    assertThatThrownBy(() -> save.get(10, TimeUnit.SECONDS)).hasRootCauseInstanceOf(java.sql.SQLException.class);
+                } else {
+                    save.get(10, TimeUnit.SECONDS);
+                }
+            }
+        } finally {
+            if (rejectOne) db.execute("ALTER TABLE spring_session DROP CONSTRAINT reject_touch");
+        }
+        for (int i = 0; i < 39; i++) {
+            var id = i == 38 ? rotated : touches.get(i).getId();
+            var row = db.queryForMap("SELECT last_access_time, expiry_time FROM spring_session WHERE session_id=?", id);
+            if (i >= 36 || (rejectOne && i == 1)) {
+                assertThat((Long) row.get("last_access_time")).isLessThan(stamp - 1);
+            } else {
+                assertThat(row).containsEntry("last_access_time", stamp + i)
+                        .containsEntry("expiry_time", stamp + i + Duration.ofMinutes(25).toMillis());
+            }
+        }
+        assertThat(store.findById(touches.get(38).getId())).isNull();
+        assertThat(store.findById(touches.get(39).getId())).isNull();
     }
 
     @Test

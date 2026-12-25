@@ -13,13 +13,15 @@ import com.oneul.shareroom.meeting.domain.CatalogPage;
 import com.oneul.shareroom.meeting.live.application.PresentationStages;
 import com.oneul.shareroom.notice.application.Notices;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class TodayPanels {
     private final JdbcTemplate jdbc;
+    private final TransactionTemplate snapshot;
     private final TodayService today;
     private final Notices notices;
     private final PresentationStages stages;
@@ -32,6 +34,7 @@ public class TodayPanels {
     public TodayPanels(Notices notices, PresentationStages stages, Routines routines, Reflections reflections,
             AiPlannerEdits planner, AiJobs jobs, FileAssets files, TodayService today, JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+        this.snapshot = new TransactionTemplate(new JdbcTransactionManager(jdbc.getDataSource()));
         this.today = today;
         this.notices = notices;
         this.stages = stages;
@@ -43,8 +46,14 @@ public class TodayPanels {
     }
 
     // One connection and one snapshot per opening. Each feature still owns its visibility and paging rules.
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Snapshot load(UUID viewer, LocalDate date) {
+        // SET TRANSACTION must be the first statement of a fresh transaction.
+        // Never change an enclosing caller's isolation or borrow a second pool slot.
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                || TransactionSynchronizationManager.isSynchronizationActive()
+                || TransactionSynchronizationManager.hasResource(jdbc.getDataSource())) {
+            throw new IllegalStateException("Panel read requires its own transaction");
+        }
         var badge = notices.unreadRead(viewer);
         var live = stages.todayRead(viewer);
         var routine = routines.dayRead(viewer, date);
@@ -54,7 +63,10 @@ public class TodayPanels {
         var targets = planner.candidateRead(viewer, date);
         var recent = jobs.personalRead(viewer);
         var first = files.firstPrivateRead(viewer, 20);
-        PreparedRead.together(jdbc, badge, live, routine, saved, tasks, week, targets, recent, first);
+        snapshot.executeWithoutResult(status -> {
+            if (!status.isNewTransaction()) throw new IllegalStateException("Joined another transaction");
+            PreparedRead.snapshot(jdbc, badge, live, routine, saved, tasks, week, targets, recent, first);
+        });
         return new Snapshot(viewer, date, badge.result(), live.result(), routine.result(),
                 reflections.view(saved.result(), tasks.result()), week.result(), targets.result(),
                 recent.result(), first.result());

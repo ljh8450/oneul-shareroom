@@ -58,16 +58,20 @@ public final class PreparedRead<T> {
         decoded = true;
     }
 
-    // PostgreSQL JDBC splits the fixed SQL into bound statements. Use the caller's
-    // repeatable-read transaction for a consistent view across the result sets.
-    public static void together(JdbcTemplate jdbc, PreparedRead<?>... queries) {
-        String sql = Arrays.stream(queries).map(q -> q.sql).collect(Collectors.joining(";\n"));
+    // Start the caller's fresh transaction with a local snapshot, without changing
+    // the session isolation of a pooled connection before and after every read.
+    public static void snapshot(JdbcTemplate jdbc, PreparedRead<?>... queries) {
+        String sql = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY;\n"
+                + Arrays.stream(queries).map(q -> q.sql).collect(Collectors.joining(";\n"));
         jdbc.execute(sql, (PreparedStatementCallback<Void>) statement -> {
+            if (statement.getConnection().getAutoCommit()) throw new SQLException("Missing transaction");
             int index = 1;
             for (var query : queries) {
                 for (Object parameter : query.parameters) statement.setObject(index++, parameter);
             }
-            boolean hasRows = statement.execute();
+            if (statement.execute() || statement.getUpdateCount() != 0)
+                throw new SQLException("Expected transaction settings");
+            boolean hasRows = statement.getMoreResults();
             for (var query : queries) {
                 if (!hasRows) throw new SQLException("Expected a query result");
                 try (var rows = statement.getResultSet()) {
