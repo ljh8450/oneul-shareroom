@@ -44,7 +44,7 @@ try {
       if(p==='/api/me') return send(account);
       if(p==='/api/teams') return send({items:[team]});
       if(p==='/api/inbox/unread-count') return send({viewer:account.id,notices:0,interactions:0});
-      if(p==='/api/csrf') return send({token:'test',headerName:'X-CSRF-TOKEN'});
+      if(p==='/api/csrf') return send({token:'test',headerName:'X-CSRF-TOKEN',viewer:account.id});
       if(p==='/api/today') return send({date:day,meetings:[],events,tasks,unplannedTasks:[],progress:{total:1,done:0}});
       if(p==='/api/today/panels') return send({},404);
       if(p==='/api/planner/days/'+tomorrow) return send({date:tomorrow,meetings:[],events:[],tasks:[],unplannedTasks:[],progress:{total:0,done:0}});
@@ -73,6 +73,12 @@ try {
     const schedule = page.locator('.today-schedule');
     const preview = schedule.locator('.remaining-preview');
     const rows = preview.locator('button.remaining-row');
+    // These fixture changes replace the document. Let sibling panels finish their
+    // intercepted reads first so WebKit does not abort them during navigation.
+    async function reloadFixture() {
+      await page.waitForLoadState('networkidle');
+      await page.reload();
+    }
     const view = async name => {if(mobile) await page.locator('button[data-view="'+name+'"]').click();};
     const focus = target => page.waitForFunction(id=>document.activeElement.id===id,target,{timeout:3000});
     const fit = async () => assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
@@ -113,7 +119,7 @@ try {
     assert.equal(reads,1,'The preview must reuse the routine query');
 
     failed=true;
-    await page.reload();
+    await reloadFixture();
     const retry = schedule.getByRole('button',{name:/루틴을 불러오지/});
     await retry.waitFor();
     await fit();
@@ -133,24 +139,24 @@ try {
     tasks[0].title='긴제목확인'.repeat(20);
     entries[0].status='PENDING';
     entries[0].startsLocalTime=null;
-    await page.goto(origin+'/today');
+    await page.getByRole('button',{name:'오늘로',exact:true}).click();
     await preview.getByText('3건',{exact:true}).waitFor();
     assert.deepEqual(await rows.locator('strong').allTextContents(),[entries[1].title,tasks[0].title,entries[0].title]);
     await rows.nth(1).getByText('12.27').waitFor();
     await fit();
     await page.screenshot({path:resolve(out,'dates-'+width+'.png'),animations:'disabled'});
     entries[2].status='PENDING';
-    await page.reload();
+    await reloadFixture();
     await preview.getByText('4건 중 첫 3건').waitFor();
     assert.equal(await rows.count(),3);
     events=[{id:id(90),title:'회의 참석',startsAt:day+'T15:00:00+09:00',version:1}];
-    await page.reload();
+    await reloadFixture();
     await schedule.getByText('회의 참석').waitFor();
     assert.equal(await preview.count(),0);
     events=[];
     entries.forEach(entry=>entry.status='DONE');
     tasks[0].completedAt=day+'T00:04:00Z';
-    await page.reload();
+    await reloadFixture();
     await schedule.getByText(/시작 시간이 있는 개인 약속/).waitFor();
     assert.equal(await preview.count(),0);
     assert.deepEqual(errors,[]);
