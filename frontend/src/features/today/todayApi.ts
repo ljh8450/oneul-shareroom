@@ -28,8 +28,9 @@ const taskPath = (id: string) => '/api/today/tasks/' + encodeURIComponent(id);
 
 export const getToday = (signal: AbortSignal) => readTeamJson<Today>('/api/today?pagedUnplanned=true', signal);
 export const getPlannerDay = (date: string, signal: AbortSignal) => readTeamJson<Today>('/api/planner/days/' + date + '?pagedUnplanned=true', signal);
-export const getUnplannedPage = (cursor: string, signal: AbortSignal) =>
-  readTeamJson<{ items: PersonalTask[]; nextCursor: string | null }>('/api/today/unplanned?cursor=' + encodeURIComponent(cursor), signal);
+export const getUnplannedPage = (cursor: string | null, signal: AbortSignal, accountId: string) =>
+  readTeamJson<{ items: PersonalTask[]; nextCursor: string | null }>(
+    '/api/today/unplanned' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), signal, accountId);
 export const getPersonalTask = (taskId: string, signal: AbortSignal) =>
   readTeamJson<PersonalTask>(taskPath(taskId), signal);
 
@@ -40,13 +41,14 @@ export function getPlannerItem(kind: PlannerKind, id: string, signal: AbortSigna
 }
 
 export async function savePlannerItem(kind: PlannerKind, accountId: string, fields: PlanFields,
-    baseline: PlannerItem | null, key: string, signal: AbortSignal): Promise<PlannerItem> {
+    baseline: PlannerItem | null, key: string, signal: AbortSignal) {
   const body = baseline ? { ...fields, expectedVersion: baseline.version,
     ...('completedAt' in baseline ? { isCompleted: !!baseline.completedAt } : {}) } : fields;
-  return (await write(plannerPath(kind, baseline?.id), accountId, signal, {
+  const response = await write(plannerPath(kind, baseline?.id), accountId, signal, {
     method: baseline ? 'PUT' : 'POST', headers: baseline ? undefined : { 'Idempotency-Key': key },
     body: JSON.stringify(body),
-  })).json();
+  });
+  return { item: await response.json() as PlannerItem, created: !baseline && response.status === 201 };
 }
 
 export async function deletePlannerItem(kind: PlannerKind, accountId: string, item: PlannerItem, signal: AbortSignal) {

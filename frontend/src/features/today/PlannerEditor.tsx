@@ -25,7 +25,7 @@ function asTime(value: string, original: string | null): string | null {
 
 export function PlannerEditor({ kind, item, date, today, accountId, checkSession, close, onSaved }: {
   kind: PlannerKind; item: PlannerItem | null; date: string; today: string; accountId: string; checkSession: () => void;
-  close: () => void; onSaved: (message: string, saved?: PlannerItem) => void;
+  close: () => void; onSaved: (message: string, saved?: PlannerItem, created?: boolean) => void;
 }) {
   const [baseline, setBaseline] = useState(item);
   const [draft, setDraft] = useState(() => initialDraft(item, date));
@@ -140,17 +140,20 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
     void action.run(async signal => {
       try {
         let saved: PlannerItem | undefined;
+        let created = false;
         if (deleting && baseline) await deletePlannerItem(kind, accountId, baseline, signal);
         else {
           const intent = baseline ? null : await pendingWrite(accountId, 'planner/' + kind, serialized, key);
           if (signal.aborted) return;
           if (intent) pending.current = { request: serialized, key: intent.key };
-          saved = await savePlannerItem(kind, accountId, fields, baseline, intent?.key ?? key, signal);
+          const result = await savePlannerItem(kind, accountId, fields, baseline, intent?.key ?? key, signal);
+          saved = result.item;
+          created = result.created;
           intent?.complete();
         }
         if (signal.aborted) return;
         if (saved && lead && anchor) return saveReminder(saved, reminderAt === null ? null : new Date(reminderAt).toISOString(), signal);
-        onSaved(deleting ? `${label}을 삭제했어요.` : `${label}을 저장했어요.`, saved);
+        onSaved(deleting ? `${label}을 삭제했어요.` : `${label}을 저장했어요.`, saved, created);
       } catch (error) {
         if (signal.aborted) return;
         if (baseline && error instanceof TeamApiError && error.code === 'VERSION_CONFLICT') {

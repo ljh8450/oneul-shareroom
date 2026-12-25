@@ -20,7 +20,6 @@ import { InboxBadge } from './features/notice/InboxBadge';
 import { ProfileSettings } from './features/account/ProfileSettings';
 import { FirstGuide } from './features/account/FirstGuide';
 import { SupportPage } from './features/support/SupportPage';
-import { OperationsPage } from './features/operations/OperationsPage';
 import { acceptInvite } from './features/team/teamApi';
 import { TeamApiError, teamErrorMessage } from './shared/api/http';
 import { clearInvite, clearTeamReturn, navigateTo, inboxPath, notificationsPath, operationsPath, personalReminderPath, profilePath, teamPath, workspaceLink } from './teamEntry';
@@ -31,7 +30,18 @@ import './features/meeting/meetings.css';
 import './features/notice/notices.css';
 import './features/support/support.css';
 
-const TodayPage = lazy(() => import('./features/today/TodayPage').then(module => ({ default: module.TodayPage })));
+// A tab may still reference an old hash after deployment. Keep navigation available
+// and never reload automatically while the user may have an unsaved draft.
+function PageUnavailable() {
+  return <section className="team-card">
+    <p role="alert">화면을 불러오지 못했어요. 연결을 확인하고 작성 중인 내용을 보관한 뒤 새로고침해 주세요.</p>
+    <button className="team-secondary" type="button" onClick={() => location.reload()}>새로고침</button>
+  </section>;
+}
+
+const unavailable = () => ({ default: PageUnavailable });
+const TodayPage = lazy(() => import('./features/today/TodayPage').then(m => ({ default: m.TodayPage })).catch(unavailable));
+const OperationsPage = lazy(() => import('./features/operations/OperationsPage').then(m => ({ default: m.OperationsPage })).catch(unavailable));
 
 const seoulDate = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
@@ -199,10 +209,10 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
               <FriendsPage accountId={account.id} verified={active} checkSession={checkSession}
                 friends={friends} takeFriends={takeFriends} />}
             {entry.kind === 'support' && <SupportPage accountId={account.id} active={active} checkSession={checkSession} />}
-            {entry.kind === 'operations' && <OperationsPage
+            {entry.kind === 'operations' && <Suspense fallback={<p role="status">운영 화면을 준비하고 있어요.</p>}><OperationsPage
               key={JSON.stringify([account.id, account.operator, account.aiUsage, account.incidentOperator, account.master])}
               accountId={account.id} active={active}
-              checkSession={checkSession} permitted={account.operator === true} incidentAccess={!!account.incidentOperator} master={!!account.master} aiUsage={!!account.aiUsage} />}
+              checkSession={checkSession} permitted={account.operator === true} incidentAccess={!!account.incidentOperator} master={!!account.master} aiUsage={!!account.aiUsage} /></Suspense>}
             {entry.kind === 'profile' && <ProfileSettings account={account} active={active} checkSession={checkSession}
               accountDeleted={accountDeleted} />}
             {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
