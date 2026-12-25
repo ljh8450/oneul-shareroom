@@ -3,6 +3,10 @@ def fixtures = new File(gradle.startParameter.initScripts.find { it.name == 'tra
 allprojects {
     plugins.withId('java') {
         sourceSets.test.java.srcDir(fixtures)
+        // Earlier comparison trees do not have the opt-in personal attachment API.
+        if (System.getenv('SR_PRIVATE_FILES') != 'true') {
+            sourceSets.test.java.exclude('PrivateFileTrafficTest.java')
+        }
         tasks.withType(Test).configureEach {
             outputs.upToDateWhen { false }
             maxParallelForks = 1

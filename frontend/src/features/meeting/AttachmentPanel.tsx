@@ -109,12 +109,12 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, ch
         catalog.reload();
       }}
       verified={verified} checkSession={checkSession} close={() => setEditing(null)} onStale={catalog.reload}
-      onSaved={file => {
+      onSaved={(file, existing) => {
         setEditing(null);
         catalog.reload();
         setNotice(editing.source
           ? file.name + ' v' + file.version + (file.scope === 'MEETING' ? '을 팀 파일에 저장했어요. 회차에서 사용할 버전을 선택할 수 있어요.' : '을 저장했어요.')
-          : '파일을 첨부했어요.');
+          : existing ? '내 파일에서 ' + file.name + ' v' + file.version + ' 버전을 확인했어요.' : '파일을 첨부했어요.');
       }} />}
     {choosing && context.kind === 'meeting' && <FilePicker teamId={context.teamId} meetingId={context.meetingId}
       accountId={accountId} verified={verified} checkSession={checkSession} selected={catalog.data?.items ?? []}
@@ -145,13 +145,15 @@ function UploadEditor({ source, meetingId, accountId, verified, checkSession, cl
   reuseTeam, selected, onLinked }: {
   source: FileAsset | null; meetingId: string | null; accountId: string; verified: boolean; checkSession: () => void;
   reuseTeam: string | null; selected: FileAsset[]; onLinked: () => void;
-  close: () => void; onSaved: (file: FileAsset) => void; onStale: () => void;
+  close: () => void; onSaved: (file: FileAsset, existing: boolean) => void; onStale: () => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [kind, setKind] = useState<FileKind>(source?.kind ?? 'ATTACHMENT');
   const [invalid, setInvalid] = useState('');
   const [stale, setStale] = useState('');
   const [linkAttempt, setLinkAttempt] = useState(false);
+  const [reusePrivate, setReusePrivate] = useState(false);
+  const privateUpload = !source && !meetingId;
   const action = useTeamAction(checkSession);
   const pending = useRef<string | null>(null);
   const kindId = useId();
@@ -167,15 +169,17 @@ function UploadEditor({ source, meetingId, accountId, verified, checkSession, cl
     }
     void action.run(async signal => {
       const target = source ? source.meetingId : meetingId;
-      const scope = JSON.stringify([target, source?.id, kind]);
+      const reuse = privateUpload && reusePrivate;
+      // Preserve the exact pre-existing retry scope unless this request opted in.
+      const scope = JSON.stringify([target, source?.id, kind, ...(reuse ? ['reusePrivate'] : [])]);
       const intent = await pendingWrite(accountId, 'files', scope, pending.current ?? crypto.randomUUID(), file);
       if (signal.aborted) return;
       const retry = intent.recovered || pending.current === intent.key;
       pending.current = intent.key;
       try {
-        const saved = await uploadFile(file, target, kind, source?.id ?? null, accountId, intent.key, signal);
+        const saved = await uploadFile(file, target, kind, source?.id ?? null, accountId, intent.key, signal, reuse);
         intent.complete();
-        if (!signal.aborted) onSaved(saved);
+        if (!signal.aborted) onSaved(saved.file, reuse && !saved.created);
       } catch (error) {
         if (!signal.aborted && hasErrorStatus(error, 409, 404)) {
           if (!source && retry && error instanceof TeamApiError && error.status === 404 && error.code === 'NOT_FOUND') {
@@ -197,6 +201,7 @@ function UploadEditor({ source, meetingId, accountId, verified, checkSession, cl
         <label htmlFor={kindId}>첨부 종류</label>
         <select id={kindId} value={kind} onChange={event => {
           setKind(event.target.value as FileKind);
+          setReusePrivate(false);
           setLinkAttempt(false);
           pending.current = null;
           action.setError(null);
@@ -209,12 +214,24 @@ function UploadEditor({ source, meetingId, accountId, verified, checkSession, cl
       <input autoFocus id={filename} type="file" accept={capture ? '.png,.jpg,.jpeg' : '.pdf,.png,.jpg,.jpeg,.txt,.md,.csv,.json,.webp'}
         required onChange={event => {
           setFile(event.target.files?.[0] ?? null);
+          setReusePrivate(false);
           setLinkAttempt(false);
           setInvalid('');
           pending.current = null;
           action.setError(null);
         }} />
       <p className="team-meta">{capture ? 'PNG 또는 JPEG' : 'PDF, PNG, JPEG, WebP 또는 UTF-8 TXT·MD·CSV·JSON'} · 최대 10 MiB</p>
+      {privateUpload && file && <>
+        <label className="meeting-check">
+          <input type="checkbox" checked={reusePrivate} disabled={!!stale} onChange={event => {
+            setReusePrivate(event.target.checked);
+            pending.current = null;
+            action.setError(null);
+          }} />
+          동일한 개인 파일이면 기존 버전 사용
+        </label>
+        <p className="team-meta">파일은 전송돼요. 이름·크기·형식·종류가 같은 최신 버전 최대 4개를 확인해 내용까지 같으면 기존 파일을 사용해요.</p>
+      </>}
       {!source && reuseTeam && meetingId && file && file.size > 0 && file.size <= maxBytes
         && file.type && (!capture || ['image/jpeg', 'image/png'].includes(file.type))
         && !stale && !action.error && <ReuseOptions

@@ -4,7 +4,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.PreparedRead;
@@ -61,6 +63,22 @@ public class FileVersionRepository {
                  AND NOT EXISTS (SELECT 1 FROM file_assets newer WHERE newer.root_id = f.root_id AND newer.version > f.version)
                  ORDER BY f.id LIMIT ?
                 """, FileVersionRepository::stored, teamId, after, after, limit + 1);
+    }
+
+    public Optional<UUID> matchingPrivateFile(UUID owner, AttachmentUpload request) {
+        // Bound detoasting to four current versions. Never return a digest or file data to the caller.
+        return jdbc.queryForList("""
+                WITH candidates AS MATERIALIZED (
+                    SELECT f.id, f.content, f.created_at FROM file_assets f
+                    WHERE f.owner_id = ? AND f.team_id IS NULL AND f.meeting_id IS NULL
+                      AND f.revoked_at IS NULL AND f.kind = ? AND f.name = ? AND f.content_type = ? AND f.size = ?
+                      AND NOT EXISTS (SELECT 1 FROM file_assets n WHERE n.root_id = f.root_id AND n.version > f.version)
+                    ORDER BY f.created_at DESC, f.id DESC LIMIT 4
+                )
+                SELECT id FROM candidates WHERE sha256(content) = ?
+                ORDER BY created_at DESC, id DESC LIMIT 1
+                """, UUID.class, owner, request.kind().name(), request.name(), request.contentType(),
+                request.bytes().length, HexFormat.of().parseHex(request.checksum())).stream().findFirst();
     }
 
     public boolean hasSuccessor(UUID id) {

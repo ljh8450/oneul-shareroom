@@ -80,27 +80,42 @@ def integrity(store, bundle, ledger, pin=None):
     return 'ok'
 
 
-def tick(config, action):
-    require(action in ('init', 'run', 'status'), 'action')
+def load_config(config):
     config = archive.external(config)
     if os.name == 'nt':
         archive.windows_private(config.parent, config)
     else:
         archive.private(config)
-    cfg = json.loads(config.read_text(encoding='utf8'))
+    raw = config.read_bytes()
+    cfg = json.loads(raw.decode('utf8'))
     root, full, ledger = dirs = [archive.external(Path(cfg[key])) for key in
                                 ('state_dir', 'full_store', 'ledger_store')]
     for path in dirs:
         archive.private(path)
         require(path.is_dir() and not config.is_relative_to(path), 'location')
         require(sum(path.is_relative_to(other) for other in dirs) == 1, 'nested')
+    return config, raw, cfg, dirs
+
+
+def jobs_for(cfg, full, ledger):
+    minutes = positive(cfg.get('ledger_minutes', 5))
+    require(minutes >= 5 and 1440 % minutes == 0, 'interval')
+    return {'ledger': (ledger, minutes * 60, positive(cfg['ledger_max_bytes'])),
+            'full': (full, 86400, positive(cfg['full_max_bytes']))}
+
+
+def reservation(name, limit, ledger_floor):
+    return max(2 * limit, ledger_floor) if name == 'ledger' else 2 * limit
+
+
+def tick(config, action):
+    require(action in ('init', 'run', 'status'), 'action')
+    config, raw, cfg, (root, full, ledger) = load_config(config)
     recipient = Path(cfg['recipient_file'])
     if action == 'init':
         for store in (full, ledger):
             archive.keyfile(recipient, store)
             archive.source_env(store)
-    minutes = positive(cfg.get('ledger_minutes', 5))
-    require(minutes >= 5 and 1440 % minutes == 0, 'interval')
     budget = positive(cfg['allocated_bytes'])
     ledger_floor = positive(cfg.get('ledger_reserve_bytes', 1))
     segmented = 'segments' in cfg
@@ -108,9 +123,10 @@ def tick(config, action):
         import daily_segments
         daily_segments.seed_check(full, cfg['segments'])
         require(1024 * 1024 <= positive(cfg['full_max_bytes']) <= daily_segments.MAX_TOTAL, 'limit')
-    jobs = {'ledger': (ledger, minutes * 60, positive(cfg['ledger_max_bytes'])),
-            'full': (full, 86400, positive(cfg['full_max_bytes']))}
+    jobs = jobs_for(cfg, full, ledger)
     with archive.publishing(root):
+        # An activation may have won the lock after this process read the old settings.
+        require(config.read_bytes() == raw, 'config-changed')
         path = root / 'schedule-state.json'
         require(not path.is_symlink(), 'state')
         if action == 'init':
@@ -156,7 +172,7 @@ def tick(config, action):
                     continue
                 # Record intent and retain the entire reservation even after an ambiguous failure.
                 record.update(attempt=now, result='budget')
-                charge = max(2 * limit, ledger_floor) if name == 'ledger' else 2 * limit
+                charge = reservation(name, limit, ledger_floor)
                 if charge <= budget - state['reserved']:
                     state['reserved'] += charge
                     record['result'] = 'unknown'

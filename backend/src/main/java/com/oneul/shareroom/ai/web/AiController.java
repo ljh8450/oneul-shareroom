@@ -55,8 +55,9 @@ class AiController {
     Object start(
             @AuthenticationPrincipal AccountOidcUser user,
             @RequestHeader("Idempotency-Key") UUID key,
+            @RequestParam MultiValueMap<String, String> parameters,
             @RequestBody JsonNode body) {
-        return jobs.start(accountId(user), key, AiInput.parse(body));
+        return jobs.start(accountId(user), key, AiInput.parse(body), omitMedia(parameters));
     }
 
     @GetMapping("/api/ai/jobs/{id}/current")
@@ -65,8 +66,16 @@ class AiController {
     }
 
     @GetMapping("/api/ai/jobs/{id}")
-    Object get(@AuthenticationPrincipal AccountOidcUser user, @PathVariable UUID id) {
-        return jobs.get(accountId(user), id);
+    Object get(@AuthenticationPrincipal AccountOidcUser user, @PathVariable UUID id,
+            @RequestParam MultiValueMap<String, String> parameters) {
+        return jobs.get(accountId(user), id, omitMedia(parameters));
+    }
+
+    private static boolean omitMedia(MultiValueMap<String, String> parameters) {
+        var values = parameters.get("omitMedia");
+        if (values == null) return false;
+        if (!values.equals(List.of("1"))) throw new ApiFailure(ApiFailure.Reason.VALIDATION_FAILED);
+        return true;
     }
 
     @GetMapping("/api/ai/jobs/{id}/status")
@@ -80,8 +89,9 @@ class AiController {
             @AuthenticationPrincipal AccountOidcUser user,
             @PathVariable UUID id,
             @RequestHeader(value = "Idempotency-Key", required = false) UUID key,
+            @RequestParam MultiValueMap<String, String> parameters,
             @RequestBody JsonNode body) {
-        return jobs.retry(accountId(user), id, body, key == null ? UUID.randomUUID() : key);
+        return jobs.retry(accountId(user), id, body, key == null ? UUID.randomUUID() : key, omitMedia(parameters));
     }
 
     @DeleteMapping("/api/ai/jobs/{id}/result")

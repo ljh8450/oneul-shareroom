@@ -8,6 +8,8 @@ Deno.serve(async (req) => {
     const stamp = await authenticate(req, Deno.env.get("ONEUL_CLOUD_TICK"));
     if (stamp === null) return new Response(null, { status: 401 });
     const cfg = JSON.parse(Deno.env.get("ONEUL_CLOUD_CONFIG") || "{}");
+    // Enable the compatible reader independently of credentials, alert URLs and the signing key.
+    if (Deno.env.get("ONEUL_CLOUD_SEGMENTS") === "true") cfg.segments = true;
     if (Deno.env.get("SUPABASE_URL") !== "https://" + cfg.b + ".supabase.co") {
       return new Response(null, { status: 503 });
     }

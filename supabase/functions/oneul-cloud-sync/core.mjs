@@ -1,5 +1,6 @@
 // Single-snapshot, authenticated V48 restore images. Never forward PG errors or row text.
 import { sequences, tables } from "./layout.mjs";
+import { filePatch, fileTables } from "./file-bodies.mjs";
 import {
   maxEncrypted,
   maxPlain,
@@ -476,6 +477,7 @@ function rebuild(meta, name, added, slices, total) {
 
 async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
   const segments = keys.segments === true;
+  const files = segments && packRows && keys.fileBodies === true;
   return src.begin("isolation level repeatable read read only", async (tx) => {
     await Promise.all(settings.map((q) => tx.unsafe(q)));
     const [s] = await tx.unsafe(scan, [state.root]);
@@ -519,14 +521,16 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
       );
     }
     insist(
-      !old || (old.v === 2 && !old.rows && !old.segments) ||
-        (old.v === 3 && old.rows && !old.segments) ||
-        (segments && old.v === 4 && old.segments),
+      !old || (old.v === 2 && !old.rows && !old.segments && !old.files) ||
+        (old.v === 3 && old.rows && !old.segments && !old.files) ||
+        (segments && old.v === 4 && old.segments && !old.files) ||
+        (files && old.v === 5 && old.segments && old.files),
       "integrity",
     );
     meta.v = old?.v ?? 2;
     if (old?.rows) meta.rows = old.rows;
     if (old?.segments) meta.segments = old.segments;
+    if (old?.files) meta.files = old.files;
     meta.root = s.root;
     meta.sizes = old?.sizes || {};
     meta.parts = old?.parts || {};
@@ -623,6 +627,41 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
         patches,
         helpers,
       }, table);
+    }
+    // Promote only on a changed file table, after V4 has been established.
+    // Unconverted tables, including existing V3 packs, retain their formats.
+    if (files && meta.segments) {
+      // A simultaneous AI job must not increase the allowance for files.
+      const fileCap = state.counter ? 262144 : cap;
+      let fileBytes = 0;
+      const fileCosts = {
+        add: costs.add,
+        plan(n, frames) {
+          insist(fileBytes + n <= fileCap, "transfer");
+          costs.plan(n, frames);
+        },
+        copy(n) {
+          fileBytes += n;
+          insist(fileBytes <= fileCap, "transfer");
+          costs.copy(n);
+        },
+      };
+      for (const name of fileTables) {
+        const i = chunksToCopy.findIndex((chunk) => chunk.name === name);
+        if (i < 0) continue;
+        const handled = await filePatch({
+          tx,
+          dest,
+          meta,
+          aes,
+          started,
+          costs: fileCosts,
+          changes,
+          patches,
+          helpers,
+        }, name);
+        if (handled) chunksToCopy.splice(i, 1);
+      }
     }
     if (chunksToCopy.length) {
       const estimate = chunksToCopy.map(({ table, filter }, i) =>
@@ -724,13 +763,13 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
     }
     const { transferred, overhead: charged } = costs.finish();
     if (meta.segments) {
-      meta.v = 4;
+      meta.v = meta.files ? 5 : 4;
       if (meta.rows && !Object.keys(meta.rows).length) delete meta.rows;
     }
     insist(
-      sum(meta.sizes) <= (meta.v === 4 ? maxPlain : limit) &&
+      sum(meta.sizes) <= (meta.segments ? maxPlain : limit) &&
         Object.keys(meta.sizes).length >= 180 &&
-        Object.keys(meta.sizes).length <= 180 + (meta.v === 4 ? maxSlots : 0),
+        Object.keys(meta.sizes).length <= 180 + (meta.segments ? maxSlots : 0),
       "size",
     );
     async function finish(writer) {

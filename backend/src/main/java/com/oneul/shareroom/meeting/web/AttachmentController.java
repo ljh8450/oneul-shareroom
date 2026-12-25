@@ -49,8 +49,9 @@ class AttachmentController {
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     ResponseEntity<AttachmentUpload.Info> upload(@AuthenticationPrincipal AccountOidcUser user,
             @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file, @RequestParam String scope,
-            @RequestParam(required = false) String meetingId, @RequestParam String kind) {
-        return saved(files.upload(accountId(user), parseUuid(key), input(file, scope, meetingId, kind)));
+            @RequestParam(required = false) String meetingId, @RequestParam String kind,
+            @RequestParam(defaultValue = "false") boolean reusePrivate) {
+        return saved(files.upload(accountId(user), parseUuid(key), input(file, scope, meetingId, kind), reusePrivate));
     }
 
     @PostMapping(path = "/{fileId}/versions", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

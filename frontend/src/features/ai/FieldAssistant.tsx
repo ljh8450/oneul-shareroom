@@ -129,7 +129,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
         // A completed review usually needs just one authorized read. A job
         // retried in another tab can still be in progress.
         if (reopen) {
-          const latest = await getJob(id,signal);
+          const latest = await getJob(id,signal,accountId);
           if (latest.status !== 'PENDING' && latest.status !== 'RUNNING') return latest;
         }
         const created = id ? null : retryId ? await send<Job>(jobsPath+'/'+retryId+'/retry','POST',signal,{})
@@ -146,7 +146,7 @@ export function FieldReview({ field, accountId, close, chat = false }: {
           if (document.hidden) continue;
           status = (await getJobStatus(id,signal)).status;
         }
-        return created && status === created.status ? created : await getJob(id,signal);
+        return created && status === created.status ? created : await getJob(id,signal,accountId);
       });
       if (request.signal.aborted) return;
       setPendingId('');

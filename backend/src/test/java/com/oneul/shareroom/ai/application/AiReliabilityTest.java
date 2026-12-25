@@ -436,6 +436,33 @@ class AiReliabilityTest {
     }
 
     @Test
+    void compactSketchOmitsOnlyMediaAndRechecksTheOriginalOnEveryRead() {
+        var attachment = asset("text/plain", new byte[]{65});
+        var body = refs(List.of(attachment)).put("text", "합성 필기")
+                .put("image", "data:image/png;base64,AQID").put("photo", "data:image/jpeg;base64,BAUG")
+                .put("ink", "[]");
+        var command = new AiJobRequest(AiJobRequest.Kind.INK_OR_SKETCH, null, null, body);
+        var key = UUID.randomUUID();
+        var compact = jobs.start(owner, key, command, true);
+        var full = jobs.start(owner, key, command);
+        assertThat(compact.id()).isEqualTo(full.id());
+        var expected = (ObjectNode) full.input().deepCopy();
+        for (String field : List.of("image", "photo", "ink")) {
+            assertThat(expected.get(field)).isEqualTo(body.get(field));
+            expected.remove(field);
+        }
+        assertThat(compact.input()).isEqualTo(expected);
+        assertThat(jobs.get(owner, compact.id(), true)).isEqualTo(compact);
+        assertThatThrownBy(() -> jobs.get(UUID.randomUUID(), compact.id(), true)).isInstanceOf(ApiFailure.class);
+        db.update("UPDATE file_assets SET revoked_at=now() WHERE id=?", attachment);
+        for (boolean omit : List.of(false, true)) {
+            assertThatThrownBy(() -> jobs.get(owner, compact.id(), omit)).isInstanceOf(ApiFailure.class);
+            assertThatThrownBy(() -> jobs.start(owner, key, command, omit)).isInstanceOf(ApiFailure.class);
+        }
+        assertThat(usage.report(null).total()).isZero();
+    }
+
+    @Test
     void assetCountAndSizeBoundariesAreIndependent() {
         var ids=new ArrayList<UUID>();
         for(int n=0;n<13;n++) ids.add(asset("text/plain",new byte[]{65}));
@@ -686,6 +713,8 @@ class AiReliabilityTest {
         assertThat(jobs.finish(work,json.createObjectNode(),null)).isNull();
         assertThat(jobs.status(owner,job.id())).isEqualTo(new AiJobs.Status("CANCELED",true));
         assertThat(jobs.get(owner,job.id()).result().isNull()).isTrue();
+        assertThat(jobs.get(owner,job.id()).input().isNull()).isTrue();
+        assertThat(jobs.get(owner,job.id(),true).input().isNull()).isTrue();
         assertThat(usage.report(null).total()).isOne();
     }
 }

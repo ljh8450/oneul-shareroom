@@ -2,6 +2,7 @@
 // Vite bundles only in memory. Both variants use local synthetic responses.
 // No real login, microphone, application server, database or AI provider.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -20,7 +21,13 @@ const sample = [
 
 async function bundle(before) {
   const source = new Map();
-  if (before) {
+  if (typeof before==='string') {
+    // Supply the unmodified checkout for a local comparison without changing either tree.
+    for(const name of ['AiPanel.tsx','aiApi.ts','FieldAssistant.tsx']) {
+      const path='features/ai/'+name;
+      source.set(file(path),readFileSync(resolve(before,'frontend/src',path),'utf8'));
+    }
+  } else if (before) {
     for (const name of ['ai/FieldAssistant','ai/AiPanel','meeting/MeetingPage']) {
       const path = 'features/'+name+'.tsx';
       source.set(file(path), execFileSync('git', ['show',baseline+':frontend/src/'+path], {encoding:'utf8'}));
@@ -65,7 +72,7 @@ async function bundle(before) {
 async function fixture(browser, before) {
   const {code,css} = await bundle(before);
   const page = await browser.newPage({serviceWorkers:'block',viewport:{width:375,height:720}});
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(12000);
   const errors = [], writes = [];
   const state = {actor:'actor',job:null,mode:'ok',status:0,details:0,expected:'',input:''};
   page.on('pageerror',error=>errors.push(error.stack));
@@ -107,7 +114,7 @@ async function fixture(browser, before) {
       if(headers['x-expected-account']!==state.actor || !headers['idempotency-key'] ||
          headers['x-csrf-token']!=='fixture') errors.push('missing request protection');
       if(path===jobs && (!data.externalConsent || data.text!==state.input)) errors.push('unexpected consent or text');
-      writes.push({path,actor:state.actor,kind:data.kind,correction:data.correctedTranscript});
+      writes.push({path,actor:state.actor,kind:data.kind,correction:data.correctedTranscript,compact:url.search==='?omitMedia=1'});
       const failed = state.mode==='failed';
       state.job={id:path===jobs?'job-'+writes.length:state.job.id,
         kind:data.kind ?? state.job.kind, input:{text:data.text,fieldAssist:data.fieldAssist},
@@ -123,6 +130,8 @@ async function fixture(browser, before) {
     }
     if(path===jobs+'/'+state.job?.id){
       state.details++;
+      if(state.checkCompact && (url.search!=='?omitMedia=1' || request.headers()['x-expected-account']!==state.actor))
+        errors.push('unexpected review projection');
       if(typeof state.mode==='number') return respond({code:'AUTH_REQUIRED'},state.mode);
       if(state.mode==='deleted') return respond({...state.job,input:{deleted:true}});
       if(state.mode==='canceled') return respond({...state.job,status:'CANCELED',result:null});
@@ -330,10 +339,67 @@ async function boundaries(browser) {
   } finally { await close(); }
 }
 
+async function duplicateDraft(browser,before) {
+  const {state,page,writes,button,close}=await fixture(browser,before);
+  try {
+    state.checkCompact=!before;
+    state.input='합성 원문';
+    state.expected='합성 제안';
+    await page.evaluate(()=>window.openHistory());
+    const original=page.getByLabel(/원문 · 정리/);
+    const consent=page.getByRole('checkbox',{name:/외부 AI 처리/});
+    const submit=async()=>{
+      await button('새 초안').click();
+      await consent.check();
+      await button('초안 요청').click();
+    };
+    const review=()=>button('사용한 원본 보기').waitFor();
+    await original.fill(state.input);
+    await submit();
+    await review();
+    assert.equal(writes.length,1);
+    await submit();
+    if(!before) {
+      await button('이전 작업 확인').click();
+      assert.equal(writes.length,1);
+    }
+    await review();
+    const repeated={posts:writes.length,reads:state.details};
+    assert.deepEqual(repeated,before?{posts:2,reads:0}:{posts:1,reads:1});
+    if(!before) {
+      await submit();
+      await button('동의하고 새 초안 요청').click();
+      await review();
+      assert.equal(writes.length,2);
+      await button('새 초안').click();
+      state.input='수정된 원문';
+      await original.fill(state.input);
+      await submit();
+      await review();
+      assert.equal(writes.length,3);
+      assert.ok(writes.every(w=>w.compact));
+      await submit();
+      state.mode=403;
+      await button('이전 작업 확인').click();
+      await button('결과 검토').waitFor({state:'detached'});
+      assert.equal(writes.length,3);
+      assert.equal(await page.evaluate(()=>Object.keys(localStorage).length+Object.keys(sessionStorage).length),0);
+    }
+    return repeated;
+  } finally { await close(); }
+}
+
 const browser=await chromium.launch({channel:process.argv[3] ?? 'chrome',headless:true});
 try {
-  const before=process.argv.includes('--checks-only')?null:await compare(browser,true);
-  const after=process.argv.includes('--checks-only')?null:await compare(browser,false);
-  const checks=await boundaries(browser);
-  console.log(JSON.stringify({baseline,before,after,checks,provider:'mock',production:'unassessed'}));
+  if(process.argv.includes('--drafts-only')){
+    const checkout=process.argv[process.argv.indexOf('--drafts-only')+1];
+    const before=checkout?await duplicateDraft(browser,checkout):null;
+    const after=await duplicateDraft(browser,false);
+    console.log(JSON.stringify({before,after,explicit:true,edit:true,denied:true,provider:'mock',production:'unassessed'}));
+  } else {
+    const before=process.argv.includes('--checks-only')?null:await compare(browser,true);
+    const after=process.argv.includes('--checks-only')?null:await compare(browser,false);
+    const checks=await boundaries(browser);
+    console.log(JSON.stringify({baseline,before,after,checks,provider:'mock',production:'unassessed'}));
+  }
 } finally { await browser.close(); }

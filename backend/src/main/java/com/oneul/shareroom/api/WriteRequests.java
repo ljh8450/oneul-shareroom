@@ -53,11 +53,22 @@ public class WriteRequests {
         if (claimed == 1) return Optional.empty();
 
         // At READ COMMITTED, the next statement sees the committed conflicting claim.
-        var previous = jdbc.queryForObject("""
+        return Optional.of(previous(actor, operation, key, hash).orElseThrow());
+    }
+
+    // Reusing a resource requires knowing its id before claiming the write. The caller holds the owner lock.
+    public Optional<UUID> previousSingle(UUID actor, String operation, UUID key, String request) {
+        return previous(actor, operation, key, sha256(request)).map(List::getFirst);
+    }
+
+    private Optional<List<UUID>> previous(UUID actor, String operation, UUID key, byte[] hash) {
+        var matches = jdbc.query("""
                 SELECT request_hash, result_resource_ids
                 FROM write_requests WHERE actor_id = ? AND operation = ? AND request_key = ?
                 """, (row, index) -> new StoredResult(row.getBytes("request_hash"),
                 row.getString("result_resource_ids")), actor, operation, key);
+        if (matches.isEmpty()) return Optional.empty();
+        var previous = matches.getFirst();
         if (!MessageDigest.isEqual(previous.hash(), hash)) {
             throw new ApiFailure(IDEMPOTENCY_KEY_REUSED);
         }

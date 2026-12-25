@@ -74,12 +74,15 @@ export const revokeFile = (id: string, actor: string, signal: AbortSignal) =>
 export const selectFile = (teamId: string, meetingId: string, id: string, actor: string, signal: AbortSignal) =>
   write(meetingCatalog(teamId, meetingId) + '/files/' + encodeURIComponent(id), actor, signal, { method: 'PUT' });
 
-export function uploadFile(file: File, meetingId: string | null, kind: FileKind, sourceId: string | null,
-    actor: string, key: string, signal: AbortSignal) {
+export async function uploadFile(file: File, meetingId: string | null, kind: FileKind, sourceId: string | null,
+    actor: string, key: string, signal: AbortSignal, reusePrivate = false) {
   const body = new FormData();
   body.set('file', file);
   body.set('scope', meetingId ? 'MEETING' : 'PRIVATE');
   if (meetingId) body.set('meetingId', meetingId);
   body.set('kind', kind);
-  return post<FileAsset>(sourceId ? filePath(sourceId) + '/versions' : '/api/files', actor, signal, body, key);
+  const path = sourceId ? filePath(sourceId) + '/versions'
+    : reusePrivate && !meetingId ? '/api/files?reusePrivate=true' : '/api/files';
+  const response = await write(path, actor, signal, { method: 'POST', body, headers: { 'Idempotency-Key': key } });
+  return { file: await response.json() as FileAsset, created: response.status === 201 };
 }
