@@ -193,13 +193,30 @@ paths:
       tags: ["계정"]
       summary: "현재 계정 조회"
       operationId: getMe
+      parameters:
+        - name: X-Include-Today
+          in: header
+          required: false
+          description: "1이면 현재 계정과 서울 기준 오늘의 첫 일정 목록을 함께 반환한다. 생략하면 계정만 반환한다."
+          schema: { type: string, enum: ["1"] }
       responses:
         "200":
-          description: "현재 계정"
+          description: "일반 조회는 Me, X-Include-Today가 1인 조회는 TodayEntry를 반환한다."
+          headers:
+            Vary:
+              required: true
+              description: "X-Include-Today를 포함한다."
+              schema: { type: string }
+            X-Today-Panels:
+              required: false
+              description: "TodayEntry를 반환할 때만 1로 설정한다. 이 헤더가 없는 서버에서는 기존 개별 조회를 사용한다."
+              schema: { type: string, enum: ["1"] }
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Me"
+                oneOf:
+                  - $ref: "#/components/schemas/Me"
+                  - $ref: "#/components/schemas/TodayEntry"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "500":
@@ -798,12 +815,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [viewer, notices, interactions]
-                properties:
-                  viewer: {type: string, format: uuid}
-                  notices: {type: integer, format: int64, minimum: 0}
-                  interactions: {type: integer, format: int64, minimum: 0}
+                $ref: "#/components/schemas/InboxUnreadCount"
         "401": { $ref: "#/components/responses/Unauthenticated" }
   /api/interactions:
     get:
@@ -1773,6 +1785,45 @@ paths:
       x-priority: "상"
       x-feature-ids: [TODAY-01, UX-01]
       x-design-status: "파일럿 계약"
+  /api/today/panels:
+    get:
+      tags: ["오늘"]
+      operationId: getTodayPanels
+      summary: "오늘 첫 화면의 보조 정보 8종 조회"
+      description: "계정과 첫 일정을 받은 뒤 X-Today-Panels 응답 헤더가 1이면 해당 계정과 날짜로 요청한다. 한 시점의 데이터로 각 목록의 순서와 페이지 경계를 유지한다. 기본 루틴 생성과 이후 개별 갱신은 기존 API를 사용한다."
+      parameters:
+        - name: date
+          in: query
+          required: true
+          description: "서울 기준 날짜를 YYYY-MM-DD 형식으로 한 번 지정한다. 연도는 0001부터 9999까지다."
+          schema: { type: string, format: date, pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' }
+        - name: X-Expected-Account
+          in: header
+          required: true
+          description: "화면을 연 계정의 UUID를 한 번 보낸다. 조회 대상은 인증된 세션에서 결정한다."
+          schema: { type: string, format: uuid }
+      x-access: "본인 또는 현재 세션"
+      responses:
+        "200":
+          description: "현재 계정이 열 수 있는 보조 정보. 응답에는 private, no-store가 적용된다."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TodayPanels"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+          description: "날짜 누락·중복 또는 유효하지 않은 날짜는 VALIDATION_FAILED로 거절한다."
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+          description: "세션 누락·만료 또는 X-Expected-Account와 세션 계정의 불일치는 AUTH_REQUIRED로 거절한다."
+        "403":
+          $ref: "#/components/responses/Forbidden"
+          description: "인증된 요청에서 X-Expected-Account 헤더가 없거나 중복되면 FORBIDDEN으로 거절한다."
+        "500":
+          $ref: "#/components/responses/ServerError"
+      x-priority: "상"
+      x-feature-ids: [TODAY-01, UX-01]
+      x-design-status: "구현 계약"
   /api/today/tasks/{taskId}:
     get:
       tags: ["오늘"]
@@ -7059,7 +7110,8 @@ paths:
           description: "날짜별 루틴·회고 수정 후보"
           content:
             application/json:
-              schema: {type: array, items: {type: object, required: [id, title, resource], properties: {id: {type: string, format: uuid}, title: {type: string}, resource: {enum: [ROUTINE, REFLECTION]}}}}
+              schema:
+                $ref: "#/components/schemas/AiPlannerTargets"
   /api/ai/jobs:
     get:
       tags: ["AI와 입력 원본"]
@@ -7073,7 +7125,8 @@ paths:
           description: "개인 또는 회차의 내 작업"
           content:
             application/json:
-              schema: {type: array, items: {type: object, required: [id, kind, status, createdAt], properties: {id: {type: string, format: uuid}, kind: {type: string}, status: {type: string}, createdAt: {type: string, format: date-time}}}}
+              schema:
+                $ref: "#/components/schemas/AiJobList"
     post:
       tags: ["AI와 입력 원본"]
       summary: "원문 기반 초안·전사·정리 작업 요청"
@@ -9076,6 +9129,74 @@ components:
       anyOf:
         - required: [isCompleted]
         - required: [memo]
+    TodayEntry:
+      type: object
+      additionalProperties: false
+      required: [account, viewer, day]
+      properties:
+        account:
+          $ref: "#/components/schemas/Me"
+        viewer:
+          type: string
+          format: uuid
+          description: "account.id와 같은 계정 ID"
+        day:
+          $ref: "#/components/schemas/Today"
+          description: "account.today의 일정과 날짜 미정 할 일 첫 20개 및 다음 커서"
+    TodayPanels:
+      type: object
+      additionalProperties: false
+      required: [viewer, date, badge, stages, routine, reflection, week, targets, jobs, files]
+      properties:
+        viewer:
+          type: string
+          format: uuid
+          description: "현재 계정 ID로 badge.viewer와 같다."
+        date: { type: string, format: date }
+        badge:
+          $ref: "#/components/schemas/InboxUnreadCount"
+        stages:
+          $ref: "#/components/schemas/LiveStages"
+        routine:
+          $ref: "#/components/schemas/RoutineDayWithTemplates"
+        reflection:
+          $ref: "#/components/schemas/ReflectionCandidates"
+        week:
+          $ref: "#/components/schemas/PlannerWeek"
+        targets:
+          $ref: "#/components/schemas/AiPlannerTargets"
+        jobs:
+          $ref: "#/components/schemas/AiJobList"
+          description: "개인 AI 작업 목록"
+        files:
+          $ref: "#/components/schemas/FileCatalog"
+          description: "개인 첨부 첫 20개와 다음 커서"
+    InboxUnreadCount:
+      type: object
+      required: [viewer, notices, interactions]
+      properties:
+        viewer: { type: string, format: uuid }
+        notices: { type: integer, format: int64, minimum: 0 }
+        interactions: { type: integer, format: int64, minimum: 0 }
+    AiPlannerTargets:
+      type: array
+      items:
+        type: object
+        required: [id, title, resource]
+        properties:
+          id: { type: string, format: uuid }
+          title: { type: string }
+          resource: { type: string, enum: [ROUTINE, REFLECTION] }
+    AiJobList:
+      type: array
+      items:
+        type: object
+        required: [id, kind, status, createdAt]
+        properties:
+          id: { type: string, format: uuid }
+          kind: { type: string }
+          status: { type: string }
+          createdAt: { type: string, format: date-time }
     TodayMeeting:
       type: object
       additionalProperties: false

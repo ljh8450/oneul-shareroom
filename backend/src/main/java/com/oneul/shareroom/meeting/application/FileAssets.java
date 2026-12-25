@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
+import com.oneul.shareroom.api.PreparedRead;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.FileBodyCache;
 import com.oneul.shareroom.api.FileDelivery;
@@ -56,6 +57,11 @@ public class FileAssets {
         meetings.findMeeting(teamId, meetingId);
         var rows = repository.meetingFiles(teamId, meetingId, after, limit);
         return page(rows.stream().map(row -> row.info(actor, leader)).toList(), limit);
+    }
+
+    public PreparedRead<CatalogPage<Info>> firstPrivateRead(UUID actor, int limit) {
+        return repository.privateRead(actor, null, limit)
+                .map(rows -> page(rows.stream().map(row -> row.info(actor, false)).toList(), limit));
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)

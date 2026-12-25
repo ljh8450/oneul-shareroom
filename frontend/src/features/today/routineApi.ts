@@ -1,5 +1,6 @@
 import { readTeamJson, write } from '../../shared/api/http';
 import type { PersonalTask } from './todayApi';
+import type { Reader } from './openingPanels';
 
 export type RoutineItem = {
   id: string | null; title: string; repeat: 'DAILY' | 'WEEKDAYS'; startsLocalTime: string | null; quantity: string | null;
@@ -27,9 +28,10 @@ async function save<T>(path: string, method: string, body: unknown, owner: strin
 const getTemplates = (signal: AbortSignal, owner: string) =>
   readTeamJson<{ items: RoutineTemplate[] }>(planner + '/routine-templates', signal, owner);
 
-export async function getRoutineWithTemplates(date: string, owner: string, signal: AbortSignal) {
-  const response = await readTeamJson<RoutineDay & { templates?: RoutineTemplate[] }>(
+export async function getRoutineWithTemplates(date: string, owner: string, signal: AbortSignal, panel?: Reader) {
+  const read = () => readTeamJson<RoutineDay & { templates?: RoutineTemplate[] }>(
     days(date) + '/routine?includeTemplates=1', signal, owner);
+  const response = await (panel ? panel('routine', signal, read, date, owner) : read());
   if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
   if (response.date !== date || !Array.isArray(response.entries)) throw new Error('Invalid routine day');
   // Only a successful older day response omits this field. An empty array is

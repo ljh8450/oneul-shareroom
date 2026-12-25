@@ -1,3 +1,4 @@
+import { useOpeningPanels } from './openingPanels';
 import { useCallback, useRef, useState } from 'react';
 import { DayTime } from '../../shared/ui/SeoulDate';
 import { getReflection, saveReflection } from './routineApi';
@@ -14,7 +15,9 @@ export function ReflectionPanel({ schedule, date, editable, accountId, checkSess
   schedule: {id: string; title: string; startsAt: string; origin: string}[];
   date: string; editable: boolean; accountId: string; checkSession: () => void; reloadToday: () => void; dataRevision: number;
 }) {
-  const read = useCallback((signal: AbortSignal) => getReflection(date, signal), [date]);
+  const panel = useOpeningPanels();
+  const read = useCallback((signal: AbortSignal) => panel('reflection', signal, () => getReflection(date, signal), date, accountId),
+    [date, accountId, panel]);
   const [focus, setFocus] = useState<string[] | null>(null);
   const query = useTeamQuery(read, true, checkSession, true, dataRevision);
   const action = useTeamAction(checkSession);

@@ -1,3 +1,4 @@
+import { useOpeningPanels } from './openingPanels';
 import { useCallback, useState } from 'react';
 import { useTeamQuery } from '../../shared/api/useTeamRequests';
 import { getWeek } from './routineApi';
@@ -14,7 +15,8 @@ export function WeeklyStats({ date, checkSession, revision }: {
   const [week, setWeek] = useState(date);
   const previous = offsetWeek(week, -1);
   const next = offsetWeek(week, 1);
-  const read = useCallback((signal: AbortSignal) => getWeek(week, signal), [week]);
+  const panel = useOpeningPanels();
+  const read = useCallback((signal: AbortSignal) => panel('week', signal, () => getWeek(week, signal), week), [week, panel]);
   const query = useTeamQuery(read, true, checkSession, false, revision);
   const days = query.result.kind === 'ready' ? query.result.data.days : [];
   const firstDate = days[0]?.date;

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.oneul.shareroom.api.PreparedRead;
 import com.oneul.shareroom.account.application.AccountService.VerifiedToday;
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
@@ -65,6 +66,10 @@ public class TodayService {
 
     public PlannerDay day(UUID ownerId, LocalDate date, boolean pagedUnplanned) {
         return readDay(ownerId, date, false, pagedUnplanned);
+    }
+
+    PreparedRead<List<PersonalTask>> openRead(UUID owner, LocalDate date) {
+        return repository.openRead(owner, date);
     }
 
     List<PersonalTask> openPlannedTasks(UUID ownerId, LocalDate date) {

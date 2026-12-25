@@ -38,7 +38,7 @@ export function clearWriteToken() {
 }
 
 export async function readAccount(signal: AbortSignal,
-    receiveDay?: (account: Account, day: unknown) => void): Promise<Account | null> {
+    receiveDay?: (account: Account, day: unknown, panels: boolean) => void): Promise<Account | null> {
   const response = await sessionRequest('/api/me', signal,
     receiveDay ? { headers: { 'X-Include-Today': '1' } } : undefined);
   if (response.status === 401) { clearWriteToken(); return null; }
@@ -56,7 +56,7 @@ export async function readAccount(signal: AbortSignal,
   if (binding && account.id !== binding.viewer) clearWriteToken();
   if (combined) {
     if (!account.id || result.viewer !== account.id) throw new Error('Incorrect account in today entry.');
-    receiveDay!(account, result.day);
+    receiveDay!(account, result.day, response.headers.get('X-Today-Panels') === '1');
   }
   return account;
 }

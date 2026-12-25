@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.oneul.shareroom.api.PreparedRead;
 import com.oneul.shareroom.account.application.AccountService.Profile;
 import com.oneul.shareroom.account.infrastructure.SessionProfiles;
 import com.oneul.shareroom.api.ApiFailure;
@@ -26,6 +27,7 @@ import com.oneul.shareroom.today.domain.PlannerDay.TaskState;
 import com.oneul.shareroom.today.domain.PlannerDay.TodayMeeting;
 import com.oneul.shareroom.today.domain.PlannerDay.UnplannedPage;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterUtils;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -156,7 +158,18 @@ public class PlannerRepository {
     }
 
     public List<PersonalTask> openPlannedTasks(UUID ownerId, LocalDate date) {
-        return datedQuery(OPEN_PLANNED_TASKS, ownerId, date, false).query(PlannerRepository::personalTask).list();
+        return openRead(ownerId, date).read(jdbc);
+    }
+
+    public PreparedRead<List<PersonalTask>> openRead(UUID ownerId, LocalDate date) {
+        Timestamp start = Timestamp.from(date.atStartOfDay(SEOUL).toInstant());
+        Timestamp end = Timestamp.from(date.plusDays(1).atStartOfDay(SEOUL).toInstant());
+        var parameters = new org.springframework.jdbc.core.namedparam.MapSqlParameterSource()
+                .addValue("owner", ownerId).addValue("date", date).addValue("start", start)
+                .addValue("end", end).addValue("includeOpen", false);
+        var query = NamedParameterUtils.parseSqlStatement(OPEN_PLANNED_TASKS);
+        return PreparedRead.rows(NamedParameterUtils.substituteNamedParameters(query, parameters),
+                PlannerRepository::personalTask, NamedParameterUtils.buildValueArray(query, parameters, null));
     }
 
     private JdbcClient.StatementSpec dayQuery(String sql, UUID ownerId, LocalDate date,

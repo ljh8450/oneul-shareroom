@@ -83,7 +83,9 @@ class SessionController {
         var snapshot = request.getAttribute(AccountService.VerifiedToday.class.getName());
         var entry = snapshot instanceof AccountService.VerifiedToday verified && actor.equals(verified.viewer())
                 ? verified : today.entry(actor).orElseThrow(() -> new ApiFailure(ApiFailure.Reason.AUTH_REQUIRED));
-        return sessionData(new TodayEntry(currentAccount(user, entry.profile(), entry.day().date()), actor, entry.day()));
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).varyBy(INCLUDE_TODAY)
+                .header("X-Today-Panels", "1")
+                .body(new TodayEntry(currentAccount(user, entry.profile(), entry.day().date()), actor, entry.day()));
     }
 
     private Optional<AccountService.Profile> profile(UUID actor, HttpServletRequest request) {
