@@ -78,11 +78,15 @@ class AiReliabilityTest {
     }
 
     private AiWorker worker(boolean failGeneration) {
+        return worker(failGeneration, json.createArrayNode());
+    }
+
+    private AiWorker worker(boolean failGeneration, tools.jackson.databind.JsonNode segments) {
         AudioTranscriber transcribe = (audio, meter) -> {
             var end = meter.begin("TRANSCRIPTION", "mock-speech");
             transcriptions.incrementAndGet();
             end.accept(true, new AiMeter.Usage(null, null, 1.0));
-            return new AudioTranscriber.Transcript("전사 원문",json.createArrayNode());
+            return new AudioTranscriber.Transcript("전사 원문",segments);
         };
         DraftGenerator generate = (kind, context, files, meter) -> {
             var end = meter.begin("GENERATION", "mock-draft");
@@ -181,6 +185,50 @@ class AiReliabilityTest {
     }
 
     @Test
+    void failedAndCompletedRetriesKeepOnlyValidatedTimingUntilTheWordsChange() {
+        var id = voice().id();
+        var parts = json.createArrayNode();
+        parts.addObject().put("start", 0.125).put("end", 1.234).put("text", "전사").put("private", "discard");
+        parts.addObject().put("start", 0.5).put("end", 1).put("text", "전사");
+        parts.addObject().put("start", 1).put("end", 1.1).put("text", "private-segment");
+        parts.addObject().put("start", -1).put("end", 2).put("text", "음수");
+        parts.addObject().put("start", 2).put("end", 1).put("text", "역순");
+        parts.addObject().put("start", "1").put("end", 2).put("text", "문자");
+        parts.addObject().put("start", 1).put("end", Double.POSITIVE_INFINITY).put("text", "무한");
+        parts.addObject().put("start", 1).put("end", 2).put("text", "가".repeat(4001));
+        parts.addObject().put("start", 1.235).put("end", 2.001).put("text", "원문");
+        worker(true, parts).process();
+        var saved = json.readTree(db.queryForObject(
+                "SELECT result::text FROM ai_jobs WHERE id=?", String.class, id)).at("/speech/segments");
+        assertThat(saved).hasSize(2);
+        assertThat(saved.get(0).size()).isEqualTo(3);
+        assertThat(saved.get(0).has("private")).isFalse();
+        when(clock.instant()).thenReturn(BEFORE_MIDNIGHT.plusSeconds(1));
+        jobs.retry(owner, id, json.createObjectNode());
+        worker(false).process();
+        var first = jobs.get(owner, id).result().path("transcript");
+        assertThat(first).hasSize(2);
+        assertThat(first.at("/0/startMs").asLong()).isEqualTo(125);
+        assertThat(first.at("/0/endMs").asLong()).isEqualTo(1234);
+        assertThat(first.at("/1/endMs").asLong()).isEqualTo(2001);
+        assertThat(first.at("/1/text").asString()).isEqualTo("원문");
+        jobs.retry(owner, id, json.createObjectNode());
+        worker(false).process();
+        assertThat(jobs.get(owner, id).result().path("transcript")).isEqualTo(first);
+        when(clock.instant()).thenReturn(BEFORE_MIDNIGHT.plusSeconds(86401));
+        jobs.retry(owner, id, json.createObjectNode().put("correctedTranscript", "전사 원문"));
+        worker(false).process();
+        assertThat(jobs.get(owner, id).result().path("transcript")).isEqualTo(first);
+        jobs.retry(owner, id, json.createObjectNode().put("correctedTranscript", "다른 문장"));
+        worker(false).process();
+        var corrected = jobs.get(owner, id).result();
+        assertThat(corrected.path("transcriptText").asString()).isEqualTo("다른 문장");
+        assertThat(corrected.path("transcript")).isEmpty();
+        assertThat(transcriptions).hasValue(1);
+        assertThat(generations).hasValue(5);
+    }
+
+    @Test
     void onlyGenerationIsRepeatedAndCorrectionOverridesCheckpoint() {
         var id = voice().id();
         worker(true).process();
@@ -266,6 +314,7 @@ class AiReliabilityTest {
         var reviewed = jobs.get(owner,id);
         assertThat(reviewed.status()).isEqualTo("REVIEW");
         assertThat(reviewed.result().path("transcriptText").asString()).isEqualTo("검토 준비");
+        assertThat(reviewed.result().path("transcript")).isEmpty();
         assertThat(reviewed.result().has("speech")).isFalse();
         assertThat(requests).containsExactly("/audio/transcriptions","/chat/completions","/chat/completions");
         assertThat(usage.report(null).total()).isOne();
@@ -433,6 +482,33 @@ class AiReliabilityTest {
 
     private ObjectNode refs(List<UUID> ids) {
         return json.createObjectNode().put("externalConsent",true).set("assetIds",json.valueToTree(ids));
+    }
+
+    @Test
+    void compactSketchOmitsOnlyMediaAndRechecksTheOriginalOnEveryRead() {
+        var attachment = asset("text/plain", new byte[]{65});
+        var body = refs(List.of(attachment)).put("text", "합성 필기")
+                .put("image", "data:image/png;base64,AQID").put("photo", "data:image/jpeg;base64,BAUG")
+                .put("ink", "[]");
+        var command = new AiJobRequest(AiJobRequest.Kind.INK_OR_SKETCH, null, null, body);
+        var key = UUID.randomUUID();
+        var compact = jobs.start(owner, key, command, true);
+        var full = jobs.start(owner, key, command);
+        assertThat(compact.id()).isEqualTo(full.id());
+        var expected = (ObjectNode) full.input().deepCopy();
+        for (String field : List.of("image", "photo", "ink")) {
+            assertThat(expected.get(field)).isEqualTo(body.get(field));
+            expected.remove(field);
+        }
+        assertThat(compact.input()).isEqualTo(expected);
+        assertThat(jobs.get(owner, compact.id(), true)).isEqualTo(compact);
+        assertThatThrownBy(() -> jobs.get(UUID.randomUUID(), compact.id(), true)).isInstanceOf(ApiFailure.class);
+        db.update("UPDATE file_assets SET revoked_at=now() WHERE id=?", attachment);
+        for (boolean omit : List.of(false, true)) {
+            assertThatThrownBy(() -> jobs.get(owner, compact.id(), omit)).isInstanceOf(ApiFailure.class);
+            assertThatThrownBy(() -> jobs.start(owner, key, command, omit)).isInstanceOf(ApiFailure.class);
+        }
+        assertThat(usage.report(null).total()).isZero();
     }
 
     @Test
@@ -686,6 +762,8 @@ class AiReliabilityTest {
         assertThat(jobs.finish(work,json.createObjectNode(),null)).isNull();
         assertThat(jobs.status(owner,job.id())).isEqualTo(new AiJobs.Status("CANCELED",true));
         assertThat(jobs.get(owner,job.id()).result().isNull()).isTrue();
+        assertThat(jobs.get(owner,job.id()).input().isNull()).isTrue();
+        assertThat(jobs.get(owner,job.id(),true).input().isNull()).isTrue();
         assertThat(usage.report(null).total()).isOne();
     }
 }

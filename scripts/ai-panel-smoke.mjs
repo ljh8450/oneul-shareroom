@@ -38,7 +38,7 @@ try {
     page.on('pageerror',error=>errors.push(error.message));
     const detail={id:'fixture',kind:'MEETING_TRANSCRIPT',status:'REVIEW',applications:[],
       input:{audio:'data:audio/webm;base64,AQID'},result:{transcriptText:'합성 전사',clusters:[],proposals:[]}};
-    let allowed=true,reads=0,details=0;
+    let allowed=true,reads=0,details=0,originals=0;
     const release=Promise.withResolvers();
     await page.route('**/*',async route=>{
       const request=route.request();
@@ -57,7 +57,12 @@ try {
       if(url.pathname==='/api/ai/jobs') return route.fulfill({json:[{
         id:detail.id,kind:detail.kind,status:detail.status}]});
       if(url.pathname==='/api/ai/jobs/fixture') {
-        details++;
+        if(request.headers()['x-expected-account']!=='actor') errors.push('missing viewer');
+        if(url.search==='?omitMedia=1') {
+          details++;
+          return route.fulfill({json:{...detail,input:{}}});
+        }
+        originals++;
         return route.fulfill({json:detail});
       }
       if(url.pathname==='/api/ai/jobs/fixture/status') {
@@ -100,6 +105,7 @@ try {
     assert.ok(await button('수정한 전사로 다시 제안').isDisabled());
     await button('사용한 원본 보기').click();
     await page.locator('audio').waitFor();
+    assert.equal(originals,1);
     assert.equal(reads,1);
     if(mode==='withdraw') {
       await button('새 초안').click();
@@ -129,7 +135,7 @@ try {
     assert.deepEqual(errors,[]);
     assert.equal(await page.evaluate(async()=>Object.keys(localStorage).length+
       Object.keys(sessionStorage).length+(await caches.keys()).length),0);
-    console.log('PASS AI panel',mode,'detail=1 status=1 restored=0');
+    console.log('PASS AI panel',mode,'detail=1 original=1 status=1 restored=0');
     await page.close();
   }
 } finally {

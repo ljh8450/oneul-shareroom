@@ -12,7 +12,7 @@ import type { ReadFileEntry } from '../meeting/attachmentEntry';
 import { getMinutes } from '../meeting/meetingApi';
 import { getFeedback } from '../meeting/live/liveMeetingApi';
 
-import { createAiWriter, exceedsAiLimit, getConsent, getCurrentTarget, getJob, getJobStatus, getJobs, getPlannerTargets, jobsPath, kinds, pollVisible, recordingConsentPath } from './aiApi';
+import { createAiWriter, exceedsAiLimit, getConsent, getCurrentTarget, getJob, getJobStatus, getJobs, getOriginalJob, getPlannerTargets, jobsPath, kinds, pollVisible, recordingConsentPath } from './aiApi';
 import type { Consent, Entry, Job, Kind, Source, Target, Value } from './aiApi';
 
 type Props={consentStream?:ConsentStream;fileEntry:ReadFileEntry;selectedView:boolean;dataRevision?:number;previousMeetingId?:string|null;date?:string;accountId:string;meetingId?:string;teamId?:string;memberId?:string;leader?:boolean;materials?:Source[];targets?:Target[];onApplied:()=>void;openExamples?:()=>void};
@@ -101,6 +101,8 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
   const [files,setFiles]=useState<Source[]>([]),[feedback,setFeedback]=useState<Source[]>([]),[sources,setSources]=useState<string[]>([]);
   const [fileError,setFileError]=useState('');
   const [job,setJob]=useState<Job|null>(null),[selected,setSelected]=useState<Record<string,Value>>({});
+  const [source,setSource]=useState<Job['input']>(null);
+  const [prior,setPrior]=useState('');
   const [confirmed,setConfirmed]=useState<Record<string,boolean>>({});
   const [current,setCurrent]=useState<Record<string,unknown>|null>(null);
   const [transcript,setTranscript]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -144,6 +146,7 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
     return ()=>ctrl.abort();
   },[teamId,meetingId,agreement,date,previousMeetingId,panel,accountId,resumed]);
   function forget() {
+    setPrior(''); setSource(null);
     setStatusUnavailable(false);
     activeJob.current='';
     writeRequest.clear();
@@ -236,12 +239,14 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
   }, [visible, fileEntry]);
 
   function show(value:Job) {
+    setPrior('');
     setStatusUnavailable(false);
     if (activeJob.current !== value.id) {
       setPage('review');
       setApproved(false);
     }
     if (value.input?.deleted) {
+      setSource(null);
       setPage(current => current === 'source' ? 'review' : current);
       setAudio(null);
       writeRequest.clear();
@@ -269,7 +274,7 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
         show({...job,status:next.status,result:null,input:next.inputDeleted ? null : job.input});
         return;
       }
-      const detail=await getJob(id,signal);
+      const detail=await getJob(id,signal,accountId);
       if (!signal.aborted && activeJob.current===id) show(detail);
     },error=>{
       if (activeJob.current===id) {
@@ -300,7 +305,32 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
   const canRegenerate = !!job && !busy && !!transcript.trim() && !exceedsAiLimit(transcript)
     && !job.applications.length && !job.input?.deleted;
   const ids=(list:Source[])=>list.filter(s=>sources.includes(s.id)).map(s=>s.id);
-  const openJob=async(id:string)=>show(await getJob(id,life.current.signal));
+  const openJob=async(id:string)=>show(await getJob(id,life.current.signal,accountId));
+  // A separate read keeps review edits and the consent/status checks alive.
+  // Cancel immediately on navigation, deletion, account change or withdrawal.
+  useEffect(()=>{
+    setSource(null);
+    if (page!=='source' || !job?.input || job.input.deleted) return;
+    const ctrl=new AbortController();
+    const id=job.id;
+    setError('');
+    void getOriginalJob(id,ctrl.signal,accountId).then(detail=>{
+      if (ctrl.signal.aborted || activeJob.current!==id) return;
+      if (detail.id!==id || !detail.input || detail.input.deleted) {
+        if (detail.id===id) show(detail); else forget();
+        setPage('review');
+        setError('작업 원본을 더 이상 볼 수 없어요.');
+        return;
+      }
+      setSource(detail.input);
+    }).catch(error=>{
+      if (ctrl.signal.aborted || activeJob.current!==id) return;
+      if (error instanceof TeamApiError && [401,403,404].includes(error.status)) forget();
+      else setPage('review');
+      setError(teamErrorMessage(error));
+    });
+    return ()=>ctrl.abort();
+  },[page,job?.id,job?.input?.deleted,accountId]);
   const jobPath=jobsPath+'/'+job?.id;
   function sourcesList(list:Source[],label:string) {
     return list.length>0 && <fieldset><legend>{label}</legend>{list.map(s=><label key={s.id}><input type="checkbox" checked={sources.includes(s.id)}
@@ -311,6 +341,17 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
   const message = [text.trim(), request.trim() && (text.trim() ? '요청 · ' : '') + request.trim()].filter(Boolean).join('\n\n');
   const targetMissing = !!target && !allTargets.some(t => t.id === target);
   const missing = !message && !audio && !ink && !ids([...decisions,...materials,...files,...feedback]).length;
+  const checkingConsent = refreshConsent || pendingConsent;
+  const cannotSubmit = busy || targetMissing || missing || exceedsAiLimit(message) || !approved
+    || (kind==='INK_OR_SKETCH' && !ink) || (kind==='MEETING_TRANSCRIPT' && (!consent?.ready || checkingConsent));
+  async function submitDraft(confirmedId?:string) {
+    const result=await writeRequest.draft(life.current.signal,{kind,teamId:teamId??null,meetingId:meetingId??null,text:message,
+      previousDecisionId:ids(decisions)[0]??null,assetIds:ids(files),feedbackIds:ids(feedback),sourceMaterialIds:ids(materials),externalConsent:approved,
+      ...(kind==='INK_OR_SKETCH'?{...ink,sketchTarget:teamId?sketchTarget:null}:{}),audio:audio?.data??null,recordingEpoch:audio?.epoch??consent?.epoch,
+      targetId:target||null,targetResource:allTargets.find(t=>t.id===target)?.resource}, confirmedId);
+    if (result.job) show(result.job);
+    else setPrior(result.prior);
+  }
   function examples(kind: Kind) {
     if (!teamId || !openExamples || !['TEAM_AGENDA','TEAM_SLIDES'].includes(kind)) return null;
     return <div>
@@ -319,7 +360,6 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
     </div>;
   }
   if(accessLost || hint?.denied) return <p role="alert">회차 접근 권한을 확인해 주세요.</p>;
-  const checkingConsent = refreshConsent || pendingConsent;
   const hideTranscript = pendingConsent && job?.kind==='MEETING_TRANSCRIPT';
   return <div className="ai-workbench">
     <div className="ai-pages" role="group" aria-label="AI 초안 메뉴">
@@ -329,7 +369,7 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
     </div>
     {error && <p className="team-error" role="alert">{error}</p>}
     {fileError && <p className="team-error" role="alert">{fileError}</p>}
-    <div className="ai-compose" hidden={page!=='create'}>
+    <div className="ai-compose" hidden={page!=='create'} onChangeCapture={()=>setPrior('')}>
     <div>
       <h3>{teamId ? '무엇을 만들까요?' : '어떻게 입력할까요?'}</h3>
       <div className="ai-formats" role="group" aria-label="초안 종류">
@@ -371,11 +411,12 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
     <label><input type="checkbox" checked={approved} onChange={e=>setApproved(e.target.checked)}/>선택한 원본의 외부 AI 처리에 동의합니다. 작업은 최대 30일 보관됩니다.</label>
     {targetMissing && <p role="alert">변경 대상이 사라졌어요. <button type="button" onClick={()=>setTarget('')}>새로 만들기</button></p>}
     <p className="team-meta">{missing ? '내용을 입력하거나 원본을 선택하세요.' : '결과를 검토한 뒤 직접 선택한 변경만 적용돼요.'}</p>
-    <button className="team-primary" disabled={busy || targetMissing || missing || exceedsAiLimit(message) || !approved || (kind==='INK_OR_SKETCH' && !ink) || (kind==='MEETING_TRANSCRIPT' && (!consent?.ready || checkingConsent))}
-      onClick={()=>void run(async()=>show(await send<Job>(jobsPath,'POST',{kind,teamId:teamId??null,meetingId:meetingId??null,text:message,
-        previousDecisionId:ids(decisions)[0]??null,assetIds:ids(files),feedbackIds:ids(feedback),sourceMaterialIds:ids(materials),externalConsent:approved,
-        ...(kind==='INK_OR_SKETCH'?{...ink,sketchTarget:teamId?sketchTarget:null}:{}),audio:audio?.data??null,recordingEpoch:audio?.epoch??consent?.epoch,
-        targetId:target||null,targetResource:allTargets.find(t=>t.id===target)?.resource} )))}>초안 요청</button>
+    {prior ? <div>
+      <p role="status">같은 입력으로 접수한 작업이 있어요. 새로 요청하면 외부 AI 사용량이 추가돼요.</p>
+      <button type="button" disabled={busy} onClick={()=>void run(async()=>{await openJob(prior);setPage('review');})}>이전 작업 확인</button>
+      <button type="button" disabled={cannotSubmit} onClick={()=>void run(()=>submitDraft(prior))}>동의하고 새 초안 요청</button>
+    </div> : <button className="team-primary" disabled={cannotSubmit}
+      onClick={()=>void run(()=>submitDraft())}>초안 요청</button>}
     </div>
     {page==='history' && <div className="ai-history">
       <h3>이전에 요청한 초안</h3>
@@ -389,15 +430,16 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
     {job && !hideTranscript && !statusUnavailable && (page==='review' || page==='source') && <section aria-label="초안 검토"><h3>{kinds[job.kind]} · {names[job.status]}</h3>
       {page==='review' && job.result?.fieldSuggestion && <p>입력 제안 · {job.result.fieldSuggestion}</p>}
       {page==='review' && job.status==='REVIEW' && !job.result?.fieldSuggestion && <p className="team-meta">적용할 제안만 체크하세요. 내용을 고친 뒤 적용하거나 나중에 되돌릴 수 있어요.</p>}
-      {job.input && !job.input.deleted && <button className="team-text-button" onClick={()=>setPage(page==='source'?'review':'source')}>
+      {job.input && !job.input.deleted && <button disabled={busy} className="team-text-button" onClick={()=>setPage(page==='source'?'review':'source')}>
         {page==='source'?'결과로 돌아가기':'사용한 원본 보기'}</button>}
-      {page==='source' && job.input && !job.input.deleted ? <div className="ai-source"><p>{job.input.text}</p>
-        {job.input.audio && <audio controls src={job.input.audio}/>}
-        {job.input.image && <figure><figcaption>AI 분석용 필기 이미지</figcaption><img style={{maxWidth:'100%'}} alt="AI 분석용 필기" src={job.input.image}/></figure>}
-        {job.input.photo && <figure><figcaption>보관한 사진 원본</figcaption><img style={{maxWidth:'100%'}} alt="사진 원본" src={job.input.photo}/></figure>}
-        {job.input.ink && <a download="strokes.json" href={'data:application/json;charset=utf-8,'+encodeURIComponent(job.input.ink)}>원본 획 내려받기</a>}
-        {job.input.sources?.map(s=><p key={s.id}>{s.url?<a href={s.url} rel="noreferrer">{s.title}</a>:s.body||s.name}</p>)}
-        {job.input.area && <p>선택 영역 · 가로 {Math.round(job.input.area.width*100)}%, 세로 {Math.round(job.input.area.height*100)}%</p>}
+      {page==='source' && !source ? <p role="status">원본을 확인하고 있어요.</p> :
+      page==='source' && source && !job.input?.deleted ? <div className="ai-source"><p>{source.text}</p>
+        {source.audio && <audio controls src={source.audio}/>}
+        {source.image && <figure><figcaption>AI 분석용 필기 이미지</figcaption><img style={{maxWidth:'100%'}} alt="AI 분석용 필기" src={source.image}/></figure>}
+        {source.photo && <figure><figcaption>보관한 사진 원본</figcaption><img style={{maxWidth:'100%'}} alt="사진 원본" src={source.photo}/></figure>}
+        {source.ink && <a download="strokes.json" href={'data:application/json;charset=utf-8,'+encodeURIComponent(source.ink)}>원본 획 내려받기</a>}
+        {source.sources?.map(s=><p key={s.id}>{s.url?<a href={s.url} rel="noreferrer">{s.title}</a>:s.body||s.name}</p>)}
+        {source.area && <p>선택 영역 · 가로 {Math.round(source.area.width*100)}%, 세로 {Math.round(source.area.height*100)}%</p>}
         <button disabled={busy} onClick={()=>void run(async()=>{await send(jobPath+'/input','DELETE');await openJob(job.id);})}>작업 원본 삭제</button></div> : <>
       {!job.result && job.status==='REVIEW' && <p>저장된 제안이 없어요.</p>}
       {job.status==='FAILED' && <><p>{job.errorCode==='DAILY_API_LIMIT'?'오늘의 AI 호출 한도에 도달했어요. 서울 시간 자정 이후 다시 시도해 주세요.':

@@ -6665,6 +6665,40 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void privateReuseRequiresSameOwnerCurrentVersionAndExplicitIntent() throws Exception {
+        var a = signIn("private-reuse-a", "자료 소유자");
+        var b = signIn("private-reuse-b", "다른 사용자");
+        String csrf = csrfToken(a);
+        String path = "/api/files?reusePrivate=true";
+        String key = UUID.randomUUID().toString();
+        byte[] first = "abcdef".getBytes(StandardCharsets.UTF_8);
+        byte[] second = "abcdeg".getBytes(StandardCharsets.UTF_8);
+        var result = a.upload(path, key, csrf, "a.txt", first, null, "ATTACHMENT");
+        assertThat(result.statusCode()).isEqualTo(201);
+        String file = "/api/files/" + json.readTree(result.body()).get("id").asString();
+        String again = UUID.randomUUID().toString();
+        var reused = a.upload(path, again, csrf, "a.txt", first, null, "ATTACHMENT");
+        assertThat(reused.statusCode()).isEqualTo(200);
+        assertThat(reused.body()).isEqualTo(result.body());
+        assertError(a.upload("/api/files", again, csrf, "a.txt", first, null, "ATTACHMENT"),
+                409, "IDEMPOTENCY_KEY_REUSED");
+        assertError(a.upload(path, UUID.randomUUID().toString(), csrf, "a.txt", first,
+                UUID.randomUUID().toString(), "ATTACHMENT"), 400, "VALIDATION_FAILED");
+        assertThat(b.upload(path, UUID.randomUUID().toString(), csrfToken(b),
+                "a.txt", first, null, "ATTACHMENT").statusCode()).isEqualTo(201);
+        assertThat(a.upload(file + "/versions", UUID.randomUUID().toString(),
+                csrf, "a.txt", second, null, "ATTACHMENT").statusCode()).isEqualTo(201);
+        assertThat(a.upload(path, UUID.randomUUID().toString(), csrf,
+                "a.txt", first, null, "ATTACHMENT").statusCode()).isEqualTo(201);
+        assertThat(a.upload("/api/files", UUID.randomUUID().toString(), csrf,
+                "a.txt", first, null, "ATTACHMENT").statusCode()).isEqualTo(201);
+        assertThat(a.write(file, "DELETE", csrf, null).statusCode()).isEqualTo(204);
+        assertError(a.upload(path, again, csrf, "a.txt", first, null, "ATTACHMENT"), 404, "NOT_FOUND");
+        assertThat(a.upload(path, UUID.randomUUID().toString(), csrf,
+                "a.txt", second, null, "ATTACHMENT").statusCode()).isEqualTo(201);
+    }
+
+    @Test
     void validatesFileUploadsAndProtectsOriginalVersionsAndDownloads() throws Exception {
         var leader = signIn("asset-leader", "자료 팀장");
         var member = signIn("asset-member", "자료 멤버");

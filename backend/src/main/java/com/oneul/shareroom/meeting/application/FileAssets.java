@@ -72,9 +72,11 @@ public class FileAssets {
     }
 
     @Transactional
-    public Written upload(UUID actor, UUID key, AttachmentUpload request) {
+    public Written upload(UUID actor, UUID key, AttachmentUpload request, boolean reusePrivate) {
+        if (reusePrivate && request.scope() != AttachmentUpload.Scope.PRIVATE) throw new ApiFailure(VALIDATION_FAILED);
         UUID teamId = request.meetingId() == null ? null : repository.meetingTeam(request.meetingId());
         lockScope(teamId, actor);
+        if (reusePrivate) return uploadPrivateOnce(actor, key, request);
         UUID id = UUID.randomUUID();
         var previous = writes.claimSingle(actor, "uploadFile", key, fingerprint(null, request), id);
         boolean leader = teamId != null && teams.isLeader(teamId, actor);
@@ -82,6 +84,20 @@ public class FileAssets {
         if (teamId != null) requireMeetingWrite(teamId, request.meetingId(), actor);
         writes.checkUpload(actor, request.bytes().length);
         return new Written(insert(id, id, null, 1, actor, teamId, request).info(actor, leader), true);
+    }
+
+    private Written uploadPrivateOnce(UUID actor, UUID key, AttachmentUpload request) {
+        String hashInput = "reuse-private\n" + fingerprint(null, request);
+        var replay = writes.previousSingle(actor, "uploadFile", key, hashInput);
+        if (replay.isPresent()) return new Written(findReadable(replay.get(), actor).info(actor, false), false);
+        writes.checkUpload(actor, request.bytes().length);
+        var existing = repository.matchingPrivateFile(actor, request);
+        UUID id = existing.orElseGet(UUID::randomUUID);
+        var prior = writes.claimSingle(actor, "uploadFile", key, hashInput, id);
+        if (prior.isPresent() || existing.isPresent()) {
+            return new Written(findReadable(prior.orElse(id), actor).info(actor, false), false);
+        }
+        return new Written(insert(id, id, null, 1, actor, null, request).info(actor, false), true);
     }
 
     @Transactional

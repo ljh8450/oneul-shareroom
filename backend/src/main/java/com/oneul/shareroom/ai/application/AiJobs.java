@@ -113,13 +113,18 @@ public class AiJobs {
 
     @Transactional
     public View start(UUID actor, UUID key, AiJobRequest command) {
+        return start(actor, key, command, false);
+    }
+
+    @Transactional
+    public View start(UUID actor, UUID key, AiJobRequest command, boolean omitMedia) {
         var kind = command.kind();
         UUID team = command.teamId(), meeting = command.meetingId();
         JsonNode request = command.body();
         UUID member = team == null ? null : sources.member(team, meeting, actor);
         UUID id = UUID.randomUUID();
         var prior = writes.claimSingle(actor, "startAiJob", key, request.toString(), id);
-        if (prior.isPresent()) return get(actor, prior.get());
+        if (prior.isPresent()) return get(actor, prior.get(), omitMedia);
         // Replays stay readable. A pause rolls back a new key before charging any budget.
         requireActive();
         writes.checkAiAdmission(actor);
@@ -178,14 +183,14 @@ public class AiJobs {
                 member,
                 kind.name(),
                 original.toString());
-        return get(actor, id);
+        return get(actor, id, omitMedia);
     }
 
     Job locked(UUID actor, UUID id) {
         return locked(actor, id, false);
     }
 
-    // Provider leases, full review and retry need the original media. Permission checks
+    // Only provider leases and explicit full reads need the original media. Permission checks
     // and review actions only need the references, policy epoch and versioned inputs.
     Job locked(UUID actor, UUID id, boolean omitMedia) {
         // Team writes, including consent withdrawal, lock the team before touching a job.
@@ -239,7 +244,12 @@ public class AiJobs {
 
     @Transactional
     public View get(UUID actor, UUID id) {
-        var job = locked(actor, id);
+        return get(actor, id, false);
+    }
+
+    @Transactional
+    public View get(UUID actor, UUID id, boolean omitMedia) {
+        var job = locked(actor, id, omitMedia);
         authorize(job);
         return new View(
                 id,
@@ -309,42 +319,57 @@ public class AiJobs {
 
     @Transactional
     public View retry(UUID actor, UUID id, JsonNode body, UUID requestKey) {
-        var job = locked(actor, id);
+        return retry(actor, id, body, requestKey, false);
+    }
+
+    @Transactional
+    public View retry(UUID actor, UUID id, JsonNode body, UUID requestKey, boolean omitMedia) {
+        var job = locked(actor, id, true);
         authorize(job);
         // The previous retry might already be back in REVIEW or FAILED. Check its
         // original intent before deciding whether another transfer may be queued.
         if (writes.claimSingle(actor, "retryAiJob", requestKey, id + "/" + body, id).isPresent())
-            return get(actor, id);
+            return get(actor, id, omitMedia);
         requireActive();
         if (!Set.of("REVIEW", "FAILED").contains(job.status)
                 || job.input.path("deleted").asBoolean(false)
                 || Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS (SELECT 1 FROM ai_applications WHERE job_id=?)",
                         Boolean.class, id))) throw new ApiFailure(VERSION_CONFLICT);
-        var input = (ObjectNode) job.input.deepCopy();
+        // The row is locked. Merge only validated fields in PostgreSQL so the original media
+        // never crosses the wire on a compact retry and cannot be replaced by its payload.
+        var patch = json.createObjectNode();
         if (body.path("refreshTarget").asBoolean(false)) {
             var current = current(actor, id);
-            if (input.has("target") && current.isObject()) input.set("target", current);
-            else if (input.has("minutesVersion"))
-                input.put("minutesVersion", current.path("version").asInt(1));
+            if (job.input.has("target") && current.isObject()) patch.set("target", current);
+            else if (job.input.has("minutesVersion"))
+                patch.put("minutesVersion", current.path("version").asInt(1));
         }
         if (body.has("correctedTranscript")) {
             String text = AiValues.required(body, "correctedTranscript", 12000);
             if (!Set.of("PERSONAL_AUDIO", "MEETING_TRANSCRIPT").contains(job.kind))
                 throw new ApiFailure(VALIDATION_FAILED);
-            input.put("correctedTranscript", text);
+            // An explicit regeneration may send the same words. Only an actual
+            // edit invalidates the alignment of the original audio.
+            if (!text.equals(job.result.path("transcriptText").asString(""))
+                    && !text.equals(job.result.path("speech").path("text").asString("")))
+                patch.put("correctedTranscript", text);
         }
         writes.checkAiAdmission(actor);
         // A retry cannot replace the original audio. A corrected transcript always wins.
         db.update("""
-                UPDATE ai_jobs SET status='PENDING',input=?::jsonb,
+                UPDATE ai_jobs SET status='PENDING',input=input || ?::jsonb,
                     result='{"clusters":[],"proposals":[]}'::jsonb || CASE WHEN ? THEN NULL
                                 WHEN result->'speech' IS NOT NULL THEN jsonb_build_object('speech',result->'speech')
                                 WHEN result->>'transcriptText' IS NOT NULL THEN
-                                    jsonb_build_object('speech',jsonb_build_object('text',result->>'transcriptText'))
+                                    jsonb_build_object('speech',jsonb_build_object('text',result->>'transcriptText',
+                                        'segments',?::jsonb))
                            END,
                     error_code=NULL,attempt=NULL WHERE id=?
-                """, input.toString(), input.hasNonNull("correctedTranscript"), id);
-        return get(actor, id);
+                """, patch.toString(), patch.hasNonNull("correctedTranscript")
+                        || job.input.hasNonNull("correctedTranscript"),
+                        speechSegments(job.result.path("transcript"), true,
+                                job.result.path("transcriptText").asString("")).toString(), id);
+        return get(actor, id, omitMedia);
     }
 
     @Transactional
@@ -470,11 +495,47 @@ public class AiJobs {
     @Transactional
     public void checkpoint(Work work, AudioTranscriber.Transcript speech) {
         checkBeforeTransfer(work);
+        var saved = json.createObjectNode().put("text", boundedText(speech.text(), 12000));
+        var segments = speechSegments(speech.segments(), false, saved.path("text").asString());
+        if (!segments.isEmpty()) saved.set("segments", segments);
         if (db.update("""
-                UPDATE ai_jobs SET result=(result-'transfer') || jsonb_build_object('speech',jsonb_build_object('text',?::text))
+                UPDATE ai_jobs SET result=(result-'transfer') || jsonb_build_object('speech',?::jsonb)
                 WHERE id=? AND attempt=? AND status='RUNNING' AND result->>'transfer'='TRANSCRIPTION'
-                """, speech.text(), work.job.id, work.token) != 1)
+                """, saved.toString(), work.job.id, work.token) != 1)
             throw new ApiFailure(FORBIDDEN);
+    }
+
+    // The provider and checkpoint use seconds. Public reviews use integer milliseconds.
+    // Timing metadata cannot introduce extra text, even in a private checkpoint.
+    private ArrayNode speechSegments(JsonNode rows, boolean fromReview, String transcript) {
+        var clean = json.createArrayNode();
+        if (rows == null || !rows.isArray() || transcript.isBlank()) return clean;
+        int remaining = 12000;
+        int cursor = 0;
+        for (var row : rows) {
+            if (clean.size() >= 2000 || remaining == 0) break;
+            var start = row.path(fromReview ? "startMs" : "start");
+            var end = row.path(fromReview ? "endMs" : "end");
+            if (!start.isNumber() || !end.isNumber() || !row.path("text").isString()) continue;
+            if (fromReview && (!start.isIntegralNumber() || !end.isIntegralNumber())) continue;
+            double scale = fromReview ? 1000.0 : 1.0;
+            double a = start.asDouble() / scale, b = end.asDouble() / scale;
+            if (!Double.isFinite(a) || !Double.isFinite(b) || a < 0 || b < a
+                    || b * 1000 >= Long.MAX_VALUE) continue;
+            String part;
+            try {
+                part = AiValues.field(row, "text", Math.min(remaining, 4000));
+            } catch (ApiFailure invalid) {
+                continue;
+            }
+            if (part == null || part.isBlank()) continue;
+            int offset = transcript.indexOf(part, cursor);
+            if (offset < 0) continue;
+            cursor = offset + part.length();
+            remaining -= part.codePointCount(0, part.length());
+            clean.addObject().put("start", a).put("end", b).put("text", part);
+        }
+        return clean;
     }
 
     @Transactional
@@ -528,20 +589,12 @@ public class AiJobs {
         String transcript = AiValues.field(response, "transcriptText", 12000);
         if (transcript != null) {
             result.put("transcriptText", transcript);
-            for (var segment : response.path("segments")) {
-                String part = AiValues.field(segment, "text", 4000);
-                long start = Math.round(segment.path("start").asDouble(-1) * 1000),
-                        end = Math.round(segment.path("end").asDouble(-1) * 1000);
-                if (part != null
-                        && !part.isBlank()
-                        && start >= 0
-                        && end >= start
-                        && segments.size() < 2000)
-                    segments.addObject()
-                            .put("startMs", start)
-                            .put("endMs", end)
-                            .putNull("speaker")
-                            .put("text", part);
+            for (var segment : speechSegments(response.path("segments"), false, transcript)) {
+                segments.addObject()
+                        .put("startMs", Math.round(segment.path("start").asDouble() * 1000))
+                        .put("endMs", Math.round(segment.path("end").asDouble() * 1000))
+                        .putNull("speaker")
+                        .put("text", segment.path("text").asString());
             }
         }
         var clusters = result.putArray("clusters");

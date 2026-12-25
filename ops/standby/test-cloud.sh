@@ -45,6 +45,7 @@ docker run --rm --network none --user postgres --entrypoint bash \
     deno check --no-config --cached-only --node-modules-dir=none supabase/functions/oneul-cloud-sync/index.ts
     python3 -B ops/standby/test_cloud.py /usr/lib/postgresql/17/bin /usr/local/bin/deno "$@"
     python3 -B ops/standby/test_cloud_segments.py /usr/lib/postgresql/17/bin /usr/local/bin/deno "$@"
+    python3 -B ops/standby/test_cloud_files.py /usr/lib/postgresql/17/bin /usr/local/bin/deno
     if [[ $LAB_MONTH == 1 ]]; then
       python3 -B ops/standby/test_segment_month.py /usr/lib/postgresql/17/bin /usr/local/bin/deno "$@"
     fi

@@ -3,14 +3,19 @@ package com.oneul.shareroom.auth;
 import java.time.Instant;
 import java.util.*;
 
+import com.oneul.shareroom.ai.application.AiJobs;
+import com.oneul.shareroom.ai.application.SyntheticAiDispatch;
+import com.oneul.shareroom.ai.infrastructure.AiCallUsage;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.TestPropertySource;
 import tools.jackson.databind.JsonNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Real loopback HTTP and JDBC. Seed completed reviews directly: no AI, media device or external call. */
+/** Real loopback HTTP and JDBC. Seed reviews or run synthetic providers. No device or external call. */
 @TestPropertySource(properties = {
+        "shareroom.ai.worker.enabled=false", "SHAREROOM_AI_DAILY_CALL_LIMIT=30",
         "spring.datasource.hikari.data-source-properties[socketFactory]=com.oneul.shareroom.auth.CountingSockets"
 })
 class AiReviewTrafficTest extends ServiceReliabilityTest {
@@ -21,12 +26,14 @@ class AiReviewTrafficTest extends ServiceReliabilityTest {
     private String variant;
     private String audio;
     private int round;
+    @Autowired AiJobs jobs;
+    @Autowired AiCallUsage usage;
 
     @Override @Test
     void verifySyntheticWorkload() throws Exception {
         assertThat(System.getenv("SHAREROOM_RELIABILITY")).isEqualTo("streams");
         variant = System.getenv("SR_AI_REVIEW");
-        assertThat(variant).isIn("before", "after");
+        assertThat(variant).isIn("before", "after", "uploadBefore", "uploadAfter");
         assertThat(DB.getHost()).isIn("localhost", "127.0.0.1");
         assertThat(db.queryForObject("SELECT current_database()", String.class)).isEqualTo("oneul_synthetic");
         assertThat(provider.origin()).startsWith("http://127.0.0.1:");
@@ -41,11 +48,83 @@ class AiReviewTrafficTest extends ServiceReliabilityTest {
             viewer = api.login(1);
             assertThat(viewer.owner).isEqualTo(key("user", 1));
             db.execute("ANALYZE");
+            if (variant.startsWith("upload")) {
+                for (round = 0; round <= 3; round++) {
+                    upload(false);
+                    upload(true);
+                }
+                assertThat(usage.report(null).currentDailyLimit()).isEqualTo(30);
+                assertThat(db.queryForObject("SELECT count(*) FROM ai_call_attempts", Integer.class)).isEqualTo(20);
+                return;
+            }
             for (round = 0; round <= 3; round++) {
                 review();
                 history();
             }
         }
+    }
+
+    // Separate a normal success, an explicit retry after generation failed, and optional original viewing.
+    private void upload(boolean fail) throws Exception {
+        boolean compact = variant.equals("uploadAfter");
+        String option = compact ? "?omitMedia=1" : "";
+        String prefix = fail ? "failure-" : "success-";
+        var input = json.createObjectNode().put("kind", "PERSONAL_AUDIO").put("externalConsent", true)
+                .put("audio", audio).put("text", "합성 원문");
+        int before = db.queryForObject("SELECT count(*) FROM ai_call_attempts", Integer.class);
+        UUID startKey = key(prefix + "start", round);
+        String base = "/api/ai/jobs";
+        var accepted = request(prefix + "start", base + option, "POST", startKey, input, 202);
+        verifyInput(accepted, "PENDING", compact);
+        String path = JOBS + accepted.path("id").asString();
+        dispatch(prefix + "worker", fail);
+        if (fail) {
+            var failed = request(prefix + "failed", path + option, "GET", null, null, 200);
+            verifyInput(failed, "FAILED", compact);
+            assertThat(failed.path("errorCode").asString()).isEqualTo("PROVIDER_FAILED");
+            var retry = request(prefix + "retry", path + "/retry" + option, "POST",
+                    key(prefix + "retry", round), json.createObjectNode(), 202);
+            verifyInput(retry, "PENDING", compact);
+            dispatch(prefix + "workerRetry", false);
+        }
+        var completed = request(prefix + "completed", path + option, "GET", null, null, 200);
+        verifyInput(completed, "REVIEW", compact);
+        assertThat(completed.path("result").path("transcriptText").asString()).isEqualTo("합성 전사");
+        var original = request(prefix + "original", path, "GET", null, null, 200);
+        verifyInput(original, "REVIEW", false);
+        assertThat(completed.path("result")).isEqualTo(original.path("result"));
+        // Replays are separate from ordinary traffic. Both forms must recover the same job without a new lease.
+        var replay = request(prefix + "replay", base + option, "POST", startKey, input, 202);
+        verifyInput(replay, "REVIEW", compact);
+        assertThat(replay.path("id")).isEqualTo(accepted.path("id"));
+        if (fail) {
+            var again = request(prefix + "retryReplay", path + "/retry" + option, "POST",
+                    key(prefix + "retry", round), json.createObjectNode(), 202);
+            verifyInput(again, "REVIEW", compact);
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM ai_call_attempts", Integer.class) - before)
+                .isEqualTo(fail ? 3 : 2);
+        request(prefix + "delete", path + "/input", "DELETE", null, null, 204);
+        for (String suffix : List.of("", "?omitMedia=1")) {
+            var deleted = viewer.get("deleted", path + suffix);
+            assertThat(deleted.path("input").path("deleted").asBoolean()).isTrue();
+            assertThat(deleted.path("input").has("audio")).isFalse();
+        }
+    }
+
+    private void verifyInput(JsonNode detail, String status, boolean compact) {
+        assertThat(detail.path("status").asString()).isEqualTo(status);
+        assertThat(detail.path("input").path("text").asString()).isEqualTo("합성 원문");
+        if (compact) assertThat(detail.path("input").has("audio")).isFalse();
+        else assertThat(audio.equals(detail.path("input").path("audio").asString(""))).isTrue();
+    }
+
+    private void dispatch(String name, boolean fail) throws Exception {
+        db.execute("SELECT pg_stat_statements_reset()");
+        long sent = CountingSockets.sent.sum(), received = CountingSockets.received.sum();
+        long start = System.nanoTime();
+        SyntheticAiDispatch.once(jobs, usage, db, json, audio, fail);
+        record(name, 0, 0, sent, received, System.nanoTime() - start);
     }
 
     private void review() throws Exception {
@@ -180,11 +259,16 @@ class AiReviewTrafficTest extends ServiceReliabilityTest {
         byte[] response = viewer.send(name, method, path, key, body == null ? null : body.toString(),
                 "application/json", status);
         long elapsed = System.nanoTime() - start;
+        record(name, status, response.length, sent, received, elapsed);
+        return response.length == 0 ? json.nullNode() : json.readTree(response);
+    }
+
+    private void record(String name, int status, int bodyBytes, long sent, long received, long elapsed) {
         var data = new LinkedHashMap<String,Object>();
         data.put("variant", variant); data.put("round", round); data.put("phase", name);
         data.put("toDb", CountingSockets.sent.sum() - sent);
         data.put("fromDb", CountingSockets.received.sum() - received);
-        data.put("status", status); data.put("body", response.length);
+        data.put("status", status); data.put("body", bodyBytes);
         data.put("durationUs", elapsed / 1000);
         data.put("rawBytes", name.endsWith("History") ? 0 : RAW_BYTES);
         data.put("audioFieldBytes", name.endsWith("History") ? 0 : audio.length());
@@ -197,6 +281,5 @@ class AiReviewTrafficTest extends ServiceReliabilityTest {
                     AND query NOT ILIKE '%pg_stat_statements%'
                 """));
         System.out.println("AI_REVIEW " + json.writeValueAsString(data));
-        return response.length == 0 ? json.nullNode() : json.readTree(response);
     }
 }

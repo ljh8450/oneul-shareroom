@@ -29,8 +29,12 @@ export function getJobs(teamId: string | undefined, meetingId: string | undefine
   return readTeamJson<Entry[]>(jobsPath + scope, signal);
 }
 
-export function getJob(id: string, signal: AbortSignal) {
-  return readTeamJson<Job>(jobsPath + '/' + id, signal);
+export function getJob(id: string, signal: AbortSignal, expectedAccount: string) {
+  return readTeamJson<Job>(jobsPath + '/' + id + '?omitMedia=1', signal, expectedAccount);
+}
+
+export function getOriginalJob(id: string, signal: AbortSignal, expectedAccount: string) {
+  return readTeamJson<Job>(jobsPath + '/' + id, signal, expectedAccount);
 }
 
 export function getJobStatus(id: string, signal: AbortSignal) {
@@ -49,23 +53,43 @@ export function getConsent(path: string, signal: AbortSignal, expectedAccount?: 
 
 export function createAiWriter(accountId: string) {
   const keys = new Map<string, string>();
-  async function send<T>(url: string, method: string, signal: AbortSignal, body?: unknown): Promise<T> {
+  let last: {fingerprint: string; id: string} | undefined;
+  async function prepare(url: string, method: string, body?: unknown) {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     // Retrying an ambiguous write needs the same key, never a cached copy of the audio.
     const digest = payload === undefined ? '' : Array.from(new Uint8Array(
       await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload))
     )).join('.');
     const fingerprint = url + '|' + method + '|' + digest;
+    return {url, method, payload, fingerprint};
+  }
+  async function submit<T>({url,method,payload,fingerprint}: Awaited<ReturnType<typeof prepare>>, signal: AbortSignal) {
+    signal.throwIfAborted();
     const key = keys.get(fingerprint) ?? crypto.randomUUID();
     keys.set(fingerprint, key);
-    const response = await write(url, accountId, signal, {
+    const compact = method === 'POST' && (url === jobsPath || url.endsWith('/retry'));
+    const response = await write(compact ? url + '?omitMedia=1' : url, accountId, signal, {
       method, body: payload, headers: { 'Idempotency-Key': key },
     });
     const data = response.status === 204 ? null : await response.json();
     keys.delete(fingerprint);
     return data as T;
   }
-  return Object.assign(send, {clear: () => keys.clear()});
+  async function send<T>(url: string, method: string, signal: AbortSignal, body?: unknown) {
+    return submit<T>(await prepare(url, method, body), signal);
+  }
+  // Only this mounted workbench remembers its last accepted intent. A matching
+  // submission offers a fresh authorized read. It never silently reuses a result.
+  async function draft(signal: AbortSignal, body: unknown, confirmedId?: string) {
+    const request = await prepare(jobsPath, 'POST', body);
+    signal.throwIfAborted();
+    if (last?.fingerprint === request.fingerprint && confirmedId !== last.id) return {prior:last.id};
+    const job = await submit<Job>(request,signal);
+    signal.throwIfAborted();
+    if (!job.input?.deleted && job.status !== 'CANCELED') last = {fingerprint:request.fingerprint, id:job.id};
+    return {job};
+  }
+  return Object.assign(send, {draft, clear: () => {keys.clear(); last=undefined;}});
 }
 
 type UsageReport = { asOf: string; fromUtc: string; untilUtc: string; breakdown: {

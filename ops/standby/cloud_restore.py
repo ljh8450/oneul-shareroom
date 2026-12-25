@@ -59,9 +59,9 @@ def _digest(value):
 
 def _row_tables(meta):
     version = meta['v']
-    require(type(version) is int and version in (2, 3, 4), 'version')
-    require(('segments' in meta) == (version == 4), 'version')
-    if version == 4 and 'rows' not in meta:
+    require(type(version) is int and version in (2, 3, 4, 5), 'version')
+    require(('segments' in meta) == (version >= 4) and ('files' in meta) == (version == 5), 'version')
+    if version >= 4 and 'rows' not in meta:
         return {}
     if version == 2:
         require('rows' not in meta, 'version')
@@ -122,6 +122,59 @@ def _row_table(key, name, payload, buckets, size, fingerprint):
     # duplicates. Replay additionally recomputes them from the restored DB.
     require(len(output) == size and hashlib.sha256(b''.join(sorted(hashes))).hexdigest() == fingerprint,
             'table-digest')
+    return bytes(output)
+
+
+def _file_table(key, name, payload, descriptor, size, fingerprint):
+    """Restore the exact V48 COPY text, including generated data until copy_input."""
+    require(isinstance(descriptor, list) and len(descriptor) == 2, 'file-index')
+    length, total = descriptor
+    require(_positive(total) and total == len(payload) and _positive(length)
+            and length <= 128 * 1024 and length < total, 'file-length')
+    directory = json.loads(unpack(key, name + ':files', payload[:length], 1024 * 1024))
+    require(isinstance(directory, list) and len(directory) == 2, 'file-directory')
+    rows, bodies = directory
+    require(isinstance(rows, list) and isinstance(bodies, list)
+            and 0 < len(bodies) <= len(rows) <= 1024, 'file-count')
+    offset, data, reserved = length, {}, 0
+    for item in bodies:
+        require(isinstance(item, list) and len(item) == 3, 'file-body')
+        body, n, k = item
+        require(isinstance(body, str) and re.fullmatch('[0-9a-f]{128}', body)
+                and body not in data and _positive(n) and n <= 10485760
+                and _positive(k) and 28 <= k <= total-offset, 'file-size')
+        reserved += n * 2 + 3
+        require(reserved <= size <= cipher_sync.MAX_CLEAR, 'file-bound')
+        raw = unpack(key, name + ':body:' + body, payload[offset:offset+k], n)
+        require(len(raw) == n and hashlib.sha256(raw).hexdigest() == body[64:], 'file-digest')
+        data[body] = raw
+        offset += k
+    require(offset == total, 'file-end')
+    before_width, after_width = {'file_assets': (10, 3), 'chat_attachments': (6, 1)}[name]
+    output, used, prior = bytearray(), set(), ''
+    hashes = hashlib.sha256()
+    for row in rows:
+        require(isinstance(row, list) and len(row) == 4, 'file-record')
+        digest, body, before, after = row
+        require(_digest(digest) and digest > prior and isinstance(body, str) and body in data
+                and isinstance(before, str) and isinstance(after, str), 'file-row')
+        require(before.endswith('\t') and before.count('\t') == before_width and '\n' not in before
+                and after.startswith('\t') and after.count('\t') == after_width
+                and after.endswith('\n') and after.count('\n') == 1
+                and '\r' not in before + after, 'file-columns')
+        raw = data[body]
+        require(after[1:-1].split('\t')[0] == str(len(raw)), 'file-bytes')
+        prefix, suffix = before.encode(), after.encode()
+        require(len(output) + len(prefix) + 3 + len(raw) * 2 + len(suffix) <= size, 'file-limit')
+        output.extend(prefix)
+        output.extend(rb'\\x')
+        output.extend(raw.hex().encode())
+        output.extend(suffix)
+        used.add(body)
+        hashes.update(bytes.fromhex(digest))
+        prior = digest
+    require(used == set(data) and len(output) == size and hashes.hexdigest() == fingerprint,
+            'file-table')
     return bytes(output)
 
 
@@ -220,7 +273,11 @@ def read_cloud(db, keys, expected_ms=None):
             and sorted(meta['data'])==cipher_sync.TABLES
             and sorted(meta['seq'])==cipher_sync.SEQUENCES, 'metadata')
     row_tables = _row_tables(meta)
-    v4 = meta['v'] == 4
+    v4 = meta['v'] >= 4
+    files = meta.get('files', {})
+    require(isinstance(files, dict) and (files or meta['v'] != 5)
+            and set(files) <= {'file_assets', 'chat_attachments'}
+            and not set(files).intersection(row_tables), 'file-tables')
     require(v4 or not extras, 'version')
     ceiling = MAX_CLEAR_V4 if v4 else cipher_sync.MAX_CLEAR
     require(all(type(n) is int and 0 <= n <= cipher_sync.MAX_CLEAR for n in meta['sizes'].values())
@@ -230,7 +287,9 @@ def read_cloud(db, keys, expected_ms=None):
     for name,blob in parts.items():
         size = meta['sizes'][name]
         require(type(size) is int and 0 <= size <= ceiling - total, 'size')
-        if name in row_tables:
+        if name in files:
+            data = _file_table(key, name, blob, files[name], size, meta['data'][name])
+        elif name in row_tables:
             data = _row_table(key, name, blob, row_tables[name], size, meta['data'][name])
         else:
             data = unpack(key, name, blob, size)
