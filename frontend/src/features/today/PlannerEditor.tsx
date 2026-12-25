@@ -9,12 +9,22 @@ import { pendingWrite } from '../../shared/api/pendingWrite';
 
 type Draft = { title: string; date: string; due: string; start: string; end: string; memo: string };
 
+function suggestedStart(date: string) {
+  const now = Date.now();
+  const morning = date + 'T09:00';
+  const local = toInputTime(new Date(now).toISOString());
+  if (!local.startsWith(date) || local < morning) return morning;
+  const halfHour = 30 * 60_000;
+  const next = toInputTime(new Date(now - now % halfHour + halfHour).toISOString());
+  return next.startsWith(date) ? next : date + 'T23:59';
+}
+
 function initialDraft(item: PlannerItem | null, date: string): Draft {
   const task = item && 'plannedDate' in item ? item : null;
   const event = item && 'startsAt' in item ? item : null;
   return {
     title: item?.title ?? '', memo: item?.memo ?? '', date: task ? task.plannedDate ?? '' : date,
-    due: toInputTime(task?.dueAt ?? null), start: event ? toInputTime(event.startsAt) : date + 'T09:00',
+    due: toInputTime(task?.dueAt ?? null), start: event ? toInputTime(event.startsAt) : suggestedStart(date),
     end: toInputTime(event?.endsAt ?? null),
   };
 }
@@ -29,6 +39,7 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
 }) {
   const [baseline, setBaseline] = useState(item);
   const [draft, setDraft] = useState(() => initialDraft(item, date));
+  const [duration, setDuration] = useState<number>();
   const [latest, setLatest] = useState<PlannerItem | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [lead, setLead] = useState('');
@@ -47,9 +58,10 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
   const reminderAt = anchor && lead && lead !== 'off' ? Date.parse(anchor) - Number(lead) * 60000 : null;
   const tooLate = reminderAt !== null && !(reminderAt > Date.now());
   const title = draft.title.trim();
-  const longTitle = [...title].length > 120;
+  const titleError = [...title].length > 120 ? '제목은 120자까지 저장할 수 있어요.'
+    : draft.title && !title ? '공백만으로는 저장할 수 없어요. 제목을 입력해 주세요.' : '';
   const longMemo = [...draft.memo].length > 1000;
-  const valid = title && !longTitle && !longMemo && !tooLate
+  const valid = title && !titleError && !longMemo && !tooLate
     && (kind === 'task' || (startsAt && !invalidTimes));
 
   useEffect(() => {
@@ -79,19 +91,24 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
     return Number.isFinite(result.getTime()) && result.getUTCFullYear() <= 9999 ? result.toISOString().slice(0, 16) : '';
   }
 
-  function shortcuts(field: 'date' | 'due' | 'start' | 'end', choices: [string, string][]) {
+  function shortcuts(field: 'date' | 'due' | 'start' | 'end', choices: [string, string, number?][]) {
     return <div className="date-shortcuts">
-      {choices.map(([name, value]) => <button key={name} type="button" aria-pressed={draft[field] === value}
-        disabled={!value && (field === 'start' || name.startsWith('+'))} onClick={() => change(field, value)}>{name}</button>)}
+      {choices.map(([name, value, minutes]) => <button key={name} type="button"
+        aria-pressed={minutes ? duration === minutes && !!value : draft[field] === value}
+        disabled={!value && (field === 'start' || !!minutes)} onClick={() => change(field, value, minutes)}>{name}</button>)}
     </div>;
   }
   const tomorrow = offset(today + 'T00:00', 1440).slice(0, 10);
   const startTime = draft.start.slice(10) || 'T09:00';
   const planned = draft.date || date;
 
-  function change(field: keyof Draft, value: string) {
+  function change(field: keyof Draft, value: string, minutes?: number) {
     if (field === 'due' && !value) setLead('');
-    setDraft(previous => ({ ...previous, [field]: value }));
+    // Follow only an explicitly chosen duration, never a manually entered end or a task deadline.
+    if (field === 'end') setDuration(minutes);
+    setDraft(previous => field === 'start' && duration
+      ? { ...previous, start: value, end: offset(value, duration) }
+      : { ...previous, [field]: value });
     action.setError(null);
   }
 
@@ -105,6 +122,7 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
       }
     }
     setBaseline(latest);
+    setDuration(undefined);
     setLead('');
     setDraft(next);
     setLatest(null);
@@ -182,9 +200,10 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
     </div> : <form className="planner-form" onSubmit={event => { event.preventDefault(); submit(); }}>
       {deleting ? <p>‘{baseline?.title}’을 목록에서 삭제할까요?</p> :
         <fieldset disabled={action.busy || !!latest} className="planner-fields">
-          <label>{label} 제목<input ref={titleField} autoFocus required value={draft.title}
+          <label>{label} 제목<input ref={titleField} autoFocus required value={draft.title} enterKeyHint="done"
+            aria-invalid={!!titleError || undefined} aria-describedby={titleError ? 'planner-title-error' : undefined}
             onChange={event => change('title', event.target.value)} /></label>
-          {longTitle && <p className="team-error" role="alert">제목은 120자까지 저장할 수 있어요.</p>}
+          {titleError && <p id="planner-title-error" className="team-error" role="alert">{titleError}</p>}
           <div className="date-block">
             {kind === 'task' ? <>
               <label>할 날짜<input type="date" min="0001-01-01" max="9999-12-31" value={draft.date}
@@ -204,14 +223,14 @@ export function PlannerEditor({ kind, item, date, today, accountId, checkSession
                 ['23:59', planned + 'T23:59']])}
               <small className="team-meta">{task?.dueAt && !draft.due
                 ? '기한을 지우면 이 할 일의 알림도 꺼져요.'
-                : '서울 기준으로 기한을 정하면 알림도 받을 수 있어요.'}</small>
+                : '할 날짜와 기한은 따로 정해요. 기한 알림은 서울 기준이에요.'}</small>
               {draft.due && draft.date && draft.due.slice(0, 10) < draft.date &&
                 <small className="team-error" role="status">기한이 할 날짜보다 빨라요.</small>}
             </> : <>
               <label>종료 시각 (선택)<input type="datetime-local" min="0001-01-01T00:00" max="9999-12-31T23:59"
                 value={draft.end} aria-invalid={invalidTimes || undefined} aria-describedby={invalidTimes ? 'planner-end-error' : undefined}
                 onChange={event => change('end', event.target.value)} /></label>
-              {shortcuts('end', [['종료 미정', ''], ['+30분', offset(draft.start, 30)], ['+1시간', offset(draft.start, 60)]])}
+              {shortcuts('end', [['종료 미정', ''], ['+30분', offset(draft.start, 30), 30], ['+1시간', offset(draft.start, 60), 60]])}
               {invalidTimes ? <small id="planner-end-error" className="team-error" role="alert">종료 시각은 시작 시각 이후로 입력해 주세요.</small>
                 : <small className="team-meta">서울 기준 · {startsAt && endsAt ? '약속 시간 ' + Math.round((Date.parse(endsAt) - Date.parse(startsAt)) / 60000) + '분' : '시작 시각만 정해도 돼요.'}</small>}
             </>}

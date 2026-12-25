@@ -33,6 +33,10 @@ export function ChatExtras({ disabled, file, change, preview, togglePreview, ass
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
+  // An attachment validation error belongs to the current editable draft only.
+  useEffect(() => {
+    if (disabled) setError('');
+  }, [disabled]);
   useEffect(() => {
     if (!expanded) return;
     function outside(event: Event) {

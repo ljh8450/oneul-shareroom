@@ -19,6 +19,11 @@ const phone = matchMedia('(max-width:767px)');
 const previewMs = 12_000;
 type Contact = Pick<Friend, 'id' | 'displayName'>;
 
+function unread(friend: Friend) {
+  const count = friend.unreadMessages ?? 0;
+  return Number.isSafeInteger(count) && count > 0 ? count : 0;
+}
+
 // Retain only accepted contacts' names within the original 12 seconds. Key the
 // preview by viewer even during the render that replaces the previous account.
 export function useRecentFriends(viewer: string | undefined) {
@@ -156,6 +161,7 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
     && recent && recent.expires > Date.now() ? recent.contacts : undefined;
   const people = loaded ?? [];
   const contacts = people.filter(p => p.status === 'FRIEND');
+  const totalUnread = contacts.reduce((total, person) => total + unread(person), 0);
   const requests = people.filter(p => p.status !== 'FRIEND');
   // A tap on a preview only records intent. Only live contacts can mount a room or dialog.
   const displayed = preview?.map<Friend>(p => ({ ...p, status: 'FRIEND', note: null })) ?? contacts;
@@ -223,6 +229,18 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
   const close = () => select('');
   const room = active && <Room space="친구 채팅" title={active.displayName}
     audience={active.note ? '내 메모 · ' + active.note : '두 사람만 볼 수 있어요'}
+    onRead={messageId => {
+      // A receipt can arrive after another message, a room switch or a list refresh.
+      // Only clear the exact snapshot that the server has acknowledged.
+      if (unread(active) && active.unreadThrough !== messageId) {
+        refresh(value => value + 1);
+        return;
+      }
+      query.update(list => ({
+        ...list, items: list.items.map(person => person.id === active.id && person.unreadThrough === messageId
+          ? { ...person, unreadMessages: 0, unreadThrough: null } : person),
+      }));
+    }}
     path={'/api/friends/' + active.id + '/chat'} {...{ accountId, checkSession, close }} />;
   return <>
     <div className="team-page-heading chat-heading">
@@ -236,7 +254,9 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
     <RequestError error={action.error ?? failure}/>
     <div className="friends-grid">
       <section className="friend-list" aria-label="친구 목록">
-        <header><h2>내 친구 <span>{preview?.length ?? (loaded ? contacts.length : '')}</span></h2>
+        <header><h2>내 친구 <span>{preview?.length ?? (loaded ? contacts.length : '')}</span>
+          {totalUnread > 0 && <small>안 읽은 메시지 <b>{totalUnread}</b></small>}
+        </h2>
           {preview ? <span role="status">{selected || cheering ? '친구 확인 중…' : '업데이트 중…'}</span>
             : <button type="button" className="chat-link" onClick={query.reload} disabled={query.checking}>새로고침</button>}</header>
         {requests.length > 0 && <div className="friend-requests">
@@ -258,10 +278,19 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
           <p>친구 추가에서 링크나 QR 코드로 친구를 초대하세요.</p>}
         {displayed.map(p => <div className="friend-row" key={p.id}>
           <button type="button" className="friend-contact" aria-pressed={selected === p.id}
+            aria-label={p.displayName + ' 님과 채팅' + (p.note ? ' · 내 메모 ' + p.note : '')}
+            aria-describedby={unread(p) ? 'unread-' + p.id : undefined}
             title={p.displayName + ' 님과 채팅'}
             onClick={() => {select(p.id);cheer('');notify('');remove('');}}>
             <span className="chat-avatar" aria-hidden="true">{[...p.displayName][0]}</span>
-            <span>{p.displayName}{p.note && <small>{p.note}</small>}</span>
+            <span>
+              <span className="friend-name">
+                <span>{p.displayName}</span>{mobile && <MobileIcon name="chat"/>}
+                {unread(p) > 0 && <span className="new-messages" id={'unread-' + p.id} role="img"
+                  aria-label={'안 읽은 메시지 ' + unread(p) + '건'}>{unread(p) > 99 ? '99+' : unread(p)}</span>}
+              </span>
+              {p.note && <small>{p.note}</small>}
+            </span>
           </button>
           <button type="button" className="friend-cheer" data-sent={sentTo === p.id || undefined} aria-label={p.displayName + ' 님에게 응원'}
             aria-haspopup="dialog" disabled={action.busy} onClick={() => {

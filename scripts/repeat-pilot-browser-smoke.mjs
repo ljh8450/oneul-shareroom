@@ -10,6 +10,7 @@ const preparation = (tab, title) => role(tab, 'region', '회차 준비').getByRo
   .filter({ has: tab.getByText(title, { exact: true }) });
 const task = (tab, title) => role(tab, 'article', title);
 const memo = card => card.getByLabel('개인 메모', { exact: true });
+const openPreparation = card => card.locator('.preparation-toggle[aria-expanded="false"]').click();
 const completion = card => role(card, 'checkbox', '완료');
 
 export async function exerciseRepeatPilot({ page, signIn, address, output, allowExternal }) {
@@ -113,6 +114,7 @@ export async function exerciseRepeatPilot({ page, signIn, address, output, allow
       assert.equal(await capture(tab, detail, commonTitle), id);
       const card = task(tab, commonTitle);
       const note = `${name}의 개인 착수 기록`;
+      await openPreparation(card);
       await memo(card).fill(note);
       await button(card, '메모 저장').click();
       await card.getByText('메모를 저장했어요.', { exact: true }).waitFor();
@@ -182,11 +184,13 @@ export async function exerciseRepeatPilot({ page, signIn, address, output, allow
         await role(tab, 'region', '회차 준비').screenshot({ path: resolve(output, '155-preparations.png') });
         assignedId = await capture(tab, null, assignedTitle);
         const assignedCard = task(tab, assignedTitle);
+        await openPreparation(assignedCard);
         await memo(assignedCard).fill('지난 자료 본문에서 질문 한 개 고르기');
         await button(assignedCard, '메모 저장').click();
         await assignedCard.getByText('메모를 저장했어요.', { exact: true }).waitFor();
         await tab.reload();
         await assignedCard.waitFor();
+        await openPreparation(assignedCard);
         assert.equal(await memo(assignedCard).inputValue(), '지난 자료 본문에서 질문 한 개 고르기');
         await assignedCard.screenshot({ path: resolve(output, '155-started.png') });
       } else {
@@ -197,6 +201,7 @@ export async function exerciseRepeatPilot({ page, signIn, address, output, allow
       const prior = initialTasks[index];
       assert.equal(await card.count(), 1);
       assert.equal(await card.getAttribute('id'), 'task-' + prior.id);
+      await openPreparation(card);
       assert.equal(await memo(card).inputValue(), prior.note);
       assert.equal(await completion(card).isChecked(), prior.completedAt !== null);
       const today = await read(tab, '/api/today');

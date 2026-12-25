@@ -13,7 +13,8 @@ import { PlannerCalendar } from './PlannerCalendar';
 import { FocusTimer } from './FocusTimer';
 import { WeeklyStats } from './WeeklyStats';
 import { ReflectionPanel } from './ReflectionPanel';
-import { RoutinePanel } from './RoutinePanel';
+import { RoutinePanel, type RoutinePreview } from './RoutinePanel';
+import { RemainingDay } from './RemainingDay';
 import type { TakeToday } from './entry';
 import { TaskShareDialog } from './TaskShareDialog';
 import { teamErrorMessage } from '../../shared/api/http';
@@ -60,8 +61,8 @@ type SavedNotice = {
   task?: { date: string | null; id: string };
 };
 
-function focusTask(id: string) {
-  const target = document.getElementById('task-' + id);
+function focusRow(id: string) {
+  const target = document.getElementById(id);
   target?.focus({ preventScroll: true });
   target?.scrollIntoView({ block: 'center' });
 }
@@ -117,7 +118,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       targetEvent.current.focus({ preventScroll: true });
       targetEvent.current.scrollIntoView({ block: 'center' });
     } else if (taskId && focused.current !== location.hash) {
-      if (linkedTask) focusTask(taskId);
+      if (linkedTask) focusRow('task-' + taskId);
       else heading.current?.focus();
     } else if (restoreFocus.current) {
       heading.current?.focus();
@@ -236,6 +237,16 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   const completed = manualTasks.length - remaining.length;
   const matches = (task: PersonalTask) => filter === 'all' || !!task.completedAt === (filter === 'done');
   const capturedTasks = data?.tasks.filter(task => !!task.capturedDate) ?? [];
+  const otherPreparations = data?.extra.filter(task => task.capturedDate) ?? [];
+  const allPreparations = [...capturedTasks, ...otherPreparations];
+  const openPreparations = capturedTasks.filter(task => !task.completedAt);
+  const showPreview = !schedule.length && (!date || date === accountToday);
+  const [preview, setPreview] = useState<RoutinePreview | null>(null);
+  const routines = preview?.accountId === accountId && preview.date === data?.date ? preview : null;
+  const noPendingItems = !remaining.length && !openPreparations.length &&
+    (!showPreview || (routines && !routines.failed && !routines.pending.length));
+  const dayName = !date || date === accountToday ? '오늘'
+    : date === shiftDate(accountToday, 1) ? '내일' : date === shiftDate(accountToday, -1) ? '어제' : '선택한 날';
 
   const preparations = new Map<string, PersonalTask[]>();
   const meetingKey = (teamId: string, meetingId: string) => JSON.stringify([teamId, meetingId]);
@@ -263,7 +274,13 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
 
   function jumpToTask(id: string, view = '내 준비') {
     views.select(view);
-    requestAnimationFrame(() => focusTask(id));
+    requestAnimationFrame(() => focusRow('task-' + id));
+  }
+
+  function jumpToRoutine(id?: string) {
+    views.select('루틴');
+    if (id) routines?.showAll();
+    requestAnimationFrame(() => focusRow(id ? 'routine-' + id : 'routine-heading'));
   }
 
   function showSavedTask() {
@@ -284,7 +301,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     <div className="planner-top" data-view={views.current} data-selected-day={!!date}>
       <div className="team-page-heading">
         <div>
-          <h1 ref={heading} tabIndex={-1}>오늘</h1>
+          <h1 ref={heading} tabIndex={-1}>{dayName}</h1>
           {visible && data && <time className="today-date" dateTime={data.date}>
             {dateFormat.format(new Date(data.date + 'T00:00:00+09:00'))} · 서울 기준
           </time>}
@@ -386,6 +403,11 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
             })}
           </ul> : <>
             <p>{date ? '예정된 일정이 없어요.' : '오늘 예정된 일정이 없어요.'}</p>
+            {showPreview
+              ? <RemainingDay date={data.date} tasks={openPreparations} routines={routines} labels={query.checking ? undefined : data.labels}
+                openPreparation={jumpToTask} openRoutine={jumpToRoutine} />
+              : !!openPreparations.length && <p className="team-meta">‘내 준비’에 {openPreparations.length}건이 남아 있어요.</p>}
+            {noPendingItems && <p className="team-meta">시작 시간이 있는 개인 약속과 팀 모임이 여기에 표시돼요.</p>}
             {remaining.length > 0 && <button type="button" className="team-text-button empty-shortcut"
               onClick={() => {
                 setTaskFilter({ date, taskId, value: 'open' });
@@ -434,25 +456,26 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         </section>
         <section className="team-card today-preparations" aria-label="내 준비" {...views.panel('내 준비')}>
           <h2><MobileIcon name="team" />내 준비</h2>
-          {!capturedTasks.length && <>
+          {!allPreparations.length && <>
             <p>{date ? '이 날짜에 담긴 준비가 없어요.' : '오늘 목록에 담긴 준비가 없어요.'}</p>
             {!date && <a className="team-text-link empty-shortcut" href="/teams">팀에서 회차 준비 찾기<MobileIcon name="right" /></a>}
           </>}
-          {[...capturedTasks, ...data.extra.filter(task => task.capturedDate)].map((task, index) => <div className="today-item" key={task.id}>
-            {index === capturedTasks.length && <h2 className="today-selected">지난 완료</h2>}
+          {!query.checking && allPreparations.some(task => task.source && !data.labels.has(task.source.teamId)) &&
+            <button type="button" className="team-text-button" onClick={query.reload}>소속 팀 다시 확인</button>}
+          {allPreparations.map((task, index) => <div className="today-item" key={task.id}>
+            {index === capturedTasks.length && <h2 className="today-selected">
+              {otherPreparations.every(item => item.completedAt) ? '지난 완료' : '다른 날짜의 준비'}
+            </h2>}
             <TodayTask task={task} day={data.date} teamLabel={!query.checking && task.source ? data.labels.get(task.source.teamId) : undefined} accountId={accountId} checkSession={checkSession}
-              onUpdate={replaceTask} trackEditing={trackEditing} reload={query.reload} share={() => setSharingTaskId(task.id)} />
-            <div className="preparation-links">
-              {index < capturedTasks.length && nextPreparation(task)}
-              {task.dueAt && !task.completedAt && <ItemReminder key={task.dueAt} kind="TASK" id={task.id} />}
-            </div>
+              onUpdate={replaceTask} trackEditing={trackEditing} reload={query.reload} share={() => setSharingTaskId(task.id)}
+              nextPreparation={index < capturedTasks.length && nextPreparation(task)} />
           </div>)}
         </section>
       </div>
       <div className="planner-day-sections" key={data.date} {...views.panel('루틴', '회고')}>
         <div className="view-panel" {...views.panel('루틴')}>
           <RoutinePanel date={data.date} editable={!date || data.date === accountToday} accountId={accountId} checkSession={checkSession}
-            onChange={refreshReflection} dataRevision={aiRevision} />
+            onChange={refreshReflection} dataRevision={aiRevision} onPreview={showPreview ? setPreview : undefined} />
         </div>
         <div className="view-panel" {...views.panel('회고')}>
           <ReflectionPanel schedule={schedule.map(({ item, type }) => ({

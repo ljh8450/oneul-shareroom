@@ -11,10 +11,10 @@ const preparations = [
 const friendChanges = [
   '친구 요청이 도착했어요.',
   '친구가 요청을 수락했어요.',
+  '친구 채팅에 새 메시지가 있어요.',
 ];
 const inboxMessages = [
   ...friendChanges,
-  '친구 채팅에 새 메시지가 있어요.',
   '친구가 응원을 보냈어요.',
   '친구가 달성을 축하해 줬어요.',
   '친구가 팀에 초대했어요.',

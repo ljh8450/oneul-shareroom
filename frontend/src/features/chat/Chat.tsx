@@ -25,6 +25,7 @@ type ThreadProps = {
   poll?: ReturnType<typeof roomHistory<Message>>;
   path: string; accountId: string;
   close: () => void; revision?: number; readOnly?: boolean; paused?: boolean;
+  onRead?: (messageId: string) => void;
   tools?: ReactNode; noticeAction?: { disabled: boolean; select: (id: string) => void }; notice?: ReactNode;
 };
 const cursorOf = (item: Message) => String(item.sequence);
@@ -116,19 +117,19 @@ export async function readForViewer<T>(path: string, viewer: string, signal: Abo
   return data;
 }
 
-export function Room({ space, title, audience, accountId, path, close, checkSession }: {
+export function Room({ space, title, audience, accountId, path, close, checkSession, onRead }: {
   space: '팀 채팅' | '친구 채팅'; title: string; audience: string; accountId: string;
-  path: string; close: () => void; checkSession: () => void;
+  path: string; close: () => void; checkSession: () => void; onRead?: ThreadProps['onRead'];
 }) {
   const poll = useMemo(() => roomHistory<Message>((query, signal) =>
     withTimeout(signal, 20_000, child => readForViewer<CatalogPage<Message>>(path + query, accountId, child))),
     [path, accountId]);
   return <ChatThread key={accountId + path} read={poll.read}
-    {...{ space, title, audience, close, checkSession, poll, path, accountId }} />;
+    {...{ space, title, audience, close, checkSession, poll, path, accountId, onRead }} />;
 }
 
 // Opening a room or fetching history alone does not mean a message was seen.
-function useSeenMessage(event: string | undefined, accountId: string, checkSession: () => void) {
+function useSeenMessage(event: string | undefined, accountId: string, checkSession: () => void, onRead: ThreadProps['onRead']) {
   const message = useRef<HTMLDivElement>(null);
   const acknowledged = useRef('');
   const pending = useRef<{ id: string; start: number; timer: number; receipt: ReturnType<typeof planRead> } | null>(null);
@@ -141,7 +142,10 @@ function useSeenMessage(event: string | undefined, accountId: string, checkSessi
     acknowledged.current = seen.id;
     const accept = seen.receipt.start();
     void write('/api/interactions/read-chat/' + encodeURIComponent(seen.id), accountId, AbortSignal.timeout(10_000),
-      { method: 'POST', keepalive: true, headers: { 'X-Inbox-Count': '1' } }).then(accept).catch(error => {
+      { method: 'POST', keepalive: true, headers: { 'X-Inbox-Count': '1' } }).then(response => {
+      accept(response);
+      if (response.headers.get('X-Inbox-Viewer') === accountId) onRead?.(seen.id);
+    }).catch(error => {
       // Do not acknowledge an unseen replacement on failure. Reopening the room can retry.
       if (error instanceof TeamApiError && error.status === 401) verify();
       else refreshInbox();
@@ -188,7 +192,7 @@ function useSeenMessage(event: string | undefined, accountId: string, checkSessi
 }
 
 export function ChatThread({ space, title, audience, read, poll, path, accountId, checkSession, close,
-  revision, readOnly, paused, tools, noticeAction, notice }: ThreadProps) {
+  revision, readOnly, paused, tools, noticeAction, notice, onRead }: ThreadProps) {
   const [tick, refresh] = useState(0);
   // Coalesce meeting revisions while history is loading, without starving a slow request.
   const [accepted, accept] = useState(revision);
@@ -212,7 +216,7 @@ export function ChatThread({ space, title, audience, read, poll, path, accountId
   const previous = useRef<{ latest?: string; first?: string; height: number }>({ height: 0 });
   const items = catalog.data?.items ?? [];
   const incoming = paused || minimized ? undefined : items.find(item => !item.mine)?.id;
-  const visibleMessage = useSeenMessage(incoming, accountId, checkSession);
+  const visibleMessage = useSeenMessage(incoming, accountId, checkSession, onRead);
   const latest = items[0]?.id;
   const first = items.at(-1)?.id;
   const closed = catalog.error instanceof TeamApiError && [401,403,404].includes(catalog.error.status);
@@ -300,7 +304,8 @@ export function ChatThread({ space, title, audience, read, poll, path, accountId
   const busy = !catalog.data || paused || action.busy;
   const disabled = busy || failedWhileTyping || !!recovered;
   const hasDraft = !!text.trim() || !!file;
-  const tooLong = text.length > 4000 || (text.length > 2000 && Array.from(text).length > 2000);
+  const textLength = text.length > 1750 ? Array.from(text).length : text.length;
+  const tooLong = textLength > 2000;
   const assist = () => setAssistField(input.current);
   function submit(retryPrevious = false) {
     if (busy || readOnly || (!retryPrevious && (!hasDraft || failedWhileTyping || recovered || tooLong))) return;
@@ -387,7 +392,7 @@ export function ChatThread({ space, title, audience, read, poll, path, accountId
           if (follow.current) setUnread(false);
         }}>
         {catalog.data?.nextCursor && <li className="chat-system"><button type="button" className="chat-link"
-          disabled={catalog.checking} onClick={() => { follow.current = false; catalog.loadMore(); }}>더 보기</button></li>}
+          disabled={catalog.checking} onClick={() => { follow.current = false; catalog.loadMore(); }}>이전 메시지 더 보기</button></li>}
         {closed ? <li className="chat-system" role="alert">이 대화에 더 이상 접근할 수 없어요.</li>
           : catalog.error != null ? <li className="chat-system"><RequestError error={catalog.error} />
             <button type="button" className="chat-link" onClick={catalog.reload}>다시 불러오기</button></li>
@@ -481,7 +486,7 @@ export function ChatThread({ space, title, audience, read, poll, path, accountId
           : <button type="button" className="chat-mic" disabled={disabled} aria-label="받아쓰기 · AI" title="받아쓰기 · AI"
               aria-haspopup="dialog" onClick={assist}><MobileIcon name="microphone" /></button>}
       </div>
-      {text.length > 1750 && <div className="chat-count">{Array.from(text).length} / 2000</div>}
+      {textLength > 1750 && <div className="chat-count">{textLength} / 2000</div>}
     </form>}
     {assistField && !readOnly && !closed && <FieldReview chat accountId={accountId} field={assistField}
       close={() => { setAssistField(null); requestAnimationFrame(() => input.current?.focus({ preventScroll: true })); }}/>}

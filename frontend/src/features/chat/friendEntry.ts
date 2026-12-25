@@ -1,7 +1,10 @@
 import { parseAccount, sessionRequest, withTimeout } from '../../shared/api/session';
 import type { Account } from '../../shared/api/session';
 
-export type Friend = { id: string; displayName: string; note: string | null; status: 'FRIEND' | 'RECEIVED' | 'SENT' };
+export type Friend = {
+  id: string; displayName: string; note: string | null; status: 'FRIEND' | 'RECEIVED' | 'SENT';
+  unreadMessages?: number; unreadThrough?: string | null;
+};
 export type FriendList = { viewer: string; items: Friend[] };
 type Entry = { account: Account; friends: FriendList };
 

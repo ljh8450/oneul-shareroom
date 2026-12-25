@@ -35,6 +35,13 @@ async function press(tab, target, key = 'Enter') {
   await tab.keyboard.press(key);
 }
 
+async function openPreparation(tab, card) {
+  const toggle = card.locator('.preparation-toggle');
+  if (await toggle.getAttribute('aria-expanded') === 'false') await press(tab, toggle);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  await memo(card).waitFor();
+}
+
 async function expectFocus(tab, target) {
   await target.waitFor();
   await tab.waitForFunction(node => node === document.activeElement, await target.elementHandle());
@@ -137,6 +144,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     await press(leader, byRole(prep(leader, common), 'button', '내 오늘에 담기'));
     const desktopTask = task(leader, common);
     await expectFocus(leader, desktopTask);
+    await openPreparation(leader, desktopTask);
     await tabTo(leader, memo(desktopTask));
     await leader.keyboard.type('desktop note');
     // Snapshot the real GET before the PATCH commits, then deliver that old snapshot after the save.
@@ -181,6 +189,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     await leader.reload();
     await desktopTask.waitFor();
     assert.equal(leader.url(), desktopUrl);
+    await openPreparation(leader, desktopTask);
     assert.equal(await memo(desktopTask).inputValue(), 'desktop note');
     assert.equal(await byRole(desktopTask, 'checkbox', '완료').isChecked(), true);
     console.log('PASS today desktop keyboard capture, edit, completion, same-tab source/back/reload, empty and failed reads');
@@ -212,6 +221,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     await member.unroute(captureEndpoint);
     assert.deepEqual(captureStatuses, [201, 200]);
     await checkNavigation(member, true);
+    await openPreparation(member, mobileTask);
     assert.equal(await memo(mobileTask).inputValue(), '');
     await checkTime(mobileTask, start);
     await member.evaluate(() => window.scrollTo(0, 0));
@@ -234,6 +244,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     await byRole(member, 'button', '준비').click();
     await press(member, byRole(prep(member, common), 'button', '내 오늘에 담기'));
     await expectFocus(member, mobileTask);
+    await openPreparation(member, mobileTask);
     assert.equal(await memo(mobileTask).inputValue(), privateMemo);
     assert.equal(await byRole(mobileTask, 'checkbox', '완료').isChecked(), true);
     await submit(member, byRole(mobileTask, 'checkbox', '완료'), 'PATCH');
@@ -243,6 +254,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     await submit(member, byRole(mobileTask, 'button', '메모 저장'), 'PATCH');
     await member.reload();
     await mobileTask.waitFor();
+    await openPreparation(member, mobileTask);
     assert.equal(await memo(mobileTask).inputValue(), '');
     assert.equal(await byRole(mobileTask, 'checkbox', '완료').isChecked(), false);
     console.log('PASS 360px mobile keyboard capture with lost response, save retry focus, memo clear, checkbox and source');
@@ -276,12 +288,14 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     await submit(member, apply, 'PATCH');
     await member.reload();
     await mobileTask.waitFor();
+    await openPreparation(member, mobileTask);
     assert.equal(await memo(mobileTask).inputValue(), mine);
     await submit(member, byRole(mobileTask, 'checkbox', '완료'), 'PATCH');
     // An edited completed task can drop out of a plain Today list on a new Seoul date.
     await goToday(member);
     assert.equal(member.url(), todayUrl);
     const midnightDraft = '날짜가 바뀐 뒤 이어 쓰는 메모';
+    await openPreparation(member, mobileTask);
     await memo(mobileTask).fill(midnightDraft);
     await member.route(writePath, route => route.fulfill(failure), { times: 1 });
     await submit(member, byRole(mobileTask, 'button', '메모 저장'), 'PATCH', 503);
@@ -302,10 +316,12 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
     await byRole(member, 'button', '준비').click();
     await press(member, byRole(prep(member, common), 'button', '내 오늘에 담기'));
     await expectFocus(member, mobileTask);
+    await openPreparation(member, mobileTask);
     assert.equal(await memo(mobileTask).inputValue(), midnightDraft);
     assert.equal(await byRole(mobileTask, 'checkbox', '완료').isChecked(), true);
     await member.reload();
     await mobileTask.waitFor();
+    await openPreparation(member, mobileTask);
     assert.equal(await memo(mobileTask).inputValue(), midnightDraft);
     await clock('today');
     await submit(member, byRole(mobileTask, 'checkbox', '완료'), 'PATCH');
@@ -356,6 +372,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
         for (const name of [common, fixed]) {
           const card = task(tab, name);
           await card.waitFor();
+          await openPreparation(tab, card);
           assert.equal(await byRole(card, 'link', '출처 회차 열기').count(), 0);
           assert.doesNotMatch(await card.innerText(), /기한/);
         }
@@ -365,6 +382,7 @@ export async function exerciseToday({ leader, member, team, address, oidc, outpu
       },
       async leaveDraft(tab) {
         await goToday(tab);
+        await openPreparation(tab, task(tab, common));
         await memo(task(tab, common)).fill(unsavedMemo);
       },
       async checkAccountSwitch(tab) {

@@ -70,7 +70,7 @@ export function FocusTimer({ accountId }: { accountId: string }) {
     }
   }
 
-  return <section className="team-card planner-focus" aria-label="집중 타이머">
+  return <section className="team-card planner-focus" aria-label="집중 타이머" data-running={running}>
     <div>
       <svg className="focus-dial" aria-hidden="true" viewBox="0 0 36 36">
         <circle cx="18" cy="18" r="15" strokeOpacity=".25" />

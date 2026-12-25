@@ -63,7 +63,7 @@ try {
     Object.defineProperty(navigator,'clearAppBadge',{value:async()=>{state.badge=0;}});
   },{installed,mode,ipad});
   let registered=false,unread=1,attempts=0;
-  let unavailable='', longNotice=false;
+  let unavailable='', noticeBody='이번 주 토요일에 만나요.';
   const reminders=['독서 스터디 준비','산책','모임 자료 보내기','주간 정리'].map((title,i)=>({
     id:uid(60+i),title,targetType:['PERSONAL_EVENT','ROUTINE_ENTRY','TASK','TASK'][i],targetId:uid(30+i),
     enabled:true,status:'PENDING',remindAt:'2030-12-19T0'+i+':20:00Z'}));
@@ -92,7 +92,7 @@ try {
     if(p==='/api/planner/reminders/'+uid(60))return json({...reminders[0],anchor:reminders[0].remindAt,reminder:reminders[0]});
     if(p===unavailable)return json({code:'SERVER_ERROR'},503);
     if(p==='/api/notices')return json({items:[{id:uid(4),teamId:uid(3),title:'다음 모임 시각 변경',
-      body:longNotice ? '내용이긴공지입니다'.repeat(45) : '이번 주 토요일에 만나요.',createdAt:'2026-12-21T02:00:00Z',readAt:null}],unreadCount:1,nextCursor:null});
+      body:noticeBody,createdAt:'2026-12-21T02:00:00Z',readAt:null}],unreadCount:1,nextCursor:null});
     if(p==='/api/interactions')return json({viewer:uid(1),items:['FRIEND_REQUEST','CHEER'].map((kind,i)=>({
       id:uid(10+i),eventId:uid(13+i),teamId:i?uid(3):null,scopeId:uid(16+i),label:i?'매주 한 권':'서윤',
       kind,unread:i===0&&unread>0,happenedAt:i?'2026-12-20T14:59:00Z':'2026-12-20T15:01:00Z'}))});
@@ -189,7 +189,7 @@ try {
         assert.equal(await btn(missing).count(),0);
         assert.equal(await panel.locator('.inbox-empty').count(),0);
         unavailable='';
-        longNotice=true;
+        noticeBody='내용이긴공지입니다'.repeat(45);
         await btn('다시 확인').click();
         await btn(missing).waitFor();
         await page.getByText('읽지 않은 알림 1건').waitFor();
@@ -201,6 +201,17 @@ try {
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await btn('접기').click();
       assert.equal((await body.boundingBox()).height,height);
+      // Character count cannot tell whether a three-line preview clips text.
+      noticeBody='1234567890'.repeat(11);
+      await btn('알림함 새로고침').click();
+      await page.getByText(noticeBody,{exact:true}).waitFor();
+      const viewport=page.viewportSize();
+      for(const w of [1366,320,1366]){
+        await page.setViewportSize({...viewport,width:w});
+        await btn('공지 더 보기').waitFor({state:w===320?'visible':'hidden'});
+        assert.equal(await body.evaluate(el=>el.scrollHeight>el.clientHeight),w===320);
+      }
+      await page.setViewportSize(viewport);
     }
     console.log('PASS',mode,width);
   }catch(e){

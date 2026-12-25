@@ -63,7 +63,7 @@ export function MeetingOverview({ views, data, accountId, active, checkSession, 
             <a className="team-primary" href={meetingPath(teamId, current.meeting.id)}>회차 상세</a>
           </div>
           <div className="meeting-hero-preparations"><h3>이번 회차 준비</h3>
-            <PreparationList items={current.preparations} members={data.members} />
+            <PreparationList items={current.preparations} members={data.members} accountId={accountId} />
           </div>
         </> : <>
           <p>열린 회차가 없어요.</p>
@@ -104,7 +104,11 @@ export function MeetingOverview({ views, data, accountId, active, checkSession, 
         {recent.length ? <ul className="team-rows">
           {recent.map(meeting => <li key={meeting.id}>
             <a className="team-row team-row-link" href={meetingPath(teamId, meeting.id)}>
-              <strong>{meeting.title}</strong><MeetingBadge meeting={meeting} />
+              <strong>{meeting.title}
+                {meeting.startsAt ? <small><SeoulDate value={meeting.startsAt} /></small>
+                  : meeting.completedAt && <small>마무리 <SeoulDate value={meeting.completedAt} /></small>}
+              </strong>
+              <MeetingBadge meeting={meeting} />
             </a>
           </li>)}
         </ul> : <p>마무리되거나 취소된 회차가 여기에 표시돼요.</p>}

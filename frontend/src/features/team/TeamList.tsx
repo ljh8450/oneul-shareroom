@@ -18,12 +18,14 @@ export function TeamList({ accountId, active, checkSession }: {
   const [validation, setValidation] = useState('');
   const request = useRef<{ name: string; key: string } | null>(null);
   const createButton = useRef<HTMLButtonElement>(null);
+  const nameField = useRef<HTMLInputElement>(null);
 
   function submit(event: FormEvent) {
     event.preventDefault();
     const trimmed = name.trim();
     if (!trimmed || Array.from(trimmed).length > 80) {
       setValidation('팀 이름을 1자 이상 80자 이하로 입력해 주세요.');
+      nameField.current?.focus();
       return;
     }
     setValidation('');
@@ -42,15 +44,15 @@ export function TeamList({ accountId, active, checkSession }: {
           <h1>내 팀</h1>
           <p>프로젝트와 스터디 팀을 한곳에서 확인하세요.</p>
         </div>
-        <button className="team-primary" type="button" ref={createButton} aria-expanded={creating}
-          onClick={() => setCreating(true)}><MobileIcon name="plus" />팀 만들기</button>
+        {!creating && <button className="team-primary" type="button" ref={createButton}
+          onClick={() => setCreating(true)}><MobileIcon name="plus" />팀 만들기</button>}
       </div>
       {creating && (
         <section className="team-card team-create" aria-labelledby="team-create-title">
           <h2 id="team-create-title">새 팀 만들기</h2>
           <form onSubmit={submit}>
             <label htmlFor="team-name">팀 이름</label>
-            <input id="team-name" name="name" value={name} maxLength={160} autoFocus
+            <input ref={nameField} id="team-name" name="name" value={name} maxLength={160} autoFocus
               placeholder="예를 들어 데이터베이스 스터디" autoComplete="off"
               aria-invalid={Boolean(validation)} aria-describedby={validation ? 'team-name-error' : undefined}
               disabled={action.busy} onChange={event => {
@@ -66,7 +68,7 @@ export function TeamList({ accountId, active, checkSession }: {
               </button>
               <button className="team-secondary" type="button" disabled={action.busy} onClick={() => {
                 setCreating(false);
-                createButton.current?.focus();
+                requestAnimationFrame(() => createButton.current?.focus());
               }}>닫기</button>
             </div>
           </form>

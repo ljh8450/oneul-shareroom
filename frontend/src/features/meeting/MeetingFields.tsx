@@ -1,15 +1,29 @@
 import { ChoiceBar } from '../../shared/ui/ChoiceBar';
 import { fromInputTime, SeoulDate } from '../../shared/ui/SeoulDate';
 import { useEffect, useId, useRef } from 'react';
-import type { ReactNode, Ref } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { meetingStatus } from './meetingApi';
 import type { Meeting, MeetingWrite, Preparation, PreparationWrite } from './meetingApi';
 import type { TeamMember } from '../team/teamApi';
+import { PreparationPicker, type PreparationReuse } from './PreparationPicker';
 
 export type PreparationDraft = { title: string; assignee: string; dueKind: PreparationWrite['dueKind']; due: string };
 export type MeetingDraft = { title: string; start: string; url: string; preparations: (PreparationDraft & { id: string })[] };
 export const emptyPreparation: PreparationDraft = { title: '', assignee: '', dueKind: 'MEETING_START', due: '' };
 export const emptyMeeting: MeetingDraft = { title: '', start: '', url: '', preparations: [] };
+
+// Validate the submitted (trimmed) text, including drafts restored without a keyboard event.
+export function meetingTextRef<T extends HTMLInputElement | HTMLTextAreaElement>(
+  label: string, limit: number, ref?: RefObject<T | null> | null,
+) {
+  return (input: T | null) => {
+    if (ref) ref.current = input;
+    if (!input) return;
+    const value = input.value.trim();
+    input.setCustomValidity(!value ? `${label}을 입력해 주세요.`
+      : Array.from(value).length > limit ? `${label}은 ${limit}자까지 입력할 수 있어요.` : '');
+  };
+}
 
 export function preparationWrite(draft: PreparationDraft): PreparationWrite {
   return {
@@ -31,17 +45,22 @@ export function MeetingBadge({ meeting }: { meeting: Meeting }) {
   </span>;
 }
 
-export function PreparationList({ items, members, renderAction }: {
-  items: Preparation[]; members: TeamMember[]; renderAction?: (item: Preparation) => ReactNode;
+export function PreparationList({ items, members, accountId, renderAction }: {
+  items: Preparation[]; members: TeamMember[]; accountId: string; renderAction?: (item: Preparation) => ReactNode;
 }) {
+  function assigneeLabel(id: string | null) {
+    if (!id) return '공통 준비';
+    const member = members.find(entry => entry.membershipId === id);
+    if (!member) return '이전 멤버';
+    return member.displayName + (member.accountId === accountId ? ' (나)' : '');
+  }
+
   if (!items.length) return <p>등록된 준비가 없어요.</p>;
   return <ul className="meeting-preparations">
     {items.map(item => <li key={item.id}>
       <strong id={'preparation-' + item.id} tabIndex={-1}>{item.title}</strong>
       <p className="team-meta">
-        {item.assigneeMembershipId
-          ? members.find(member => member.membershipId === item.assigneeMembershipId)?.displayName ?? '이전 멤버'
-          : '공통 준비'} · {item.dueAt ? <SeoulDate value={item.dueAt} /> : '기한 미정'}
+        {assigneeLabel(item.assigneeMembershipId)} · {item.dueAt ? <SeoulDate value={item.dueAt} /> : '기한 미정'}
       </p>
       {renderAction?.(item)}
     </li>)}
@@ -76,14 +95,15 @@ export function missingAssignee(draft: PreparationDraft, members: TeamMember[]) 
 }
 
 export function PreparationFields({ draft, members, titleRef, onChange }: {
-  draft: PreparationDraft; members: TeamMember[]; titleRef?: Ref<HTMLInputElement>;
+  draft: PreparationDraft; members: TeamMember[]; titleRef?: RefObject<HTMLInputElement | null> | null;
   onChange: (change: Partial<PreparationDraft>) => void;
 }) {
   const id = useId();
   const missing = missingAssignee(draft, members);
   return <>
     <label><span>준비 제목 <small aria-hidden="true">(필수)</small></span>
-      <input ref={titleRef} required value={draft.title} onChange={event => onChange({ title: event.target.value })} />
+      <input ref={meetingTextRef('준비 제목', 120, titleRef)} required value={draft.title}
+        onChange={event => onChange({ title: event.target.value })} />
     </label>
     <div className="meeting-field">
       <label htmlFor={id + '-assignee'}>담당자</label>
@@ -108,18 +128,24 @@ export function PreparationFields({ draft, members, titleRef, onChange }: {
   </>;
 }
 
-export function MeetingFields({ draft, onChange, members, titleLabel, openSchedule, mobileStep, focusTitle = false }: {
+export function MeetingFields({ draft, onChange, members, titleLabel, openSchedule, mobileStep, focusTitle = false, reuse }: {
   draft: MeetingDraft; onChange: (draft: MeetingDraft) => void; members: TeamMember[];
   titleLabel: string; openSchedule?: () => void; mobileStep?: string; focusTitle?: boolean;
+  reuse?: PreparationReuse;
 }) {
   const title = useRef<HTMLInputElement>(null);
   const newPreparation = useRef<string | null>(null);
   const preparationTitle = useRef<HTMLInputElement>(null);
+  const preparationGroup = useRef<HTMLDivElement>(null);
 
   useEffect(() => { if (focusTitle) title.current?.focus(); }, [focusTitle]);
   useEffect(() => {
     if (newPreparation.current) {
-      preparationTitle.current?.focus();
+      // A copied title is already filled. Let the leader review it without opening the keyboard.
+      if (preparationTitle.current?.value) {
+        preparationGroup.current?.focus({ preventScroll: true });
+        preparationGroup.current?.scrollIntoView({ block: 'center' });
+      } else preparationTitle.current?.focus();
       newPreparation.current = null;
     }
   }, [draft.preparations.length]);
@@ -128,10 +154,19 @@ export function MeetingFields({ draft, onChange, members, titleLabel, openSchedu
     onChange({ ...draft, preparations: draft.preparations.map(item => item.id === id ? { ...item, ...change } : item) });
   }
 
+  const remaining = 30 - draft.preparations.length;
+  function addPreparations(titles: string[]) {
+    if (!titles.length || titles.length > remaining) return;
+    const added = titles.map(title => ({ ...emptyPreparation, title, id: crypto.randomUUID() }));
+    newPreparation.current = added[0].id;
+    onChange({ ...draft, preparations: [...draft.preparations, ...added] });
+  }
+
   return <div className="meeting-fields">
     <div className="view-panel next-title" data-mobile-hidden={mobileStep && mobileStep !== '다음 회차' || undefined}>
       <label><span>{titleLabel} <small aria-hidden="true">(필수)</small></span>
-        <input ref={title} data-ai-title required value={draft.title} onChange={event => onChange({ ...draft, title: event.target.value })} />
+        <input ref={meetingTextRef(titleLabel, 120, title)} data-ai-title required value={draft.title}
+          onChange={event => onChange({ ...draft, title: event.target.value })} />
       </label>
       {openSchedule && <button type="button" className="team-secondary schedule-options" onClick={openSchedule}>
         {draft.start === 'NOW' ? '지금 시작' : draft.start ? draft.start.replace('T', ' ') : draft.url ? '링크 수정' : '시각·링크 설정'}
@@ -140,9 +175,14 @@ export function MeetingFields({ draft, onChange, members, titleLabel, openSchedu
     <div className="view-panel" data-schedule data-mobile-hidden={mobileStep && mobileStep !== '시각·링크' || undefined}>
       <ScheduleFields start={draft.start} url={draft.url} onChange={(start, url) => onChange({ ...draft, start, url })} />
     </div>
-    <fieldset className="meeting-group" data-preparations data-mobile-hidden={mobileStep && mobileStep !== '준비' || undefined}>
-      <legend>준비 항목 (선택)</legend>
-      {draft.preparations.map(item => <div className="meeting-preparation-edit" key={item.id}>
+    <fieldset className={reuse ? 'meeting-group meeting-reuse' : 'meeting-group'} data-preparations
+      data-mobile-hidden={mobileStep && mobileStep !== '준비' || undefined}>
+      <legend>{reuse ? '다음 회차 준비' : '준비 항목 (선택)'}</legend>
+      {reuse && <PreparationPicker {...reuse} remaining={remaining} onAdd={addPreparations}
+        drafted={new Set(draft.preparations.map(item => item.title.trim()))} />}
+      {draft.preparations.map(item => <div className="meeting-preparation-edit" key={item.id}
+        role="group" tabIndex={-1} aria-label={item.title || '새 준비'}
+        ref={newPreparation.current === item.id ? preparationGroup : null}>
         <PreparationFields draft={item} members={members}
           titleRef={newPreparation.current === item.id ? preparationTitle : null}
           onChange={change => changePreparation(item.id, change)} />
@@ -151,11 +191,9 @@ export function MeetingFields({ draft, onChange, members, titleLabel, openSchedu
           준비 삭제
         </button>
       </div>)}
-      <button className="team-secondary" disabled={draft.preparations.length >= 30} type="button" onClick={() => {
-        const id = crypto.randomUUID();
-        newPreparation.current = id;
-        onChange({ ...draft, preparations: [...draft.preparations, { ...emptyPreparation, id }] });
-      }}>준비 추가</button>
+      {!reuse && <button className="team-secondary" disabled={!remaining} type="button" onClick={() => addPreparations([''])}>
+        준비 추가
+      </button>}
     </fieldset>
   </div>;
 }

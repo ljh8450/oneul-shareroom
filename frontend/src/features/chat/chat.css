@@ -405,6 +405,13 @@
 }
 .friend-list header { min-height:47px; padding:2px 6px 12px; border-bottom:1px solid #e2ebe6; margin-bottom:10px; }
 .friend-list header span { font-weight:650; color:#0b745c; }
+.friend-list header h2 { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
+.friend-list header h2 small {
+  padding-left:10px; margin-left:5px; border-left:1px solid #cddfd6;
+  font-size:13px; font-weight:600; color:#49655b; line-height:1.2; word-break:keep-all;
+}
+.friend-list header h2 small b { color:#ab284b; }
+.friend-list header .chat-link { flex:none; }
 .friend-list .friend-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; border-radius:12px; margin-block:3px; }
 .friend-row:has([aria-pressed=true]) { background:#e5f4ec; }
 .friend-row:hover { background:#f1f7f4; }
@@ -424,6 +431,15 @@
   text-align:start;
 }
 .friend-contact > span:last-child { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.friend-name { display:flex; align-items:center; gap:5px; }
+.friend-name > span { overflow:hidden; text-overflow:ellipsis; }
+.friend-name .new-messages {
+  display:inline-grid; place-content:center; min-width:21px; height:21px;
+  margin-left:1px; padding:0 6px; background:#b42b50; color:white;
+  border-radius:99px; font-size:12px; font-weight:750; line-height:1; flex:none;
+  font-variant-numeric:tabular-nums;
+}
+.friend-name .mobile-icon { display:block; flex:none; width:16px; height:16px; margin:0; color:var(--team-primary); }
 .chat-avatar { width:38px; height:38px; border-radius:50%; background:#e6efea; }
 .friend-contact[aria-pressed=true] .chat-avatar { background:#126a54; color:white; }
 .friend-contact small { display:block; color:#52675e; font-weight:500; font-size:12px; margin-top:3px; }

@@ -249,7 +249,7 @@ async function verifyLoadedHistory({ leader, member, write, address, room }) {
   const pastChat = chat.getByText(oldestChat, { exact: true });
   const pastFeedback = feedback.getByRole('listitem').filter({ has: member.getByText('질문 · ' + oldestFeedback, { exact: true }) });
   assert.equal(await pastChat.count(), 0);
-  await button(chat, '더 보기').click();
+  await button(chat, '이전 메시지 더 보기').click();
   await pastChat.waitFor();
   await button(member,'채팅 접기').click();
   await button(feedback, '더 보기').click();

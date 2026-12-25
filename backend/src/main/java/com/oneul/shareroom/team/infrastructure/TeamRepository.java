@@ -11,6 +11,7 @@ import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.chat.ChatPosted;
+import com.oneul.shareroom.chat.FriendMessages;
 import com.oneul.shareroom.team.domain.Team;
 import com.oneul.shareroom.team.domain.Team.Invitee;
 import com.oneul.shareroom.team.domain.Team.Member;
@@ -109,10 +110,7 @@ public class TeamRepository {
     // Only this server-side insert can pair an invitation and its private message.
     // The message contains only display text and no credentials.
     public void sendFriendInvitation(UUID id, UUID friendshipId, UUID actor, String teamName, Instant now) {
-        jdbc.update("""
-                INSERT INTO friend_chat_messages (id, friendship_id, author_id, body, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                """, id, friendshipId, actor, teamName + " 팀에 초대했어요.", Timestamp.from(now));
+        jdbc.update(FriendMessages.INSERT, id, friendshipId, actor, teamName + " 팀에 초대했어요.", Timestamp.from(now));
         events.publishEvent(ChatPosted.invitation(friendshipId));
     }
 

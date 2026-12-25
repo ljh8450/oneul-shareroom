@@ -1,6 +1,6 @@
 import { useOpeningPanels } from './openingPanels';
 import { ChoiceBar } from '../../shared/ui/ChoiceBar';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ItemReminder, PersonalDeviceHint } from './ConnectedPlanner';
 import { chooseDefault, createTemplate, getRoutineWithTemplates, prepareRoutine, updateRoutine, updateRoutineReminder } from './routineApi';
 import type { RoutineEntry, RoutineItem, RoutineTemplate } from './routineApi';
@@ -13,14 +13,22 @@ const examples: RoutineItem[] = [{ ...blank, title: '영어 읽기', quantity: '
 
 type RoutineChanges = Partial<Pick<RoutineEntry, 'status' | 'position' | 'quantity' | 'progressMemo'>>;
 type DraftField = { text: string; basis: string | null };
+type TemplateSource = 'draft' | 'example';
 
 function draftAfterSave(current: DraftField | null, submitted: DraftField | null, saved: string | null) {
   if (!submitted || !current) return current;
   return current === submitted ? null : { ...current, basis: saved };
 }
 
+export type RoutinePreview = {
+  date: string; accountId: string; failed: boolean;
+  pending: Pick<RoutineEntry, 'id' | 'title' | 'startsLocalTime'>[];
+  showAll: () => void;
+};
+
 type RoutineProps = {
   date: string; editable: boolean; accountId: string; checkSession: () => void; onChange: () => void; dataRevision: number;
+  onPreview?: (preview: RoutinePreview | null) => void;
 };
 
 export function RoutinePanel(props: RoutineProps) {
@@ -28,7 +36,7 @@ export function RoutinePanel(props: RoutineProps) {
   return <RoutineView key={props.accountId + '/' + props.date} {...props} />;
 }
 
-function RoutineView({ date, editable, accountId, checkSession, onChange, dataRevision }: RoutineProps) {
+function RoutineView({ date, editable, accountId, checkSession, onChange, dataRevision, onPreview }: RoutineProps) {
   const panel = useOpeningPanels();
   const read = useCallback(async (signal: AbortSignal) => {
     const { templates, day: current } = await getRoutineWithTemplates(date, accountId, signal, panel);
@@ -44,26 +52,46 @@ function RoutineView({ date, editable, accountId, checkSession, onChange, dataRe
   const [title, setTitle] = useState('');
   const [items, setItems] = useState([blank]);
   const [notice, setNotice] = useState('');
-  const pending = useRef<{ body: string; key: string } | null>(null);
+  const pending = useRef<Partial<Record<TemplateSource, { body: string; key: string }>>>({});
   const data = query.result.kind === 'ready' ? query.result.data : null;
   const error = query.result.kind === 'error' ? query.result.error : query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
   const disabled = query.checking || action.busy || !!error;
+
+  // Publish the same day's committed rows. A second read would race routine edits and default selection.
+  const rows = data?.day.entries;
+  useLayoutEffect(() => {
+    if (!onPreview || query.checking || (!rows && !error)) return;
+    const pending = error ? [] : (rows ?? []).filter(entry => entry.status === 'PENDING')
+      .map(({ id, title, startsLocalTime }) => ({ id, title, startsLocalTime }));
+    onPreview({ accountId, date, pending, failed: !!error, showAll: () => setFilter('ALL') });
+    return () => onPreview(null);
+  }, [onPreview, accountId, date, query.checking, error, rows]);
 
   const entries = data?.day.entries ?? [];
   const count = (status: RoutineEntry['status']) => entries.filter(entry => entry.status === status).length;
   const filtered = filter !== 'ALL';
 
-  function makeTemplate(name: string, entries: RoutineItem[]) {
+  function makeTemplate(source: TemplateSource) {
+    if (disabled) return;
+    const name = source === 'example' ? '기본 생활 루틴' : title.trim();
+    const entries = source === 'example' ? examples : items.map(item => ({
+      ...item, title: item.title.trim(), quantity: item.quantity?.trim() || null,
+    }));
+    // Adding a sample must not discard the user's draft or its retry key.
     const body = JSON.stringify({ name, entries });
-    if (pending.current?.body !== body) pending.current = { body, key: crypto.randomUUID() };
-    const key = pending.current.key;
+    const prior = pending.current[source];
+    const key = prior?.body === body ? prior.key : crypto.randomUUID();
+    pending.current[source] = { body, key };
+    setNotice('');
     void action.run(async signal => {
       const saved = await createTemplate(accountId, name, entries, key, signal);
       if (signal.aborted) return;
-      setCreating(false);
-      setTitle('');
-      setItems([blank]);
-      pending.current = null;
+      if (source === 'draft') {
+        setCreating(false);
+        setTitle('');
+        setItems([blank]);
+      }
+      delete pending.current[source];
       setNotice(`‘${saved.title}’을 저장했어요. 기본 루틴이나 오늘 루틴으로 선택할 수 있어요.`);
       query.reload();
     });
@@ -104,7 +132,7 @@ function RoutineView({ date, editable, accountId, checkSession, onChange, dataRe
 
   return <section className="team-card planner-section" aria-labelledby="routine-heading">
     <div className="today-task-heading">
-      <h2 id="routine-heading">반복 루틴</h2>
+      <h2 id="routine-heading" tabIndex={-1}>반복 루틴</h2>
       {editable && entries.length > 0 && !error && <button type="button" className="team-text-button" onClick={() => {
         const settings = document.getElementById('routine-settings');
         settings?.focus({ preventScroll: true });
@@ -134,9 +162,13 @@ function RoutineView({ date, editable, accountId, checkSession, onChange, dataRe
           filter={filter} save={patch} />)}
       </ul> : <p>{data.day.templateId ? '이 날짜에 반복하는 항목이 없어요.' : '이 날짜에 준비된 루틴이 없어요.'}</p>}
       {editable && <div className="routine-settings" id="routine-settings" tabIndex={-1}>
-        <div className="planner-settings-grid">
+        {data.templates.length > 0 && <p className="team-meta" id="routine-choice-hint">
+          기본 루틴은 반복일마다 적용돼요. 오늘 루틴을 바꿔도 기본 설정은 그대로예요.
+        </p>}
+        {data.templates.length > 0 && <div className="planner-settings-grid">
           <div className="planner-field"><label htmlFor="routine-default">기본 루틴</label>
-          <select id="routine-default" value={data.templates.find(template => template.isDefault)?.id ?? ''} disabled={disabled}
+          <select id="routine-default" aria-describedby="routine-choice-hint"
+            value={data.templates.find(template => template.isDefault)?.id ?? ''} disabled={disabled}
             onChange={event => {
               const id = event.target.value || null;
               void action.run(async signal => {
@@ -146,7 +178,7 @@ function RoutineView({ date, editable, accountId, checkSession, onChange, dataRe
             }}><option value="">기본 루틴 없음</option>{data.templates.map(template =>
               <option value={template.id} key={template.id}>{template.title}</option>)}</select></div>
           <div className="planner-field"><label htmlFor="routine-today">오늘 루틴</label>
-          <select id="routine-today" value={data.day.templateId ?? ''} disabled={disabled || !data.templates.length}
+          <select id="routine-today" aria-describedby="routine-choice-hint" value={data.day.templateId ?? ''} disabled={disabled}
             onChange={event => {
               const id = event.target.value;
               if (!id) return;
@@ -161,7 +193,7 @@ function RoutineView({ date, editable, accountId, checkSession, onChange, dataRe
               });
             }}><option value="" disabled>오늘 루틴 선택</option>{data.templates.map(template =>
               <option value={template.id} key={template.id}>{template.title}</option>)}</select></div>
-        </div>
+        </div>}
         {data.templates.filter(t => t.isDefault || t.id === data.day.templateId).map(template =>
           <details key={template.id} className="routine-alarms" onChange={() => setNotice('')}>
             <summary>{template.isDefault ? '기본' : '오늘'} 루틴 시작 알림 · {template.items.filter(i => i.remindAtStart).length}개</summary>
@@ -176,16 +208,16 @@ function RoutineView({ date, editable, accountId, checkSession, onChange, dataRe
           <button className="team-secondary" disabled={disabled} type="button" onClick={() => setCreating(!creating)}>
             {creating ? '작성 닫기' : '루틴 만들기'}
           </button>
-          <button className="team-secondary" disabled={disabled} type="button" onClick={() => makeTemplate('기본 생활 루틴', examples)}>
+          <button className="team-secondary" disabled={disabled} type="button" onClick={() => makeTemplate('example')}>
             예시 루틴 추가
           </button>
         </div>
         {creating && <form className="planner-form" aria-label="루틴 만들기" onSubmit={event => {
           event.preventDefault();
-          makeTemplate(title.trim(), items.map(item => ({ ...item, title: item.title.trim(), quantity: item.quantity?.trim() || null })));
+          makeTemplate('draft');
         }}>
-          <label>루틴 이름<input value={title} required maxLength={120} onChange={event => setTitle(event.target.value)} /></label>
-          {items.map((item, index) => <fieldset key={index} className="planner-fields">
+          <label>루틴 이름<input value={title} disabled={action.busy} required maxLength={120} onChange={event => setTitle(event.target.value)} /></label>
+          {items.map((item, index) => <fieldset key={index} className="planner-fields" disabled={action.busy}>
             <legend>루틴 항목 {index + 1}</legend>
             <label>항목 이름<input required maxLength={120} value={item.title} onChange={event => setItems(previous =>
               previous.map((current, position) => position === index ? { ...current, title: event.target.value } : current))} /></label>
@@ -280,7 +312,7 @@ function RoutineRow({ entry, editable, disabled, save, filter }: {
   useEffect(() => {
     if (location.hash.endsWith('-routine-' + entry.id)) row.current?.focus();
   }, [entry.id]);
-  return <li hidden={filter !== 'ALL' && filter !== entry.status} className="planner-routine-row" tabIndex={-1} ref={row} data-status={entry.status}>
+  return <li id={'routine-' + entry.id} hidden={filter !== 'ALL' && filter !== entry.status} className="planner-routine-row" tabIndex={-1} ref={row} data-status={entry.status}>
     <div className="today-task-heading"><strong>{entry.title}</strong>
       <span className="team-role">{entry.status === 'DONE' ? '완료' : entry.status === 'SKIPPED' ? '건너뜀' : '미완료'}</span>
     </div>

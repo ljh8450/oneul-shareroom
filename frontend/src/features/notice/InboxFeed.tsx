@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { CheerSymbol, cheerText } from '../../shared/ui/CheerChoices';
 import { toInputTime } from '../../shared/ui/SeoulDate';
@@ -40,12 +40,35 @@ export function dayLabel(date: string, today: string) {
   return (today.startsWith(year) ? '' : year + '년 ') + Number(month) + '월 ' + Number(day) + '일';
 }
 
+function NoticeBody({ id, body }: { id: string; body: string }) {
+  const paragraph = useRef<HTMLParagraphElement>(null);
+  const [expandable, setExpandable] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
+    const element = paragraph.current!;
+    // The same notice may fit on desktop and wrap on a phone.
+    const measure = () => {
+      const line = parseFloat(getComputedStyle(element).lineHeight);
+      setExpandable(element.scrollHeight > Math.ceil(3 * line));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [body]);
+  return <>
+    <p ref={paragraph} id={id} className={'inbox-body' + (expanded ? '' : ' collapsed')}>{body}</p>
+    {expandable && <button type="button" className="inbox-expand" aria-expanded={expanded}
+      aria-controls={id} onClick={() => setExpanded(!expanded)}>
+      {expanded ? '접기' : '공지 더 보기'}
+    </button>}
+  </>;
+}
+
 export function InboxRow({ entry, teamName, disabled, onOpen }: {
   entry: Entry; teamName?: string; disabled: boolean; onOpen: () => void;
 }) {
   const notice = 'notice' in entry ? entry.notice : null;
-  const [expanded, setExpanded] = useState(false);
-  const longBody = notice && (notice.body.length > 100 || notice.body.split('\n').length > 3);
   const friend = 'interaction' in entry && entry.interaction.kind === 'FRIEND' ? entry.interaction : null;
   const cheer = friend?.cheer;
   const [title, action, icon] = cheer ? [cheerText[cheer], '응원 읽음 처리', 'cheer'] as const
@@ -69,13 +92,7 @@ export function InboxRow({ entry, teamName, disabled, onOpen }: {
       </div>
       {(!cheer || entry.unread) && <span hidden id={entry.key + '-state'}>{entry.unread ? '읽지 않음' : '읽음'}</span>}
       <strong id={entry.key + '-title'}>{title}</strong>
-      {notice?.body && <p id={entry.key + '-body'} className={'inbox-body' + (longBody && !expanded ? ' collapsed' : '')}>
-        {notice.body}
-      </p>}
-      {longBody && <button type="button" className="inbox-expand" aria-expanded={expanded}
-        aria-controls={entry.key + '-body'} onClick={() => setExpanded(!expanded)}>
-        {expanded ? '접기' : '공지 더 보기'}
-      </button>}
+      {notice?.body && <NoticeBody id={entry.key + '-body'} body={notice.body}/>}
     </div>
     {cheer && !entry.unread ? <span className="cheer-seen">읽음</span>
       : <button type="button" className="inbox-open" aria-label={action} title={action}

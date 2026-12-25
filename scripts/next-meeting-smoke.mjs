@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// node scripts/team-context-smoke.mjs <playwright-core/index.mjs> <output-directory>
+// node scripts/next-meeting-smoke.mjs <playwright-core/index.mjs> <output-directory>
 const { chromium } = await import(pathToFileURL(resolve(process.argv[2])));
 const dist = resolve('frontend/dist');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  await page.context().addCookies([{ name: 'sr_analytics_v1', value: 'no', url: 'https://qa.invalid' }]);
   page.setDefaultTimeout(5000);
   page.on('pageerror',e=>console.log('error',e.message));
   const teamId = '00000000-0000-4000-8000-000000000001';
@@ -50,12 +51,16 @@ try {
     current = {id,teamId,title:'독서 회차',version:1,status:'SCHEDULED',startsAt:'2026-12-13T00:00:00Z'};
     await page.goto('https://qa.invalid'+path+'/finalize');
     await page.getByLabel('이번 회차 요약').fill('첫 장을 읽었습니다.');
+    await btn('다음 회차').click();
     await page.getByLabel('다음 회차 제목').fill('두 번째 독서 모임');
-    if (scheduled) await page.locator('input[type=datetime-local]').first().fill('2026-12-15T00:15');
+    if (scheduled) {
+      await btn('시각·링크').click();
+      await page.locator('input[type=datetime-local]').first().fill('2026-12-15T00:15');
+    }
     await btn('마무리 저장').click();
     if (!scheduled) {
       await btn('저장 결과 확인').click();
-      await btn('같은 요청으로 확인').click();
+      await btn('내 저장 결과 다시 확인').click();
       await preview.waitFor();
       assert.ok(writes[0][0]);
       assert.deepEqual(writes[0],writes[1]);

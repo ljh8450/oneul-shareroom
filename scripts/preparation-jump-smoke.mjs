@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// node scripts/team-context-smoke.mjs <playwright-core/index.mjs> <output-directory>
+// node scripts/preparation-jump-smoke.mjs <playwright-core/index.mjs> <output-directory>
 const { chromium } = await import(pathToFileURL(resolve(process.argv[2])));
 const dist = resolve('frontend/dist');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -67,24 +67,31 @@ try {
   assert.equal(heights[1], heights[2]);
   await page.screenshot({path:resolve(process.argv[3],'schedule.png')});
   await two.click();
-  const focus = () => page.evaluate(() => document.activeElement.id);
-  assert.equal(await focus(), 'task-a');
+  const expectFocus = id => page.waitForFunction(target => document.activeElement.id === target, 'task-' + id, {timeout:3000});
+  const toggle = id => page.locator('#task-' + id + ' .preparation-toggle');
+  await expectFocus('a');
+  assert.equal(await toggle('a').getAttribute('aria-expanded'), 'false');
+  await toggle('a').click();
   await page.locator('#task-a textarea').fill('작성 중');
   await button('같은 회차의 다음 준비 (1/2)').click();
-  assert.equal(await focus(), 'task-c');
+  await expectFocus('c');
+  assert.equal(await toggle('c').getAttribute('aria-expanded'), 'false');
+  await toggle('c').click();
   await button('같은 회차의 첫 준비 (2/2)').click();
-  assert.equal(await focus(), 'task-a');
+  await expectFocus('a');
+  assert.equal(await toggle('a').getAttribute('aria-expanded'), 'true');
   assert.equal(await page.locator('#task-a textarea').inputValue(),'작성 중');
   await page.screenshot({path:resolve(process.argv[3],'focus.png')});
   await button('일정').click();
   await button('내 목록에 담은 준비 1건').click();
-  assert.equal(await focus(), 'task-b');
+  await expectFocus('b');
   entries.splice(1, 1);
   tasks[4].source = null;
   tasks[4].memo = '보존한 메모';
   await page.reload();
   await button('내 준비').click();
   await page.locator('#task-a').waitFor();
+  await toggle('a').click();
   assert.equal(await page.locator('#task-a textarea').inputValue(),'보존한 메모');
   assert.equal(await page.locator('#task-a a').count(),0);
   await button('일정').click();

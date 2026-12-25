@@ -29,7 +29,8 @@ import static com.oneul.shareroom.api.ApiRequest.sha256;
 
 @Service
 public class ChatService {
-    public record Friend(UUID id, String displayName, String note, String status) {}
+    public record Friend(UUID id, String displayName, String note, String status,
+                         long unreadMessages, UUID unreadThrough) {}
     public record Message(UUID id, long sequence, boolean mine, String name, String body, Instant createdAt,
                           ChatFile file, String invitationStatus) {}
     public record Inbox(UUID viewer, List<Friend> items) {}
@@ -209,9 +210,7 @@ public class ChatService {
     public UUID sendDirect(UUID actor, UUID friendship, UUID key, String text, ChatFile.Upload file) {
         UUID id = UUID.randomUUID();
         if (!claimDirect(actor, friendship, key, text, file, id)) return null;
-        var entry = db.queryForObject("""
-                INSERT INTO friend_chat_messages AS posted (id, friendship_id, author_id, body, created_at)
-                VALUES (?, ?, ?, ?, ?)
+        var entry = db.queryForObject(FriendMessages.INSERT + """
                 RETURNING sequence, COALESCE((SELECT max(c.sequence) FROM friend_chat_messages c
                     WHERE c.friendship_id = posted.friendship_id), 0), created_at
                 """, (row, n) -> ChatPosted.inserted(row, id, actor, text, file), id, friendship, actor, text, now());

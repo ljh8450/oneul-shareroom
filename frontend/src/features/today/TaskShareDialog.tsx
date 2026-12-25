@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { SeoulDate } from '../../shared/ui/SeoulDate';
-import { getMeetings, meetingStatus } from '../meeting/meetingApi';
+import { SeoulDate, toInputTime } from '../../shared/ui/SeoulDate';
+import { getMeetings, meetingStatus, type Meeting } from '../meeting/meetingApi';
 import { listTeams } from '../team/teamApi';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { meetingPath } from '../../teamEntry';
@@ -8,6 +8,13 @@ import { shareTask } from './taskShareApi';
 import type { SharePreview } from './taskShareApi';
 import { getPersonalTask } from './todayApi';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
+
+function meetingLabel(meeting: Meeting) {
+  const time = meeting.startsAt || meeting.completedAt;
+  const when = time ? toInputTime(time).replace('T', ' ') + ' · ' : '';
+  const status = !meeting.startsAt && meeting.completedAt ? '마무리 시각' : meetingStatus[meeting.status];
+  return when + status + ' · ' + meeting.title;
+}
 
 export function TaskShareDialog({ taskId, accountId, checkSession, onClose }: {
   taskId: string; accountId: string; checkSession: () => void; onClose: () => void;
@@ -90,10 +97,13 @@ export function TaskShareDialog({ taskId, accountId, checkSession, onClose }: {
         <button className="team-secondary" type="button" onClick={query.reload}>다시 불러오기</button></div>}
       {data && !error && (reviewing ? <section aria-label="팀에 공개할 내용">
         <p>{targetTeam?.name} · {target?.title}</p>
+        {target && <p className="team-meta">{target.startsAt || target.completedAt
+          ? <>{target.startsAt ? '시작' : '마무리'} {toInputTime(target.startsAt || target.completedAt).replace('T', ' ')} · 서울</>
+          : meetingStatus[target.status]}</p>}
         <p><strong>{preview.expectedTitle}</strong></p>
         <p>{preview.expectedDueAt ? <>공개 기한 <SeoulDate value={preview.expectedDueAt} /></> : '기한 공개 안 함'}</p>
-        <p>개인 메모와 완료 상태는 공개하지 않아요. 이후 원본을 수정해도 이 공개본은 바뀌지 않아요.</p>
-        <p>팀장이 바뀌어도 공유한 본인이 회차의 ‘공유된 할 일’에서 철회할 수 있어요.</p>
+        <p>개인 메모와 완료 상태는 공개하지 않아요. 원본을 수정해도 공유한 내용은 그대로예요.</p>
+        <p>공유한 사람만 회차의 ‘공유된 할 일’에서 철회할 수 있어요.</p>
       </section> : <>
         <label htmlFor="share-team">공유할 팀</label>
         <select id="share-team" value={teamId} disabled={busy} onChange={event => {
@@ -102,8 +112,8 @@ export function TaskShareDialog({ taskId, accountId, checkSession, onClose }: {
         <label htmlFor="share-meeting">공유할 회차</label>
         <select id="share-meeting" value={meetingId} disabled={busy || !data.meetings.length}
           onChange={event => { setMeetingId(event.target.value); setIncludeDue(false); setNotice(''); action.setError(null); }}>
-          <option value="">회차 선택</option>{data.meetings.map(meeting => <option key={meeting.id} value={meeting.id}>
-            {meeting.title} · {meetingStatus[meeting.status]}</option>)}
+          <option value="">회차 선택 (서울 기준)</option>{data.meetings.map(meeting => <option key={meeting.id} value={meeting.id}>
+            {meetingLabel(meeting)}</option>)}
         </select>
         {!data.teams.length && <p>참여 중인 팀이 없어요.</p>}
         {!!teamId && !busy && !data.meetings.length && <p>이 팀에 공유할 회차가 없어요.</p>}
