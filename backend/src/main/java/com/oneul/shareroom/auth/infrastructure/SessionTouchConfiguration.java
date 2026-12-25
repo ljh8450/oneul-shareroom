@@ -34,12 +34,12 @@ public class SessionTouchConfiguration {
     static final class Requests<S extends Session> implements SessionRepository<Session> {
         private final SessionRepository<S> store;
         private final DataSource source;
-        private final JdbcTemplate jdbc;
+        private final SessionTouches touches;
 
         Requests(SessionRepository<S> store, DataSource source) {
             this.store = store;
             this.source = source;
-            this.jdbc = new JdbcTemplate(source);
+            this.touches = new SessionTouches(new JdbcTemplate(source));
         }
 
         @Override public Session createSession() {
@@ -64,18 +64,8 @@ public class SessionTouchConfiguration {
                     && !TransactionSynchronizationManager.isActualTransactionActive()
                     && !TransactionSynchronizationManager.isSynchronizationActive()
                     && !TransactionSynchronizationManager.hasResource(source)) {
-                // A late response must never undo rotation, restore a revoked session,
-                // overwrite a newer access time or change the principal or timeout.
-                jdbc.update("""
-                        UPDATE spring_session
-                        SET last_access_time = t.ms, expiry_time = t.ms + 1000::bigint * max_inactive_interval
-                        FROM (SELECT ?::bigint AS ms) t
-                        WHERE session_id = ? AND creation_time = ? AND last_access_time < t.ms
-                          AND expiry_time > t.ms AND max_inactive_interval > 0
-                          AND NOT push_logout_started
-                          AND expiry_time > extract(epoch FROM clock_timestamp()) * 1000
-                        """, current.getLastAccessedTime().toEpochMilli(), current.getId(),
-                        current.getCreationTime().toEpochMilli());
+                touches.save(current.getId(), current.getCreationTime().toEpochMilli(),
+                        current.getLastAccessedTime().toEpochMilli());
                 current.accessed = false;
             } else {
                 store.save(current.delegate);
