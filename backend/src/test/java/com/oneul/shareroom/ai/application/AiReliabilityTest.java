@@ -189,6 +189,8 @@ class AiReliabilityTest {
         var id = voice().id();
         var parts = json.createArrayNode();
         parts.addObject().put("start", 0.125).put("end", 1.234).put("text", "전사").put("private", "discard");
+        parts.addObject().put("start", 0.5).put("end", 1).put("text", "전사");
+        parts.addObject().put("start", 1).put("end", 1.1).put("text", "private-segment");
         parts.addObject().put("start", -1).put("end", 2).put("text", "음수");
         parts.addObject().put("start", 2).put("end", 1).put("text", "역순");
         parts.addObject().put("start", "1").put("end", 2).put("text", "문자");
@@ -312,6 +314,7 @@ class AiReliabilityTest {
         var reviewed = jobs.get(owner,id);
         assertThat(reviewed.status()).isEqualTo("REVIEW");
         assertThat(reviewed.result().path("transcriptText").asString()).isEqualTo("검토 준비");
+        assertThat(reviewed.result().path("transcript")).isEmpty();
         assertThat(reviewed.result().has("speech")).isFalse();
         assertThat(requests).containsExactly("/audio/transcriptions","/chat/completions","/chat/completions");
         assertThat(usage.report(null).total()).isOne();

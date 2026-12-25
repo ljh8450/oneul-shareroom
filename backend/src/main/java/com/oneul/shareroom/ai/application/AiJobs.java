@@ -367,7 +367,8 @@ public class AiJobs {
                     error_code=NULL,attempt=NULL WHERE id=?
                 """, patch.toString(), patch.hasNonNull("correctedTranscript")
                         || job.input.hasNonNull("correctedTranscript"),
-                        speechSegments(job.result.path("transcript"), true).toString(), id);
+                        speechSegments(job.result.path("transcript"), true,
+                                job.result.path("transcriptText").asString("")).toString(), id);
         return get(actor, id, omitMedia);
     }
 
@@ -495,7 +496,7 @@ public class AiJobs {
     public void checkpoint(Work work, AudioTranscriber.Transcript speech) {
         checkBeforeTransfer(work);
         var saved = json.createObjectNode().put("text", boundedText(speech.text(), 12000));
-        var segments = speechSegments(speech.segments(), false);
+        var segments = speechSegments(speech.segments(), false, saved.path("text").asString());
         if (!segments.isEmpty()) saved.set("segments", segments);
         if (db.update("""
                 UPDATE ai_jobs SET result=(result-'transfer') || jsonb_build_object('speech',?::jsonb)
@@ -505,11 +506,12 @@ public class AiJobs {
     }
 
     // The provider and checkpoint use seconds. Public reviews use integer milliseconds.
-    // Copy only alignment fields, with a separate text budget equal to one transcript.
-    private ArrayNode speechSegments(JsonNode rows, boolean fromReview) {
+    // Timing metadata cannot introduce extra text, even in a private checkpoint.
+    private ArrayNode speechSegments(JsonNode rows, boolean fromReview, String transcript) {
         var clean = json.createArrayNode();
-        if (rows == null || !rows.isArray()) return clean;
+        if (rows == null || !rows.isArray() || transcript.isBlank()) return clean;
         int remaining = 12000;
+        int cursor = 0;
         for (var row : rows) {
             if (clean.size() >= 2000 || remaining == 0) break;
             var start = row.path(fromReview ? "startMs" : "start");
@@ -527,6 +529,9 @@ public class AiJobs {
                 continue;
             }
             if (part == null || part.isBlank()) continue;
+            int offset = transcript.indexOf(part, cursor);
+            if (offset < 0) continue;
+            cursor = offset + part.length();
             remaining -= part.codePointCount(0, part.length());
             clean.addObject().put("start", a).put("end", b).put("text", part);
         }
@@ -584,7 +589,7 @@ public class AiJobs {
         String transcript = AiValues.field(response, "transcriptText", 12000);
         if (transcript != null) {
             result.put("transcriptText", transcript);
-            for (var segment : speechSegments(response.path("segments"), false)) {
+            for (var segment : speechSegments(response.path("segments"), false, transcript)) {
                 segments.addObject()
                         .put("startMs", Math.round(segment.path("start").asDouble() * 1000))
                         .put("endMs", Math.round(segment.path("end").asDouble() * 1000))
