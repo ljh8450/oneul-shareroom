@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.oneul.shareroom.push.infrastructure.WebPushSender.Result;
+import com.oneul.shareroom.support.IdlePoll;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
@@ -30,6 +31,8 @@ class PushDispatcher {
     private final Lane personal;
     private final Lane notice;
     private final Lane interaction;
+    private final IdlePoll personalPoll = new IdlePoll();
+    private final IdlePoll interactionPoll = new IdlePoll();
 
     PushDispatcher(ReminderWorker meeting, PersonalPushWorker personal, NoticePushWorker notice,
             InteractionPushWorker interaction, Clock clock, MeterRegistry registry) {
@@ -50,11 +53,16 @@ class PushDispatcher {
         notice.tick(true);
     }
 
+    void observeQueues(boolean personalReady, boolean interactionReady, long startedAt) {
+        if (personalPoll.observe(personalReady, startedAt)) personal.tick(true);
+        if (interactionPoll.observe(interactionReady, startedAt)) interaction.tick(true);
+    }
+
     @Scheduled(fixedDelay = 5000)
-    void personal() { personal.tick(true); }
+    void personal() { personal.tick(!personalPoll.covered(System.nanoTime())); }
 
     @Scheduled(fixedDelay = 2000)
-    void interactions() { interaction.tick(true); }
+    void interactions() { interaction.tick(!interactionPoll.covered(System.nanoTime())); }
 
     private boolean running() {
         return !executor.isShutdown() && !Thread.currentThread().isInterrupted();

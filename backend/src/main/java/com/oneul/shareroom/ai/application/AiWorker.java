@@ -1,6 +1,7 @@
 package com.oneul.shareroom.ai.application;
 
 import com.oneul.shareroom.ai.infrastructure.AiCallUsage;
+import com.oneul.shareroom.support.IdlePoll;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -11,7 +12,7 @@ import org.springframework.stereotype.Component;
 @Component
 @EnableScheduling
 @ConditionalOnProperty(name = "shareroom.ai.worker.enabled", matchIfMissing = true)
-class AiWorker {
+public class AiWorker {
     private final AiJobs jobs;
     private final AiPipeline provider;
     private final JdbcTemplate db;
@@ -27,10 +28,17 @@ class AiWorker {
 
     private final java.util.concurrent.atomic.AtomicBoolean busy =
             new java.util.concurrent.atomic.AtomicBoolean();
+    private final IdlePoll idlePoll = new IdlePoll();
+
+    public boolean pollingEnabled() { return !jobs.paused(); }
+
+    public void observeQueue(boolean candidate, long startedAt) {
+        if (idlePoll.observe(candidate, startedAt)) poll();
+    }
 
     @Scheduled(fixedDelay = 1500)
     void poll() {
-        if (!jobs.paused() && busy.compareAndSet(false, true))
+        if (!jobs.paused() && !idlePoll.covered(System.nanoTime()) && busy.compareAndSet(false, true))
             Thread.startVirtualThread(
                     () -> {
                         try {

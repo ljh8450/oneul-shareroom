@@ -130,13 +130,25 @@ class AiController {
     @GetMapping(CONSENT)
     Object consent(
             @AuthenticationPrincipal AccountOidcUser user,
+            jakarta.servlet.http.HttpServletResponse response,
             @PathVariable UUID team,
             @PathVariable UUID meeting,
+            @RequestHeader(value = "X-Expected-Account", required = false) String expected,
+            @RequestHeader(value = "X-Current-View", required = false) String previous,
             @RequestParam MultiValueMap<String, String> parameters) {
         var recording = parameters.get("record");
-        if (recording == null) return sources.consentStatus(team, meeting, accountId(user));
+        var actor = accountId(user);
+        if (recording == null) {
+            var current = sources.consentStatus(team, meeting, actor);
+            if (actor.toString().equals(expected) && current.sameView(previous)) {
+                response.setStatus(HttpStatus.NO_CONTENT.value());
+                response.setHeader("X-Same-View", "1");
+                return null;
+            }
+            return current;
+        }
         if (!recording.equals(List.of("1"))) throw new ApiFailure(ApiFailure.Reason.VALIDATION_FAILED);
-        return sources.recorderStatus(team, meeting, accountId(user));
+        return sources.recorderStatus(team, meeting, actor);
     }
 
     @PutMapping(CONSENT)

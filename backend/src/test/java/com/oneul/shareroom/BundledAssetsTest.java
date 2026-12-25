@@ -1,10 +1,16 @@
 package com.oneul.shareroom;
 
 import java.io.ByteArrayInputStream;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
 import java.util.zip.GZIPInputStream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,7 +50,7 @@ class BundledAssetsTest {
     @ParameterizedTest
     @ValueSource(strings = {"/assets/index-Qw7F9_aZ.js", "/assets/TodayPage-bbFg4-A3.css"})
     void negotiatesGzipAndCachesOnlyTheRequestedVariant(String path) throws Exception {
-        var zipped = mvc.perform(get(path).header(HttpHeaders.ACCEPT_ENCODING, "br, gzip, deflate"))
+        var zipped = mvc.perform(get(path).header(HttpHeaders.ACCEPT_ENCODING, "gzip, deflate"))
                 .andExpect(status().isOk()).andReturn().getResponse();
         assertThat(zipped.getHeader(HttpHeaders.CONTENT_ENCODING)).isEqualTo("gzip");
         assertThat(zipped.getHeader(HttpHeaders.CACHE_CONTROL)).contains("private", "max-age=31536000", "immutable");
@@ -59,6 +65,62 @@ class BundledAssetsTest {
         try (var stream = new GZIPInputStream(new ByteArrayInputStream(zipped.getContentAsByteArray()))) {
             assertThat(stream.readAllBytes()).isEqualTo(original.getContentAsByteArray());
         }
+    }
+
+    @Test
+    void offersPrivateBrotliOnlyForSupportedRequests(@TempDir Path root) throws Exception {
+        String name = "index-Qw7F9_aZ.js";
+        String path = "/assets/" + name;
+        var original = mvc.perform(get(path)).andExpect(status().isOk()).andReturn().getResponse();
+        // Node zlib Brotli bytes for this test resource with CRLF or LF checkouts.
+        byte[] br = Base64.getDecoder().decode(original.getContentAsByteArray().length == 45
+                ? "CxaAZXhwb3J0IGNvbnN0IGV4YW1wbGUgPSAncmVuZGVyIGFzc2V0IHRlc3QnOw0KAw=="
+                : "ixWAZXhwb3J0IGNvbnN0IGV4YW1wbGUgPSAncmVuZGVyIGFzc2V0IHRlc3QnOwoD");
+        Files.write(Files.createDirectory(root.resolve("oneul-br")).resolve(name + ".br"), br);
+        var thread = Thread.currentThread();
+        var previous = thread.getContextClassLoader();
+        try (var resources = new URLClassLoader(new URL[] {root.toUri().toURL()}, previous)) {
+            thread.setContextClassLoader(resources);
+            for (String accepted : new String[]{"gzip, br", "BR;Q=0.9, gzip;q=0.4", "gzip;q=0, *;q=1"}) {
+                var response = mvc.perform(get(path).header(HttpHeaders.ACCEPT_ENCODING, accepted))
+                        .andExpect(status().isOk()).andReturn().getResponse();
+                assertThat(response.getContentAsByteArray()).isEqualTo(br);
+                assertThat(response.getContentType()).isEqualTo(original.getContentType());
+                assertThat(response.getHeader(HttpHeaders.CONTENT_ENCODING)).isEqualTo("br");
+                assertThat(response.getHeaders(HttpHeaders.VARY)).contains(HttpHeaders.ACCEPT_ENCODING);
+                assertThat(response.getHeader(HttpHeaders.CACHE_CONTROL)).contains("private", "immutable", "max-age=31536000");
+            }
+            for (String accepted : new String[]{"br;q=0, gzip", "br;q=0.2, gzip;q=0.8", "br;q=2, gzip"}) {
+                var response = mvc.perform(get(path).header(HttpHeaders.ACCEPT_ENCODING, accepted))
+                        .andExpect(status().isOk()).andReturn().getResponse();
+                assertThat(response.getHeader(HttpHeaders.CONTENT_ENCODING)).isEqualTo("gzip");
+            }
+            var plain = mvc.perform(get(path).header(HttpHeaders.ACCEPT_ENCODING, "br", "br;q=0, gzip;q=0, *"))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            assertThat(plain.getHeader(HttpHeaders.CONTENT_ENCODING)).isNull();
+            assertThat(plain.getContentAsByteArray()).isEqualTo(original.getContentAsByteArray());
+            var partial = mvc.perform(get(path).header(HttpHeaders.ACCEPT_ENCODING, "br, gzip")
+                            .header(HttpHeaders.RANGE, "bytes=0-5"))
+                    .andExpect(status().isPartialContent()).andReturn().getResponse();
+            assertThat(partial.getHeader(HttpHeaders.CONTENT_ENCODING)).isNull();
+            assertThat(partial.getContentAsString()).isEqualTo("export");
+            mvc.perform(get(path + ".br")).andExpect(status().isNotFound());
+            mvc.perform(get("/oneul-br/" + name + ".br")).andExpect(status().isNotFound());
+        } finally {
+            thread.setContextClassLoader(previous);
+        }
+    }
+
+    @Test
+    void respectsPreferencesAndExplicitRefusalsWhenBrotliIsMissing() throws Exception {
+        String path = "/assets/TodayPage-bbFg4-A3.css";
+        var fallback = mvc.perform(get(path).header(HttpHeaders.ACCEPT_ENCODING, "br, gzip, deflate"))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(fallback.getHeader(HttpHeaders.CONTENT_ENCODING)).isEqualTo("gzip");
+        var plain = mvc.perform(get(path).header(HttpHeaders.ACCEPT_ENCODING, "identity, gzip;q=0.5"))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(plain.getHeader(HttpHeaders.CONTENT_ENCODING)).isNull();
+        mvc.perform(get(path).header(HttpHeaders.ACCEPT_ENCODING, "br, *;q=0")).andExpect(status().isNotAcceptable());
     }
 
     @Test

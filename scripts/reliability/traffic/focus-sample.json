@@ -1,0 +1,350 @@
+{
+  "revision": "377957b7388e91c4798174035e0ac59c5f2d6a24",
+  "profile": [
+    5339310704,
+    5251019620
+  ],
+  "profileAssets": 317717,
+  "beforeAssets": 318503,
+  "gzip": 318667,
+  "brotli": 260754,
+  "v4": 471211005,
+  "idle": {
+    "before": {
+      "sent": 27058,
+      "received": 16749,
+      "elapsedMs": 90017.43610000002
+    },
+    "after": {
+      "sent": 15814,
+      "received": 8176,
+      "elapsedMs": 90003.75289999999
+    }
+  },
+  "hashes": [
+    "2a30a502d72a532667d0907079762cb151cc2bf3606b2b09c2634e80f00418cd",
+    "4bddf129dadfc3ad0f0d1a5033fd72073eee5a3af0bd63ca3e731a7e716e6a90",
+    "1c99757ca866eb8b85ca89601ec1926861bc6ce9c4dfad8892dd92c07f66f638"
+  ],
+  "live": {
+    "before": [
+      {"count":100,"phase":"entry","run":0,"http":600,"messages":0,"toDb":435400,"fromDb":1619020,"body":464061,"responseFields":156500,"ws":7700,"api95us":207765,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"friends","run":1,"http":100,"messages":0,"toDb":51961,"fromDb":148003,"body":16500,"responseFields":24100,"ws":0,"api95us":177598,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"stages","run":1,"http":100,"messages":0,"toDb":53562,"fromDb":141003,"body":1200,"responseFields":24100,"ws":0,"api95us":165516,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"badge","run":1,"http":100,"messages":0,"toDb":53601,"fromDb":144128,"body":7800,"responseFields":24100,"ws":0,"api95us":179420,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"history","run":1,"http":100,"messages":0,"toDb":70286,"fromDb":563121,"body":133989,"responseFields":28200,"ws":0,"api95us":176770,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"empty","run":1,"http":100,"messages":0,"toDb":68596,"fromDb":131491,"body":7800,"responseFields":25600,"ws":0,"api95us":153824,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"busy","run":1,"http":600,"messages":400,"toDb":669455,"fromDb":617772,"body":0,"responseFields":144600,"ws":213182,"api95us":159716,"save95us":166477,"delivery95us":272254,"delivery99us":288473},
+      {"count":100,"phase":"friends","run":2,"http":100,"messages":0,"toDb":51960,"fromDb":148003,"body":16500,"responseFields":24100,"ws":0,"api95us":174625,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"stages","run":2,"http":100,"messages":0,"toDb":53560,"fromDb":141004,"body":1200,"responseFields":24100,"ws":0,"api95us":172063,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"badge","run":2,"http":100,"messages":0,"toDb":53561,"fromDb":144103,"body":7800,"responseFields":24100,"ws":0,"api95us":193461,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"history","run":2,"http":100,"messages":0,"toDb":67867,"fromDb":537877,"body":137978,"responseFields":28200,"ws":0,"api95us":174980,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"empty","run":2,"http":100,"messages":0,"toDb":70235,"fromDb":145082,"body":7800,"responseFields":25600,"ws":0,"api95us":174525,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"busy","run":2,"http":600,"messages":400,"toDb":669948,"fromDb":623499,"body":0,"responseFields":144600,"ws":213200,"api95us":161127,"save95us":164104,"delivery95us":252019,"delivery99us":269698},
+      {"count":100,"phase":"friends","run":3,"http":100,"messages":0,"toDb":51961,"fromDb":148003,"body":16500,"responseFields":24100,"ws":0,"api95us":145460,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"stages","run":3,"http":100,"messages":0,"toDb":53561,"fromDb":141003,"body":1200,"responseFields":24100,"ws":0,"api95us":160457,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"badge","run":3,"http":100,"messages":0,"toDb":53561,"fromDb":144103,"body":7800,"responseFields":24100,"ws":0,"api95us":145464,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"history","run":3,"http":100,"messages":0,"toDb":68529,"fromDb":538245,"body":140530,"responseFields":28200,"ws":0,"api95us":128091,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"empty","run":3,"http":100,"messages":0,"toDb":69401,"fromDb":140535,"body":7800,"responseFields":25600,"ws":0,"api95us":131775,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"busy","run":3,"http":600,"messages":400,"toDb":670033,"fromDb":623029,"body":0,"responseFields":144600,"ws":213200,"api95us":110887,"save95us":114502,"delivery95us":185728,"delivery99us":224179},
+      {"count":100,"phase":"timedFriends","run":1,"http":100,"messages":0,"toDb":55926,"fromDb":150448,"body":16500,"responseFields":24100,"ws":0,"api95us":6600,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedBadge","run":1,"http":100,"messages":0,"toDb":58289,"fromDb":146666,"body":7800,"responseFields":24100,"ws":0,"api95us":7710,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedStages","run":1,"http":100,"messages":0,"toDb":57501,"fromDb":143422,"body":1200,"responseFields":24100,"ws":0,"api95us":5696,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedFriends","run":2,"http":100,"messages":0,"toDb":56146,"fromDb":150496,"body":16500,"responseFields":24100,"ws":0,"api95us":5203,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedBadge","run":2,"http":100,"messages":0,"toDb":57531,"fromDb":146559,"body":7800,"responseFields":24100,"ws":0,"api95us":5865,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedStages","run":2,"http":100,"messages":0,"toDb":57499,"fromDb":143422,"body":1200,"responseFields":24100,"ws":0,"api95us":4878,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedFriends","run":3,"http":100,"messages":0,"toDb":55926,"fromDb":150448,"body":16500,"responseFields":24100,"ws":0,"api95us":4752,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedBadge","run":3,"http":100,"messages":0,"toDb":57531,"fromDb":146559,"body":7800,"responseFields":24100,"ws":0,"api95us":4968,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedStages","run":3,"http":100,"messages":0,"toDb":57499,"fromDb":143422,"body":1200,"responseFields":24100,"ws":0,"api95us":7123,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"spread","run":1,"http":600,"messages":400,"toDb":685335,"fromDb":613311,"body":0,"responseFields":144600,"ws":213300,"api95us":10947,"save95us":11397,"delivery95us":10629,"delivery99us":12577},
+      {"count":100,"phase":"renew","run":1,"http":100,"messages":0,"toDb":45566,"fromDb":138514,"body":18400,"responseFields":24100,"ws":0,"api95us":89520,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"rejoin","run":1,"http":100,"messages":0,"toDb":124181,"fromDb":216029,"body":7800,"responseFields":25600,"ws":7700,"api95us":111702,"save95us":0,"delivery95us":0,"delivery99us":0}
+    ],
+    "after": [
+      {"count":100,"phase":"entry","run":0,"http":600,"messages":0,"toDb":339907,"fromDb":1445381,"body":464720,"responseFields":156500,"ws":7700,"api95us":215399,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"friends","run":1,"http":100,"messages":0,"toDb":38383,"fromDb":121603,"body":16500,"responseFields":24100,"ws":0,"api95us":180469,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"stages","run":1,"http":100,"messages":0,"toDb":40027,"fromDb":114628,"body":1200,"responseFields":24100,"ws":0,"api95us":172858,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"badge","run":1,"http":100,"messages":0,"toDb":28884,"fromDb":64303,"body":7800,"responseFields":23300,"ws":0,"api95us":133894,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"history","run":1,"http":100,"messages":0,"toDb":56057,"fromDb":530611,"body":134648,"responseFields":28200,"ws":0,"api95us":168240,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"empty","run":1,"http":100,"messages":0,"toDb":55988,"fromDb":114013,"body":7800,"responseFields":25600,"ws":0,"api95us":150322,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"busy","run":1,"http":600,"messages":400,"toDb":500917,"fromDb":493379,"body":0,"responseFields":144600,"ws":213194,"api95us":117020,"save95us":123904,"delivery95us":190018,"delivery99us":198897},
+      {"count":100,"phase":"friends","run":2,"http":100,"messages":0,"toDb":38388,"fromDb":121603,"body":16500,"responseFields":24100,"ws":0,"api95us":125719,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"stages","run":2,"http":100,"messages":0,"toDb":39987,"fromDb":114603,"body":1200,"responseFields":24100,"ws":0,"api95us":155533,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"badge","run":2,"http":100,"messages":0,"toDb":28925,"fromDb":64328,"body":7800,"responseFields":23300,"ws":0,"api95us":132769,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"history","run":2,"http":100,"messages":0,"toDb":55996,"fromDb":525629,"body":138526,"responseFields":28200,"ws":0,"api95us":127802,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"empty","run":2,"http":100,"messages":0,"toDb":52076,"fromDb":91051,"body":7800,"responseFields":25600,"ws":0,"api95us":108752,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"busy","run":2,"http":600,"messages":400,"toDb":504858,"fromDb":515882,"body":0,"responseFields":144600,"ws":213200,"api95us":117557,"save95us":121026,"delivery95us":190510,"delivery99us":207640},
+      {"count":100,"phase":"friends","run":3,"http":100,"messages":0,"toDb":38387,"fromDb":121603,"body":16500,"responseFields":24100,"ws":0,"api95us":124446,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"stages","run":3,"http":100,"messages":0,"toDb":40026,"fromDb":114628,"body":1200,"responseFields":24100,"ws":0,"api95us":125012,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"badge","run":3,"http":100,"messages":0,"toDb":28886,"fromDb":64303,"body":7800,"responseFields":23300,"ws":0,"api95us":129696,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"history","run":3,"http":100,"messages":0,"toDb":55125,"fromDb":513986,"body":140250,"responseFields":28200,"ws":0,"api95us":187146,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"empty","run":3,"http":100,"messages":0,"toDb":58086,"fromDb":126270,"body":7800,"responseFields":25600,"ws":0,"api95us":131953,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"busy","run":3,"http":600,"messages":400,"toDb":499828,"fromDb":484935,"body":0,"responseFields":144600,"ws":213194,"api95us":110777,"save95us":113235,"delivery95us":192457,"delivery99us":231768},
+      {"count":100,"phase":"timedFriends","run":1,"http":100,"messages":0,"toDb":42390,"fromDb":124011,"body":16500,"responseFields":24100,"ws":0,"api95us":9259,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedBadge","run":1,"http":100,"messages":0,"toDb":32928,"fromDb":66759,"body":7800,"responseFields":23300,"ws":0,"api95us":6834,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedStages","run":1,"http":100,"messages":0,"toDb":44024,"fromDb":117059,"body":1200,"responseFields":24100,"ws":0,"api95us":5869,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedFriends","run":2,"http":100,"messages":0,"toDb":42400,"fromDb":124033,"body":16500,"responseFields":24100,"ws":0,"api95us":6300,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedBadge","run":2,"http":100,"messages":0,"toDb":32924,"fromDb":66759,"body":7800,"responseFields":23300,"ws":0,"api95us":5856,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedStages","run":2,"http":100,"messages":0,"toDb":44028,"fromDb":117070,"body":1200,"responseFields":24100,"ws":0,"api95us":5796,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedFriends","run":3,"http":100,"messages":0,"toDb":42390,"fromDb":124022,"body":16500,"responseFields":24100,"ws":0,"api95us":5719,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedBadge","run":3,"http":100,"messages":0,"toDb":32914,"fromDb":66748,"body":7800,"responseFields":23300,"ws":0,"api95us":6333,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"timedStages","run":3,"http":100,"messages":0,"toDb":44774,"fromDb":117166,"body":1200,"responseFields":24100,"ws":0,"api95us":6190,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"spread","run":1,"http":600,"messages":400,"toDb":517229,"fromDb":492441,"body":0,"responseFields":144600,"ws":213300,"api95us":10648,"save95us":10898,"delivery95us":10339,"delivery99us":12368},
+      {"count":100,"phase":"renew","run":1,"http":100,"messages":0,"toDb":31993,"fromDb":112114,"body":18400,"responseFields":24100,"ws":0,"api95us":77590,"save95us":0,"delivery95us":0,"delivery99us":0},
+      {"count":100,"phase":"rejoin","run":1,"http":100,"messages":0,"toDb":97149,"fromDb":177513,"body":7800,"responseFields":25600,"ws":7700,"api95us":116211,"save95us":0,"delivery95us":0,"delivery99us":0}
+    ]
+  },
+  "fallback": {
+    "before": [
+      {"upgraded":false,"toDb":216311,"fields":96400,"p95us":298701,"body":31200,"requests":400,"fromDb":578763,"run":1,"phase":"badge"},
+      {"upgraded":false,"toDb":215275,"fields":96400,"p95us":307905,"body":31200,"requests":400,"fromDb":578194,"run":2,"phase":"badge"},
+      {"upgraded":false,"toDb":214361,"fields":96400,"p95us":346435,"body":31200,"requests":400,"fromDb":576626,"run":3,"phase":"badge"},
+      {"upgraded":false,"toDb":281436,"fields":117000,"p95us":251953,"body":74500,"requests":500,"fromDb":415144,"run":1,"phase":"consent"},
+      {"upgraded":false,"toDb":280880,"fields":117000,"p95us":280448,"body":74500,"requests":500,"fromDb":415000,"run":2,"phase":"consent"},
+      {"upgraded":false,"toDb":280578,"fields":117000,"p95us":310145,"body":74500,"requests":500,"fromDb":414988,"run":3,"phase":"consent"}
+    ],
+    "same": [
+      {"requests":400,"fromDb":263725,"run":1,"phase":"badge","upgraded":true,"toDb":117853,"fields":78800,"p95us":152890,"body":0},
+      {"requests":400,"fromDb":257275,"run":2,"phase":"badge","upgraded":true,"toDb":115315,"fields":78800,"p95us":106014,"body":0},
+      {"requests":400,"fromDb":257398,"run":3,"phase":"badge","upgraded":true,"toDb":116073,"fields":78800,"p95us":107246,"body":0},
+      {"requests":500,"fromDb":339022,"run":1,"phase":"consent","upgraded":true,"toDb":179914,"fields":98500,"p95us":132275,"body":0},
+      {"requests":500,"fromDb":339117,"run":2,"phase":"consent","upgraded":true,"toDb":180231,"fields":98500,"p95us":84054,"body":0},
+      {"requests":500,"fromDb":339047,"run":3,"phase":"consent","upgraded":true,"toDb":180112,"fields":98500,"p95us":109841,"body":0}
+    ],
+    "changed": [
+      {"requests":400,"fromDb":257311,"run":1,"phase":"badge","upgraded":true,"toDb":115524,"fields":93200,"p95us":98208,"body":31200},
+      {"requests":400,"fromDb":257336,"run":2,"phase":"badge","upgraded":true,"toDb":115552,"fields":93200,"p95us":98104,"body":31200},
+      {"requests":400,"fromDb":257311,"run":3,"phase":"badge","upgraded":true,"toDb":115525,"fields":93200,"p95us":91784,"body":31200},
+      {"requests":500,"fromDb":339086,"run":1,"phase":"consent","upgraded":true,"toDb":179597,"fields":117000,"p95us":87160,"body":74500},
+      {"requests":500,"fromDb":339103,"run":2,"phase":"consent","upgraded":true,"toDb":180016,"fields":117000,"p95us":83046,"body":74500},
+      {"requests":500,"fromDb":339156,"run":3,"phase":"consent","upgraded":true,"toDb":179997,"fields":117000,"p95us":86732,"body":74500}
+    ]
+  },
+  "panels": [
+    {
+      "api95us": 361702,
+      "body": 350500,
+      "db": {
+        "calls": 2007,
+        "rows": 3501,
+        "execus": 125614
+      },
+      "errors": 0,
+      "fields": 52400,
+      "fromDb": 477828,
+      "journey95us": 557450,
+      "paths95us": {
+        "/api/me": 211825,
+        "/api/today/panels?date=DATE": 364362
+      },
+      "people": 100,
+      "requests": 200,
+      "round": 1,
+      "spread": 0,
+      "toDb": 249183,
+      "variant": "panels",
+      "waiters": 97
+    },
+    {
+      "api95us": 20236,
+      "body": 350500,
+      "db": {
+        "calls": 2102,
+        "rows": 3502,
+        "execus": 134457
+      },
+      "errors": 0,
+      "fields": 52400,
+      "fromDb": 480211,
+      "journey95us": 31827,
+      "paths95us": {
+        "/api/me": 11090,
+        "/api/today/panels?date=DATE": 21061
+      },
+      "people": 100,
+      "requests": 200,
+      "round": 1,
+      "spread": 1000,
+      "toDb": 253583,
+      "variant": "panels",
+      "waiters": 0
+    },
+    {
+      "api95us": 13034,
+      "body": 350500,
+      "db": {
+        "calls": 2103,
+        "rows": 3503,
+        "execus": 109236
+      },
+      "errors": 0,
+      "fields": 52400,
+      "fromDb": 480292,
+      "journey95us": 23522,
+      "paths95us": {
+        "/api/me": 9237,
+        "/api/today/panels?date=DATE": 14439
+      },
+      "people": 100,
+      "requests": 200,
+      "round": 1,
+      "spread": 5000,
+      "toDb": 253117,
+      "variant": "panels",
+      "waiters": 0
+    },
+    {
+      "api95us": 293805,
+      "body": 350500,
+      "db": {
+        "calls": 2007,
+        "rows": 3500,
+        "execus": 95914
+      },
+      "errors": 0,
+      "fields": 52400,
+      "fromDb": 477779,
+      "journey95us": 428220,
+      "paths95us": {
+        "/api/me": 157959,
+        "/api/today/panels?date=DATE": 294935
+      },
+      "people": 100,
+      "requests": 200,
+      "round": 2,
+      "spread": 0,
+      "toDb": 248994,
+      "variant": "panels",
+      "waiters": 96
+    },
+    {
+      "api95us": 19608,
+      "body": 350500,
+      "db": {
+        "calls": 2101,
+        "rows": 3501,
+        "execus": 130046
+      },
+      "errors": 0,
+      "fields": 52400,
+      "fromDb": 480185,
+      "journey95us": 32874,
+      "paths95us": {
+        "/api/me": 12948,
+        "/api/today/panels?date=DATE": 20219
+      },
+      "people": 100,
+      "requests": 200,
+      "round": 2,
+      "spread": 1000,
+      "toDb": 253155,
+      "variant": "panels",
+      "waiters": 1
+    },
+    {
+      "api95us": 13145,
+      "body": 350500,
+      "db": {
+        "calls": 2104,
+        "rows": 3504,
+        "execus": 105314
+      },
+      "errors": 0,
+      "fields": 52400,
+      "fromDb": 480281,
+      "journey95us": 23075,
+      "paths95us": {
+        "/api/me": 8464,
+        "/api/today/panels?date=DATE": 14038
+      },
+      "people": 100,
+      "requests": 200,
+      "round": 2,
+      "spread": 5000,
+      "toDb": 253476,
+      "variant": "panels",
+      "waiters": 0
+    },
+    {
+      "api95us": 302812,
+      "body": 350500,
+      "db": {
+        "calls": 2005,
+        "rows": 3500,
+        "execus": 106891
+      },
+      "errors": 0,
+      "fields": 52400,
+      "fromDb": 477729,
+      "journey95us": 450070,
+      "paths95us": {
+        "/api/me": 169865,
+        "/api/today/panels?date=DATE": 308605
+      },
+      "people": 100,
+      "requests": 200,
+      "round": 3,
+      "spread": 0,
+      "toDb": 248907,
+      "variant": "panels",
+      "waiters": 96
+    },
+    {
+      "api95us": 15768,
+      "body": 350500,
+      "db": {
+        "calls": 2101,
+        "rows": 3501,
+        "execus": 115476
+      },
+      "errors": 0,
+      "fields": 52400,
+      "fromDb": 480174,
+      "journey95us": 25315,
+      "paths95us": {
+        "/api/me": 8696,
+        "/api/today/panels?date=DATE": 16060
+      },
+      "people": 100,
+      "requests": 200,
+      "round": 3,
+      "spread": 1000,
+      "toDb": 253161,
+      "variant": "panels",
+      "waiters": 0
+    },
+    {
+      "api95us": 12037,
+      "body": 350500,
+      "db": {
+        "calls": 2103,
+        "rows": 3503,
+        "execus": 92639
+      },
+      "errors": 0,
+      "fields": 52400,
+      "fromDb": 480233,
+      "journey95us": 21694,
+      "paths95us": {
+        "/api/me": 8793,
+        "/api/today/panels?date=DATE": 12668
+      },
+      "people": 100,
+      "requests": 200,
+      "round": 3,
+      "spread": 5000,
+      "toDb": 253024,
+      "variant": "panels",
+      "waiters": 0
+    }
+  ],
+  "panelCheck": [
+    {
+      "dates": 1,
+      "samples": 1270,
+      "viewers": 100,
+      "referenceRequests": 8,
+      "errors": 0
+    }
+  ]
+}

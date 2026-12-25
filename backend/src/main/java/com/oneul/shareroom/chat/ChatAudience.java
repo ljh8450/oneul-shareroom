@@ -56,6 +56,8 @@ class ChatAudience {
     // Return only authorized ordinals and a single fresh author name, regardless of room size.
     Grants grants(ChatFile.Room kind, UUID room, List<Viewer> viewers, UUID author) {
         boolean team = kind == ChatFile.Room.TEAM;
+        if (!team && viewers.size() == 2 && viewers.get(0).joined() != null && viewers.get(1).joined() != null)
+            return pair(room, viewers.get(0), viewers.get(1), author);
         String sql = "SELECT coalesce(array_agg(p.ord::integer), '{}'), min(" + since(team) + "), " + """
                  (SELECT display_name FROM accounts WHERE id = ?)
                  FROM unnest(?::uuid[], ?::varchar[], ?::timestamptz[]) WITH ORDINALITY AS p(actor, sid, joined, ord)
@@ -74,5 +76,24 @@ class ChatAudience {
             var joined = row.getTimestamp(2);
             return new Grants(allowed, joined == null ? null : joined.toInstant(), row.getString(3));
         }).getFirst();
+    }
+
+    // Most direct messages go to two connected browsers. Use fixed columns and
+    // return a two-bit mask instead of encoding three arrays and an ordinal array.
+    // Even two sockets of the same account need separate session checks.
+    private Grants pair(UUID room, Viewer first, Viewer second, UUID author) {
+        String sql = """
+                SELECT coalesce(bit_or(p.flag), 0), min(f.accepted_at),
+                       (SELECT display_name FROM accounts WHERE id = ?)
+                FROM (VALUES (?::uuid, ?::varchar, ?::timestamptz, 1),
+                             (?::uuid, ?::varchar, ?::timestamptz, 2)) AS p(actor, sid, joined, flag)
+                """ + authorized(false);
+        return db.queryForObject(sql, (row, i) -> {
+            int mask = row.getInt(1);
+            Timestamp joined = row.getTimestamp(2);
+            return new Grants(new boolean[] {(mask & 1) != 0, (mask & 2) != 0},
+                    joined == null ? null : joined.toInstant(), row.getString(3));
+        }, author, first.actor(), first.session(), Timestamp.from(first.joined()),
+                second.actor(), second.session(), Timestamp.from(second.joined()), System.currentTimeMillis(), room);
     }
 }

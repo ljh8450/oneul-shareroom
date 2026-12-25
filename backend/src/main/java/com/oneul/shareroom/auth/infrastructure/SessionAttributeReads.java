@@ -25,13 +25,23 @@ final class SessionAttributeReads implements SessionRepositoryCustomizer<JdbcInd
     // A typical sign-in carries 47, 205 and 3795 byte values. Keep tiny values inline
     // and verify the current digest even for the medium-sized CSRF attribute. Two
     // cache entries per warm session fit the same bounded cache as the large one.
+    // Spring Session 4.1.2 reads metadata from the first row per session only.
+    // Explicit ordering keeps it first even for empty and multi-attribute sessions.
     private static final String LOOKUP = """
-            SELECT s.primary_id, s.session_id, s.creation_time, s.last_access_time, s.max_inactive_interval,
-                   a.attribute_name,
-                   CASE WHEN octet_length(a.attribute_bytes) <= 64 THEN a.attribute_bytes END AS attribute_bytes,
-                   CASE WHEN octet_length(a.attribute_bytes) > 64 THEN sha256(a.attribute_bytes) END AS fingerprint
-            FROM %TABLE_NAME% s LEFT JOIN %TABLE_NAME%_ATTRIBUTES a ON a.session_primary_id = s.primary_id
-            WHERE s.session_id = ?
+            SELECT CASE WHEN n=1 THEN primary_id END AS primary_id, session_id,
+                   CASE WHEN n=1 THEN creation_time END AS creation_time,
+                   CASE WHEN n=1 THEN last_access_time END AS last_access_time,
+                   CASE WHEN n=1 THEN max_inactive_interval END AS max_inactive_interval,
+                   attribute_name,
+                   CASE WHEN octet_length(attribute_bytes) <= 64 THEN attribute_bytes END AS attribute_bytes,
+                   CASE WHEN octet_length(attribute_bytes) > 64
+                        THEN sha256(convert_to(primary_id::text,'UTF8') || sha256(attribute_bytes))
+                   END AS fingerprint
+            FROM (
+              SELECT s.*, a.attribute_name, a.attribute_bytes, row_number() OVER () AS n
+              FROM %TABLE_NAME% s LEFT JOIN %TABLE_NAME%_ATTRIBUTES a ON a.session_primary_id = s.primary_id
+              WHERE s.session_id = ?
+            ) AS attributes ORDER BY n
             """;
     private final Attributes attributes = new Attributes();
 
@@ -42,11 +52,14 @@ final class SessionAttributeReads implements SessionRepositoryCustomizer<JdbcInd
 
     @Override
     public void customize(JdbcIndexedSessionRepository sessions) {
+        if (!"4.1.2".equals(JdbcIndexedSessionRepository.class.getPackage().getImplementationVersion())) return;
         sessions.setGetSessionQuery(LOOKUP);
         sessions.setLobHandler(attributes);
     }
 
-    private record Key(String session, String attribute, String fingerprint) {}
+    // The outer digest binds the immutable primary key and a fixed-size digest
+    // of the serialized bytes. Never keep a cookie/session id as a cache key.
+    private record Key(String attribute, String fingerprint) {}
     private record Value(byte[] bytes, long at) {}
 
     private static final class Attributes extends DefaultLobHandler {
@@ -66,7 +79,8 @@ final class SessionAttributeReads implements SessionRepositoryCustomizer<JdbcInd
             if (inline != null) return inline;
             byte[] fingerprint = row.getBytes("fingerprint");
             if (fingerprint == null) return null;
-            Key key = new Key(row.getString("PRIMARY_ID"), row.getString("ATTRIBUTE_NAME"),
+            String sessionId = row.getString("SESSION_ID");
+            Key key = new Key(row.getString("ATTRIBUTE_NAME"),
                     HexFormat.of().formatHex(fingerprint));
             synchronized (recent) {
                 prune();
@@ -77,13 +91,12 @@ final class SessionAttributeReads implements SessionRepositoryCustomizer<JdbcInd
             try (var query = row.getStatement().getConnection().prepareStatement("""
                     SELECT a.attribute_bytes FROM spring_session_attributes a
                     JOIN spring_session s ON s.primary_id = a.session_primary_id
-                    WHERE s.primary_id = ? AND s.session_id = ? AND a.attribute_name = ?
-                      AND sha256(a.attribute_bytes) = ?
+                    WHERE s.session_id = ? AND a.attribute_name = ?
+                      AND sha256(convert_to(s.primary_id::text,'UTF8') || sha256(a.attribute_bytes)) = ?
                     """)) {
-                query.setString(1, key.session());
-                query.setString(2, row.getString("SESSION_ID"));
-                query.setString(3, key.attribute());
-                query.setBytes(4, fingerprint);
+                query.setString(1, sessionId);
+                query.setString(2, key.attribute());
+                query.setBytes(3, fingerprint);
                 try (var result = query.executeQuery()) {
                     if (!result.next()) return null; // session changed or revoked in between
                     byte[] bytes = result.getBytes(1);

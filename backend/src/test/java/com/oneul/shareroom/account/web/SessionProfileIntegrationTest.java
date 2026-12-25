@@ -54,6 +54,65 @@ class SessionProfileIntegrationTest {
     @Autowired SessionRepository<?> sessions;
 
     @Test
+    void lateTouchNeverUndoesANewerTouchRotationExpiryOrDeletion() {
+        assertThat(sessions.getClass().getSimpleName()).isEqualTo("Requests");
+        checkTouches(sessions);
+    }
+
+    private <S extends Session> void checkTouches(SessionRepository<S> store) {
+        S session = store.createSession();
+        session.setMaxInactiveInterval(Duration.ofMinutes(25));
+        session.setAttribute("fixture", "initial");
+        store.save(session);
+        String id = session.getId();
+        var first = store.findById(id);
+        var second = store.findById(id);
+        Instant later = Instant.ofEpochMilli(first.getLastAccessedTime().toEpochMilli()+2000);
+        first.setLastAccessedTime(later.minusSeconds(1));
+        second.setLastAccessedTime(later);
+        store.save(second);
+        store.save(first);
+        assertThat(store.findById(id).getLastAccessedTime()).isEqualTo(later);
+        assertThat(db.queryForObject("SELECT expiry_time FROM spring_session WHERE session_id = ?",
+                Long.class, id)).isEqualTo(later.plus(Duration.ofMinutes(25)).toEpochMilli());
+        var rotated = store.findById(id);
+        var newId = rotated.changeSessionId();
+        rotated.setAttribute("fixture", "rotated");
+        store.save(rotated);
+        first.setLastAccessedTime(later.plusSeconds(2));
+        store.save(first);
+        assertThat(store.findById(id)).isNull();
+        var valid = store.findById(newId);
+        assertThat(valid.<String>getAttribute("fixture")).isEqualTo("rotated");
+        assertThat(valid.getLastAccessedTime()).isEqualTo(later);
+        db.update("UPDATE spring_session SET push_logout_started=true WHERE session_id=?", newId);
+        valid.setLastAccessedTime(later.plusSeconds(3));
+        store.save(valid);
+        assertThat(db.queryForObject("SELECT last_access_time FROM spring_session WHERE session_id=?",
+                Long.class, newId)).isEqualTo(later.toEpochMilli());
+        // This request started while the session was live but finished after expiry.
+        var delayed = store.findById(newId);
+        long past = Instant.now().toEpochMilli() - 10000;
+        db.update("UPDATE spring_session SET push_logout_started=false, expiry_time=?, last_access_time=? WHERE session_id=?",
+                past, past - 2000, newId);
+        delayed.setLastAccessedTime(Instant.ofEpochMilli(past - 1000));
+        store.save(delayed);
+        assertThat(db.queryForObject("SELECT expiry_time FROM spring_session WHERE session_id=?",
+                Long.class, newId)).isEqualTo(past);
+        db.update("UPDATE spring_session SET expiry_time=0, last_access_time=0 WHERE session_id=?", newId);
+        valid.setLastAccessedTime(later.plusSeconds(4));
+        store.save(valid);
+        assertThat(store.findById(newId)).isNull();
+        var fresh = store.createSession();
+        store.save(fresh);
+        var pending = store.findById(fresh.getId());
+        pending.setLastAccessedTime(pending.getLastAccessedTime().plusSeconds(1));
+        store.deleteById(fresh.getId());
+        store.save(pending);
+        assertThat(store.findById(fresh.getId())).isNull();
+    }
+
+    @Test
     void groupClosesBeforeReadingAndNeverSharesLaterChecks() throws Exception {
         db.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
         UUID first = account().getAccountId(), last = account().getAccountId();

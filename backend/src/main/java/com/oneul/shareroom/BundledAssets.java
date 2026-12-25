@@ -4,18 +4,23 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Duration;
-import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.resource.HttpResource;
@@ -33,31 +38,66 @@ class BundledAssets implements WebMvcConfigurer {
     }
 
     private static class BundleResolver extends PathResourceResolver {
-        // Only resolved classpath files can enter this map. Compress once per file and process.
+        private static final Pattern QUALITY = Pattern.compile("(?i)q\\s*=\\s*(0(?:\\.[0-9]{0,3})?|1(?:\\.0{0,3})?)");
+        // Only resolved classpath files can enter these maps, never raw request paths.
         private final Map<String, Asset> gzip = new ConcurrentHashMap<>();
+        private final Map<String, Asset> brotli = new ConcurrentHashMap<>();
 
         @Override
         protected Resource resolveResourceInternal(HttpServletRequest request, String path,
                 List<? extends Resource> locations, ResourceResolverChain chain) {
             Resource file = super.resolveResourceInternal(request, path, locations, chain);
-            if (file == null || request == null || request.getHeader(HttpHeaders.RANGE) != null) return file;
-            String accepted = request.getHeader(HttpHeaders.ACCEPT_ENCODING);
-            // Use the unweighted gzip token advertised by browsers. Declined encodings stay uncompressed.
-            if (accepted != null && Arrays.stream(accepted.split(",")).anyMatch(s -> s.trim().equalsIgnoreCase("gzip"))) {
-                return gzip.computeIfAbsent(file.getFilename(), name -> new Asset(file, true));
+            if (file == null || request == null) return file;
+            var q = qualities(request);
+            double any = q.getOrDefault("*", 0.0);
+            // Identity is the fallback unless expressly refused (including *;q=0).
+            double plain = q.getOrDefault("identity", q.getOrDefault("*", 1.0) == 0 ? 0.0 : -1.0);
+            if (request.getHeader(HttpHeaders.RANGE) == null) {
+                String name = file.getFilename();
+                double br = q.getOrDefault("br", any);
+                double gz = q.getOrDefault("gzip", any);
+                if (br > 0 && br >= gz && br >= plain) {
+                    var encoded = brotli.computeIfAbsent(name, key -> {
+                        var privateFile = new ClassPathResource("oneul-br/" + key + ".br");
+                        return privateFile.exists() ? new Asset(file, privateFile, "br") : null;
+                    });
+                    if (encoded != null) return encoded;
+                }
+                if (gz > 0 && gz >= plain)
+                    return gzip.computeIfAbsent(name, key -> new Asset(file, file, "gzip"));
             }
-            return new Asset(file, false);
+            if (plain == 0) throw new ResponseStatusException(HttpStatus.NOT_ACCEPTABLE);
+            return new Asset(file, file, null);
+        }
+
+        private static Map<String, Double> qualities(HttpServletRequest request) {
+            Map<String, Double> q = new HashMap<>();
+            var lines = request.getHeaders(HttpHeaders.ACCEPT_ENCODING);
+            while (lines.hasMoreElements()) {
+                for (String item : lines.nextElement().split(",")) {
+                    String[] parts = item.split(";", 2);
+                    String coding = parts[0].trim().toLowerCase(Locale.ROOT);
+                    double weight = 1;
+                    if (parts.length == 2) {
+                        var match = QUALITY.matcher(parts[1].trim());
+                        weight = match.matches() ? Double.parseDouble(match.group(1)) : 0;
+                    }
+                    // An explicit refusal must survive repeated field lines and wildcard preferences.
+                    q.merge(coding, weight, Math::min);
+                }
+            }
+            return q;
         }
     }
 
     private static class Asset extends ByteArrayResource implements HttpResource {
         private final Resource file;
-        private final boolean compressed;
+        private final String encoding;
 
-        Asset(Resource file, boolean compressed) {
-            super(bytes(file, compressed));
+        Asset(Resource file, Resource content, String encoding) {
+            super(bytes(content, "gzip".equals(encoding)));
             this.file = file;
-            this.compressed = compressed;
+            this.encoding = encoding;
         }
 
         private static byte[] bytes(Resource file, boolean compressed) {
@@ -81,7 +121,7 @@ class BundledAssets implements WebMvcConfigurer {
             var headers = new HttpHeaders();
             headers.setCacheControl(CacheControl.maxAge(Duration.ofDays(365)).cachePrivate().immutable());
             headers.setVary(List.of(HttpHeaders.ACCEPT_ENCODING));
-            if (compressed) headers.set(HttpHeaders.CONTENT_ENCODING, "gzip");
+            if (encoding != null) headers.set(HttpHeaders.CONTENT_ENCODING, encoding);
             return headers;
         }
     }

@@ -5,7 +5,8 @@ RUN npm ci
 COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
 COPY frontend/src/ ./src/
 COPY frontend/public/ ./public/
-RUN npm run build
+COPY frontend/compress-assets.mjs ./
+RUN npm run build && node compress-assets.mjs dist/assets /frontend-br
 
 FROM eclipse-temurin:25.0.5.1_2-jdk-noble AS build
 WORKDIR /app
@@ -13,6 +14,7 @@ COPY backend/gradlew backend/build.gradle backend/settings.gradle ./
 COPY backend/gradle/wrapper/ ./gradle/wrapper/
 COPY backend/src/main/ ./src/main/
 COPY --from=frontend /app/dist /frontend-dist
+COPY --from=frontend /frontend-br/ ./src/main/resources/oneul-br/
 RUN ./gradlew --no-daemon -PfrontendDist=/frontend-dist bootJar
 
 FROM eclipse-temurin:25.0.5.1_2-jre-noble

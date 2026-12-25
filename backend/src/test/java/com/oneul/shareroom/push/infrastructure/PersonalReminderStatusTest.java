@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import com.oneul.shareroom.ShareroomApplication;
 import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.push.application.DeliverySchedule;
 import com.oneul.shareroom.push.application.PersonalPushWorker;
 import com.oneul.shareroom.push.application.PersonalReminders;
 import com.oneul.shareroom.push.application.PushSubscriptions;
@@ -87,6 +88,41 @@ class PersonalReminderStatusTest {
         var stored = registration(id, device);
         assertThat(stored.created()).isTrue();
         return stored.id();
+    }
+
+    @Test
+    void sharedPollUsesTheRightClockAndSeesWorkAfterAnIdleProbe() {
+        register(owner, "poll");
+        when(clock.instant()).thenReturn(DUE.minusNanos(1_000));
+        var idle = DeliverySchedule.readDue(jdbc, clock);
+        assertThat(idle.personal()).isFalse();
+        assertThat(idle.interaction()).isFalse();
+        assertThat(idle.ai()).isFalse();
+        jdbc.update("""
+                INSERT INTO interaction_inbox(account_id,kind,scope_id,event_id)
+                VALUES (?,'FRIEND',gen_random_uuid(),gen_random_uuid())
+                """, owner);
+        jdbc.update("""
+                INSERT INTO ai_jobs(id,owner_id,kind,input,status)
+                VALUES (gen_random_uuid(),?,'PERSONAL_PLAN','{}','PENDING')
+                """, owner);
+        when(clock.instant()).thenReturn(DUE);
+        var ready = DeliverySchedule.readDue(jdbc, clock);
+        assertThat(ready.personal()).isTrue();
+        assertThat(ready.interaction()).isTrue();
+        assertThat(ready.ai()).isTrue();
+        jdbc.update("UPDATE interaction_push SET ready_at=now()+interval '1 second'");
+        jdbc.update("UPDATE ai_jobs SET status='RUNNING', leased_at=now()-interval '4 minutes'");
+        when(clock.instant()).thenReturn(END);
+        var retry = DeliverySchedule.readDue(jdbc, clock);
+        assertThat(retry.personal()).isFalse();
+        assertThat(retry.interaction()).isFalse();
+        assertThat(retry.ai()).isTrue();
+        jdbc.update("UPDATE interaction_push SET ready_at=now(),attempts=4");
+        jdbc.update("UPDATE ai_jobs SET created_at=now()-interval '30 days'");
+        var exhausted = DeliverySchedule.readDue(jdbc, clock);
+        assertThat(exhausted.interaction()).isFalse();
+        assertThat(exhausted.ai()).isFalse();
     }
 
     private void poll() {

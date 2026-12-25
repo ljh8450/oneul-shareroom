@@ -178,19 +178,21 @@ public class Notices {
 
     public record UnreadCount(UUID viewer, long notices, long interactions) {}
 
-    // Both transports must use the same two counters. Bind the authenticated account twice.
+    // Both transports must use the same two counters. All parameters here are the same viewer.
     public static final String UNREAD_COUNTS = "SELECT (SELECT count(*) " + ACTIVE_RECIPIENT + """
             AND r.read_at IS NULL),
             (SELECT count(*) FROM current_interactions WHERE account_id=? AND read_at IS NULL)
             """;
+    private static final String VIEWER_COUNTS = UNREAD_COUNTS.replace("?", "viewer.actor")
+            + " FROM (VALUES (?::uuid)) AS viewer(actor)";
 
     public UnreadCount unreadCount(UUID actor) {
         return unreadRead(actor).read(jdbc);
     }
 
     public PreparedRead<UnreadCount> unreadRead(UUID actor) {
-        return PreparedRead.rows(UNREAD_COUNTS,
-                (row, index) -> new UnreadCount(actor, row.getLong(1), row.getLong(2)), actor, actor).map(List::getFirst);
+        return PreparedRead.rows(VIEWER_COUNTS,
+                (row, index) -> new UnreadCount(actor, row.getLong(1), row.getLong(2)), actor).map(List::getFirst);
     }
 
     @Transactional

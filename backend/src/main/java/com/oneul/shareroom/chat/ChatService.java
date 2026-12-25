@@ -207,17 +207,56 @@ public class ChatService {
 
     @Transactional
     public UUID sendDirect(UUID actor, UUID friendship, UUID key, String text, ChatFile.Upload file) {
-        requireFriend(actor, friendship, true);
         UUID id = UUID.randomUUID();
-        if (!claim(actor, "postFriendChat", friendship, key, text, file, id)) return null;
+        if (!claimDirect(actor, friendship, key, text, file, id)) return null;
         var entry = db.queryForObject("""
-                INSERT INTO friend_chat_messages (id, friendship_id, author_id, body, created_at)
+                INSERT INTO friend_chat_messages AS posted (id, friendship_id, author_id, body, created_at)
                 VALUES (?, ?, ?, ?, ?)
-                RETURNING sequence, COALESCE((SELECT max(sequence) FROM friend_chat_messages WHERE friendship_id = ?), 0), created_at
-                """, (row, n) -> ChatPosted.inserted(row, id, actor, text, file), id, friendship, actor, text, now(), friendship);
+                RETURNING sequence, COALESCE((SELECT max(c.sequence) FROM friend_chat_messages c
+                    WHERE c.friendship_id = posted.friendship_id), 0), created_at
+                """, (row, n) -> ChatPosted.inserted(row, id, actor, text, file), id, friendship, actor, text, now());
         ChatFile.save(db, bodies, ChatFile.Room.FRIEND, id, file);
         events.publishEvent(new ChatPosted(ChatFile.Room.FRIEND, friendship, entry));
         return id;
+    }
+
+    // The room lock guards the claim. Keep the budget and previous sequence in later
+    // READ COMMITTED snapshots so they see a writer that finished while we waited.
+    private boolean claimDirect(UUID actor, UUID room, UUID key, String text, ChatFile.Upload file, UUID id) {
+        try {
+            validateMessage(text);
+        } catch (ApiFailure invalid) {
+            requireFriend(actor, room, true); // Preserve the original 404 before a validation error.
+            throw invalid;
+        }
+        String request = room + "\n" + ChatFile.fingerprint(text, file);
+        // Stamp the claim after the row lock is acquired, not before a possible wait.
+        // The admission check counts this row in its trailing one-minute window.
+        boolean claimed = db.queryForList("""
+                WITH room AS (
+                    SELECT p.actor FROM friendships f
+                    JOIN (VALUES (?::uuid)) p(actor) ON p.actor IN (f.sender, f.recipient)
+                    WHERE f.id = ? AND f.accepted_at IS NOT NULL AND f.ended_at IS NULL
+                    FOR UPDATE OF f
+                ), claimed AS (
+                    INSERT INTO write_requests (actor_id, operation, request_key, request_hash,
+                                                result_resource_ids, created_at)
+                    SELECT actor, 'postFriendChat', ?, ?, jsonb_build_array(?::uuid), clock_timestamp()
+                    FROM room
+                    ON CONFLICT (actor_id, operation, request_key) DO NOTHING
+                    RETURNING 1
+                )
+                SELECT EXISTS (SELECT 1 FROM claimed) FROM room
+                """, Boolean.class, actor, room, key, sha256(request), id)
+                .stream().findFirst().orElseThrow(() -> new ApiFailure(NOT_FOUND));
+        if (!claimed) {
+            // A conflicting key can have committed after the statement snapshot.
+            writes.previousSingle(actor, "postFriendChat", key, request).orElseThrow();
+            return false;
+        }
+        writes.checkChat(actor, "postFriendChat", room);
+        if (file != null) writes.checkUpload(actor, file.bytes().length);
+        return true;
     }
 
     @Transactional
@@ -247,9 +286,13 @@ public class ChatService {
         return ChatFile.read(db, ChatFile.Room.TEAM, team, message, cachedVersion);
     }
 
-    private boolean claim(UUID actor, String operation, UUID scope, UUID key, String text, ChatFile.Upload file, UUID id) {
+    private static void validateMessage(String text) {
         if (text.isBlank()) throw new ApiFailure(VALIDATION_FAILED);
         boundedText(text, 2000);
+    }
+
+    private boolean claim(UUID actor, String operation, UUID scope, UUID key, String text, ChatFile.Upload file, UUID id) {
+        validateMessage(text);
         if (writes.claimSingle(actor, operation, key, scope + "\n" + ChatFile.fingerprint(text, file), id).isPresent())
             return false;
         writes.checkChat(actor, operation, scope);
