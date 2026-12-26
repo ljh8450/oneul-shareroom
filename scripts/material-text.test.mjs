@@ -2,6 +2,45 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fileRevision, fileTextProblem, parseFileText, textLimit } from '../frontend/src/features/meeting/fileText.ts';
 import { templateFile } from '../frontend/src/features/meeting/TemplateWorkText.ts';
+import { revealOfficeField } from '../frontend/src/features/meeting/revealOfficeField.ts';
+
+test('phone keyboard keeps the edited field inside both the scrolled list and the dialog', () => {
+  // Android Chrome at 360px: the keyboard leaves 272px, then the app reserves
+  // 16px on each side. The field was initially below the visible dialog.
+  const dialog = { contains: () => true, clientTop: 0, clientHeight: 240, scrollHeight: 650,
+    scrollTop: 0, getBoundingClientRect: () => ({ top: 189 }) };
+  const list = { clientTop: 1, clientHeight: 126, scrollHeight: 500,
+    scrollTop: 0, getBoundingClientRect: () => ({ top: 421 - dialog.scrollTop }) };
+  const field = {
+    matches: () => true, closest: () => list,
+    getBoundingClientRect() {
+      const top = 600 - dialog.scrollTop - list.scrollTop;
+      return { top, bottom: top + 44, height: 44 };
+    },
+  };
+  revealOfficeField(dialog, field);
+  const { top, bottom } = field.getBoundingClientRect();
+  for (const box of [dialog, list]) {
+    assert.ok(box.scrollTop > 0);
+    const start = box.getBoundingClientRect().top + box.clientTop;
+    assert.ok(top >= start && bottom <= start + box.clientHeight);
+  }
+  const positions = [dialog.scrollTop, list.scrollTop];
+  revealOfficeField(dialog, field);
+  assert.deepEqual([dialog.scrollTop, list.scrollTop], positions);
+});
+
+test('office search follows the keyboard without scrolling other inputs or detached fields', () => {
+  const dialog = { contains: () => true, clientTop: 0, clientHeight: 240, scrollHeight: 650,
+    scrollTop: 150, getBoundingClientRect: () => ({ top: 16 }) };
+  const search = { matches: () => true, closest: () => null,
+    getBoundingClientRect: () => ({ top: -10, bottom: 34, height: 44 }) };
+  revealOfficeField(dialog, { ...search, matches: () => false });
+  assert.equal(dialog.scrollTop, 150);
+  revealOfficeField({ ...dialog, contains: () => false }, { matches: assert.fail });
+  revealOfficeField(dialog, search);
+  assert.equal(dialog.scrollTop, 26);
+});
 
 const bytes = value => new TextEncoder().encode(value);
 const parse = value => parseFileText(bytes(value).buffer);
