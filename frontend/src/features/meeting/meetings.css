@@ -120,6 +120,29 @@
   margin-block: 1rem;
 }
 
+.file-tools { display: flex; flex-wrap: wrap; gap: .2rem; }
+.file-tools button, .file-trash .team-text-button { padding-inline: .45rem; }
+.file-trash-toggle .mobile-icon {
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  margin-right: .35rem;
+}
+.file-trash-toggle[aria-expanded=true] { background: var(--team-accent); }
+.file-trash { overflow-wrap: anywhere; }
+.file-trash > .team-meta { margin: .35rem 0; }
+.file-trash .meeting-preparations li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .65rem;
+}
+.file-trash .file-details { min-width: 0; flex: 1 1 17rem; }
+.file-trash .file-count { white-space: nowrap; color: var(--team-muted); }
+.file-trash p { word-break: keep-all; }
+.file-trash .meeting-preparations button { margin-inline-start: auto; }
+.file-trash .file-expiring { background: #fbedd4; color: #753e03; }
+
 .team-file-shortcut {
   display: flex;
   align-items: center;

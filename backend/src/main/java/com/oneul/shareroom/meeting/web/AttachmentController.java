@@ -11,6 +11,7 @@ import com.oneul.shareroom.meeting.application.FileAssets;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload.Target;
 import com.oneul.shareroom.meeting.domain.CatalogPage;
+import com.oneul.shareroom.meeting.domain.FileTrash;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -29,6 +30,7 @@ import org.springframework.web.multipart.MultipartFile;
 import static com.oneul.shareroom.api.ApiRequest.accountId;
 import static com.oneul.shareroom.api.ApiRequest.enumValue;
 import static com.oneul.shareroom.api.ApiRequest.optionalUuid;
+import static com.oneul.shareroom.api.ApiRequest.parseTimestamp;
 import static com.oneul.shareroom.api.ApiRequest.parseUuid;
 import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 import static com.oneul.shareroom.meeting.web.TeamCatalogController.noContent;
@@ -55,6 +57,21 @@ class AttachmentController {
         if (target.teamId() != null) throw new ApiFailure(ApiFailure.Reason.VALIDATION_FAILED);
         return privateResponse(HttpStatus.OK, files.list(accountId(user), target.meetingId(),
                 optionalUuid(cursor), CatalogPage.limit(limit)));
+    }
+
+    @GetMapping("/trash")
+    ResponseEntity<FileTrash> trash(@AuthenticationPrincipal AccountOidcUser user,
+            @RequestParam Map<String, String> params, @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") String limit) {
+        return privateResponse(HttpStatus.OK, files.trash(accountId(user), target(params),
+                optionalUuid(cursor), CatalogPage.limit(limit)));
+    }
+
+    @PostMapping("/{fileId}/restore")
+    ResponseEntity<Void> restore(@AuthenticationPrincipal AccountOidcUser user,
+            @PathVariable String fileId, @RequestParam String revokedAt) {
+        files.restore(parseUuid(fileId), accountId(user), parseTimestamp(revokedAt));
+        return noContent();
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

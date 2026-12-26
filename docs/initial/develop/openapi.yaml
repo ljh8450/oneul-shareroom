@@ -4099,6 +4099,71 @@ paths:
       x-priority: "중"
       x-feature-ids: [MAT-04]
       x-design-status: "구현 계약"
+  /api/files/trash:
+    get:
+      tags: ["자료"]
+      summary: "복구 가능한 첨부 목록"
+      operationId: listFileTrash
+      parameters:
+        - $ref: "#/components/parameters/FilterMeetingId"
+        - { name: preparationId, in: query, schema: { type: string, format: uuid } }
+        - { name: teamId, in: query, schema: { type: string, format: uuid } }
+        - { name: goalId, in: query, schema: { type: string, format: uuid } }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      x-access: "개인 소유자 또는 현재 팀에 속한 소유자·팀장"
+      responses:
+        "200":
+          description: "파일별 최신 이름과 버전 수, 철회 일시와 복구 기한. 응답을 저장하지 않는다."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileTrash"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      description: "ID를 생략하면 내 파일, teamId는 팀 전체, meetingId는 회차에 올리거나 연결한 파일을 조회한다. 개별 업무는 meetingId와 preparationId 또는 teamId와 goalId를 함께 지정한다. 현재 회차 열람·업무 등록 권한과 30일 복구 기한을 적용한다. 파일 본문은 포함하지 않는다."
+      x-design-status: "구현 계약"
+  /api/files/{fileId}/restore:
+    post:
+      tags: ["자료"]
+      summary: "철회한 첨부의 모든 버전 복구"
+      operationId: restoreFile
+      parameters:
+        - $ref: "#/components/parameters/FileId"
+        - name: revokedAt
+          in: query
+          required: true
+          description: "복구를 확인한 휴지통 항목의 철회 시각을 소수점 이하까지 그대로 보낸다."
+          schema: { type: string, format: date-time }
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      x-access: "개인 소유자 또는 현재 팀에 속한 소유자·팀장"
+      responses:
+        "204":
+          description: "원래 파일 ID와 회차·문서 연결을 유지하며 모든 버전을 복구했다."
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/ServerError"
+      description: "휴지통이 반환한 원본 ID로 요청한다. 권한과 철회 시각을 다시 확인한다. 이전 철회에 대한 요청이나 이미 복구한 파일은 409, 720시간 이상 지난 철회 파일은 보존 여부와 관계없이 404로 거절한다."
+      x-design-status: "구현 계약"
   /api/files/{fileId}/versions:
     post:
       tags: ["자료"]
@@ -4208,7 +4273,7 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "소유자 또는 현재 팀장이 원본의 모든 버전에 대한 조회·검색·다운로드 접근을 회수한다."
+      description: "소유자 또는 현재 팀장이 원본의 모든 버전에 대한 조회·검색·다운로드 접근을 회수한다. 철회 후 720시간 이내에 권한을 확인하고 휴지통에서 복구할 수 있다."
       x-priority: "중"
       x-feature-ids: [MAT-04, DATA-01]
       x-design-status: "구현 계약"
@@ -10298,6 +10363,26 @@ components:
         createdAt:
           type: string
           format: date-time
+    FileTrash:
+      type: object
+      additionalProperties: false
+      required: [serverTime, items, nextCursor]
+      properties:
+        serverTime: { type: string, format: date-time }
+        nextCursor: { type: [string, "null"], format: uuid }
+        items:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name, versionCount, revokedAt, expiresAt]
+            properties:
+              id: { type: string, format: uuid, description: "원본 파일 ID" }
+              name: { type: string, maxLength: 255 }
+              versionCount: { type: integer, minimum: 1 }
+              revokedAt: { type: string, format: date-time }
+              expiresAt: { type: string, format: date-time, description: "이 시각부터 복구할 수 없다." }
     FileCatalog:
       type: object
       additionalProperties: false

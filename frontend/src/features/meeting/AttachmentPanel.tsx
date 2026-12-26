@@ -16,6 +16,7 @@ import { pendingWrite } from '../../shared/api/pendingWrite';
 import { meetingPath } from '../../teamEntry';
 import { useCatalog } from '../../shared/api/useCatalog';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
+import { FileTrash } from './FileTrash';
 
 const maxBytes = 10 * 1024 * 1024;
 const fileSize = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 });
@@ -83,7 +84,7 @@ type AttachmentContext =
 // The team catalog and open task panels can show the same file on the same page.
 const changes = new EventTarget();
 
-type FileChange = { file: FileAsset; hash?: ReturnType<typeof digest> };
+type FileChange = { file: FileAsset | null; hash?: ReturnType<typeof digest> };
 
 export function notifyTeamFileChanged(teamId: string, file: FileAsset, local?: File) {
   const detail: FileChange = { file, hash: local && digest(local) };
@@ -167,6 +168,11 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, pa
   const library = context.kind === 'team';
   const location = JSON.stringify([accountId, teamId, meetingId, preparationId, goalId]);
   const heading = useId();
+  const trashId = useId();
+  const trashToggle = useRef<HTMLButtonElement>(null);
+  const [trashLocation, setTrashLocation] = useState<string | null>(null);
+  const [trashRevision, setTrashRevision] = useState(0);
+  const trashOpen = trashLocation === location;
   const action = useTeamAction(checkSession);
   const [editing, setEditing] = useState<{ source: FileAsset | null } | null>(null);
   const [editFile, setEditFile] = useState<(FileEdit & { source: FileAsset; location: string }) | null>(null);
@@ -195,6 +201,12 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, pa
     ? catalog.data && 'canUpload' in catalog.data && catalog.data.canUpload === true
     : context.kind !== 'meeting' || context.canUpload;
   const refresh = useEffectEvent(({ file, hash }: FileChange) => {
+    // A restore can bring back links to several meetings. The trash list has no linked IDs.
+    if (!hash && trashOpen) setTrashRevision(value => value + 1);
+    if (!file) {
+      catalog.reload();
+      return;
+    }
     // Linked versions in a different meeting stay pinned, but may lose revision rights.
     if (context.kind === 'meeting' && meetingId !== file.meetingId && catalog.data &&
         !catalog.data.items.some(item => item.rootFileId === file.rootFileId)) return;
@@ -207,7 +219,7 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, pa
     const listener = (event: Event) => {
       const change = (event as CustomEvent<FileChange>).detail;
       const { file } = change;
-      if (preparationId && preparationId !== file.preparationId || goalId && goalId !== file.goalId) return;
+      if (file && (preparationId && preparationId !== file.preparationId || goalId && goalId !== file.goalId)) return;
       refresh(change);
     };
     changes.addEventListener(teamId, listener);
@@ -237,12 +249,37 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, pa
   const editable = (file: FileAsset) => canRevise(file) && (!task || !!canUpload);
   const current = (source: FileAsset) => !!catalog.data?.items.some(item => item.id === source.id && editable(item));
 
+  function closeTrash() {
+    setTrashLocation(null);
+    trashToggle.current?.focus();
+  }
+
   return <section className={task ? 'catalog-panel task-catalog' : 'team-card catalog-panel'} aria-labelledby={heading}>
     <div className="file-title">
       {task ? <strong id={heading}>업무 첨부</strong> : <h2 id={heading}>{library ? '팀 파일' : meetingId ? '회차 첨부' : '내 파일'}</h2>}
-      {teamId && <button className="team-text-button" type="button" onClick={catalog.reload}>
-        {task || library ? '새로고침' : '첨부 새로고침'}</button>}
+      <div className="file-tools">
+        {teamId && !trashOpen && <button className="team-text-button" type="button" onClick={catalog.reload}>
+          {task || library ? '새로고침' : '첨부 새로고침'}</button>}
+        {!editing && !choosing && <button className="team-text-button file-trash-toggle" type="button"
+          ref={trashToggle} disabled={!verified || action.busy} aria-expanded={trashOpen} aria-controls={trashId}
+          onClick={() => { setTrashLocation(trashOpen ? null : location); setNotice(''); }}>
+          <MobileIcon name="trash" />휴지통
+        </button>}
+      </div>
     </div>
+    {notice && <p className="team-message" role="status">{notice}</p>}
+    <div id={trashId} hidden={!trashOpen}>
+      {trashOpen && verified && <FileTrash key={location} accountId={accountId} target={uploadTarget(context, null)}
+        revision={revision + trashRevision} checkSession={checkSession} close={closeTrash} onChanged={restored => {
+          if (restored) {
+            closeTrash();
+            setNotice(restored.name + ' 파일을 복구했어요.');
+          }
+          if (teamId) changes.dispatchEvent(new CustomEvent<FileChange>(teamId, { detail: { file: null } }));
+          else catalog.reload();
+        }} />}
+    </div>
+    {!trashOpen && <>
     <p className="team-meta">{task ? '첨부한 파일은 팀원 모두가 볼 수 있어요.'
       : library ? '회차 없이도 팀원 누구나 올릴 수 있어요. 업무와 회차에 올린 파일도 여기에 모여요.'
       : meetingId ? '이 회차에 올린 파일은 팀원이 볼 수 있어요.'
@@ -295,6 +332,7 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, pa
       </ul>
       <CatalogMore catalog={catalog} />
     </>}
+    </>}
     {editFile && editFile.location === location && <editFile.Editor key={editFile.source.id} source={editFile.source}
       target={uploadTarget(context, editFile.source)} accountId={accountId}
       {...revisionAccess(pageChecking, catalog.checking, enabled, current(editFile.source))} checkSession={checkSession}
@@ -329,7 +367,10 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, pa
     {verified && asking && <ConfirmationDialog title="이 첨부를 철회할까요?"
       description={<>
         <strong><bdi>{asking.name}</bdi></strong><br />
-        모든 버전이 즉시 숨겨지고 기존 링크로도 내려받을 수 없어요. 철회 후 30일이 지나면 순차적으로 영구 삭제돼요.
+        모든 버전이 즉시 숨겨지고 기존 링크로도 내려받을 수 없어요.<br />
+        {asking.scope === 'PRIVATE' ? '철회 후 30일 동안 휴지통에서 복구할 수 있어요.'
+          : '권한이 있는 소유자나 팀장이 30일 안에 휴지통에서 복구할 수 있어요. 취소된 회차나 삭제된 업무는 복구가 제한돼요.'}
+        {' '}30일이 지나면 순차적으로 영구 삭제돼요.
         {asking.scope !== 'PRIVATE' && <><br />
           다른 회차나 문서에서 한 버전이라도 사용 중이면 모든 버전을 숨긴 채 보관해요.
         </>}
@@ -346,7 +387,6 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, pa
           filesChanged(asking);
         });
       }} />}
-    {notice && <p className="team-message" role="status">{notice}</p>}
   </section>;
 }
 

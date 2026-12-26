@@ -6891,6 +6891,14 @@ class OidcSessionIntegrationTest {
             return send(target, source, UUID.randomUUID().toString());
         }
 
+        void revoke(String id) throws Exception {
+            assertThat(browser.write("/api/files/" + id, "DELETE", csrf, null).statusCode()).isEqualTo(204);
+        }
+
+        HttpResponse<String> restore(String path) throws Exception {
+            return browser.write(path, "POST", csrf, null);
+        }
+
         JsonNode catalog(String path) throws Exception {
             var response = browser.get(path);
             assertThat(response.statusCode()).as(path).isEqualTo(200);
@@ -6905,6 +6913,194 @@ class OidcSessionIntegrationTest {
     private String createdFile(HttpResponse<String> response) {
         assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
         return json.readTree(response.body()).get("id").asString();
+    }
+
+    private static String restorePath(JsonNode item) {
+        return "/api/files/" + item.get("id").asString() + "/restore?revokedAt="
+                + URLEncoder.encode(item.get("revokedAt").asString(), StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void privateFileTrashRestoresEveryVersionAndRejectsOldConfirmations() throws Exception {
+        var owner = new FileUser("trash-private-owner");
+        var stranger = new FileUser("trash-private-stranger");
+        String root = createdFile(owner.upload(Map.of("scope", "PRIVATE")));
+        String path = "/api/files/" + root;
+        String latest = createdFile(owner.browser.upload(path + "/versions", UUID.randomUUID().toString(), owner.csrf,
+                "latest.txt", "두 번째".getBytes(StandardCharsets.UTF_8), null, "ATTACHMENT"));
+        String trash = "/api/files/trash";
+        var revoked = Instant.ofEpochMilli(System.currentTimeMillis());
+        when(clock.instant()).thenReturn(revoked);
+        owner.revoke(latest);
+
+        var response = owner.browser.get(trash);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertPrivateNoStore(response);
+        var page = json.readTree(response.body());
+        assertThat(Instant.parse(page.get("serverTime").asString())).isEqualTo(revoked);
+        assertThat(page.get("items")).hasSize(1);
+        var item = page.get("items").get(0);
+        assertThat(item.propertyNames()).containsExactlyInAnyOrder("id", "name", "versionCount", "revokedAt", "expiresAt");
+        assertThat(item.get("id").asString()).isEqualTo(root);
+        assertThat(item.get("name").asString()).isEqualTo("latest.txt");
+        assertThat(item.get("versionCount").asInt()).isEqualTo(2);
+        assertThat(Instant.parse(item.get("revokedAt").asString())).isEqualTo(revoked);
+        assertThat(Instant.parse(item.get("expiresAt").asString())).isEqualTo(revoked.plus(Duration.ofDays(30)));
+        String restore = restorePath(item);
+        assertError(new Browser().get(trash), 401, "AUTH_REQUIRED");
+        assertThat(stranger.ids(trash)).isEmpty();
+        assertError(stranger.restore(restore), 404, "NOT_FOUND");
+        assertError(owner.browser.write(restore, "POST", null, null), 403, "CSRF_INVALID");
+        assertError(owner.restore(path + "/restore?revokedAt=invalid"), 400, "VALIDATION_FAILED");
+        assertThat(owner.ids("/api/files")).isEmpty();
+        assertError(owner.browser.get(path + "/content"), 404, "NOT_FOUND");
+
+        var restored = owner.restore(restore);
+        assertThat(restored.statusCode()).as(restored.body()).isEqualTo(204);
+        assertPrivateNoStore(restored);
+        assertThat(owner.ids(trash)).isEmpty();
+        assertThat(owner.ids("/api/files")).containsExactlyInAnyOrder(root, latest);
+        assertThat(owner.browser.get(path + "/content").body()).isEqualTo("original");
+        assertThat(owner.browser.get("/api/files/" + latest + "/content").body()).isEqualTo("두 번째");
+        assertError(stranger.browser.get(path + "/content"), 404, "NOT_FOUND");
+        assertError(owner.restore(restore), 409, "VERSION_CONFLICT");
+
+        when(clock.instant()).thenReturn(revoked.plusSeconds(1));
+        owner.revoke(root);
+        assertError(owner.restore(restore), 409, "VERSION_CONFLICT");
+        assertThat(owner.ids("/api/files")).isEmpty();
+        var newer = owner.catalog(trash).get("items").get(0);
+        assertThat(restorePath(newer)).isNotEqualTo(restore);
+        assertThat(owner.restore(restorePath(newer)).statusCode()).isEqualTo(204);
+    }
+
+    @Test
+    void privateFileTrashPaginatesByFileAndRejectsInvalidScopes() throws Exception {
+        var owner = new FileUser("trash-private-paging");
+        var target = Map.of("scope", "PRIVATE");
+        String first = createdFile(owner.upload(target));
+        String second = createdFile(owner.upload(target));
+        String active = createdFile(owner.upload(target));
+        owner.revoke(first);
+        owner.revoke(second);
+        String trash = "/api/files/trash?";
+        var page = owner.catalog(trash + "limit=1");
+        assertThat(page.get("items")).hasSize(1);
+        var start = page.get("items").get(0);
+        String cursor = page.get("nextCursor").asString();
+        assertThat(owner.restore(restorePath(start)).statusCode()).isEqualTo(204);
+        var next = owner.catalog(trash + "limit=1&cursor=" + cursor);
+        assertThat(next.get("items")).hasSize(1);
+        assertThat(next.get("nextCursor").isNull()).isTrue();
+        assertThat(List.of(start.get("id").asString(), next.get("items").get(0).get("id").asString()))
+                .containsExactlyInAnyOrder(first, second);
+        assertThat(owner.ids("/api/files")).containsExactlyInAnyOrder(active, start.get("id").asString());
+        for (String invalid : List.of("limit=0", "limit=101", "cursor=bad", "teamId=" + first + "&meetingId=" + second,
+                "preparationId=" + first, "goalId=" + first)) {
+            assertError(owner.browser.get(trash + invalid), 400, "VALIDATION_FAILED");
+        }
+    }
+
+    @Test
+    void teamFileTrashRequiresCurrentMembershipAndManagementPermission() throws Exception {
+        var leader = new FileUser("trash-team-leader");
+        var owner = new FileUser("trash-team-owner");
+        var peer = new FileUser("trash-team-peer");
+        String team = createTeamPath(leader.browser, leader.csrf);
+        String member = owner.join(leader, team);
+        peer.join(leader, team);
+        String tid = team.substring(team.lastIndexOf('/') + 1);
+        String root = createdFile(owner.upload(Map.of("scope", "TEAM", "teamId", tid)));
+        owner.revoke(root);
+        String trash = "/api/files/trash?teamId=" + tid;
+        assertThat(owner.ids("/api/files/trash")).isEmpty();
+        assertThat(owner.ids(trash)).containsExactly(root);
+        assertThat(peer.ids(trash)).isEmpty();
+        String restore = restorePath(leader.catalog(trash).get("items").get(0));
+        assertError(peer.restore(restore), 403, "FORBIDDEN");
+        assertThat(leader.browser.write(team + "/members/" + member, "DELETE", leader.csrf, null).statusCode())
+                .isEqualTo(204);
+        assertError(owner.browser.get(trash), 404, "NOT_FOUND");
+        assertError(owner.restore(restore), 404, "NOT_FOUND");
+        assertThat(peer.ids(team + "/file-versions")).isEmpty();
+        assertThat(leader.restore(restore).statusCode()).isEqualTo(204);
+        assertThat(peer.ids(team + "/file-versions")).containsExactly(root);
+        assertError(owner.browser.get("/api/files/" + root + "/content"), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void meetingFileTrashRestoresOriginalAndLinkedVersionInTheirOwnMeetings() throws Exception {
+        var leader = new FileUser("trash-meeting-leader");
+        var owner = new FileUser("trash-meeting-owner");
+        String team = createTeamPath(leader.browser, leader.csrf);
+        owner.join(leader, team);
+        String meeting = createMeetingPath(leader.browser, leader.csrf, team, UNSCHEDULED_MEETING);
+        String mid = meetingId(meeting).toString();
+        var target = Map.of("scope", "MEETING", "meetingId", mid);
+        String first = createdFile(owner.upload(target));
+        String latest = createdFile(owner.revise(target, first));
+        var done = leader.browser.postWithKey(meeting + "/finalize", UUID.randomUUID().toString(), leader.csrf,
+                finalizationWrite(1, "회차 마침", List.of(), ""));
+        assertThat(done.statusCode()).isEqualTo(201);
+        String next = json.readTree(done.body()).get("nextMeeting").get("id").asString();
+        assertThat(leader.browser.write(team + "/meetings/" + next + "/files/" + latest,
+                "PUT", leader.csrf, null).statusCode()).isEqualTo(204);
+        owner.revoke(latest);
+        String trash = "/api/files/trash?meetingId=";
+        String files = "/api/files?meetingId=";
+        assertThat(owner.ids(trash + mid)).containsExactly(first);
+        assertThat(owner.ids(trash + next)).containsExactly(first);
+        assertThat(leader.ids(files + mid)).isEmpty();
+        assertThat(leader.ids(files + next)).isEmpty();
+        String restore = restorePath(owner.catalog(trash + next).get("items").get(0));
+        assertThat(owner.restore(restore).statusCode()).isEqualTo(204);
+        assertThat(leader.ids(files + mid)).containsExactly(first);
+        assertThat(leader.ids(files + next)).containsExactly(latest);
+        assertThat(leader.ids(team + "/file-versions")).containsExactly(latest);
+        assertThat(owner.ids(trash + mid)).isEmpty();
+        assertThat(owner.ids(trash + next)).isEmpty();
+    }
+
+    @Test
+    void taskFileTrashFiltersAssignmentsAndRechecksTheCurrentAssigneeOnRestore() throws Exception {
+        var leader = new FileUser("trash-task-leader");
+        var owner = new FileUser("trash-task-owner");
+        String team = createTeamPath(leader.browser, leader.csrf);
+        String tid = team.substring(team.lastIndexOf('/') + 1);
+        String assignee = owner.join(leader, team);
+        String meeting = createMeetingPath(leader.browser, leader.csrf, team, withPreparations(
+                preparationWrite("제출", assignee, null)));
+        String mid = meetingId(meeting).toString();
+        String pid = json.readTree(owner.browser.get(meeting).body()).get("preparations").get(0).get("id").asString();
+        var goal = json.createObjectNode().put("action", "goal").putNull("id").put("title", "문서 점검")
+                .put("owner", assignee).put("state", "DOING").put("notes", "").put("due", "");
+        assertThat(leader.browser.postWithKey(team + "/board", UUID.randomUUID().toString(), leader.csrf,
+                goal.toString()).statusCode()).isEqualTo(204);
+        String gid = json.readTree(owner.browser.get(team + "/board").body()).get("goals").get(0).get("id").asString();
+        String prep = createdFile(owner.upload(Map.of("scope", "MEETING", "meetingId", mid, "preparationId", pid)));
+        String board = createdFile(owner.upload(Map.of("scope", "TEAM", "teamId", tid, "goalId", gid)));
+        owner.revoke(prep);
+        owner.revoke(board);
+        String teamTrash = "/api/files/trash?teamId=" + tid;
+        String prepQuery = "?meetingId=" + mid + "&preparationId=" + pid;
+        String prepTrash = "/api/files/trash" + prepQuery;
+        String goalTrash = teamTrash + "&goalId=" + gid;
+        assertThat(owner.ids(teamTrash)).containsExactlyInAnyOrder(prep, board);
+        assertThat(owner.ids(prepTrash)).containsExactly(prep);
+        assertThat(owner.ids(goalTrash)).containsExactly(board);
+        String restore = restorePath(owner.catalog(prepTrash).get("items").get(0));
+        var edit = (ObjectNode) json.readTree(preparationWrite("제출", ownMembershipId(leader.browser, team), null));
+        assertThat(leader.browser.write(meeting + "/preparations/" + pid, "PUT", leader.csrf,
+                edit.put("expectedVersion", 1).toString()).statusCode()).isEqualTo(200);
+        assertThat(owner.ids(teamTrash)).containsExactly(board);
+        assertThat(owner.ids(prepTrash)).isEmpty();
+        assertThat(owner.restore(restore).statusCode()).isIn(403, 404);
+        assertThat(owner.ids("/api/files" + prepQuery)).isEmpty();
+        assertThat(leader.restore(restore).statusCode()).isEqualTo(204);
+        assertThat(owner.ids("/api/files" + prepQuery)).containsExactly(prep);
+        assertThat(owner.restore(restorePath(owner.catalog(goalTrash).get("items").get(0))).statusCode()).isEqualTo(204);
+        assertThat(owner.ids("/api/files?teamId=" + tid + "&goalId=" + gid)).containsExactly(board);
+        assertThat(leader.ids(teamTrash)).isEmpty();
     }
 
     @Test

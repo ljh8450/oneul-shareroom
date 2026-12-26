@@ -2,15 +2,14 @@ package com.oneul.shareroom.meeting.infrastructure;
 
 import java.sql.Timestamp;
 import java.time.Clock;
-import java.time.Duration;
 
+import com.oneul.shareroom.meeting.domain.FileTrash;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class RevokedFileCleanup {
-    private static final Duration RETENTION = Duration.ofDays(30);
     static final int BATCH_SIZE = 16;
 
     private final JdbcTemplate db;
@@ -26,7 +25,7 @@ public class RevokedFileCleanup {
     // removal of the original meeting link. A competing reference can never be cascaded away.
     @Transactional(timeout = 15)
     public int purgeExpired() {
-        var cutoff = Timestamp.from(clock.instant().minus(RETENTION));
+        var cutoff = Timestamp.from(FileTrash.cutoff(clock.instant()));
         return db.update("""
                 WITH candidates AS MATERIALIZED (
                     SELECT r.id
