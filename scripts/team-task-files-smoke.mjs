@@ -244,7 +244,17 @@ try {
     await library.getByText('팀 업무 · ' + goals[0].title, { exact: true }).waitFor();
     await upload(library, '도서 목록 수정.txt', goalScope, { source: boardFile });
     await button(library, second.name + ' 첨부 철회').click();
-    await button(page.getByRole('dialog'), '첨부 철회').click();
+    const revoke = page.getByRole('dialog', { name: '이 첨부를 철회할까요?' });
+    await revoke.getByText(second.name, { exact: true }).waitFor();
+    const warning = await revoke.innerText();
+    assert.match(warning, /모든 버전이 즉시 숨겨지고/);
+    assert.match(warning, /30일.*영구 삭제/);
+    assert.match(warning, /다른 회차나 문서.*모든 버전을 숨긴 채 보관/);
+    await shot('team-revoke', revoke);
+    await button(revoke, '돌아가기').click();
+    assert.ok(files.includes(second));
+    await button(library, second.name + ' 첨부 철회').click();
+    await button(revoke, '첨부 철회').click();
     await download(library, '도서 목록 수정.txt').waitFor();
     await download(library, second.name).waitFor({ state: 'hidden' });
     assert.ok(!files.includes(second));

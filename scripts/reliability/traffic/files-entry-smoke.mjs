@@ -146,7 +146,12 @@ async function run(mode) {
       await panel.getByText('older.txt',{exact:true}).waitFor();
       assert.deepEqual(reads,['first','more']);
       await panel.getByRole('button',{name:'first.txt 첨부 철회'}).click();
-      await page.getByRole('dialog').getByRole('button',{name:'첨부 철회'}).click();
+      const revoke = page.getByRole('dialog', { name: '이 첨부를 철회할까요?' });
+      await revoke.getByText('first.txt', { exact: true }).waitFor();
+      const warning = await revoke.innerText();
+      assert.match(warning, /30일.*영구 삭제/);
+      assert.doesNotMatch(warning, /다른 회차/);
+      await revoke.getByRole('button',{name:'첨부 철회'}).click();
       await panel.getByText('첨부를 철회했어요.').waitFor();
       await frames();
       await absent('first');

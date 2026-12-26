@@ -44,6 +44,7 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.oneul.shareroom.meeting.infrastructure.RevokedFileCleanup;
 import com.oneul.shareroom.notice.application.Notices;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -82,6 +83,7 @@ import static org.mockito.Mockito.when;
 @org.springframework.test.annotation.DirtiesContext
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"google.client.id=false", "spring.session.jdbc.cleanup-cron=-", "shareroom.notices.scheduler.enabled=false",
+                "shareroom.files.cleanup.enabled=false",
                 "spring.datasource.hikari.maximum-pool-size=4",
                 "SHAREROOM_PUBLIC_ORIGIN=http://localhost:5174", "google.client.secret=test-fixture",
                 "SHAREROOM_CALENDAR_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
@@ -120,6 +122,9 @@ class OidcSessionIntegrationTest {
 
     @Autowired
     private ObjectMapper json;
+
+    @Autowired
+    private RevokedFileCleanup revokedFileCleanup;
 
     @Autowired
     private Notices notices;
@@ -6900,6 +6905,83 @@ class OidcSessionIntegrationTest {
     private String createdFile(HttpResponse<String> response) {
         assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
         return json.readTree(response.body()).get("id").asString();
+    }
+
+    @Test
+    void expiredPrivateFileVersionsStayGoneOnConditionalReadsAndUploadRetries() throws Exception {
+        var owner = new FileUser("expired-private-file");
+        var target = Map.of("scope", "PRIVATE");
+        String key = UUID.randomUUID().toString();
+        String revisionKey = UUID.randomUUID().toString();
+        String original = createdFile(owner.send(target, null, key));
+        String revision = createdFile(owner.send(target, original, revisionKey));
+        String other = createdFile(owner.upload(target));
+        String path = "/api/files/" + revision;
+        var content = owner.browser.get(path + "/content");
+        assertThat(content.body()).isEqualTo("revision");
+        String tag = content.headers().firstValue("ETag").orElseThrow();
+        assertThat(owner.browser.write(path, "DELETE", owner.csrf, null).statusCode()).isEqualTo(204);
+        assertError(owner.browser.conditional(path + "/content", tag), 404, "NOT_FOUND");
+
+        UUID root = UUID.fromString(original);
+        assertThat(jdbc.update("""
+                UPDATE file_assets SET revoked_at = revoked_at - interval '31 days'
+                WHERE root_id = ? AND revoked_at IS NOT NULL
+                """, root)).isEqualTo(2);
+        assertThat(revokedFileCleanup.purgeExpired()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM file_assets WHERE root_id = ?", Integer.class, root)).isZero();
+        assertError(owner.browser.get("/api/files/" + original + "/content"), 404, "NOT_FOUND");
+        assertError(owner.browser.conditional(path + "/content", tag), 404, "NOT_FOUND");
+        assertError(owner.send(target, null, key), 404, "NOT_FOUND");
+        assertError(owner.send(target, original, revisionKey), 404, "NOT_FOUND");
+        assertThat(owner.ids("/api/files")).containsExactly(other);
+        assertThat(owner.browser.get("/api/files/" + other + "/content").body()).isEqualTo("original");
+    }
+
+    @Test
+    void expiredMeetingFilesLoseOnlyAutomaticLinksAndKeepEveryVersionUsedByAnotherMeeting() throws Exception {
+        var leader = new FileUser("expired-meeting-files");
+        String team = createTeamPath(leader.browser, leader.csrf);
+        String meeting = createMeetingPath(leader.browser, leader.csrf, team, UNSCHEDULED_MEETING);
+        var target = Map.of("scope", "MEETING", "meetingId", meetingId(meeting).toString());
+        String local = createdFile(leader.upload(target));
+        String localRevision = createdFile(leader.revise(target, local));
+        String shared = createdFile(leader.upload(target));
+        String sharedRevision = createdFile(leader.revise(target, shared));
+        assertThat(leader.ids("/api/files?meetingId=" + meetingId(meeting))).containsExactlyInAnyOrder(local, shared);
+        var done = leader.browser.postWithKey(meeting + "/finalize", UUID.randomUUID().toString(), leader.csrf,
+                finalizationWrite(1, "회차 마침", List.of(), ""));
+        assertThat(done.statusCode()).isEqualTo(201);
+        String next = json.readTree(done.body()).get("nextMeeting").get("id").asString();
+        assertThat(leader.browser.write(team + "/meetings/" + next + "/files/" + sharedRevision,
+                "PUT", leader.csrf, null).statusCode()).isEqualTo(204);
+        assertThat(leader.ids("/api/files?meetingId=" + next)).containsExactly(sharedRevision);
+        for (String id : List.of(local, shared)) {
+            assertThat(leader.browser.write("/api/files/" + id, "DELETE", leader.csrf, null).statusCode()).isEqualTo(204);
+        }
+
+        UUID localRoot = UUID.fromString(local), sharedRoot = UUID.fromString(shared);
+        try {
+            assertThat(jdbc.update("""
+                    UPDATE file_assets SET revoked_at = revoked_at - interval '31 days'
+                    WHERE root_id IN (?, ?) AND revoked_at IS NOT NULL
+                    """, localRoot, sharedRoot)).isEqualTo(4);
+            assertThat(revokedFileCleanup.purgeExpired()).isEqualTo(2);
+            assertThat(revokedFileCleanup.purgeExpired()).isZero();
+            assertThat(jdbc.queryForList("SELECT id FROM file_assets WHERE root_id IN (?, ?) ORDER BY version",
+                    UUID.class, localRoot, sharedRoot)).containsExactly(sharedRoot, UUID.fromString(sharedRevision));
+            assertThat(jdbc.queryForList("SELECT file_id FROM meeting_file_versions WHERE meeting_id = ?",
+                    UUID.class, meetingId(meeting))).containsExactly(sharedRoot);
+            assertThat(jdbc.queryForList("SELECT file_id FROM meeting_file_versions WHERE meeting_id = ?",
+                    UUID.class, UUID.fromString(next))).containsExactly(UUID.fromString(sharedRevision));
+            for (String id : List.of(local, localRevision, shared, sharedRevision)) {
+                assertError(leader.browser.get("/api/files/" + id + "/content"), 404, "NOT_FOUND");
+            }
+        } finally {
+            // Leave no expired test files in the shared integration database.
+            jdbc.update("UPDATE file_assets SET revoked_at = now() WHERE root_id IN (?, ?) AND revoked_at IS NOT NULL",
+                    localRoot, sharedRoot);
+        }
     }
 
     @Test

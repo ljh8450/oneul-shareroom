@@ -327,7 +327,13 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, pa
         catalog.reload();
       }} />}
     {verified && asking && <ConfirmationDialog title="이 첨부를 철회할까요?"
-      description="이 파일의 모든 버전이 숨겨지고 기존 다운로드 링크가 닫혀요."
+      description={<>
+        <strong><bdi>{asking.name}</bdi></strong><br />
+        모든 버전이 즉시 숨겨지고 기존 링크로도 내려받을 수 없어요. 철회 후 30일이 지나면 순차적으로 영구 삭제돼요.
+        {asking.scope !== 'PRIVATE' && <><br />
+          다른 회차나 문서에서 한 버전이라도 사용 중이면 모든 버전을 숨긴 채 보관해요.
+        </>}
+      </>}
       button="첨부 철회" close={() => setAsking(null)} busy={action.busy} error={action.error}
       confirm={event => {
         event.preventDefault();
