@@ -6,7 +6,7 @@ import { documentRequest, suggestionError, type EditTarget } from './editExcerpt
 import { useMaterialDialog } from './useMaterialDialog';
 import './DocumentEdit.css';
 
-type Props = { accountId: string; close: () => void };
+type Props = { accountId: string; checking: boolean; close: () => void };
 type Writer = ReturnType<typeof createAiWriter>;
 
 export default function DocumentEdit({ target, ...props }: Props & { target: EditTarget | null }) {
@@ -29,7 +29,7 @@ async function finish(job: Job, signal: AbortSignal, account: string) {
   return job;
 }
 
-function Review({ accountId, fields, apply, writer, close }: Props & EditTarget & { writer: Writer }) {
+function Review({ accountId, checking, fields, apply, writer, close }: Props & EditTarget & { writer: Writer }) {
   const dialog = useMaterialDialog(false);
   const active = useRef<AbortController | null>(null);
   const [index, choose] = useState(0);
@@ -58,7 +58,7 @@ function Review({ accountId, fields, apply, writer, close }: Props & EditTarget 
   }
 
   async function request() {
-    if (active.current || !body) return;
+    if (checking || active.current || !body) return;
     const ctrl = new AbortController();
     active.current = ctrl;
     setBusy(true); setMessage('');
@@ -109,7 +109,10 @@ function Review({ accountId, fields, apply, writer, close }: Props & EditTarget 
   return <dialog className="team-dialog file-text-editor document-edit" data-no-ai aria-label="AI 수정 요청" ref={dialog}
     onCancel={event => { event.preventDefault(); close(); }}>
     <h2 tabIndex={-1}>{review ? '수정 제안 확인' : 'AI 수정 요청'}</h2>
-    {!field ? <p role="status">수정할 문장을 먼저 선택해 주세요. 한 번에 1,500자까지 요청할 수 있어요.</p> : <>
+    {/* Keep pending work and the edited proposal through a foreground session check.
+        A failed or revoked check unmounts this review in the parent editor. */}
+    {checking ? <p role="status">문서 수정 권한을 다시 확인하고 있어요.</p>
+      : !field ? <p role="status">수정할 문장을 먼저 선택해 주세요. 한 번에 1,500자까지 요청할 수 있어요.</p> : <>
       <label>수정할 항목
         <select aria-label="수정할 항목" disabled={busy || review} value={index}
           onChange={e => { choose(Number(e.target.value)); reset(); setInstruction(''); }}>

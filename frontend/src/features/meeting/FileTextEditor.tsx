@@ -16,6 +16,7 @@ import './FileTextEditor.css';
 
 export type EditorProps = {
   source: FileAsset; target: FileTarget;
+  checking: boolean;
   accountId: string; verified: boolean; checkSession: () => void;
   prepare: (file: File, key: string | null) => ReturnType<typeof pendingWrite>;
   onSaved: (file: FileAsset, data: File) => void; onStale: () => void; close: () => void;
@@ -36,7 +37,8 @@ export default function FileTextEditor({ initial, ...props }: EditorProps & { in
         initial.newline === '\r\n' ? 'CRLF' : initial.newline === '\r' ? 'CR' : 'LF'
       } · {((file?.size ?? source.size) / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} / 256 KiB</p>
       <div className="file-text-label"><label htmlFor={field}>파일 내용</label><span data-field-assist-slot />
-        {!locked && /\.(txt|md)$/i.test(source.name) && <DocumentEditButton accountId={props.accountId} target={() => {
+        {(!locked || props.checking) && /\.(txt|md)$/i.test(source.name) && <DocumentEditButton
+          accountId={props.accountId} checking={props.checking} target={() => {
           const { selectionStart: start, selectionEnd: end } = input.current!;
           const value = text.slice(start, end);
           return {
