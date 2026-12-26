@@ -34,4 +34,5 @@
   .office-editor .office-filters { grid-template-columns: 1fr; }
   .office-editor .office-fields { max-height: clamp(8rem, calc(var(--editor-viewport, 100dvh) * .34), 20rem); }
   .office-editor .office-preview { max-height: clamp(9rem, calc(var(--editor-viewport, 100dvh) - 25rem), 25rem); }
+  .office-editor:has(.office-credit) .office-preview { max-height: clamp(8rem, calc(var(--editor-viewport, 100dvh) - 27rem), 25rem); }
 }
