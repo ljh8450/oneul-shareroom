@@ -494,7 +494,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       </div>
       <div className="view-panel" {...views.panel('내 파일')}>
         <AttachmentPanel fileEntry={fileEntry} context={{ kind: 'personal' }} accountId={accountId} verified={visible && !query.checking}
-          checkSession={checkSession} />
+          pageChecking={query.checking} checkSession={checkSession} />
       </div>
     </div>}
     {editor && active && data && <PlannerEditor kind={editor.kind} item={editor.item} date={data.date} today={accountToday} accountId={accountId}

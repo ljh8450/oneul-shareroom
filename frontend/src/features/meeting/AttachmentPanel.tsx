@@ -4,6 +4,7 @@ import { MobileIcon } from '../../MobileIcon';
 import { fileContent, getAttachments, getLatestTeamFiles, getTaskFiles, revokeFile, selectFile, uploadFile } from './catalogApi';
 import type { FileAsset, FileKind, FileTarget, TaskTarget } from './catalogApi';
 import type { EditorProps } from './FileTextEditor';
+import { revisionAccess } from './revisionAccess';
 import type { useFileEntry } from './useFileEntry';
 import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
 import { SeoulDate } from '../../shared/ui/SeoulDate';
@@ -120,7 +121,8 @@ function uploadIntent(accountId: string, target: FileTarget, kind: FileKind, sou
   return pendingWrite(accountId, 'files', scope, key ?? crypto.randomUUID(), file);
 }
 
-export function TaskFiles({ title, teamId, target, accountId, verified, checkSession }: {
+export function TaskFiles({ title, teamId, target, accountId, verified, pageChecking, checkSession }: {
+  pageChecking?: boolean;
   title: string; teamId: string; target: TaskTarget; accountId: string; verified: boolean; checkSession: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -132,7 +134,7 @@ export function TaskFiles({ title, teamId, target, accountId, verified, checkSes
     </button>
     <div id={panel} hidden={!open}>
       {open && <AttachmentPanel context={{ kind: 'task', teamId, target }} accountId={accountId}
-        verified={verified} checkSession={checkSession} />}
+        verified={verified} pageChecking={pageChecking} checkSession={checkSession} />}
     </div>
   </div>;
 }
@@ -152,7 +154,8 @@ function uploadTarget(context: AttachmentContext, source: FileAsset | null): Fil
   return 'goalId' in context.target ? { scope: 'TEAM', ...context.target } : { scope: 'MEETING', ...context.target };
 }
 
-export function AttachmentPanel({ revision = 0, context, accountId, verified, checkSession, fileEntry }: {
+export function AttachmentPanel({ revision = 0, context, accountId, verified, pageChecking = false, checkSession, fileEntry }: {
+  pageChecking?: boolean;
   fileEntry?: ReturnType<typeof useFileEntry>;
   revision?: number; context: AttachmentContext; accountId: string; verified: boolean; checkSession: () => void;
 }) {
@@ -294,7 +297,7 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, ch
     </>}
     {editFile && editFile.location === location && <editFile.Editor key={editFile.source.id} source={editFile.source}
       target={uploadTarget(context, editFile.source)} accountId={accountId}
-      verified={enabled && current(editFile.source)} checking={catalog.checking} checkSession={checkSession}
+      {...revisionAccess(pageChecking, catalog.checking, enabled, current(editFile.source))} checkSession={checkSession}
       prepare={(file, key) => uploadIntent(accountId, uploadTarget(context, editFile.source), editFile.source.kind, editFile.source, file, key)}
       onSaved={savedVersion} onStale={catalog.reload} close={() => setEditFile(null)} />}
     {editing && <UploadEditor key={location}

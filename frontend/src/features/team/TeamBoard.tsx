@@ -220,7 +220,7 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
           </div>
           {g.notes && <RichText text={g.notes} />}
           {g.id && <TaskFiles key={g.owner} title={g.title} teamId={teamId} target={{ teamId, goalId: g.id }}
-            accountId={accountId} verified={!query.checking && !refreshFailed} checkSession={checkSession} />}
+            accountId={accountId} verified={!query.checking && !refreshFailed} pageChecking={query.checking} checkSession={checkSession} />}
         </article>)}
       </div>)}
       {tab === '응원' && <CheerPanel {...{ today, cheers, sentCheers, linkedCheer, cheerId, name, target,

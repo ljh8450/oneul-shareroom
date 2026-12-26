@@ -4,6 +4,19 @@ import { fileRevision, fileTextProblem, parseFileText, textLimit } from '../fron
 import { templateFile } from '../frontend/src/features/meeting/TemplateWorkText.ts';
 import { revealOfficeField } from '../frontend/src/features/meeting/revealOfficeField.ts';
 import { documentRequest, editableExcerpt, suggestionError } from '../frontend/src/features/meeting/editExcerpt.ts';
+import { revisionAccess } from '../frontend/src/features/meeting/revisionAccess.ts';
+
+test('review waits for either response order and closes on lost access or a stale version', () => {
+  const pending = { checking: true, verified: false };
+  const closed = { checking: false, verified: false };
+  assert.deepEqual(revisionAccess(true, true, false, false), pending);
+  assert.deepEqual(revisionAccess(true, false, false, true), pending);
+  assert.deepEqual(revisionAccess(false, true, false, false), pending);
+  assert.deepEqual(revisionAccess(false, false, true, true), { checking: false, verified: true });
+  assert.deepEqual(revisionAccess(true, false, false, false), closed);
+  assert.deepEqual(revisionAccess(false, false, true, false), closed);
+  assert.deepEqual(revisionAccess(false, false, false, true), closed);
+});
 
 test('AI edit transfers only one selected value and the explicit instruction after consent', () => {
   const field = { id: 'local-only', label: 'B3', value: '  금요일 회의 ', name: 'private.xlsx', kind: 'text' };

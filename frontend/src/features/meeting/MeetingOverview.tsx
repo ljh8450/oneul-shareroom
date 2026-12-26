@@ -67,7 +67,7 @@ export function MeetingOverview({ views, data, accountId, active, checkSession, 
             <PreparationList items={current.preparations} members={data.members} accountId={accountId}
               renderAction={item => <TaskFiles key={item.version} title={item.title} teamId={teamId}
                 target={{ meetingId: current.meeting.id, preparationId: item.id }} accountId={accountId}
-                verified={active && !checking} checkSession={checkSession} />} />
+                verified={active && !checking} pageChecking={checking} checkSession={checkSession} />} />
           </div>
         </> : <>
           <p>열린 회차가 없어요.</p>
