@@ -3,6 +3,7 @@
 import { fileLimit, join, rawDeflate, view } from './archive.ts';
 import { compound } from './compound.ts';
 import type { OfficeField, OfficeSection } from './model.ts';
+import { sameHangulLayout } from './model.ts';
 
 const bad = '한글 문서의 문단 구조를 확인할 수 없어요.';
 type RecordPart = { tag: number; level: number; bytes: Uint8Array; body: Uint8Array };
@@ -44,8 +45,20 @@ function paragraphs(list: RecordPart[], part: string) {
   const editable: { id: string; start: number; prefix: number; line?: number; value: string }[] = [];
   const fields: OfficeField[] = [];
   const decoder = new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true });
+  let protectedLevel: number | undefined;
   for (let i = 0; i < list.length; i++) {
     const head = list[i], text = list[i + 1], shape = list[i + 2];
+    // A protected cell covers all its paragraphs, including nested lists.
+    // Protection ends at a sibling LIST_HEADER or on leaving the enclosing table.
+    if (protectedLevel !== undefined) {
+      if (head.level > protectedLevel || (head.level === protectedLevel && head.tag !== 72)) continue;
+      protectedLevel = undefined;
+    }
+    // Cell LIST_HEADER: bit 17 of the four-byte list attributes at offset 4.
+    if (head.tag === 72 && head.body.length >= 34 && (head.body[6] & 2)) {
+      protectedLevel = head.level;
+      continue;
+    }
     if (head.tag !== 66 || head.body.length < 22 || text?.tag !== 67 || shape?.tag !== 68 ||
         text.level !== head.level + 1 || shape.level !== text.level || shape.body.length !== 8 ||
         view(shape.body).getUint32(0, true) !== 0) continue;
@@ -72,15 +85,15 @@ function paragraphs(list: RecordPart[], part: string) {
   return { fields, build(changes: ReadonlyMap<string, string>) {
     if (!editable.some(item => changes.has(item.id))) return;
     const blocks = list.map(r => r.bytes);
-    for (const { id, start, prefix, line } of editable) {
+    for (const { id, start, prefix, line, value: original } of editable) {
       const value = changes.get(id);
       if (value === undefined) continue;
       if (value.length > 16384 || /[\x00-\x1f]/.test(value)) throw new Error('한글 문단은 줄바꿈 없이 16,384자까지 입력할 수 있어요.');
       const head = list[start], text = list[start + 1], header = head.body.slice(), h = view(header);
       const newText = join([text.body.subarray(0, prefix), utf16(value + '\r')]);
       h.setUint32(0, (h.getUint32(0, true) & 0x80000000) | (newText.length / 2), true);
-      // Let the reader lay out the modified paragraph again instead of reusing stale line offsets.
-      if (line !== undefined) {
+      // Preserve custom vertical cell placement when only Hangul syllables change.
+      if (line !== undefined && !sameHangulLayout(original, value)) {
         h.setUint16(16, 0, true);
         blocks[line] = new Uint8Array();
       }
@@ -119,7 +132,7 @@ export async function openHwp(bytes: Uint8Array) {
     builds.set(path, group);
   }
   return {
-    sections, note: '단일 서식 문단과 표 안의 글을 수정해요. 복합 서식은 건너뛰며 미리보기 그림은 갱신되지 않아요.',
+    sections, note: '단일 서식 문단과 표 안의 글을 수정해요. 보호된 셀과 복합 서식은 건너뛰며 미리보기 그림은 갱신되지 않아요.',
     async save(changes: ReadonlyMap<string, string>) {
       const updates = new Map<string, Uint8Array>();
       for (const [path, section] of builds) {
