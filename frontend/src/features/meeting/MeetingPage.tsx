@@ -128,14 +128,15 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, device, ac
           <PageHeading>팀장만 회차를 마무리할 수 있어요</PageHeading>
           <a className="team-secondary" href={meetingPath(teamId, meetingId)}>회차 상세로</a>
         </section>
-        : <MeetingRecord data={result.data} accountId={accountId} device={device} visible={visible} verified={verified} checkSession={checkSession} refresh={refresh}
+        : <MeetingRecord data={result.data} accountId={accountId} device={device} visible={visible} verified={verified} checking={checking} checkSession={checkSession} refresh={refresh}
           recheck={recheck} updateDetail={change => update(previous => ({ ...previous, detail: change(previous.detail) }))}
           removeShare={id => update(previous => ({ ...previous, sharedTasks: previous.sharedTasks.filter(item => item.id !== id) }))} />}
     </div>
   </>;
 }
 
-function MeetingRecord({ data, accountId, device, visible, verified, checkSession, refresh, recheck, updateDetail, removeShare }: {
+function MeetingRecord({ data, accountId, device, visible, verified, checking, checkSession, refresh, recheck, updateDetail, removeShare }: {
+  checking: boolean;
   visible: boolean;
   data: PageData; accountId: string; device: DeviceKind; verified: boolean; checkSession: () => void;
   refresh: (signal: AbortSignal) => Promise<Meeting>;
@@ -316,7 +317,7 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
           onAccessDenied={() => setNotice('현재 계정으로는 준비를 추가할 수 없어요.')} />}
         <PreparationList items={preparations} members={team.members} accountId={accountId} renderAction={item => <>
           <TaskFiles key={meeting.status + ':' + item.version} title={item.title} teamId={teamId}
-            target={{ meetingId: id, preparationId: item.id }} {...{ accountId, verified, checkSession }} />
+            target={{ meetingId: id, preparationId: item.id }} pageChecking={checking} {...{ accountId, verified, checkSession }} />
           {open && myMembership && (item.assigneeMembershipId === null || item.assigneeMembershipId === myMembership.membershipId)
             ? <CaptureButton preparationId={item.id} checkSession={checkSession}
               capture={signal => captureItem(item.id, signal)} /> : null}
@@ -410,7 +411,7 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
         {myMembership && <button type="button" className="team-text-button"
           onClick={() => setChatOpen(true)}>통화 채팅으로</button>}
         <AttachmentPanel fileEntry={fileEntry} revision={views.current === '첨부' ? 1 : 0} context={{ kind: 'meeting', teamId, meetingId: id, canUpload: canAddMaterial,
-        canSelect: leader && meeting.status !== 'CANCELED' }} accountId={accountId} verified={verified} checkSession={checkSession} />
+        canSelect: leader && meeting.status !== 'CANCELED' }} accountId={accountId} verified={verified} pageChecking={checking} checkSession={checkSession} />
       </div>
     <div className="view-panel" {...views.panel('자료')}>
       <MaterialsPanel title="회차 자료" teamId={teamId} meetingId={id} accountId={accountId} items={materials}

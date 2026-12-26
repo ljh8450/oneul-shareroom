@@ -320,7 +320,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
       <div className="view-panel" {...views.panel('팀 파일')}>
         <OnFirstView key={teamId + team.role} selected={views.current === '팀 파일'}>
           <AttachmentPanel context={{ kind: 'team', teamId }} accountId={accountId}
-            verified={teamVisible && !checking} checkSession={checkSession} />
+            verified={teamVisible && !checking} pageChecking={checking} checkSession={checkSession} />
         </OnFirstView>
       </div>
       <div className="team-detail-grid" {...views.panel('멤버', '초대')}>
