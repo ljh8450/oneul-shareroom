@@ -27,6 +27,19 @@ class Stop extends Error {}
 function insist(x, code) {
   if (!x) throw new Stop(code);
 }
+// An operator can pin the new layout without exporting or replacing login keys.
+export function schemaConfig(cfg, pins) {
+  if (pins === undefined) return cfg;
+  insist(typeof pins === "string" && pins.length === 129, "schema");
+  const [shape, history] = pins.split(".");
+  insist(valid(shape) && valid(history), "schema");
+  insist(
+    cfg.schema === undefined || cfg.schema === 48 ||
+      (cfg.schema === 49 && cfg.shape === shape && cfg.history === history),
+    "schema",
+  );
+  return { ...cfg, schema: 49, shape, history };
+}
 function macKey(s) {
   insist(valid(s), "secret");
   return crypto.subtle.importKey(

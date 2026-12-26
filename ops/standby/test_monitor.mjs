@@ -1,4 +1,5 @@
 import { captureAndReport } from "../../supabase/functions/oneul-cloud-sync/monitor.mjs";
+import { schemaConfig } from "../../supabase/functions/oneul-cloud-sync/core.mjs";
 
 function check(value) {
   if (!value) throw new Error("monitor assertion");
@@ -7,6 +8,41 @@ const ids = [crypto.randomUUID(), crypto.randomUUID()];
 const setting = () => ids.join(",");
 const result = { runs: 1, changed: 0 };
 const commit = async () => result;
+
+Deno.test("V49 schema pins leave existing credentials and V48 intact", () => {
+  const cfg = Object.freeze({ a: "source", b: "standby", shape: "old" });
+  check(schemaConfig(cfg, undefined) === cfg);
+  const shape = "a".repeat(64), history = "2".repeat(64);
+  const pins = shape + "." + history;
+  const next = schemaConfig(cfg, pins);
+  check(next.a === cfg.a && next.b === cfg.b && cfg.shape === "old");
+  check(next.schema === 49 && next.shape === shape && next.history === history);
+  check(schemaConfig(next, pins).schema === 49);
+  for (
+    const bad of [
+      "",
+      shape,
+      pins + ".",
+      pins.replace(".", "/"),
+      "x" + pins.slice(1),
+    ]
+  ) {
+    let rejected = false;
+    try {
+      schemaConfig(cfg, bad);
+    } catch {
+      rejected = true;
+    }
+    check(rejected);
+  }
+  let conflict = false;
+  try {
+    schemaConfig(next, history + "." + shape);
+  } catch {
+    conflict = true;
+  }
+  check(conflict);
+});
 
 Deno.test("no external request before commit or with an invalid pair", async () => {
   let called = 0;
