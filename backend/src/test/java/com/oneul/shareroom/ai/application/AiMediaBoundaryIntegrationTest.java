@@ -20,6 +20,7 @@ import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -80,6 +81,89 @@ class AiMediaBoundaryIntegrationTest {
     @AfterEach
     void clearPrincipal() {
         SecurityContextHolder.clearContext();
+    }
+
+    private ObjectNode document() {
+        return json.createObjectNode().put("kind","PERSONAL_PLAN").put("externalConsent",true)
+                .put("fieldAssist","document").put("text","공원 산책")
+                .put("editInstruction","공원을 정원으로 바꿔 주세요").put("editKind","text");
+    }
+
+    @Test
+    void documentReviewOnlyTransfersAnExcerptOnceAndNeverAppliesToPlanner() throws Exception {
+        var key = UUID.randomUUID();
+        var body = document().put("text", "공원 산책".repeat(300));
+        var create = post(PATH + "?omitMedia=1").header("Idempotency-Key",key)
+                .contentType("application/json").content(json.writeValueAsBytes(body));
+        var accepted = json.readTree(mvc.perform(create).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsByteArray());
+        var id = UUID.fromString(accepted.path("id").asString());
+        assertThat(accepted.at("/input/fieldAssist").asString()).isEqualTo("document");
+        assertThat(accepted.path("input").has("text")).isFalse();
+        assertThat(accepted.path("input").has("editInstruction")).isFalse();
+        var worker = new AiWorker(jobs, new AiPipeline((kind, context, files, meter) -> {
+            assertThat(files).isEmpty();
+            assertThat(context.path("text")).isEqualTo(body.path("text"));
+            assertThat(context.path("editInstruction")).isEqualTo(body.path("editInstruction"));
+            meter.begin("GENERATION","fixture").accept(true, new AiMeter.Usage(16L,8L,null));
+            var answer = json.createObjectNode().put("fieldSuggestion","정원 산책");
+            answer.putArray("items").addObject().put("resource","TASK").put("title","무시");
+            return answer;
+        }, (data, meter) -> { throw new AssertionError("no transcription"); }), db, usage);
+        worker.process();
+        var again = json.readTree(mvc.perform(create).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsByteArray());
+        var small = json.readTree(mvc.perform(get(PATH + "/" + id + "?omitMedia=1")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray());
+        assertThat(again).isEqualTo(small);
+        assertThat(small.path("status").asString()).isEqualTo("REVIEW");
+        assertThat(small.at("/result/fieldSuggestion").asString()).isEqualTo("정원 산책");
+        assertThat(small.at("/result/proposals").isEmpty()).isTrue();
+        assertThat(small.path("input")).isEqualTo(accepted.path("input"));
+        var full = jobs.get(owner,id);
+        assertThat(full.input().path("text")).isEqualTo(body.path("text"));
+        assertThat(full.input().path("editInstruction")).isEqualTo(body.path("editInstruction"));
+        assertThat(json.writeValueAsBytes(small).length).isLessThan(700);
+        assertThat(jobs.claim()).isNull();
+        assertThat(usage.report(null).total()).isOne();
+        var retry = jobs.retry(owner,id,json.createObjectNode(),UUID.randomUUID(),true);
+        assertThat(retry.input()).isEqualTo(small.path("input"));
+        worker.process();
+        assertThat(usage.report(null).total()).isEqualTo(2);
+        assertThat(jobs.get(owner,id).status()).isEqualTo("REVIEW");
+        jobs.delete(owner,id,true);
+        assertThat(jobs.get(owner,id,true).input().path("deleted").asBoolean()).isTrue();
+        assertThat(jobs.get(owner,id).input().has("editInstruction")).isFalse();
+    }
+
+    @Test
+    void documentRequiresConsentAndRejectsFileIdsBeforeAnySideEffects() throws Exception {
+        var before = effects();
+        for (var invalid : List.of(document().put("externalConsent",false), document().put("teamId",""),
+                document().put("assetIds",UUID.randomUUID().toString()), document().putNull("targetId"),
+                document().put("editKind","formula"), document().put("fieldAssist","text"))) {
+            var result = invalid.path("externalConsent").asBoolean() ? 400 : 403;
+            mvc.perform(post(PATH).header("Idempotency-Key",UUID.randomUUID()).contentType("application/json")
+                    .content(json.writeValueAsBytes(invalid))).andExpect(status().is(result));
+            assertThat(effects()).isEqualTo(before);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"text,정원 산책,REVIEW", "text,tooLong,FAILED", "number,-275.50,REVIEW",
+            "number,=B2*2,FAILED", "number,1234567890123456,FAILED", "number,5원,FAILED"})
+    void onlyValidReplacementsCanBeReviewed(String kind, String raw, String status) throws Exception {
+        var value = raw.equals("tooLong") ? "가".repeat(2001) : raw;
+        var body = document().put("editKind",kind).put("text","13200");
+        var accepted = json.readTree(mvc.perform(post(PATH).header("Idempotency-Key",UUID.randomUUID())
+                        .contentType("application/json").content(json.writeValueAsBytes(body)))
+                .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsByteArray());
+        var id = UUID.fromString(accepted.path("id").asString());
+        jobs.finish(jobs.claim(),json.createObjectNode().put("fieldSuggestion",value),null);
+        var result = jobs.get(owner,id,true);
+        assertThat(result.status()).isEqualTo(status);
+        if (status.equals("FAILED")) assertThat(result.result().isNull()).isTrue();
+        else assertThat(result.result().path("fieldSuggestion").asString()).isEqualTo(value);
     }
 
     @ParameterizedTest(name = "B26 {0} bytes={1} URL={2} HTTP={3}")

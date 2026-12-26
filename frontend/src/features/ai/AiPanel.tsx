@@ -433,13 +433,14 @@ function Workbench({consentStream,fileEntry,visible,nearby,dataRevision,previous
     </div>}
     {job && statusUnavailable && <p role="status">연결이 불안정해요. 작업 상태를 다시 확인하면 편집을 이어갈 수 있어요.</p>}
     {hideTranscript && <p role="status">녹음 동의를 다시 확인하고 있어요.</p>}
-    {job && !hideTranscript && !statusUnavailable && (page==='review' || page==='source') && <section aria-label="초안 검토"><h3>{kinds[job.kind]} · {names[job.status]}</h3>
+    {job && !hideTranscript && !statusUnavailable && (page==='review' || page==='source') && <section aria-label="초안 검토"><h3>{job.input?.fieldAssist==='document' ? '문서 수정 요청' : kinds[job.kind]} · {names[job.status]}</h3>
       {page==='review' && job.result?.fieldSuggestion && <p>입력 제안 · {job.result.fieldSuggestion}</p>}
       {page==='review' && job.status==='REVIEW' && !job.result?.fieldSuggestion && <p className="team-meta">적용할 제안만 체크하세요. 내용을 고친 뒤 적용하거나 나중에 되돌릴 수 있어요.</p>}
       {job.input && !job.input.deleted && <button disabled={busy} className="team-text-button" onClick={()=>setPage(page==='source'?'review':'source')}>
         {page==='source'?'결과로 돌아가기':'사용한 원본 보기'}</button>}
       {page==='source' && !source ? <p role="status">원본을 확인하고 있어요.</p> :
       page==='source' && source && !job.input?.deleted ? <div className="ai-source"><p>{source.text}</p>
+        {source.fieldAssist==='document' && <p>수정 요청 · {source.editInstruction}</p>}
         {source.audio && <audio controls src={source.audio}/>}
         {source.image && <figure><figcaption>AI 분석용 필기 이미지</figcaption><img style={{maxWidth:'100%'}} alt="AI 분석용 필기" src={source.image}/></figure>}
         {source.photo && <figure><figcaption>보관한 사진 원본</figcaption><img style={{maxWidth:'100%'}} alt="사진 원본" src={source.photo}/></figure>}

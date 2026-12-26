@@ -38,7 +38,8 @@ public record AiPipeline(DraftGenerator generator, AudioTranscriber transcriber)
             if (!saved.hasNonNull("text")) checkpoint.accept(speech);
         }
         ObjectNode context = tools.jackson.databind.node.JsonNodeFactory.instance.objectNode();
-        for (String field : List.of("text", "area", "target", "minutesVersion", "date", "sketchTarget", "image", "fieldAssist"))
+        for (String field : List.of("text", "area", "target", "minutesVersion", "date", "sketchTarget", "image",
+                "fieldAssist", "editInstruction", "editKind"))
             if (original.hasNonNull(field)) context.set(field, original.get(field).deepCopy());
         if (text != null) context.put("transcript", text);
         var result = generator.generate(kind, context, sources, meter);

@@ -1,7 +1,7 @@
 // A phone keyboard can resize both the modal and its nested field list after
 // Chrome has already scrolled to the input. Move only those two scrollports.
 export function revealOfficeField(dialog: HTMLDialogElement, field: HTMLElement) {
-  if (!dialog.contains(field) || !field.matches('.office-field input, .office-field textarea, .office-filters input')) return;
+  if (!dialog.contains(field) || !field.matches('.office-field input, .office-field textarea, .office-filters input, .document-edit textarea')) return;
   const list = field.closest<HTMLElement>('.office-fields');
   for (const box of [list, dialog]) {
     if (!box || box.scrollHeight <= box.clientHeight) continue;

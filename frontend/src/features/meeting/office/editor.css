@@ -1,4 +1,6 @@
 .team-dialog.office-editor { width: min(48rem, 100% - 1rem); padding: clamp(.75rem, 3vw, 1.5rem); }
+.office-tools { display: flex; align-items: center; justify-content: space-between; gap: .25rem; flex-wrap: wrap; }
+.office-tools > p { margin: 0; }
 .office-editor .office-hint { margin: .5rem 0; font-size: .9rem; line-height: 1.5; }
 .office-filters { display: grid; grid-template-columns: 2fr 3fr; gap: .6rem; }
 .office-editor label { display: block; font-size: .84rem; min-width: 0; font-weight: 650; }

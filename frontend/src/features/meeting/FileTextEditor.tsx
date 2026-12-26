@@ -1,4 +1,5 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
+import { DocumentEditButton } from './DocumentEditButton';
 import type { ReactNode } from 'react';
 import { useMaterialDialog } from './useMaterialDialog';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
@@ -23,6 +24,7 @@ export type EditorProps = {
 export default function FileTextEditor({ initial, ...props }: EditorProps & { initial: ReturnType<typeof parseFileText> }) {
   const { source } = props;
   const field = useId();
+  const input = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState('text' in initial ? initial.text : '');
   const dirty = 'text' in initial && text !== initial.text;
   const file = useMemo(() => 'text' in initial && dirty ? fileRevision(source, initial, text) : null,
@@ -33,8 +35,20 @@ export default function FileTextEditor({ initial, ...props }: EditorProps & { in
       <p className="team-meta">v{source.version} · UTF-8{initial.bom ? ' BOM' : ''} · {
         initial.newline === '\r\n' ? 'CRLF' : initial.newline === '\r' ? 'CR' : 'LF'
       } · {((file?.size ?? source.size) / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} / 256 KiB</p>
-      <div className="file-text-label"><label htmlFor={field}>파일 내용</label><span data-field-assist-slot /></div>
-      <textarea id={field} value={text} readOnly={locked}
+      <div className="file-text-label"><label htmlFor={field}>파일 내용</label><span data-field-assist-slot />
+        {!locked && /\.(txt|md)$/i.test(source.name) && <DocumentEditButton accountId={props.accountId} target={() => {
+          const { selectionStart: start, selectionEnd: end } = input.current!;
+          const value = text.slice(start, end);
+          return {
+            fields: value.trim() ? [{ id: 'range', label: '선택한 문구', value, multiline: true }] : [],
+            apply(_, replacement) {
+              if (input.current?.value !== text) return;
+              change(); setText(text.slice(0, start) + replacement + text.slice(end));
+            },
+          };
+        }} />}
+      </div>
+      <textarea id={field} ref={input} value={text} readOnly={locked}
         aria-invalid={!!invalid} autoCorrect="off" autoCapitalize="off" spellCheck={false} autoComplete="off"
         onChange={event => { setText(event.target.value); change(); }} />
     </>}

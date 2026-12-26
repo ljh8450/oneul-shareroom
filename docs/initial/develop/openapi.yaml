@@ -8321,7 +8321,7 @@ components:
       in: query
       required: false
       schema: {type: string, enum: ["1"]}
-      description: "1을 한 번만 지정하면 응답의 input에서 audio, image, photo, ink를 생략한다. 중복 또는 다른 값은 400이다. 저장 원본, 중복 요청 판정, 자료 권한과 녹음 동의 검사는 동일하다. 생략한 원본을 볼 때는 이 옵션 없이 작업을 다시 조회해 현재 접근 권한을 확인한다."
+      description: "1을 한 번만 지정하면 응답의 input에서 audio, image, photo, ink를 생략한다. 문서 수정 제안은 text와 editInstruction도 생략한다. 중복 또는 다른 값은 400이다. 저장 원본, 중복 요청 판정, 자료 권한과 녹음 동의 검사는 동일하다. 생략한 원본을 볼 때는 이 옵션 없이 작업을 다시 조회해 현재 접근 권한을 확인한다."
     JobId:
       name: jobId
       in: path
@@ -11970,9 +11970,27 @@ components:
       type: object
       additionalProperties: false
       required: [kind, externalConsent]
+      if:
+        required: [fieldAssist]
+        properties:
+          fieldAssist: {const: document}
+      then:
+        description: "문서에서 고른 문구나 셀 하나에 대한 개인 수정 제안. 첨부와 자료 식별자 등을 보내지 않는다. 검토 뒤 파일을 저장하는 동작은 별도다."
+        required: [fieldAssist, text, editInstruction, editKind]
+        maxProperties: 6
+        properties:
+          kind: {const: PERSONAL_PLAN}
+          text: {type: string, minLength: 1, maxLength: 1500, pattern: '\S'}
+      else:
+        not:
+          anyOf:
+            - required: [editInstruction]
+            - required: [editKind]
       properties:
         externalConsent: {const: true}
-        fieldAssist: {enum: [text, title, date, time, datetime-local, number], description: "개인 입력 제안 전용. 플래너 변경을 생성하지 않는다."}
+        fieldAssist: {enum: [text, title, date, time, datetime-local, number, document], description: "개인 입력 제안 전용. 플래너 변경을 생성하지 않는다."}
+        editInstruction: {type: string, minLength: 1, maxLength: 300, pattern: '\S'}
+        editKind: {enum: [text, number]}
         previousDecisionId: {type: [string, "null"], format: uuid}
         targetId: {type: [string, "null"], format: uuid}
         targetResource: {enum: [TASK, EVENT, ROUTINE, REFLECTION, null]}
@@ -12150,7 +12168,7 @@ components:
       additionalProperties: false
       required: [draftId, blocks, transcript, clusters, proposals, sourceMaterialIds]
       properties:
-        fieldSuggestion: {type: string, maxLength: 12000}
+        fieldSuggestion: {type: string, maxLength: 12000, description: "문서 수정 제안은 최대 2,000자다. 숫자 셀에는 유효 숫자 15자리 이내의 십진수 문자열을 제안한다."}
         transcriptText: {type: string, maxLength: 12000}
         draftId:
           oneOf:

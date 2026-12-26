@@ -148,9 +148,13 @@ public class AiJobs {
         if (request.hasNonNull("fieldAssist")) {
             String field = AiValues.required(request,"fieldAssist",20);
             if (team != null || !Set.of("PERSONAL_PLAN","PERSONAL_AUDIO").contains(kind.name())
-                    || !Set.of("text","title","date","time","datetime-local","number").contains(field)
+                    || !Set.of("text","title","date","time","datetime-local","number","document").contains(field)
                     || request.hasNonNull("targetId")) throw new ApiFailure(VALIDATION_FAILED);
             original.put("fieldAssist",field);
+            if ("document".equals(field)) {
+                original.set("editInstruction", request.get("editInstruction"));
+                original.set("editKind", request.get("editKind"));
+            }
         }
         String sketch = AiValues.field(original, "sketchTarget", 20);
         if (sketch != null
@@ -207,7 +211,11 @@ public class AiJobs {
                         """
                         SELECT meeting_id, kind, status, %s AS input, result, error_code, created_at
                         FROM ai_jobs WHERE id=? AND owner_id=? AND created_at>now()-interval '30 days' FOR UPDATE
-                        """.formatted(omitMedia ? "input - ARRAY['audio','image','photo','ink']" : "input"),
+                        """.formatted(omitMedia ? """
+                                CASE WHEN kind='PERSONAL_PLAN' AND input->>'fieldAssist'='document'
+                                     THEN input - ARRAY['text','editInstruction']
+                                     ELSE input - ARRAY['audio','image','photo','ink'] END
+                                """ : "input"),
                         (r, n) ->
                                 new Job(
                                         id,
@@ -601,7 +609,16 @@ public class AiJobs {
         if (job.input.hasNonNull("fieldAssist")) {
             result.putArray("sourceMaterialIds");
             // These jobs only produce a draft for the active field. No planner mutation is proposed.
-            String value = AiValues.field(response,"fieldSuggestion",12000);
+            boolean document = "document".equals(job.input.path("fieldAssist").asString(""));
+            String value = AiValues.field(response, "fieldSuggestion", document ? 2000 : 12000);
+            if (document && "number".equals(job.input.path("editKind").asString(""))) {
+                if (value == null || !value.matches("-?[0-9]+(?:\\.[0-9]+)?"))
+                    throw new ApiFailure(VALIDATION_FAILED);
+                var decimal = new java.math.BigDecimal(value).stripTrailingZeros();
+                if (decimal.precision() > 15 || !Double.isFinite(decimal.doubleValue())
+                        || (decimal.signum() != 0 && decimal.doubleValue() == 0))
+                    throw new ApiFailure(VALIDATION_FAILED);
+            }
             if (value == null || value.isBlank()) {
                 if (transcript == null) throw new ApiFailure(VALIDATION_FAILED);
             } else result.put("fieldSuggestion",value);

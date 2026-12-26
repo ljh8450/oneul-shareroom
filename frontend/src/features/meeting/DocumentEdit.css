@@ -1,0 +1,25 @@
+.team-dialog.file-text-editor.document-edit {
+  word-break: keep-all; overflow-wrap: anywhere;
+  width: min(31rem, 100% - 1.25rem);
+  padding: clamp(.85rem, 4vw, 1.5rem);
+  color: var(--team-ink);
+}
+.document-edit h2 { margin: 0 0 .6rem; font-size: 1.18rem; outline: none; }
+.document-edit label { display: block; min-width: 0; font-size: .9rem; font-weight: 650; }
+.document-edit label :is(select,textarea) {
+  width: 100%; min-width: 0; min-height: 44px; margin: .3rem 0 0; padding: .55rem; display: block;
+  font: 400 1rem/1.4 system-ui,sans-serif; box-sizing: border-box; color: var(--team-ink);
+  background: var(--team-surface); border: 1px solid #92aca0; border-radius: .55rem;
+}
+.document-edit .excerpt {
+  margin: .6rem 0; max-height: 8rem; overflow: auto; white-space: pre-wrap;
+  background: #f1f6f3; color: #1c3a32; border-inline-start: 3px solid #427968; padding: .5rem .7rem; line-height: 1.5;
+}
+.document-edit label.edit-consent { display: flex; align-items: flex-start; gap: .55rem; padding: .75rem 0; cursor: pointer; }
+.document-edit .edit-consent input[type=checkbox] {
+  appearance: auto; flex: none; padding: 0; min-height: 0; height: 20px; width: 20px; margin: 1px 0;
+  accent-color: var(--team-primary);
+}
+.document-edit .edit-consent span, .document-edit .edit-note { font-size: .87rem; line-height: 1.5; font-weight: 450; }
+.document-edit > button { min-height: 44px; margin: .2rem .4rem .2rem 0; }
+.document-edit [role=alert] { color: #a13825; font-size: .9rem; }

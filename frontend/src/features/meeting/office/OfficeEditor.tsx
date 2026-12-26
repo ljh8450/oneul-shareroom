@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import { RevisionEditor } from '../FileTextEditor';
+import { DocumentEditButton } from '../DocumentEditButton';
+import { editableExcerpt } from '../editExcerpt';
 import type { EditorProps } from '../FileTextEditor';
 import type { OfficeField, OfficeSection } from './model';
 import { fileLimit, openArchive } from './archive.ts';
@@ -53,6 +55,9 @@ export default function OfficeEditor({ initial, preview, ...props }: EditorProps
     return term ? all.filter(f => f.label.toLowerCase().includes(term) || f.value.toLowerCase().includes(term)) : all;
   }, [current, query]);
   const pages = Math.ceil(fields.length / pageSize);
+  const visible = fields.slice(page * pageSize, (page + 1) * pageSize);
+  const candidates = visible.map(field => changes.has(field.id)
+    ? { ...field, value: changes.get(field.id)! } : field).filter(editableExcerpt);
   const format = source.name.split('.').pop()!.toUpperCase();
   const invalid = useMemo(() => {
     let n = 0;
@@ -82,7 +87,17 @@ export default function OfficeEditor({ initial, preview, ...props }: EditorProps
     onEdit={reading ? () => setReading(false) : undefined}
     dirty={!!changes.size} build={build} invalid={invalid}>
     {({ locked, change }) => doc && current && <>
-      <p className="team-meta">{format} · v{source.version} · {Math.ceil(source.size / 1024).toLocaleString('ko-KR')} KiB</p>
+      <div className="office-tools">
+        <p className="team-meta">{format} · v{source.version} · {Math.ceil(source.size / 1024).toLocaleString('ko-KR')} KiB</p>
+        {!locked && candidates.length > 0 && <DocumentEditButton accountId={props.accountId} target={() => ({
+          fields: candidates,
+          apply(selected, value) {
+            const field = visible.find(f => f.id === selected.id);
+            if (!field || field.readOnly || (changes.get(field.id) ?? field.value) !== selected.value) return;
+            change(); edit(field, value); setReading(false);
+          },
+        })} />}
+      </div>
       <p className="office-hint">{reading
         ? (format === 'XLSX' ? '셀 원본 값과 수식을 보여요. 계산 결과와 서식은 엑셀에서 확인하세요.'
           : '글과 표 내용을 읽기 쉽게 표시해요. 그림과 실제 배치는 원본에서 확인하세요.')
@@ -101,7 +116,7 @@ export default function OfficeEditor({ initial, preview, ...props }: EditorProps
       <div className={'office-fields' + (reading ? ' office-preview' : '')} key={section + ':' + query + ':' + page}
         role="group" aria-label={current.label}>
         {!fields.length && <p role="status">해당하는 항목이 없어요.</p>}
-        {fields.slice(page * pageSize, (page + 1) * pageSize).map(field => {
+        {visible.map(field => {
           if (reading) return <div className="office-line" key={field.id}>
             <span>{field.label}{field.kind === 'formula' && ' · 수식'}</span>
             <p>{field.value || <em>빈칸</em>}</p>
