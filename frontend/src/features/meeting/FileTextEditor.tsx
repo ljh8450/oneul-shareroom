@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
+import { useMaterialDialog } from './useMaterialDialog';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 import type { pendingWrite } from '../../shared/api/pendingWrite';
 import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
@@ -20,7 +21,6 @@ type Props = {
 
 export default function FileTextEditor({ source, initial, target, accountId, verified,
   checkSession, prepare, onSaved, onStale, close }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const field = useId();
   const action = useTeamAction(checkSession);
@@ -34,36 +34,7 @@ export default function FileTextEditor({ source, initial, target, accountId, ver
   const invalid = file ? fileTextProblem(file, text) : '';
   const ready = file && verified && !action.busy && !invalid && !blocked;
 
-  useEffect(() => {
-    const element = dialog.current;
-    const origin = document.activeElement;
-    const viewport = window.visualViewport;
-    function fitKeyboard() {
-      if (!viewport || !element) return;
-      element.style.setProperty('--editor-viewport', viewport.height + 'px');
-      element.style.setProperty('--editor-offset', viewport.offsetTop + 'px');
-    }
-    fitKeyboard();
-    viewport?.addEventListener('resize', fitKeyboard);
-    viewport?.addEventListener('scroll', fitKeyboard);
-    element?.showModal();
-    return () => {
-      viewport?.removeEventListener('resize', fitKeyboard);
-      viewport?.removeEventListener('scroll', fitKeyboard);
-      element?.close();
-      if (origin instanceof HTMLElement && origin.isConnected) origin.focus();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!dirty) return;
-    function warn(event: BeforeUnloadEvent) {
-      event.preventDefault();
-      event.returnValue = true;
-    }
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  const dialog = useMaterialDialog(dirty);
 
   function requestClose() {
     if (action.busy) return;
@@ -115,7 +86,7 @@ export default function FileTextEditor({ source, initial, target, accountId, ver
       <p className="team-meta">v{source.version} · UTF-8{initial.bom ? ' BOM' : ''} · {
         initial.newline === '\r\n' ? 'CRLF' : initial.newline === '\r' ? 'CR' : 'LF'
       } · {((file?.size ?? source.size) / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} / 256 KiB</p>
-      <label htmlFor={field}>파일 내용</label>
+      <div className="file-text-label"><label htmlFor={field}>파일 내용</label><span data-field-assist-slot /></div>
       <textarea id={field} value={text} readOnly={action.busy || !verified || !!retry || !!blocked}
         aria-invalid={!!invalid} autoCorrect="off" autoCapitalize="off" spellCheck={false} autoComplete="off"
         onChange={event => { setText(event.target.value); action.setError(null); }} />

@@ -7,11 +7,15 @@
   overscroll-behavior: contain;
 }
 
-.file-text-editor > label {
-  display: block;
-  margin-block: .85rem .4rem;
+.file-text-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  margin-block: .4rem;
   font-weight: 700;
 }
+.file-text-label .field-assist-trigger { position: static; width: auto; padding-inline: .6rem; box-shadow: none; }
 
 .file-text-editor > textarea {
   display: block;

@@ -1,6 +1,8 @@
 .team-dialog.template-work {
   width: min(100% - 1.25rem, 39rem);
-  max-height: 93dvh;
+  top: var(--editor-offset, 0px);
+  bottom: calc(100dvh - var(--editor-viewport, 100dvh) - var(--editor-offset, 0px));
+  max-height: calc(var(--editor-viewport, 100dvh) - 2rem);
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
 }
@@ -14,6 +16,9 @@
 }
 
 .team-main .template-work :is(h2, p) { margin-block: .25rem; }
+.template-work-heading [data-field-assist-slot] { margin-left: auto; }
+.template-work-heading .field-assist-trigger { position: static; box-shadow: none; }
+.template-work-heading .field-assist-trigger .assist-label { display: none; }
 .template-work .meeting-fields { gap: .7rem; margin-block: .75rem; }
 .template-work .meeting-fields textarea { line-height: 1.55; min-height: 7rem; height: clamp(7rem, 24dvh, 18rem); }
 .template-work-name { display: grid; grid-template-columns: minmax(0, 1fr) 5.75rem; gap: .5rem; }

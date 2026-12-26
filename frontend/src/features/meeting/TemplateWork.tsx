@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
+import { useMaterialDialog } from './useMaterialDialog';
 import { pendingWrite } from '../../shared/api/pendingWrite';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 import { TeamApiError } from '../../shared/api/http';
@@ -20,7 +21,6 @@ type Props = {
 };
 
 export default function TemplateWork({ version, teamId, meetingId, canUpload, accountId, verified, checkSession, close }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const filenameId = useId();
   const formatId = useId();
@@ -43,22 +43,7 @@ export default function TemplateWork({ version, teamId, meetingId, canUpload, ac
     : !body.trim() ? '작성본 본문을 입력해 주세요.'
     : fileTextProblem(file, body);
 
-  useEffect(() => {
-    const node = dialog.current;
-    const trigger = document.activeElement;
-    node?.showModal();
-    return () => {
-      node?.close();
-      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  const dialog = useMaterialDialog(dirty);
 
   function change() {
     pending.current = null;
@@ -104,9 +89,14 @@ export default function TemplateWork({ version, teamId, meetingId, canUpload, ac
   }
 
   return <dialog className="team-dialog template-work" ref={dialog} aria-labelledby={title}
-    onCancel={event => { event.preventDefault(); finish(); }}>
+    onCancel={event => {
+      if (event.target !== event.currentTarget) return;
+      event.preventDefault();
+      finish();
+    }}>
     <div className="template-work-heading">
       <h2 id={title}>양식으로 작성</h2>
+      <span data-field-assist-slot />
       <button type="button" className="team-text-button" disabled={action.busy} onClick={finish}>닫기</button>
     </div>
     <p className="team-meta">{version.title} · v{version.number}</p>
