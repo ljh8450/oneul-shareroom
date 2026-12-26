@@ -82,7 +82,7 @@ class ServiceReliabilityTest {
         }
         assertThat(provider.origin()).startsWith("http://127.0.0.1:");
         assertThat(number("SELECT count(*) FROM accounts")).isZero();
-        assertThat(number("SELECT count(*) FROM flyway_schema_history WHERE success AND version='48'")).isOne();
+        assertThat(number("SELECT count(*) FROM flyway_schema_history WHERE success AND version='49'")).isOne();
         var anchor = Instant.now().truncatedTo(ChronoUnit.SECONDS);
         assertThat(mode).isIn("small","daily","aged","sanity","steady","soak","burst","recovery","shape","streams","focused",
                 "restore-daily","restore-aged");

@@ -1,6 +1,6 @@
 """Steady-state capacity rehearsal, using an independently generated synthetic V4 history.
 
-The 31-day prefill is not a cloud upload. Use a local V48 source and generate an
+The 31-day prefill is not a cloud upload. Use a local V49 source and generate an
 authenticated, exact historical starting image on the disposable B. Only subsequent
 captures use the deployed protocol. Never accept a connection string or external key.
 """

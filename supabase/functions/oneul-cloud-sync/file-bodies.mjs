@@ -58,7 +58,11 @@ export async function filePatch(ctx, name) {
     rebuild,
   } = helpers;
   insist(fileTables.includes(name), "table");
+  insist(ctx.schema === 48 || ctx.schema === 49, "schema");
   const spec = columns[name];
+  const extra = name === "file_assets" && ctx.schema === 49
+    ? ",r.preparation_id,r.goal_id"
+    : "";
   const table = " FROM shareroom_pilot." + name + " r";
   const prior = meta.files?.[name];
   costs.add(1024);
@@ -147,7 +151,7 @@ export async function filePatch(ctx, name) {
     const items = await tx.unsafe(
       "SELECT encode(" + hash + ",'hex'),encode(sha256(convert_to(" +
         spec.scope + ",'UTF8'))||sha256(r." + spec.body + "),'hex')," +
-        spec.fields + table + filter,
+        spec.fields + extra + table + filter,
       args,
     ).raw();
     insist(items.length === fresh.size, "table");

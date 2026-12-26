@@ -51,9 +51,9 @@ def post(a, start, count, minute, *, width=80):
 class Capture:
     def __init__(self,a,b,cfg,deno):
         self.a,self.b,self.deno=a,b,deno
-        self.keys=dict(encryption=secrets.token_hex(32), pin=secrets.token_hex(32))
+        self.keys=dict(encryption=secrets.token_hex(32), pin=secrets.token_hex(32), schema=cfg['schema'])
         with cipher_sync.transaction(a, read=True):
-            self.keys.update(shape=cipher_sync.catalog(a),history=cipher_sync.fingerprint(a)['flyway_schema_history'])
+            self.keys.update(shape=cipher_sync.catalog(a, cfg['schema']),history=cipher_sync.fingerprint(a)['flyway_schema_history'])
         self.secret=secrets.token_hex(32)
         self.cfg=dict(cfg,secret=self.secret,tables=cipher_sync.TABLES,sequences=cipher_sync.SEQUENCES)
         self.env={k:v for k,v in os.environ.items() if k.upper() in LAB_ENV}

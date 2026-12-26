@@ -1,4 +1,4 @@
-"""PG17 V48, application schema only. Caller pins the endpoints, key and previous head."""
+"""PG17, one application schema per chain. Caller pins endpoints, key and prior head."""
 import hashlib
 import json
 import os
@@ -100,12 +100,17 @@ def transaction(db, *, read=False):
         yield
 
 
-def catalog(db):
+def catalog(db, schema=48):
+    require(type(schema) is int and schema in (48, 49), 'schema')
     shape, n = db.execute(SHAPE, binary=True).fetchone()
     require(n == len(TABLES) and db.execute("""
-        SELECT count(*) FILTER (WHERE version='48' AND success)=1 AND bool_and(success)
-               AND max(version::int)=48
-        FROM shareroom_pilot.flyway_schema_history""").fetchone()[0], 'schema')
+        SELECT count(*) FILTER (WHERE version=%s AND success)=1 AND bool_and(success)
+               AND max(version::int)=%s
+               AND (SELECT count(*) FROM pg_attribute
+                    WHERE attrelid='shareroom_pilot.file_assets'::regclass AND NOT attisdropped
+                      AND attname IN ('preparation_id','goal_id') AND atttypid='uuid'::regtype)=%s
+        FROM shareroom_pilot.flyway_schema_history""",
+        (str(schema), schema, 2 if schema == 49 else 0)).fetchone()[0], 'schema')
     require(db.execute("""SELECT count(*)=13 FROM pg_class
         WHERE relnamespace='shareroom_pilot'::regnamespace
          AND relkind='S' AND relpersistence='p'""").fetchone()[0], 'sequence-layout')
@@ -210,7 +215,7 @@ def copy_floor(src, names):
     return src.execute(query, binary=True).fetchone()[0]
 
 
-def capture(src, dest, key, pinned, limit, *, max_seconds=95):
+def capture(src, dest, key, pinned, limit, *, max_seconds=95, schema=48):
     """Compare a single snapshot and publish one transaction. Pin only after COMMIT."""
     begin = time.monotonic()
     require(src is not dest and 0 < limit <= MAX_CLEAR and 0 < max_seconds <= 110, 'configuration')
@@ -228,10 +233,11 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95):
                 NOT has_schema_privilege('shareroom_pilot','CREATE') AND
                 current_setting('transaction_read_only')='on'""").fetchone()
             require(permitted and abs(time.time()-stamp) < 15, 'source')
-            shape = catalog(src)
+            shape = catalog(src, schema)
             state = packed_fingerprint(src)
             if previous:
-                require(stamp > previous['at'] and shape == previous['shape']
+                require(previous.get('schema', 48) == schema
+                        and stamp > previous['at'] and shape == previous['shape']
                         and state['flyway_schema_history'] == previous['data']['flyway_schema_history'],
                         'schema-clock')
             pending = [name for name in TABLES if not previous or previous['data'][name] != state[name]]
@@ -255,6 +261,8 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95):
             parts[name] = [digest(payload), len(payload)]
         require(sum(sizes.values()) <= MAX_CLEAR, 'aggregate-limit')
         manifest = dict(v=1, at=stamp, shape=shape, data=state, seq=seq, parts=parts, sizes=sizes)
+        if schema == 49:
+            manifest['schema'] = schema
         blob = seal(key, HEAD, json.dumps(manifest, separators=(',', ':')).encode())
         require(sum(n for _, n in parts.values()) + len(blob) <= MAX_TOTAL, 'storage-limit')
         with dest.cursor() as cur:
@@ -295,7 +303,8 @@ def replay(local, meta, tables):
         for name in TABLES:
             with local.cursor().copy(f'COPY {NS}{name} FROM STDIN') as cp:
                 cp.write(tables[name])
-        require(catalog(local) == meta['shape'] and fingerprint(local) == meta['data'], 'replay')
+        require(catalog(local, meta.get('schema', 48)) == meta['shape']
+                and fingerprint(local) == meta['data'], 'replay')
         for name in SEQUENCES:
             v, called = meta['seq'][name]
             local.execute("SELECT setval(%s::regclass,%s,%s)", (NS+name, v, called))

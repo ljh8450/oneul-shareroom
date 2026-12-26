@@ -7,9 +7,10 @@ import { meetingPath } from '../../teamEntry';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 import { recordUsage } from '../entitlement/entitlementApi';
 
-export function MaterialsPanel({ title, teamId, meetingId, accountId, items, revoke, canConfirm, checkSession }: {
+export function MaterialsPanel({ title, teamId, meetingId, accountId, items, revoke, canConfirm, checkSession, openFiles }: {
   title: string; teamId: string; meetingId?: string; accountId: string; items: Material[];
   canConfirm: boolean; checkSession: () => void;
+  openFiles?: () => void;
   revoke?: (id: string, signal: AbortSignal) => Promise<void>;
 }) {
   const heading = useId();
@@ -46,6 +47,10 @@ export function MaterialsPanel({ title, teamId, meetingId, accountId, items, rev
 
   return <section className="team-card meeting-materials" aria-labelledby={heading}>
     <h2 id={heading} ref={listHeading} tabIndex={-1}>{title}</h2>
+    {openFiles && <div className="team-file-shortcut">
+      <span>파일은 회차 없이도 올릴 수 있어요.</span>
+      <button type="button" className="team-secondary" onClick={openFiles}>팀 파일로 이동</button>
+    </div>}
     {items.length ? <>
       <ul className="meeting-material-list">
         {items.map(item => <li key={item.id}>

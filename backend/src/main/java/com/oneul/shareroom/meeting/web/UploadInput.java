@@ -9,7 +9,6 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Locale;
-import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.chat.ChatFile;
@@ -31,12 +30,13 @@ public final class UploadInput {
     private static final byte[] JPEG_HEADER = HexFormat.of().parseHex("ffd8ff");
     private static final byte[] JPEG_END = HexFormat.of().parseHex("ffd9");
 
-    static AttachmentUpload read(MultipartFile file, AttachmentUpload.Scope scope, UUID meetingId, AttachmentUpload.Kind kind) {
-        if ((scope == AttachmentUpload.Scope.MEETING) != (meetingId != null)) throw new ApiFailure(VALIDATION_FAILED);
+    static AttachmentUpload read(MultipartFile file, AttachmentUpload.Scope scope, AttachmentUpload.Target target,
+            AttachmentUpload.Kind kind) {
+        if (scope != target.scope()) throw new ApiFailure(VALIDATION_FAILED);
         var input = verified(file, false);
         if (kind == AttachmentUpload.Kind.CAPTURE && !input.contentType().equals("image/jpeg")
                 && !input.contentType().equals("image/png")) throw new ApiFailure(FILE_TYPE_UNSUPPORTED);
-        return new AttachmentUpload(scope, meetingId, kind, input.name(), input.contentType(), input.bytes(), input.checksum());
+        return new AttachmentUpload(target, kind, input.name(), input.contentType(), input.bytes(), input.checksum());
     }
 
     public static ChatFile.Upload chat(MultipartFile file) {

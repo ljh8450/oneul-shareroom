@@ -7,6 +7,7 @@ import { teamApiPath, type TeamMember } from './teamApi';
 import { cheersFragment, teamPath } from '../../teamEntry';
 import { CheerPanel, type Cheer } from './CheerPanel';
 import { RichText } from '../RichText';
+import { TaskFiles } from '../meeting/AttachmentPanel';
 import './board.css';
 
 const labels = { TODO: '예정', DOING: '진행 중', DONE: '완료' };
@@ -218,6 +219,8 @@ export function TeamBoard({ teamId, accountId, members, active, checkSession, me
             </time>}
           </div>
           {g.notes && <RichText text={g.notes} />}
+          {g.id && <TaskFiles key={g.owner} title={g.title} teamId={teamId} target={{ teamId, goalId: g.id }}
+            accountId={accountId} verified={!query.checking && !refreshFailed} checkSession={checkSession} />}
         </article>)}
       </div>)}
       {tab === '응원' && <CheerPanel {...{ today, cheers, sentCheers, linkedCheer, cheerId, name, target,

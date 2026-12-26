@@ -107,7 +107,7 @@ def test(binaries, folder, days):
                                               env=archive.clean_env(), stderr=subprocess.DEVNULL))
     with sync_lab.cluster(binaries, folder) as connect, sync_lab._without_pg_env():
         admin, access, seed = create_lab(connect, folder, vault, public)
-        cfg = dict(ddl_bundle=seed.name, ddl_sha256=(seed/archive.CHECKSUM).read_text()[:64],
+        cfg = dict(schema=49, ddl_bundle=seed.name, ddl_sha256=(seed/archive.CHECKSUM).read_text()[:64],
                    max_snapshot_bytes=320_000_000)
         refuse(lambda: segmented.seed_check(vault, dict(cfg, ddl_sha256='0'*64)))
         total = repeated = parts = measured = peak_plan = peak_db = peak_zip = 0
@@ -154,6 +154,7 @@ def test(binaries, folder, days):
             refuse(lambda: segmented.retrieve(old, other, cfg['ddl_sha256']))
             refuse(lambda: segmented.retrieve(old, identity, 'a'*64))
             refuse(lambda: snapshots(src, public, dict(cfg, ddl_sha256='b'*64), old))
+            refuse(lambda: snapshots(src, public, dict(cfg, schema=48), old))
             admin.execute("""
                 DELETE FROM write_requests WHERE created_at < '2026-12-02 00:00:00+00';
                 UPDATE friend_chat_messages SET body='고친 글' WHERE sequence=1;

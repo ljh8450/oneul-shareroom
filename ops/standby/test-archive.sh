@@ -27,10 +27,10 @@
 
     # The build receives just this Dockerfile. No lab mounts, keys or database access.
     step=reader
-    # The lab applies SQL directly. The stub exercises inventory and the V48
+    # The lab applies SQL directly. The stub exercises inventory and the V49
     # marker, not Flyway execution, full history or checksum validation.
     pga -U shareroom_migration -c "CREATE TABLE flyway_schema_history(version varchar(50), success boolean NOT NULL);
-        INSERT INTO flyway_schema_history VALUES ('48',true)"
+        INSERT INTO flyway_schema_history VALUES ('49',true)"
     pga -c "CREATE ROLE sr_archive NOLOGIN; GRANT USAGE ON SCHEMA shareroom_pilot TO sr_archive"
     refuse_reader() {
         if pga -U shareroom_migration < ops/standby/backup-reader.sql; then exit 1; fi
@@ -262,7 +262,7 @@ RESTORE
 SET search_path = shareroom_pilot;
 SELECT current_database() = :'expected_db'
    AND (SELECT count(*) = 120 FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace AND relkind='r')
-   AND (SELECT count(*) = 1 FROM flyway_schema_history WHERE version='48' AND success)
+   AND (SELECT count(*) = 1 FROM flyway_schema_history WHERE version='49' AND success)
    AND (SELECT count(*) = 1 FROM accounts)
    AND (SELECT count(*) = 1 FROM personal_tasks)
    AND (SELECT count(*) = 1 FROM data_export_revocations)
@@ -516,7 +516,7 @@ SQL
     printf 'CIPHER_STORE_CHECK {"installerRefusals":3,"rollback":true,"adminOnly":true,"rolesNoLogin":true,"upsert":true,"privilegeRefusals":5,"invalidNames":5,"invalidSizes":2,"replayRejected":true,"productionAcceptance":"unassessed"}\n'
     step=cipher-sync
     run_archive timeout 100 python3 -B /lab/ops/standby/test_cipher_sync.py /usr/lib/postgresql/17/bin
-    step=cipher-replay-v48
+    step=cipher-replay-v49
     run_archive timeout 100 python3 -I -B - <<'REPLAY'
 import sys, json
 from pathlib import Path
@@ -524,7 +524,7 @@ sys.path.insert(0, '/lab/ops/standby')
 import psycopg, cipher_sync as sync, restore_cipher
 with psycopg.connect(host='/var/run/postgresql', dbname='archive_restore', user='postgres',
                      autocommit=True) as db, sync.transaction(db, read=True):
-    meta = dict(shape=sync.catalog(db), data=sync.fingerprint(db), seq=sync.sequences(db))
+    meta = dict(schema=49, shape=sync.catalog(db, 49), data=sync.fingerprint(db), seq=sync.sequences(db))
     tables = {}
     for name in sync.TABLES:
         with db.cursor().copy(f'COPY {sync.NS}{name} TO STDOUT') as cp:

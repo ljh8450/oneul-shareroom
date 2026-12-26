@@ -1,9 +1,13 @@
 package com.oneul.shareroom.meeting.web;
 
+import java.util.Map;
+
+import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.FileBodyCache;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.meeting.application.FileAssets;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload;
+import com.oneul.shareroom.meeting.domain.AttachmentUpload.Target;
 import com.oneul.shareroom.meeting.domain.CatalogPage;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -39,26 +43,30 @@ class AttachmentController {
     }
 
     @GetMapping
-    ResponseEntity<CatalogPage<AttachmentUpload.Info>> catalog(@AuthenticationPrincipal AccountOidcUser user,
-            @RequestParam(required = false) String meetingId, @RequestParam(required = false) String cursor,
+    ResponseEntity<?> catalog(@AuthenticationPrincipal AccountOidcUser user,
+            @RequestParam Map<String, String> params, @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") String limit) {
-        return privateResponse(HttpStatus.OK, files.list(accountId(user), optionalUuid(meetingId),
+        var target = target(params);
+        if (target.task()) return privateResponse(HttpStatus.OK, files.forTask(accountId(user), target,
+                optionalUuid(cursor), CatalogPage.limit(limit)));
+        if (target.teamId() != null) throw new ApiFailure(ApiFailure.Reason.VALIDATION_FAILED);
+        return privateResponse(HttpStatus.OK, files.list(accountId(user), target.meetingId(),
                 optionalUuid(cursor), CatalogPage.limit(limit)));
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     ResponseEntity<AttachmentUpload.Info> upload(@AuthenticationPrincipal AccountOidcUser user,
             @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file, @RequestParam String scope,
-            @RequestParam(required = false) String meetingId, @RequestParam String kind,
+            @RequestParam Map<String, String> params, @RequestParam String kind,
             @RequestParam(defaultValue = "false") boolean reusePrivate) {
-        return saved(files.upload(accountId(user), parseUuid(key), input(file, scope, meetingId, kind), reusePrivate));
+        return saved(files.upload(accountId(user), parseUuid(key), input(file, scope, params, kind), reusePrivate));
     }
 
     @PostMapping(path = "/{fileId}/versions", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     ResponseEntity<AttachmentUpload.Info> replace(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String fileId,
             @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file, @RequestParam String scope,
-            @RequestParam(required = false) String meetingId, @RequestParam String kind) {
-        return saved(files.replace(accountId(user), parseUuid(fileId), parseUuid(key), input(file, scope, meetingId, kind)));
+            @RequestParam Map<String, String> params, @RequestParam String kind) {
+        return saved(files.replace(accountId(user), parseUuid(fileId), parseUuid(key), input(file, scope, params, kind)));
     }
 
     @GetMapping("/{fileId}/content")
@@ -81,8 +89,13 @@ class AttachmentController {
         return privateResponse(result.created() ? HttpStatus.CREATED : HttpStatus.OK, result.value());
     }
 
-    private static AttachmentUpload input(MultipartFile file, String scope, String meetingId, String kind) {
-        return UploadInput.read(file, enumValue(AttachmentUpload.Scope.class, scope), optionalUuid(meetingId),
+    private static Target target(Map<String, String> params) {
+        return new Target(optionalUuid(params.get("teamId")), optionalUuid(params.get("meetingId")),
+                optionalUuid(params.get("preparationId")), optionalUuid(params.get("goalId")));
+    }
+
+    private static AttachmentUpload input(MultipartFile file, String scope, Map<String, String> params, String kind) {
+        return UploadInput.read(file, enumValue(AttachmentUpload.Scope.class, scope), target(params),
                 enumValue(AttachmentUpload.Kind.class, kind));
     }
 }

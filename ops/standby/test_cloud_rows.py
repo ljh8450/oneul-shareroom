@@ -1,4 +1,4 @@
-"""Exercise V2 -> V3 on a real V48 table in disposable, metered PG17 labs."""
+"""Exercise V2 -> V3 on a real V49 table in disposable, metered PG17 labs."""
 import hmac
 import json
 import os
@@ -53,7 +53,7 @@ def _check_receipt(a, b, keys, version, since):
     _check(meta['v'] == version, 'version')
     with cipher_sync.transaction(a, read=True):
         _check(meta['data'] == cipher_sync.fingerprint(a)
-               and meta['shape'] == cipher_sync.catalog(a)
+               and meta['shape'] == cipher_sync.catalog(a, keys['schema'])
                and meta['seq'] == cipher_sync.sequences(a), 'source facts')
         with a.cursor().copy('COPY shareroom_pilot.personal_tasks TO STDOUT') as stream:
             source = b''.join(stream)
@@ -68,9 +68,9 @@ def _check_receipt(a, b, keys, version, since):
 
 def exercise(binaries, deno, parent, service=None):
     with cloud_lab.lab(binaries, parent) as (a, b, cfg):
-        keys = dict(encryption=secrets.token_hex(32), pin=secrets.token_hex(32))
+        keys = dict(encryption=secrets.token_hex(32), pin=secrets.token_hex(32), schema=cfg['schema'])
         with cipher_sync.transaction(a, read=True):
-            keys.update(shape=cipher_sync.catalog(a),
+            keys.update(shape=cipher_sync.catalog(a, keys['schema']),
                         history=cipher_sync.fingerprint(a)['flyway_schema_history'])
         secret = secrets.token_hex(32)
         cfg.update(keys=keys, secret=secret, tables=cipher_sync.TABLES, sequences=cipher_sync.SEQUENCES)

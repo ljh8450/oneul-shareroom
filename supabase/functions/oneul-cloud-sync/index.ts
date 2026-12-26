@@ -1,5 +1,5 @@
 import postgres from "npm:postgres@3.4.8";
-import { authenticate, capture, client } from "./core.mjs";
+import { authenticate, capture, client, schemaConfig } from "./core.mjs";
 import { captureAndReport } from "./monitor.mjs";
 
 // The scheduler sends only a short-lived proof. Do not accept request-selected endpoints or SQL.
@@ -7,7 +7,10 @@ Deno.serve(async (req) => {
   try {
     const stamp = await authenticate(req, Deno.env.get("ONEUL_CLOUD_TICK"));
     if (stamp === null) return new Response(null, { status: 401 });
-    const cfg = JSON.parse(Deno.env.get("ONEUL_CLOUD_CONFIG") || "{}");
+    const cfg = schemaConfig(
+      JSON.parse(Deno.env.get("ONEUL_CLOUD_CONFIG") || "{}"),
+      Deno.env.get("ONEUL_CLOUD_SCHEMA49_PINS"),
+    );
     // Enable the compatible reader independently of credentials, alert URLs and the signing key.
     if (Deno.env.get("ONEUL_CLOUD_SEGMENTS") === "true") cfg.segments = true;
     if (Deno.env.get("SUPABASE_URL") !== "https://" + cfg.b + ".supabase.co") {

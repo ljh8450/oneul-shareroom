@@ -3902,6 +3902,7 @@ paths:
     get:
       tags: ["자료"]
       summary: "팀 파일별 최신 원본 조회"
+      description: "회차와 관계없이 올린 팀 공용 파일, 팀 업무, 회차와 회차 준비의 파일을 모아 보여 준다. 현재 계정이 볼 수 있는 최신 버전만 반환한다."
       operationId: getLatestTeamFileVersions
       parameters:
         - $ref: "#/components/parameters/TeamId"
@@ -3995,10 +3996,22 @@ paths:
   /api/files:
     get:
       tags: ["자료"]
-      summary: "내 개인 또는 회차 첨부 목록"
+      summary: "개인·회차·담당 업무 첨부 목록"
       operationId: listMyFiles
       parameters:
         - $ref: "#/components/parameters/FilterMeetingId"
+        - name: preparationId
+          in: query
+          description: "같은 회차의 준비 ID. meetingId와 함께 지정한다."
+          schema: { type: string, format: uuid }
+        - name: teamId
+          in: query
+          description: "팀 업무 조회용 팀 ID. goalId와 함께 지정한다."
+          schema: { type: string, format: uuid }
+        - name: goalId
+          in: query
+          description: "업무·응원의 업무 ID. teamId와 함께 지정한다."
+          schema: { type: string, format: uuid }
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
       x-access: "본인 또는 현재 세션"
@@ -4019,7 +4032,7 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "회차 ID가 있으면 회차가 지정한 원본 버전을, 생략하면 내 개인 첨부를 조회한다."
+      description: "ID가 없으면 내 개인 첨부, meetingId만 있으면 회차에 연결된 원본 버전을 조회한다. meetingId와 preparationId 또는 teamId와 goalId를 함께 지정하면 해당 업무의 최신 파일과 현재 사용자의 등록 권한을 조회한다. 다른 조합은 허용하지 않는다."
       x-priority: "중"
       x-feature-ids: [MAT-04, AI-04]
       x-design-status: "구현 계약"
@@ -4071,7 +4084,11 @@ paths:
           $ref: "#/components/responses/FileTooLarge"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "개인 또는 같은 팀의 회차에 10 MiB 이하 PDF, PNG, JPEG, WebP, UTF-8 TXT·MD·CSV·JSON을 첨부한다. 캡처는 PNG와 JPEG를 받는다."
+      description: >-
+        개인·팀·회차에 10 MiB 이하 PDF, PNG, JPEG, WebP, UTF-8 TXT·MD·CSV·JSON을 첨부한다. 캡처는 PNG와 JPEG를 받는다.
+        팀원은 회차 없이 팀 공용 파일을 올릴 수 있다. 팀 업무와 회차 준비에는 현재 담당자와 팀장이 완료 후에도 등록할 수 있다.
+        공통 준비 및 일반 회차 첨부는 일정 미정·예정이면 팀원 누구나, 마무리 후에는 팀장만 등록할 수 있다.
+        취소된 회차와 철회된 준비에는 등록할 수 없다. 팀과 회차의 첨부는 팀원에게 공개된다.
       x-priority: "중"
       x-feature-ids: [MAT-04]
       x-design-status: "구현 계약"
@@ -4121,7 +4138,7 @@ paths:
           $ref: "#/components/responses/FileTooLarge"
         "500":
           $ref: "#/components/responses/ServerError"
-      description: "소유자 또는 현재 팀장이 동일한 공개 범위에 새 원본을 저장한다. 회차가 선택한 이전 버전이 유지되며 새 버전은 팀에서 선택할 수 있다."
+      description: "소유자 또는 현재 팀장이 최초 등록과 동일한 대상에 새 버전을 저장한다. 업무 파일은 현재 업무 등록 권한도 있어야 한다. 회차가 선택한 이전 버전이 유지되며 새 버전은 팀에서 선택할 수 있다."
       x-priority: "중"
       x-feature-ids: [MAT-04, PRES-02]
       x-design-status: "구현 계약"
@@ -10191,15 +10208,19 @@ components:
       type: object
       additionalProperties: false
       required: [file, scope, kind]
+      description: "PRIVATE에서는 대상 ID를 보내지 않는다. TEAM에서는 teamId와 선택 사항인 goalId를, MEETING에서는 meetingId와 선택 사항인 preparationId를 보낸다. 버전도 원본과 같은 대상을 사용한다."
       properties:
         file:
           type: string
           format: binary
         scope:
           type: string
-          enum: [PRIVATE, MEETING]
+          enum: [PRIVATE, TEAM, MEETING]
+        teamId: { type: string, format: uuid }
+        goalId: { type: string, format: uuid }
+        preparationId: { type: string, format: uuid }
         meetingId:
-          description: "MEETING이면 필수이며 PRIVATE이면 생략한다."
+          description: "MEETING이면 필수."
           oneOf:
             - type: string
               format: uuid
@@ -10239,7 +10260,13 @@ components:
           maximum: 10485760
         scope:
           type: string
-          enum: [PRIVATE, MEETING]
+          enum: [PRIVATE, TEAM, MEETING]
+        preparationId: { type: string, format: uuid }
+        goalId: { type: string, format: uuid }
+        taskTitle: { type: string, maxLength: 120 }
+        canRevise:
+          type: boolean
+          description: "업무 파일의 새 버전 등록 권한. 담당자 변경 등으로 철회 권한과 달라질 수 있다."
         meetingId:
           oneOf:
             - type: string
@@ -10261,6 +10288,9 @@ components:
       additionalProperties: false
       required: [items, nextCursor]
       properties:
+        canUpload:
+          type: boolean
+          description: "업무별 목록에만 포함한다. 해당 업무에 새 파일을 올릴 수 있는지 나타낸다."
         items:
           type: array
           items:

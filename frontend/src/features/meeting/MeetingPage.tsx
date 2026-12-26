@@ -19,7 +19,7 @@ import { MeetingPreparationEditor } from './MeetingPreparationEditor';
 import { MeetingPreparationChanges } from './MeetingPreparationChanges';
 import { MeetingAttendance, MeetingAvailability } from './MeetingCoordination';
 import { MeetingMinutes } from './MeetingMinutes';
-import { AttachmentPanel } from './AttachmentPanel';
+import { AttachmentPanel, TaskFiles } from './AttachmentPanel';
 import { useFileEntry } from './useFileEntry';
 import { MeetingTemplates } from './TeamTemplates';
 import { MeetingDraftPanel } from './MeetingDraftPanel';
@@ -314,6 +314,8 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
           }}
           onAccessDenied={() => setNotice('현재 계정으로는 준비를 추가할 수 없어요.')} />}
         <PreparationList items={preparations} members={team.members} accountId={accountId} renderAction={item => <>
+          <TaskFiles key={meeting.status + ':' + item.version} title={item.title} teamId={teamId}
+            target={{ meetingId: id, preparationId: item.id }} {...{ accountId, verified, checkSession }} />
           {open && myMembership && (item.assigneeMembershipId === null || item.assigneeMembershipId === myMembership.membershipId)
             ? <CaptureButton preparationId={item.id} checkSession={checkSession}
               capture={signal => captureItem(item.id, signal)} /> : null}

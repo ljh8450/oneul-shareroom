@@ -1,4 +1,4 @@
-"""Loopback only, V48 migration fixture. No cloud profiles, DB secrets or network in tests."""
+"""Loopback only, V49 migration fixture. No cloud profiles or external services in tests."""
 from pathlib import Path
 from uuid import UUID
 import hashlib
@@ -89,9 +89,9 @@ def test(binaries, deno, parent, service=None):
         print('CLOUD_LAB_READY',flush=True)
         import test_cloud_cron
         print('CLOUD_CRON_CHECK',json.dumps(test_cloud_cron.test(b)),flush=True)
-        keys=dict(encryption=secrets.token_hex(32),pin=secrets.token_hex(32))
+        keys=dict(encryption=secrets.token_hex(32),pin=secrets.token_hex(32),schema=cfg['schema'])
         with cipher_sync.transaction(a,read=True):
-            keys.update(shape=cipher_sync.catalog(a),history=cipher_sync.fingerprint(a)['flyway_schema_history'])
+            keys.update(shape=cipher_sync.catalog(a, keys['schema']),history=cipher_sync.fingerprint(a)['flyway_schema_history'])
         secret=secrets.token_hex(32)
         stamps={}
         measured=[]
@@ -194,7 +194,7 @@ def test(binaries, deno, parent, service=None):
         meta,rows=cloud_restore.read_cloud(b,keys,round(mt['at']*1000))
         check(rows['personal_tasks']==b'','empty')
         with cipher_sync.transaction(a,read=True):
-            check(meta['data']==cipher_sync.fingerprint(a) and meta['shape']==cipher_sync.catalog(a)
+            check(meta['data']==cipher_sync.fingerprint(a) and meta['shape']==cipher_sync.catalog(a, keys['schema'])
                   and meta['seq']==cipher_sync.sequences(a),'source')
             for name in cipher_sync.TABLES:
                 with a.cursor().copy('COPY shareroom_pilot.'+name+' TO STDOUT') as stream:

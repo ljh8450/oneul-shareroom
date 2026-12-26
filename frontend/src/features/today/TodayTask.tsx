@@ -7,6 +7,7 @@ import { getPersonalTask, updatePersonalTask } from './todayApi';
 import type { PersonalTask, TaskChanges } from './todayApi';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 import { ItemReminder } from './ConnectedPlanner';
+import { TaskFiles } from '../meeting/AttachmentPanel';
 
 type Conflict = { changes: TaskChanges; loaded: boolean };
 
@@ -135,6 +136,10 @@ export function TodayTask({ task, day, teamLabel, accountId, checkSession, onUpd
         {draft && !conflict && <button className="team-secondary" type="submit"
           disabled={memoLength > 1000 || action.busy}>메모 저장</button>}
       </form>
+      {task.source && <TaskFiles key={task.source.preparationId + task.source.meetingStatus}
+        title={task.title} teamId={task.source.teamId}
+        target={{ meetingId: task.source.meetingId, preparationId: task.source.preparationId }}
+        accountId={accountId} verified={!action.busy} checkSession={checkSession} />}
       <div className="team-actions">
         {task.source && <a className="team-text-link" aria-describedby={teamLabel ? id + '-team' : undefined}
           href={meetingPath(task.source.teamId, task.source.meetingId)}>출처 회차 열기</a>}

@@ -6855,6 +6855,251 @@ class OidcSessionIntegrationTest {
                 "a.txt", second, null, "ATTACHMENT").statusCode()).isEqualTo(201);
     }
 
+    private final class FileUser {
+        final Browser browser;
+        final String csrf;
+
+        FileUser(String subject) throws Exception {
+            browser = signIn(subject, "파일 사용자");
+            csrf = csrfToken(browser);
+        }
+
+        String join(FileUser leader, String team) throws Exception {
+            var invitation = issue(leader.browser, team + "/invitations", leader.csrf);
+            assertThat(browser.acceptInvitation(invitation.token(), csrf).statusCode()).isEqualTo(200);
+            return ownMembershipId(browser, team);
+        }
+
+        HttpResponse<String> send(Map<String, String> target, String source, String key) throws Exception {
+            var fields = new java.util.HashMap<>(target);
+            fields.put("kind", "ATTACHMENT");
+            String path = source == null ? "/api/files" : "/api/files/" + source + "/versions";
+            byte[] contents = (source == null ? "original" : "revision").getBytes(StandardCharsets.UTF_8);
+            return browser.multipart(path, key, csrf, "report.txt", contents, fields);
+        }
+
+        HttpResponse<String> upload(Map<String, String> target) throws Exception {
+            return send(target, null, UUID.randomUUID().toString());
+        }
+
+        HttpResponse<String> revise(Map<String, String> target, String source) throws Exception {
+            return send(target, source, UUID.randomUUID().toString());
+        }
+
+        JsonNode catalog(String path) throws Exception {
+            var response = browser.get(path);
+            assertThat(response.statusCode()).as(path).isEqualTo(200);
+            return json.readTree(response.body());
+        }
+
+        List<String> ids(String path) throws Exception {
+            return catalog(path).get("items").valueStream().map(file -> file.get("id").asString()).toList();
+        }
+    }
+
+    private String createdFile(HttpResponse<String> response) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+        return json.readTree(response.body()).get("id").asString();
+    }
+
+    @Test
+    void teamFilesWorkBeforeAnyMeetingAndStayInsideTheirTeam() throws Exception {
+        var leader = new FileUser("team-file-leader");
+        var member = new FileUser("team-file-member");
+        var outside = new FileUser("team-file-outside");
+        String team = createTeamPath(leader.browser, leader.csrf);
+        member.join(leader, team);
+        String otherTeam = createTeamPath(outside.browser, outside.csrf);
+        var target = Map.of("scope", "TEAM", "teamId", team.substring(team.lastIndexOf('/') + 1));
+        String key = UUID.randomUUID().toString();
+        var saved = member.send(target, null, key);
+        String id = createdFile(saved);
+        var file = json.readTree(saved.body());
+        assertThat(file.get("scope").asString()).isEqualTo("TEAM");
+        assertThat(file.get("meetingId").isNull()).isTrue();
+        var retry = member.send(target, null, key);
+        assertThat(retry.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(retry.body()).get("id").asString()).isEqualTo(id);
+        assertThat(leader.ids(team + "/file-versions")).containsExactly(id);
+        assertThat(member.ids("/api/files")).isEmpty();
+        assertThat(outside.ids(otherTeam + "/file-versions")).isEmpty();
+        assertError(outside.browser.get(team + "/file-versions"), 404, "NOT_FOUND");
+        assertError(outside.upload(target), 404, "NOT_FOUND");
+        assertError(outside.browser.get("/api/files/" + id + "/content"), 404, "NOT_FOUND");
+        String latest = createdFile(member.revise(target, id));
+        assertThat(leader.ids(team + "/file-versions")).containsExactly(latest);
+        assertThat(leader.browser.get("/api/files/" + id + "/content").body()).isEqualTo("original");
+        assertThat(leader.browser.get("/api/files/" + latest + "/content").body()).isEqualTo("revision");
+
+        String meeting = createMeetingPath(leader.browser, leader.csrf, team, UNSCHEDULED_MEETING);
+        String other = createMeetingPath(outside.browser, outside.csrf, otherTeam, UNSCHEDULED_MEETING);
+        String link = "/files/" + latest;
+        assertError(outside.browser.write(other + link, "PUT", outside.csrf, null), 404, "NOT_FOUND");
+        assertThat(leader.browser.write(meeting + link, "PUT", leader.csrf, null).statusCode()).isEqualTo(204);
+        String attachments = "/api/files?meetingId=" + meetingId(meeting);
+        assertThat(member.ids(attachments)).containsExactly(latest);
+        assertThat(member.browser.write("/api/files/" + latest, "DELETE", member.csrf, null).statusCode()).isEqualTo(204);
+        assertThat(leader.ids(attachments)).isEmpty();
+        assertThat(leader.ids(team + "/file-versions")).isEmpty();
+        assertError(leader.browser.get("/api/files/" + id + "/content"), 404, "NOT_FOUND");
+        assertError(leader.browser.get("/api/files/" + latest + "/content"), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void preparationFilesRespectAssignmentAndCompletionWithoutOpeningGeneralUploads() throws Exception {
+        var leader = new FileUser("prep-file-leader");
+        var member = new FileUser("prep-file-assignee");
+        var peer = new FileUser("prep-file-peer");
+        String team = createTeamPath(leader.browser, leader.csrf);
+        String assignee = member.join(leader, team);
+        peer.join(leader, team);
+        String meeting = createMeetingPath(leader.browser, leader.csrf, team, withPreparations(
+                preparationWrite("제출물", assignee, null) + "," + preparationWrite("공통", null, null)));
+        String mid = meetingId(meeting).toString();
+        var preparations = json.readTree(member.browser.get(meeting).body()).get("preparations");
+        String pid = preparations.get(0).get("id").asString();
+        String commonId = preparations.get(1).get("id").asString();
+        var assigned = Map.of("scope", "MEETING", "meetingId", mid, "preparationId", pid);
+        var common = Map.of("scope", "MEETING", "meetingId", mid, "preparationId", commonId);
+        var general = Map.of("scope", "MEETING", "meetingId", mid);
+        String list = "/api/files?meetingId=" + mid + "&preparationId=";
+        assertThat(member.catalog(list + pid).get("canUpload").asBoolean()).isTrue();
+        assertThat(peer.catalog(list + pid).get("canUpload").asBoolean()).isFalse();
+        assertThat(peer.catalog(list + commonId).get("canUpload").asBoolean()).isTrue();
+        String key = UUID.randomUUID().toString();
+        String first = createdFile(member.send(assigned, null, key));
+        assertError(member.send(common, null, key), 409, "IDEMPOTENCY_KEY_REUSED");
+        assertError(peer.upload(assigned), 403, "FORBIDDEN");
+        assertError(member.revise(general, first), 400, "VALIDATION_FAILED");
+        var revision = member.revise(assigned, first);
+        String second = createdFile(revision);
+        assertThat(json.readTree(revision.body()).get("preparationId").asString()).isEqualTo(pid);
+        String shared = createdFile(peer.upload(common));
+        assertThat(peer.ids(list + pid)).containsExactly(second);
+        assertThat(member.ids(list + commonId)).containsExactly(shared);
+
+        var scheduled = updateSchedule(leader.browser, leader.csrf, meeting, scheduleWrite("NOW", null, 1));
+        String planned = createdFile(member.upload(assigned));
+        String fromLeader = createdFile(leader.upload(assigned));
+        var closed = leader.browser.postWithKey(meeting + "/finalize", UUID.randomUUID().toString(), leader.csrf,
+                finalizationWrite(scheduled.get("version").asInt(), "회차 마무리", List.of(), ""));
+        assertThat(closed.statusCode()).isEqualTo(201);
+        assertThat(member.catalog(list + pid).get("canUpload").asBoolean()).isTrue();
+        assertThat(member.catalog(list + commonId).get("canUpload").asBoolean()).isFalse();
+        assertThat(leader.catalog(list + commonId).get("canUpload").asBoolean()).isTrue();
+        String after = createdFile(member.upload(assigned));
+        String afterLeader = createdFile(leader.upload(assigned));
+        assertError(peer.upload(assigned), 403, "FORBIDDEN");
+        assertError(member.upload(general), 403, "FORBIDDEN");
+        assertError(member.upload(common), 403, "FORBIDDEN");
+        String commonAfter = createdFile(leader.upload(common));
+        assertThat(peer.ids(list + pid)).containsExactlyInAnyOrder(second, planned, fromLeader, after, afterLeader);
+        assertThat(peer.ids(list + commonId)).containsExactlyInAnyOrder(shared, commonAfter);
+    }
+
+    @Test
+    void preparationFileWritesRecheckTheCurrentMeetingAssigneeAndItem() throws Exception {
+        var leader = new FileUser("prep-change-leader");
+        var member = new FileUser("prep-change-member");
+        String team = createTeamPath(leader.browser, leader.csrf);
+        String assignee = member.join(leader, team);
+        String meeting = createMeetingPath(leader.browser, leader.csrf, team, withPreparations(
+                preparationWrite("발표", assignee, null) + "," + preparationWrite("예제", null, null)));
+        String mid = meetingId(meeting).toString();
+        var items = json.readTree(member.browser.get(meeting).body()).get("preparations");
+        String pid = items.get(0).get("id").asString();
+        String commonId = items.get(1).get("id").asString();
+        var assigned = Map.of("scope", "MEETING", "meetingId", mid, "preparationId", pid);
+        var common = Map.of("scope", "MEETING", "meetingId", mid, "preparationId", commonId);
+        String first = createdFile(member.upload(assigned));
+        String shared = createdFile(member.upload(common));
+        String otherTeam = createTeamPath(leader.browser, leader.csrf);
+        String other = createMeetingPath(leader.browser, leader.csrf, otherTeam, UNSCHEDULED_MEETING);
+        String otherId = meetingId(other).toString();
+        assertError(leader.upload(Map.of("scope", "MEETING", "meetingId", otherId, "preparationId", pid)), 404, "NOT_FOUND");
+        assertError(member.browser.get("/api/files?meetingId=" + otherId + "&preparationId=" + pid), 404, "NOT_FOUND");
+
+        String item = meeting + "/preparations/" + pid;
+        String newOwner = ownMembershipId(leader.browser, team);
+        var edit = (ObjectNode) json.readTree(preparationWrite("발표", newOwner, null));
+        assertThat(leader.browser.write(item, "PUT", leader.csrf, edit.put("expectedVersion", 1).toString())
+                .statusCode()).isEqualTo(200);
+        assertError(member.upload(assigned), 403, "FORBIDDEN");
+        assertError(member.revise(assigned, first), 403, "FORBIDDEN");
+        assertThat(leader.browser.write(item + "?expectedVersion=2", "DELETE", leader.csrf, null).statusCode()).isEqualTo(204);
+        assertError(leader.upload(assigned), 404, "NOT_FOUND");
+        assertError(leader.revise(assigned, first), 404, "NOT_FOUND");
+        String list = "/api/files?meetingId=" + mid + "&preparationId=";
+        assertError(member.browser.get(list + pid), 404, "NOT_FOUND");
+        assertThat(leader.browser.write(meeting + "/cancel", "POST", leader.csrf, versionWrite(1)).statusCode()).isEqualTo(200);
+        assertError(leader.upload(common), 409, "INVALID_MEETING_STATE");
+        assertError(member.revise(common, shared), 409, "INVALID_MEETING_STATE");
+        assertThat(member.ids(list + commonId)).containsExactly(shared);
+        assertThat(member.catalog(list + commonId).get("canUpload").asBoolean()).isFalse();
+    }
+
+    @Test
+    void teamGoalFilesFollowTheCurrentOwnerAndRejectMixedScopes() throws Exception {
+        var leader = new FileUser("goal-file-leader");
+        var member = new FileUser("goal-file-member");
+        var peer = new FileUser("goal-file-peer");
+        String team = createTeamPath(leader.browser, leader.csrf);
+        String tid = team.substring(team.lastIndexOf('/') + 1);
+        String owner = member.join(leader, team);
+        String next = peer.join(leader, team);
+        String board = team + "/board";
+        var goal = json.createObjectNode().put("action", "goal").putNull("id").put("title", "프로젝트 제출")
+                .put("owner", owner).put("state", "DOING").put("notes", "").put("due", "");
+        assertThat(leader.browser.postWithKey(board, UUID.randomUUID().toString(), leader.csrf, goal.toString())
+                .statusCode()).isEqualTo(204);
+        var saved = json.readTree(member.browser.get(board).body()).get("goals").get(0);
+        String gid = saved.get("id").asString();
+        var target = Map.of("scope", "TEAM", "teamId", tid, "goalId", gid);
+        var plain = Map.of("scope", "TEAM", "teamId", tid);
+        String list = "/api/files?teamId=" + tid + "&goalId=" + gid;
+        String key = UUID.randomUUID().toString();
+        String first = createdFile(member.send(target, null, key));
+        assertError(member.send(plain, null, key), 409, "IDEMPOTENCY_KEY_REUSED");
+        assertError(member.revise(plain, first), 400, "VALIDATION_FAILED");
+        var revision = member.revise(target, first);
+        String second = createdFile(revision);
+        assertThat(json.readTree(revision.body()).get("goalId").asString()).isEqualTo(gid);
+        assertThat(member.catalog(list).get("items").get(0).get("canRevise").asBoolean()).isTrue();
+        String fromLeader = createdFile(leader.upload(target));
+        String unrelated = createdFile(peer.upload(plain));
+        assertError(peer.upload(target), 403, "FORBIDDEN");
+        assertThat(peer.ids(list)).containsExactlyInAnyOrder(second, fromLeader);
+        assertThat(peer.ids(team + "/file-versions")).containsExactlyInAnyOrder(second, fromLeader, unrelated);
+        assertThat(peer.browser.get("/api/files/" + second + "/content").body()).isEqualTo("revision");
+        goal.put("id", gid).put("version", saved.get("version").asInt()).put("owner", next).put("state", "DONE");
+        assertThat(leader.browser.postWithKey(board, UUID.randomUUID().toString(), leader.csrf, goal.toString())
+                .statusCode()).isEqualTo(204);
+        assertError(member.upload(target), 403, "FORBIDDEN");
+        assertError(member.revise(target, second), 403, "FORBIDDEN");
+        var oldAccess = member.catalog(list);
+        assertThat(oldAccess.get("canUpload").asBoolean()).isFalse();
+        assertThat(oldAccess.get("items")).allSatisfy(file -> assertThat(file.get("canRevise").asBoolean()).isFalse());
+        assertThat(peer.catalog(list).get("canUpload").asBoolean()).isTrue();
+        String after = createdFile(peer.upload(target));
+        assertThat(member.ids(list)).containsExactlyInAnyOrder(second, fromLeader, after);
+
+        String otherTeam = createTeamPath(leader.browser, leader.csrf);
+        String other = otherTeam.substring(otherTeam.lastIndexOf('/') + 1);
+        assertError(leader.upload(Map.of("scope", "TEAM", "teamId", other, "goalId", gid)), 404, "NOT_FOUND");
+        assertError(leader.browser.get("/api/files?teamId=" + other + "&goalId=" + gid), 404, "NOT_FOUND");
+        for (var invalid : List.of(Map.of("scope", "TEAM"), Map.of("scope", "MEETING"),
+                Map.of("scope", "PRIVATE", "teamId", tid), Map.of("scope", "PRIVATE", "goalId", gid),
+                Map.of("scope", "TEAM", "teamId", tid, "preparationId", gid),
+                Map.of("scope", "TEAM", "teamId", tid, "meetingId", gid),
+                Map.of("scope", "MEETING", "meetingId", tid, "goalId", gid))) {
+            assertError(member.upload(invalid), 400, "VALIDATION_FAILED");
+        }
+        for (String query : List.of("goalId=" + gid, "preparationId=" + gid,
+                "meetingId=" + tid + "&goalId=" + gid, "teamId=" + tid + "&preparationId=" + gid)) {
+            assertError(member.browser.get("/api/files?" + query), 400, "VALIDATION_FAILED");
+        }
+    }
+
     @Test
     void validatesFileUploadsAndProtectsOriginalVersionsAndDownloads() throws Exception {
         var leader = signIn("asset-leader", "자료 팀장");
@@ -8052,13 +8297,19 @@ class OidcSessionIntegrationTest {
 
         HttpResponse<String> upload(String path, String key, String csrf, String name, byte[] bytes, String meetingId,
                 String kind) throws Exception {
+            return multipart(path, key, csrf, name, bytes, meetingId == null
+                    ? Map.of("scope", "PRIVATE", "kind", kind)
+                    : Map.of("scope", "MEETING", "meetingId", meetingId, "kind", kind));
+        }
+
+        HttpResponse<String> multipart(String path, String key, String csrf, String name, byte[] bytes,
+                Map<String, String> fields) throws Exception {
             String boundary = "test-" + UUID.randomUUID();
-            String prefix = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"scope\"\r\n\r\n"
-                    + (meetingId == null ? "PRIVATE" : "MEETING") + "\r\n"
-                    + (meetingId == null ? "" : "--" + boundary
-                    + "\r\nContent-Disposition: form-data; name=\"meetingId\"\r\n\r\n" + meetingId + "\r\n")
-                    + "--" + boundary + "\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\n" + kind + "\r\n"
-                    + "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name + "\"\r\n"
+            var form = new StringBuilder();
+            fields.forEach((field, value) -> form.append("--").append(boundary)
+                    .append("\r\nContent-Disposition: form-data; name=\"").append(field)
+                    .append("\"\r\n\r\n").append(value).append("\r\n"));
+            String prefix = form + "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name + "\"\r\n"
                     + "Content-Type: application/octet-stream\r\n\r\n";
             var body = HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(prefix),
                     HttpRequest.BodyPublishers.ofByteArray(bytes), HttpRequest.BodyPublishers.ofString("\r\n--" + boundary + "--\r\n"));

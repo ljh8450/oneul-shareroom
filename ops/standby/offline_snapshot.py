@@ -1,4 +1,4 @@
-"""One transaction per phase. Only for trusted, independently reviewed V48 archives."""
+"""One transaction per phase. Only for trusted, independently reviewed V48 or V49 archives."""
 from collections import Counter
 import hashlib
 import io
@@ -17,14 +17,17 @@ ROOT = Path(__file__).parent
 FIXTURE = b"""
 SET LOCAL search_path = shareroom_pilot, pg_catalog;
 DO $fixture$
+DECLARE
+ target text := CASE WHEN EXISTS (SELECT FROM pg_attribute WHERE attrelid='file_assets'::regclass
+                 AND attname='preparation_id' AND NOT attisdropped) THEN '49' ELSE '48' END;
 BEGIN
  IF EXISTS (SELECT FROM pg_attribute WHERE attrelid='flyway_schema_history'::regclass
             AND attname='installed_rank' AND NOT attisdropped) THEN
    INSERT INTO flyway_schema_history
     (installed_rank,version,description,type,script,checksum,installed_by,installed_on,execution_time,success)
-    VALUES (1,'48','Synthetic','SQL','fixture.sql',0,'fixture',CURRENT_TIMESTAMP,1,true);
+    VALUES (1,target,'Synthetic','SQL','fixture.sql',0,'fixture',CURRENT_TIMESTAMP,1,true);
  ELSE
-   INSERT INTO flyway_schema_history(version,success) VALUES ('48',true);
+   INSERT INTO flyway_schema_history(version,success) VALUES (target,true);
  END IF;
 END
 $fixture$;

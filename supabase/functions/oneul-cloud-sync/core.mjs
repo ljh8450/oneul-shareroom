@@ -1,4 +1,4 @@
-// Single-snapshot, authenticated V48 restore images. Never forward PG errors or row text.
+// Each chain pins one source schema. Never forward PG errors or row text.
 import { sequences, tables } from "./layout.mjs";
 import { filePatch, fileTables } from "./file-bodies.mjs";
 import {
@@ -26,6 +26,19 @@ const ceil = 16 * 1024 * 1024, limit = 64 * 1024 * 1024;
 class Stop extends Error {}
 function insist(x, code) {
   if (!x) throw new Stop(code);
+}
+// An operator can pin the new layout without exporting or replacing login keys.
+export function schemaConfig(cfg, pins) {
+  if (pins === undefined) return cfg;
+  insist(typeof pins === "string" && pins.length === 129, "schema");
+  const [shape, history] = pins.split(".");
+  insist(valid(shape) && valid(history), "schema");
+  insist(
+    cfg.schema === undefined || cfg.schema === 48 ||
+      (cfg.schema === 49 && cfg.shape === shape && cfg.history === history),
+    "schema",
+  );
+  return { ...cfg, schema: 49, shape, history };
 }
 function macKey(s) {
   insist(valid(s), "secret");
@@ -129,7 +142,11 @@ const scan =
  AND NOT has_schema_privilege('shareroom_pilot','CREATE')
  AND current_setting('transaction_read_only')='on'
  AND current_setting('server_version_num')::int/10000=17
- AND (SELECT bool_and(success) AND count(*) FILTER(WHERE version='48')=1 AND max(version::int)=48 FROM shareroom_pilot.flyway_schema_history)
+ AND (SELECT bool_and(success) AND count(*) FILTER(WHERE version=$2::int::text)=1
+      AND max(version::int)=$2::int FROM shareroom_pilot.flyway_schema_history)
+ AND (SELECT count(*)=CASE WHEN $2::int=49 THEN 2 ELSE 0 END FROM pg_attribute
+      WHERE attrelid='shareroom_pilot.file_assets'::regclass AND NOT attisdropped
+        AND attname IN ('preparation_id','goal_id') AND atttypid='uuid'::regtype)
  AND (SELECT count(*)=13 FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace AND relkind='S' AND relpersistence='p')`;
 const settings = [
   "SET LOCAL search_path=pg_catalog",
@@ -476,11 +493,13 @@ function rebuild(meta, name, added, slices, total) {
 }
 
 async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
+  const schemaVersion = keys.schema === undefined ? 48 : keys.schema;
+  insist(schemaVersion === 48 || schemaVersion === 49, "schema");
   const segments = keys.segments === true;
   const files = segments && packRows && keys.fileBodies === true;
   return src.begin("isolation level repeatable read read only", async (tx) => {
     await Promise.all(settings.map((q) => tx.unsafe(q)));
-    const [s] = await tx.unsafe(scan, [state.root]);
+    const [s] = await tx.unsafe(scan, [state.root, schemaVersion]);
     insist(s && valid(s.root), "source");
     insist(
       Number(s.ms) > Number(state.ms) &&
@@ -490,6 +509,7 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
     const changes = [];
     if (!s.detail) return { ...s, changes, transferred: 0, segments };
     const meta = metadata(s.detail);
+    if (schemaVersion === 49) meta.schema = schemaVersion;
     insist(
       meta.shape === keys.shape &&
         meta.data.flyway_schema_history === keys.history,
@@ -515,7 +535,8 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
         td.decode(await unseal(aes, "_head", from64(head.payload))),
       );
       insist(
-        old.root === state.root && old.shape === meta.shape &&
+        old.schema === meta.schema && old.root === state.root &&
+          old.shape === meta.shape &&
           old.data.flyway_schema_history === meta.data.flyway_schema_history,
         "schema",
       );
@@ -655,6 +676,7 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
         const i = chunksToCopy.findIndex((chunk) => chunk.name === name);
         if (i < 0) continue;
         const handled = await filePatch({
+          schema: schemaVersion,
           tx,
           dest,
           meta,

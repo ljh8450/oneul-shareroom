@@ -2,7 +2,6 @@ package com.oneul.shareroom.meeting.application;
 
 import java.time.Clock;
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.PreparedRead;
@@ -12,10 +11,13 @@ import com.oneul.shareroom.api.FileDelivery;
 import com.oneul.shareroom.api.WriteRequests;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload.Info;
+import com.oneul.shareroom.meeting.domain.AttachmentUpload.Target;
+import com.oneul.shareroom.meeting.domain.AttachmentUpload.TaskPage;
 import com.oneul.shareroom.meeting.domain.CatalogPage;
 import com.oneul.shareroom.meeting.domain.Meeting;
 import com.oneul.shareroom.meeting.infrastructure.FileVersionRepository;
 import com.oneul.shareroom.meeting.infrastructure.FileVersionRepository.Stored;
+import com.oneul.shareroom.meeting.infrastructure.FileVersionRepository.Task;
 import com.oneul.shareroom.team.application.TeamService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -67,21 +69,33 @@ public class FileAssets {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public CatalogPage<Info> latestForTeam(UUID teamId, UUID actor, UUID after, int limit) {
         boolean leader = teams.isLeader(teamId, actor);
-        var rows = repository.latestFiles(teamId, after, limit);
+        var rows = repository.latestFiles(teamId, null, null, after, limit);
         return page(rows.stream().map(row -> row.info(actor, leader)).toList(), limit);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public TaskPage forTask(UUID actor, Target target, UUID after, int limit) {
+        UUID teamId = resolveTeam(target);
+        boolean leader = teams.isLeader(teamId, actor);
+        var task = repository.requireTask(teamId, target);
+        var rows = repository.latestFiles(teamId, target.preparationId(), target.goalId(), after, limit);
+        var page = page(rows.stream().map(row -> row.info(actor, leader)).toList(), limit);
+        return new TaskPage(page.items(), page.nextCursor(), task.canUpload(actor, leader));
     }
 
     @Transactional
     public Written upload(UUID actor, UUID key, AttachmentUpload request, boolean reusePrivate) {
-        if (reusePrivate && request.scope() != AttachmentUpload.Scope.PRIVATE) throw new ApiFailure(VALIDATION_FAILED);
-        UUID teamId = request.meetingId() == null ? null : repository.meetingTeam(request.meetingId());
+        var target = request.target();
+        if (reusePrivate && target.scope() != AttachmentUpload.Scope.PRIVATE) throw new ApiFailure(VALIDATION_FAILED);
+        UUID teamId = resolveTeam(target);
         lockScope(teamId, actor);
         if (reusePrivate) return uploadPrivateOnce(actor, key, request);
         UUID id = UUID.randomUUID();
         var previous = writes.claimSingle(actor, "uploadFile", key, fingerprint(null, request), id);
         boolean leader = teamId != null && teams.isLeader(teamId, actor);
         if (previous.isPresent()) return new Written(findReadable(previous.get(), actor).info(actor, leader), false);
-        if (teamId != null) requireMeetingWrite(teamId, request.meetingId(), actor);
+        if (target.task()) requireTaskWrite(repository.requireTask(teamId, target), actor, leader);
+        else if (target.meetingId() != null) requireMeetingWrite(teamId, target.meetingId(), actor);
         writes.checkUpload(actor, request.bytes().length);
         return new Written(insert(id, id, null, 1, actor, teamId, request).info(actor, leader), true);
     }
@@ -107,13 +121,14 @@ public class FileAssets {
         source = repository.find(sourceId);
         if (source.revoked()) throw new ApiFailure(NOT_FOUND);
         boolean leader = requireManager(source, actor);
-        if (source.scope() != request.scope() || !Objects.equals(source.meetingId(), request.meetingId())
-                || source.kind() != request.kind()) throw new ApiFailure(VALIDATION_FAILED);
+        if (!source.target().equals(request.target()) || source.kind() != request.kind()) throw new ApiFailure(VALIDATION_FAILED);
         UUID id = UUID.randomUUID();
         var previous = writes.claimSingle(actor, "replaceFileVersion", key, fingerprint(sourceId, request), id);
         if (previous.isPresent()) return new Written(findReadable(previous.get(), actor).info(actor, leader), false);
-        findReadable(sourceId, actor);
-        if (repository.hasSuccessor(sourceId)) throw new ApiFailure(VERSION_CONFLICT);
+        // The second lookup ran under the same team/owner lock as all file and assignment changes.
+        if (source.teamId() != null && !repository.visible(sourceId, source.teamId())) throw new ApiFailure(NOT_FOUND);
+        if (source.target().task()) requireTaskWrite(source.task(), actor, leader);
+        if (!source.latest()) throw new ApiFailure(VERSION_CONFLICT);
         writes.checkUpload(actor, request.bytes().length);
         var saved = insert(id, source.rootId(), sourceId, source.version() + 1, source.ownerId(), source.teamId(), request);
         return new Written(saved.info(actor, leader), true);
@@ -148,8 +163,20 @@ public class FileAssets {
     private Stored insert(UUID id, UUID root, UUID parent, int version, UUID owner, UUID teamId, AttachmentUpload request) {
         repository.insert(id, root, parent, version, owner, teamId, request, clock.instant());
         bodies.uploaded(FileBodyCache.Source.ASSET, id, id, root, request.bytes(), request.checksum());
-        if (teamId != null && parent == null) repository.linkVersion(teamId, request.meetingId(), id);
+        if (request.target().meetingId() != null && parent == null) repository.linkVersion(teamId, request.target().meetingId(), id);
         return repository.find(id);
+    }
+
+    private UUID resolveTeam(Target target) {
+        return target.meetingId() == null ? target.teamId() : repository.meetingTeam(target.meetingId());
+    }
+
+    private static void requireTaskWrite(Task task, UUID actor, boolean leader) {
+        if (task == null) throw new ApiFailure(NOT_FOUND);
+        if (task.status() == Meeting.Status.CANCELED) {
+            throw new ApiFailure(INVALID_MEETING_STATE, "취소된 회차에는 파일을 올릴 수 없어요.");
+        }
+        if (!task.canUpload(actor, leader)) throw new ApiFailure(FORBIDDEN);
     }
 
     private void requireMeetingWrite(UUID teamId, UUID meetingId, UUID actor) {
@@ -189,7 +216,11 @@ public class FileAssets {
     }
 
     private static String fingerprint(UUID source, AttachmentUpload request) {
-        return source + "\n" + request.scope() + "\n" + request.meetingId() + "\n" + request.kind()
+        // Old private/meeting retries must still resolve after the schema change.
+        var target = request.target();
+        String location = target.teamId() == null ? String.valueOf(target.meetingId()) : target.teamId().toString();
+        if (target.task()) location += "/" + (target.preparationId() == null ? target.goalId() : target.preparationId());
+        return source + "\n" + target.scope() + "\n" + location + "\n" + request.kind()
                 + "\n" + request.checksum() + "\n" + request.name();
     }
 

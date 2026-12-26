@@ -111,5 +111,5 @@ if __name__ == '__main__':
         raise RuntimeError('enable assertions')
     baseline = previous(Path(sys.argv[2]))
     with tempfile.TemporaryDirectory() as tmp, sync_lab._without_pg_env(), \
-            cloud_lab.lab(Path(sys.argv[1]), Path(tmp)) as (source, dest, _):
+            cloud_lab.lab(Path(sys.argv[1]), Path(tmp), version=48) as (source, dest, _):
         print(json.dumps(compare(source, dest, baseline)))

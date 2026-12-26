@@ -8,6 +8,7 @@ SET LOCAL sr.cloud_install = 'grants';
 DO $grants$
 DECLARE
     ns oid := 'shareroom_pilot'::regnamespace;
+    expected integer := coalesce(current_setting('sr.cloud_schema',true)::integer,48);
     reader_id oid := 'sr_cloud_read'::regrole;
     archive_id oid := 'sr_archive'::regrole;
     inventory text;
@@ -54,8 +55,13 @@ BEGIN
                OR EXISTS (SELECT FROM aclexplode(p.proacl) a WHERE a.grantee=reader_id)
                OR (has_function_privilege(reader_id,p.oid,'EXECUTE') AND
                    (p.prosecdef OR NOT has_function_privilege(archive_id,p.oid,'EXECUTE')))))
-       OR NOT (SELECT count(*) FILTER (WHERE version='48' AND success)=1
-                  AND bool_and(success) AND max(version::integer)=48
+       OR expected NOT IN (48,49)
+       OR (SELECT count(*) FROM pg_attribute
+           WHERE attrelid='shareroom_pilot.file_assets'::regclass AND NOT attisdropped
+             AND attname IN ('preparation_id','goal_id') AND atttypid='uuid'::regtype)
+           <> (CASE WHEN expected=49 THEN 2 ELSE 0 END)
+       OR NOT (SELECT count(*) FILTER (WHERE version=expected::text AND success)=1
+                  AND bool_and(success) AND max(version::integer)=expected
                FROM shareroom_pilot.flyway_schema_history)
     THEN RAISE EXCEPTION 'unexpected function access or migration history'; END IF;
 

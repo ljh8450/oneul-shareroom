@@ -120,6 +120,35 @@
   margin-block: 1rem;
 }
 
+.team-file-shortcut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-block: .75rem;
+  font-size: .93rem;
+}
+.task-files { min-width: 0; overflow-wrap: anywhere; }
+.task-files .task-files-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  min-height: 44px;
+}
+.task-files-toggle .mobile-icon { width: 1rem; height: 1rem; }
+.task-files-toggle[aria-expanded=true] .mobile-icon:last-child { transform: rotate(90deg); }
+.task-files .task-catalog {
+  margin: 0 0 .6rem;
+  padding: .6rem .8rem;
+  border: 1px solid var(--team-line);
+  border-radius: .8rem;
+  background: var(--team-surface);
+  min-width: 0;
+}
+.task-catalog .team-actions:empty { display: none; }
+.task-catalog .catalog-items { margin-block: .25rem; }
+
 .catalog-version {
   padding-block: .45rem;
   min-width: 0;

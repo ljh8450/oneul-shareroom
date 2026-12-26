@@ -75,10 +75,11 @@ class MeetingBoundaryTest {
             Arrays.fill(bytes,(byte)'x');
             var file=new MockMultipartFile("file","test.txt","text/plain",bytes);
             var scope=AttachmentUpload.Scope.PRIVATE;
+            var target=new AttachmentUpload.Target(null,null,null,null);
             var kind=AttachmentUpload.Kind.ATTACHMENT;
             if (n==0 || n>limit)
-                assertThatThrownBy(() -> UploadInput.read(file,scope,null,kind)).isInstanceOf(ApiFailure.class);
-            else assertThat(UploadInput.read(file,scope,null,kind).bytes().length).isEqualTo(n);
+                assertThatThrownBy(() -> UploadInput.read(file,scope,target,kind)).isInstanceOf(ApiFailure.class);
+            else assertThat(UploadInput.read(file,scope,target,kind).bytes().length).isEqualTo(n);
         }
     }
 }
