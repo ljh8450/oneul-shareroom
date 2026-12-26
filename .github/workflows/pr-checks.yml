@@ -1,6 +1,27 @@
 name: PR checks
 
-on: pull_request
+on:
+  pull_request:
+  # Render waits for checks on the actual main commit, including squash merges.
+  # Limit post-merge runs to inputs consumed by the production Dockerfile.
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - 'frontend/package*.json'
+      - frontend/index.html
+      - frontend/tsconfig.json
+      - frontend/vite.config.ts
+      - frontend/compress-assets.mjs
+      - 'frontend/public/**'
+      - 'frontend/src/**'
+      - backend/gradlew
+      - backend/build.gradle
+      - backend/settings.gradle
+      - 'backend/gradle/wrapper/**'
+      - 'backend/src/main/**'
+      - ops/release/production-migrations.tree
 
 permissions:
   contents: read
@@ -14,6 +35,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify the production schema before automatic deployment
+        if: github.event_name == 'push'
+        run: |
+          actual=$(git rev-parse 'HEAD:backend/src/main/resources/db/migration')
+          expected=$(cat ops/release/production-migrations.tree)
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::Database migrations differ from the verified production schema. See ops/release/README.md."
+            exit 1
+          fi
       - run: python3 -B -m unittest discover -s ops/quota -v
 
   backend:
