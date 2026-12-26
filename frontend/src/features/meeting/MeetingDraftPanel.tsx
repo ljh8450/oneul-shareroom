@@ -2,6 +2,7 @@ import { RichText } from '../RichText';
 import { useCallback, useId, useRef, useState } from 'react';
 import { CatalogMore, CatalogStatus, FileDownload } from './AttachmentPanel';
 import { getTemplateVersion } from './catalogApi';
+import { downloadText, templateFile } from './TemplateWorkText';
 import { MeetingDraftSources } from './MeetingDraftSources';
 import { RequestError } from '../../shared/ui/RequestError';
 import { createDraft, getDraft, getDrafts, rebuildDraft, shareDraft, updateDraft } from './meetingDraftApi';
@@ -69,6 +70,12 @@ export function MeetingDraftPanel({ membershipId, canWrite, ...access }: DraftAc
             <summary>{draft.title} · v{draft.version}</summary>
             <p className="team-meta">{draftLabel(draft)} · {draft.visibility === 'TEAM' ? '팀 공유' : '작성자만'}</p>
             <DraftReadOnly {...access} draft={draft} />
+            <button type="button" className="team-text-button" disabled={!verified}
+              onClick={() => {
+                const sections = draft.blocks.map(block => block.title + '\n' + block.body);
+                downloadText(templateFile(draft.title + ' v' + draft.version, [draft.title, ...sections].join('\n\n'), 'txt'));
+              }}>저장된 제목과 본문 내려받기</button>
+            <p className="team-meta">발표 노트와 출처 목록은 제외해요. 팀에 파일로 공유하려면 팀 파일에 올려 주세요.</p>
           </details>
           {own && <div className="team-actions">
             {canWrite && !editor && <button type="button" className="team-text-button" aria-label={draft.title + ' 초안 편집'}

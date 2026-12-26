@@ -85,7 +85,7 @@ try {
       if (path === link) return reject ? route.fulfill({ status:404, json:{ code:'NOT_FOUND' } })
         : route.fulfill({ status:204 });
       if (path === '/api/files' || path === '/api/files/attached/versions')
-        return route.fulfill({ status:201, json:{ ...here, version:3 } });
+        return route.fulfill({ status:201, json: path === '/api/files' ? here : { ...here, id:'revision', version:3 } });
     }
     unexpected.push(path);
     return route.abort();
@@ -119,6 +119,10 @@ try {
   await button(file.name + ' 새 버전 올리기').click();
   await pick(file);
   assert.equal(await reusePrivate.count(),0);
+  await button('업로드').click();
+  await page.getByText(/원본과 내용이 같아요/).waitFor();
+  assert.equal(writes.length, 2);
+  await pick({ ...file, buffer:Buffer.alloc(file.buffer.length, 66) });
   await button('업로드').click();
   await page.getByText(/팀 파일에 저장했어요/).waitFor();
   assert.equal(writes[2].path, '/api/files/attached/versions');
@@ -196,7 +200,7 @@ try {
   await page.getByText('파일을 첨부했어요.',{exact:true}).waitFor();
   assert.notEqual(privateWrites[4].key,privateWrites[3].key);
   await button(file.name + ' 새 버전 올리기').click();
-  await pick(file);
+  await pick({ ...file, buffer:Buffer.from('수정본') });
   assert.equal(await reusePrivate.count(),0);
   await button('업로드').click();
   await page.getByText(/v3을 저장했어요/).waitFor();

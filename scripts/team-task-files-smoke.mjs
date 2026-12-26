@@ -45,6 +45,7 @@ try {
     await page.clock.setFixedTime(new Date(today + 'T09:00:00+09:00'));
     await page.context().addCookies([{ name: 'sr_analytics_v1', value: 'no', url: origin }]);
     const files = [], reads = [], writes = [], errors = [], saved = new Map();
+    let teamCatalogs = 0, teamTemplates = 0, roomTemplates = 0;
     let meeting = null, form, loseResponse = true, reassign = false;
     page.on('pageerror', e => errors.push(e.message));
     await page.routeWebSocket('**/*', socket => socket.close());
@@ -86,7 +87,12 @@ try {
         const items = rows.slice(start, start + 2).map(row => ({ ...row, canRevise: canUpload }));
         return json({ items, nextCursor: rows.length > start + 2 ? items.at(-1).id : null, canUpload });
       }
-      if (path === '/api' + teamPath + '/file-versions') return json(catalog(files));
+      if (path === '/api' + teamPath + '/file-versions') {
+        teamCatalogs++;
+        return json(catalog(files));
+      }
+      if (path === '/api' + teamPath + '/templates') teamTemplates++;
+      if (path === '/api' + roomPath + '/template-versions') roomTemplates++;
       if (path.startsWith('/api/files/') && path.endsWith('/content')) {
         return route.fulfill({ contentType: 'text/plain', body: 'fixture' });
       }
@@ -206,9 +212,19 @@ try {
 
     await page.goto(origin + teamPath);
     await page.getByText('열린 회차가 없어요.', { exact: true }).waitFor();
+    const teamEntry = { teamCatalogs, teamTemplates };
+    if (mobile) assert.deepEqual(teamEntry, { teamCatalogs: 0, teamTemplates: 0 });
     await choose('자료');
     await button(page, '팀 파일로 이동').click();
     await page.locator('.mobile-views[data-current="팀 파일"]').waitFor();
+    await library.getByText('팀에 올린 파일이 없어요.', { exact: true }).waitFor();
+    assert.equal(teamCatalogs, 1);
+    if (mobile) assert.equal(teamTemplates, 0);
+    await choose('양식');
+    await page.getByText('등록된 팀 양식이 없어요.', { exact: true }).waitFor();
+    await choose('팀 파일');
+    assert.equal(teamTemplates, 1);
+    assert.equal(teamCatalogs, 1);
     const first = await upload(library, '모임 안내.txt', teamScope, { retry: true });
     await library.getByText('팀 공용', { exact: true }).waitFor();
     await shot('team-files', library);
@@ -307,7 +323,8 @@ try {
     assert.equal(await button(prep(0), '파일 첨부').count(), 0);
     assert.equal(await prep(0).getByRole('button', { name: /새 버전 올리기/ }).count(), 0);
     assert.deepEqual(errors, []);
-    const summary = { width, writes: writes.length, saved: saved.size, taskQueries: reads.filter(r => r.preparationId || r.goalId).length };
+    if (mobile) assert.equal(roomTemplates, 0);
+    const summary = { width, teamEntry, roomTemplates, writes: writes.length, saved: saved.size, taskQueries: reads.filter(r => r.preparationId || r.goalId).length };
     results.push(summary);
     console.log('PASS', summary);
     await page.close();

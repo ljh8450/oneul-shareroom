@@ -1,4 +1,21 @@
-import { type CSSProperties, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
+
+// Do not fetch a hidden phone catalog until it is needed. Once opened, keep its
+// editor and selection alive on tab changes and when returning to a narrow layout.
+export function OnFirstView({ selected, children }: { selected: boolean; children: ReactNode }) {
+  const [opened, setOpened] = useState(() => selected || !matchMedia('(max-width: 640px)').matches);
+  useEffect(() => {
+    if (opened) return;
+    const phone = matchMedia('(max-width: 640px)');
+    const update = () => {
+      if (selected || !phone.matches) setOpened(true);
+    };
+    update();
+    phone.addEventListener('change', update);
+    return () => phone.removeEventListener('change', update);
+  }, [opened, selected]);
+  return selected || opened ? children : null;
+}
 
 // The same choices switch panels on phones and jump within the full desktop layout.
 function jumpToSection(bar: HTMLElement, id: string) {

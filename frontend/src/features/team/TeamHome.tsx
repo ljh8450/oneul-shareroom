@@ -3,7 +3,7 @@ import { QRCodeCanvas } from 'qrcode.react';
 import { TeamBoard } from './TeamBoard';
 import { FriendPicker } from './FriendInvites';
 import { ChatButton, ChatDock, Room } from '../chat/Chat';
-import { useMobileViews } from '../../shared/ui/useMobileViews';
+import { OnFirstView, useMobileViews } from '../../shared/ui/useMobileViews';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { changePosition, changeTeamName, getTeam, inviteFriend, issueInvite, revokeInvite, revokeMember, transferTeamLeader } from './teamApi';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
@@ -312,12 +312,16 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
           verified={teamVisible && !checking} checkSession={checkSession} />}
       </div>
       <div className="view-panel" {...views.panel('양식')}>
-        <TeamTemplateLibrary key={'templates-' + team.role} teamId={teamId} leader={team.role === 'LEADER'}
-          accountId={accountId} verified={teamVisible && !checking} checkSession={checkSession} />
+        <OnFirstView key={teamId + team.role} selected={views.current === '양식'}>
+          <TeamTemplateLibrary teamId={teamId} leader={team.role === 'LEADER'}
+            accountId={accountId} verified={teamVisible && !checking} checkSession={checkSession} />
+        </OnFirstView>
       </div>
       <div className="view-panel" {...views.panel('팀 파일')}>
-        <AttachmentPanel key={'files-' + team.role} context={{ kind: 'team', teamId }} accountId={accountId}
-          verified={teamVisible && !checking} checkSession={checkSession} />
+        <OnFirstView key={teamId + team.role} selected={views.current === '팀 파일'}>
+          <AttachmentPanel context={{ kind: 'team', teamId }} accountId={accountId}
+            verified={teamVisible && !checking} checkSession={checkSession} />
+        </OnFirstView>
       </div>
       <div className="team-detail-grid" {...views.panel('멤버', '초대')}>
         <section className="team-card" {...views.panel('멤버')} aria-labelledby="team-members">

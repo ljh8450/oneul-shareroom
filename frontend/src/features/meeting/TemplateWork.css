@@ -1,0 +1,27 @@
+.team-dialog.template-work {
+  width: min(100% - 1.25rem, 39rem);
+  max-height: 93dvh;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+.template-work-heading, .template-work-share {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+
+.team-main .template-work :is(h2, p) { margin-block: .25rem; }
+.template-work .meeting-fields { gap: .7rem; margin-block: .75rem; }
+.template-work .meeting-fields textarea { line-height: 1.55; min-height: 7rem; height: clamp(7rem, 24dvh, 18rem); }
+.template-work-name { display: grid; grid-template-columns: minmax(0, 1fr) 5.75rem; gap: .5rem; }
+.template-work .team-actions { margin-top: .5rem; }
+.template-work-share { border-top: 1px solid var(--team-line); margin-top: .75rem; padding-top: .75rem; }
+.template-work-share .team-primary { flex: 1 0 auto; }
+
+@media (max-width: 30rem) {
+  .team-dialog.template-work { padding: .8rem; }
+  .template-work .team-actions > button { padding-inline: .5rem; flex: 1 0 auto; }
+}
