@@ -294,7 +294,7 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, ch
     </>}
     {editFile && editFile.location === location && <editFile.Editor key={editFile.source.id} source={editFile.source}
       target={uploadTarget(context, editFile.source)} accountId={accountId}
-      verified={enabled && current(editFile.source)} checkSession={checkSession}
+      verified={enabled && current(editFile.source)} checking={catalog.checking} checkSession={checkSession}
       prepare={(file, key) => uploadIntent(accountId, uploadTarget(context, editFile.source), editFile.source.kind, editFile.source, file, key)}
       onSaved={savedVersion} onStale={catalog.reload} close={() => setEditFile(null)} />}
     {editing && <UploadEditor key={location}

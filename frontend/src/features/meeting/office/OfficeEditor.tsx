@@ -89,7 +89,8 @@ export default function OfficeEditor({ initial, preview, ...props }: EditorProps
     {({ locked, change }) => doc && current && <>
       <div className="office-tools">
         <p className="team-meta">{format} · v{source.version} · {Math.ceil(source.size / 1024).toLocaleString('ko-KR')} KiB</p>
-        {!locked && candidates.length > 0 && <DocumentEditButton accountId={props.accountId} target={() => ({
+        {(!locked || props.checking) && candidates.length > 0 && <DocumentEditButton
+          accountId={props.accountId} checking={props.checking} target={() => ({
           fields: candidates,
           apply(selected, value) {
             const field = visible.find(f => f.id === selected.id);
