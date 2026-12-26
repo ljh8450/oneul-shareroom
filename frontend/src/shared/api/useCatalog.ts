@@ -50,7 +50,7 @@ export function useCatalog<T>(read: (cursor: string | null, signal: AbortSignal)
     void more.run(async signal => {
       const page = await read(cursor, signal);
       if (!signal.aborted) query.update(previous => previous.nextCursor === cursor
-        ? { items: [...previous.items, ...page.items], nextCursor: page.nextCursor }
+        ? { ...page, items: [...previous.items, ...page.items] }
         : previous);
     });
   }

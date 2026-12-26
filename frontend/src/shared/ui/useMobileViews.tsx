@@ -37,6 +37,25 @@ export function useMobileViews(initial: string, route = location.hash) {
     return { 'data-view-anchor': ids.length === 1 ? ids[0] : undefined, 'data-mobile-hidden': !ids.includes(current) || undefined };
   }
 
+  function goTo(id: string, shortcuts = true) {
+    select(id);
+    requestAnimationFrame(() => {
+      if (shortcuts && bar.current && matchMedia('(min-width: 641px)').matches) {
+        jumpToSection(bar.current, id);
+        return;
+      }
+      // The sticky bar's own rectangle no longer tells us where the panel begins.
+      if (shortcuts && origin.current && matchMedia('(max-width: 640px)').matches) {
+        window.scrollBy({ top: origin.current.getBoundingClientRect().top });
+        return;
+      }
+      const top = bar.current?.getBoundingClientRect().top;
+      if (top != null && (top <= 1 || top > innerHeight * .32)) {
+        bar.current?.scrollIntoView({ block: 'start' });
+      }
+    });
+  }
+
   function navigation(label: string, options: (string | [string, string[]])[], {
     onChange, shortcuts = false,
   }: { onChange?: () => void; shortcuts?: boolean } = {}) {
@@ -45,22 +64,7 @@ export function useMobileViews(initial: string, route = location.hash) {
     const group = groups.find(entry => entry.items.includes(current));
     function change(id: string) {
       onChange?.();
-      select(id);
-      requestAnimationFrame(() => {
-        if (shortcuts && bar.current && matchMedia('(min-width: 641px)').matches) {
-          jumpToSection(bar.current, id);
-          return;
-        }
-        // The sticky bar's own rectangle no longer tells us where the panel begins.
-        if (shortcuts && origin.current && matchMedia('(max-width: 640px)').matches) {
-          window.scrollBy({ top: origin.current.getBoundingClientRect().top });
-          return;
-        }
-        const top = bar.current?.getBoundingClientRect().top;
-        if (top != null && (top <= 1 || top > innerHeight * .32)) {
-          bar.current?.scrollIntoView({ block: 'start' });
-        }
-      });
+      goTo(id, shortcuts);
     }
     return <>{shortcuts && <span ref={origin} className="view-origin" aria-hidden="true" />}
     <div className="mobile-views" data-shortcuts={shortcuts || undefined} data-current={current} ref={bar} role="group" aria-label={label}>
@@ -80,5 +84,5 @@ export function useMobileViews(initial: string, route = location.hash) {
     </div></>;
   }
 
-  return { current, select, panel, navigation };
+  return { current, select, goTo, panel, navigation };
 }

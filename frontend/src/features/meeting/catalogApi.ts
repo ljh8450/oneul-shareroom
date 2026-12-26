@@ -10,9 +10,14 @@ export type TeamTemplate = {
 export type TemplateVersion = { id: string; number: number; title: string; body: string; createdAt: string };
 export type TemplateSelection = { templateId: string; kind: TemplateKind; version: TemplateVersion };
 export type FileKind = 'ATTACHMENT' | 'CAPTURE';
+export type TaskTarget = { meetingId: string; preparationId: string } | { teamId: string; goalId: string };
+export type FileTarget = { scope: 'PRIVATE' }
+  | { scope: 'TEAM'; teamId: string; goalId?: string }
+  | { scope: 'MEETING'; meetingId: string; preparationId?: string };
 export type FileAsset = {
   id: string; rootFileId: string; version: number; name: string; contentType: string; size: number;
-  scope: 'PRIVATE' | 'MEETING'; meetingId: string | null; kind: FileKind; sourceFileId: string | null;
+  scope: FileTarget['scope']; meetingId: string | null; kind: FileKind; sourceFileId: string | null;
+  preparationId?: string | null; goalId?: string | null; taskTitle?: string | null; canRevise?: boolean;
   createdAt: string; canManage: boolean; latest: boolean;
 };
 export type HistoryKind = 'MEETING' | 'MATERIAL' | 'DECISION' | 'TEMPLATE';
@@ -65,6 +70,11 @@ export function searchHistory(teamId: string, title: string, kind: HistoryKind |
 
 export const getAttachments = (meetingId: string | null, cursor: string | null, signal: AbortSignal, expectedAccount?: string) =>
   page<FileAsset>('/api/files', cursor, signal, new URLSearchParams(meetingId ? { meetingId } : undefined), expectedAccount);
+export function getTaskFiles(target: TaskTarget, cursor: string | null, signal: AbortSignal, expectedAccount: string) {
+  const params = new URLSearchParams(target);
+  if (cursor) params.set('cursor', cursor);
+  return readTeamJson<CatalogPage<FileAsset> & { canUpload: boolean }>('/api/files?' + params, signal, expectedAccount);
+}
 export const getLatestTeamFiles = (teamId: string, cursor: string | null, signal: AbortSignal) =>
   page<FileAsset>(teamApiPath(teamId) + '/file-versions', cursor, signal);
 const filePath = (id: string) => '/api/files/' + encodeURIComponent(id);
@@ -74,15 +84,14 @@ export const revokeFile = (id: string, actor: string, signal: AbortSignal) =>
 export const selectFile = (teamId: string, meetingId: string, id: string, actor: string, signal: AbortSignal) =>
   write(meetingCatalog(teamId, meetingId) + '/files/' + encodeURIComponent(id), actor, signal, { method: 'PUT' });
 
-export async function uploadFile(file: File, meetingId: string | null, kind: FileKind, sourceId: string | null,
+export async function uploadFile(file: File, target: FileTarget, kind: FileKind, sourceId: string | null,
     actor: string, key: string, signal: AbortSignal, reusePrivate = false) {
   const body = new FormData();
   body.set('file', file);
-  body.set('scope', meetingId ? 'MEETING' : 'PRIVATE');
-  if (meetingId) body.set('meetingId', meetingId);
+  for (const [key, value] of Object.entries(target)) body.set(key, value);
   body.set('kind', kind);
   const path = sourceId ? filePath(sourceId) + '/versions'
-    : reusePrivate && !meetingId ? '/api/files?reusePrivate=true' : '/api/files';
+    : reusePrivate && target.scope === 'PRIVATE' ? '/api/files?reusePrivate=true' : '/api/files';
   const response = await write(path, actor, signal, { method: 'POST', body, headers: { 'Idempotency-Key': key } });
   return { file: await response.json() as FileAsset, created: response.status === 201 };
 }

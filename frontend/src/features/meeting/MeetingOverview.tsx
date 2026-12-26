@@ -6,6 +6,7 @@ import { SeoulDate } from '../../shared/ui/SeoulDate';
 import { RequestError } from '../../shared/ui/RequestError';
 import { emptyMeeting, MeetingBadge, MeetingFields, meetingWrite, PreparationList } from './MeetingFields';
 import { MaterialsPanel } from './MeetingMaterials';
+import { TaskFiles } from './AttachmentPanel';
 import { meetingPath, navigateTo } from '../../teamEntry';
 import { useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 
@@ -63,7 +64,10 @@ export function MeetingOverview({ views, data, accountId, active, checkSession, 
             <a className="team-primary" href={meetingPath(teamId, current.meeting.id)}>회차 상세</a>
           </div>
           <div className="meeting-hero-preparations"><h3>이번 회차 준비</h3>
-            <PreparationList items={current.preparations} members={data.members} accountId={accountId} />
+            <PreparationList items={current.preparations} members={data.members} accountId={accountId}
+              renderAction={item => <TaskFiles key={item.version} title={item.title} teamId={teamId}
+                target={{ meetingId: current.meeting.id, preparationId: item.id }} accountId={accountId}
+                verified={active && !checking} checkSession={checkSession} />} />
           </div>
         </> : <>
           <p>열린 회차가 없어요.</p>
@@ -116,6 +120,7 @@ export function MeetingOverview({ views, data, accountId, active, checkSession, 
     </div>
     <div className="view-panel" {...views.panel('자료')}>
       <MaterialsPanel title="팀 자료" teamId={teamId} accountId={accountId} items={catalog}
+        openFiles={() => views.goTo('팀 파일')}
         canConfirm={active && !checking} checkSession={checkSession}
         revoke={leader ? async (id, signal) => {
           try {
