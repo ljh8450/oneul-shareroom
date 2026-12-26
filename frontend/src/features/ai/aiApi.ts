@@ -10,6 +10,7 @@ type Proposal={id:string;evidence?:string;action:string;resource:string;expected
 type App={id:string;undoneAt:string|null;appliedChangeIds:string[]};
 export type Entry = {id:string;kind:Kind;status:string;createdAt?:string};
 export type Job = Entry & {input: {sources?:{id:string;name?:string;title?:string;body?:string;url?:string}[];text?:string;audio?:string;photo?:string;image?:string;ink?:string;deleted?:boolean;
+  fieldAssist?:string;editKind?:'text'|'number';editInstruction?:string;
   feedbackIds?:string[];assetIds?:string[];sourceMaterialIds?:string[];area?:{x:number;y:number;width:number;height:number}} | null;
   result:{proposals:Proposal[];fieldSuggestion?:string;transcriptText?:string;clusters:{label:string;feedbackIds:string[]}[]}|null;errorCode?:string;applications:App[]};
 export type Consent = {ready:boolean;allowed:boolean;epoch:string;policyVersion:string};

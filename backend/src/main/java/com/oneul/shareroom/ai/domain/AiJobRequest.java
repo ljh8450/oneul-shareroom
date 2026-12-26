@@ -8,6 +8,7 @@ import tools.jackson.databind.JsonNode;
 
 import static com.oneul.shareroom.ai.domain.AiValues.*;
 import static com.oneul.shareroom.api.ApiFailure.Reason.*;
+import static com.oneul.shareroom.api.ApiRequest.requireObjectSize;
 
 public record AiJobRequest(Kind kind, UUID teamId, UUID meetingId, JsonNode body) {
     @Override
@@ -31,6 +32,20 @@ public record AiJobRequest(Kind kind, UUID teamId, UUID meetingId, JsonNode body
         boolean team = teamId != null;
         if (!input.path("externalConsent").isBoolean()
                 || !input.path("externalConsent").asBoolean()) throw new ApiFailure(FORBIDDEN);
+        if ("document".equals(input.path("fieldAssist").asString("").strip())) {
+            // Only the selected excerpt may leave the browser. No attached files,
+            // reference IDs, team context, planner targets or other metadata.
+            requireObjectSize(input, 6);
+            if (kind != Kind.PERSONAL_PLAN || team || meetingId != null
+                    || !kind.name().equals(input.path("kind").asString(""))
+                    || !"document".equals(input.path("fieldAssist").asString(""))
+                    || !List.of("text", "number").contains(input.path("editKind").asString("")))
+                throw new ApiFailure(VALIDATION_FAILED);
+            required(input, "text", 1500);
+            required(input, "editInstruction", 300);
+            return;
+        }
+        if (input.has("editKind") || input.has("editInstruction")) throw new ApiFailure(VALIDATION_FAILED);
         if (kind != Kind.INK_OR_SKETCH
                 && team
                         != (kind.name().startsWith("TEAM_")

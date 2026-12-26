@@ -10,11 +10,12 @@ export function useMaterialDialog(dirty: boolean) {
     const viewport = window.visualViewport;
     let pending = 0;
     function followInput() {
-      if (!viewport || !element?.classList.contains('office-editor') || pending) return;
+      if (!viewport || !element?.matches('.office-editor, .document-edit') || pending) return;
       pending = requestAnimationFrame(() => {
         pending = 0;
         const field = document.activeElement;
-        if (field instanceof HTMLElement && viewport.scale === 1 && viewport.height < window.innerHeight - 60) {
+        if (field instanceof HTMLElement && field.closest('dialog') === element &&
+            viewport.scale === 1 && viewport.height < window.innerHeight - 60) {
           revealOfficeField(element, field);
         }
       });

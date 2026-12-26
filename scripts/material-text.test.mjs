@@ -3,6 +3,48 @@ import test from 'node:test';
 import { fileRevision, fileTextProblem, parseFileText, textLimit } from '../frontend/src/features/meeting/fileText.ts';
 import { templateFile } from '../frontend/src/features/meeting/TemplateWorkText.ts';
 import { revealOfficeField } from '../frontend/src/features/meeting/revealOfficeField.ts';
+import { documentRequest, editableExcerpt, suggestionError } from '../frontend/src/features/meeting/editExcerpt.ts';
+
+test('AI edit transfers only one selected value and the explicit instruction after consent', () => {
+  const field = { id: 'local-only', label: 'B3', value: '  금요일 회의 ', name: 'private.xlsx', kind: 'text' };
+  assert.equal(documentRequest(field, '다듬기', false), undefined);
+  assert.equal(documentRequest(field, '  ', true), undefined);
+  assert.deepEqual(documentRequest(field, '  다듬기 ', true), {
+    kind:'PERSONAL_PLAN', fieldAssist:'document', externalConsent:true, editKind:'text',
+    text:'  금요일 회의 ', editInstruction:'다듬기',
+  });
+  for (const extra of [{readOnly:true}, {kind:'formula'}, {value:'  '}, {value:'\t'}]) {
+    const source = {...field, ...extra};
+    assert.ok(!editableExcerpt(source));
+    assert.ok(!documentRequest(source,'다듬기',true));
+    assert.ok(suggestionError(source,'수정본'));
+  }
+});
+
+test('AI excerpt, instruction and result limits count Unicode points without clipping a sentence', () => {
+  const field = { value:'가'.repeat(1499)+'😀' };
+  const instruction = '나'.repeat(299)+'🙂';
+  const result = '한'.repeat(1999)+'😀';
+  assert.ok(documentRequest(field,instruction,true));
+  assert.equal(suggestionError(field,result),'');
+  assert.equal(documentRequest({...field,value:field.value+'가'},instruction,true), undefined);
+  assert.equal(documentRequest(field,instruction+'나',true), undefined);
+  assert.equal(documentRequest(field,'\ud800',true), undefined);
+  for (const text of [result+'가', field.value, '', 'a\nb', 'a\tb', 'a\0b', '\ud800']) {
+    assert.ok(suggestionError(field, text));
+  }
+  assert.equal(suggestionError({...field,multiline:true},'a\nb'),'');
+  assert.ok(suggestionError({...field,maxLength:2}, '세글자'));
+});
+
+test('AI cannot turn a number into a formula, a rounded amount or an invalid spreadsheet value', () => {
+  const cell = { value:'12000', kind:'number' };
+  assert.equal(documentRequest(cell, '10% 늘려 줘', true).editKind, 'number');
+  for (const text of ['=B3', '12,000원', '2e8', '1'.repeat(16), '9'.repeat(309), '0.'+'0'.repeat(400)+'1', '1+1']) {
+    assert.ok(suggestionError(cell,text));
+  }
+  for (const text of ['13200','-0.1','0','123456789012345']) assert.equal(suggestionError(cell,text),'');
+});
 
 test('phone keyboard keeps the edited field inside both the scrolled list and the dialog', () => {
   // Android Chrome at 360px: the keyboard leaves 272px, then the app reserves
