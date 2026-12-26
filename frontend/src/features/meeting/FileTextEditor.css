@@ -1,0 +1,47 @@
+.team-dialog.file-text-editor {
+  width: min(46rem, 100% - 1.5rem);
+  top: var(--editor-offset, 0px);
+  bottom: calc(100dvh - var(--editor-viewport, 100dvh) - var(--editor-offset, 0px));
+  max-height: calc(var(--editor-viewport, 100dvh) - 2rem);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.file-text-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  margin-block: .4rem;
+  font-weight: 700;
+}
+.file-text-label .field-assist-trigger { position: static; width: auto; padding-inline: .6rem; box-shadow: none; }
+
+.file-text-editor > textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  height: clamp(8rem, calc(var(--editor-viewport, 100dvh) * .4), 30rem);
+  resize: vertical;
+  padding: .8rem;
+  border: 1px solid #95a99f;
+  border-radius: .65rem;
+  font: 1rem/1.6 ui-monospace, monospace;
+  tab-size: 4;
+  background: var(--team-surface);
+  color: var(--team-ink);
+}
+
+.file-text-editor > textarea:focus {
+  outline: 2px solid var(--team-primary);
+  outline-offset: 2px;
+}
+
+.file-text-editor > textarea[aria-invalid=true] { border-color: #963c33; }
+.file-text-editor > textarea + p { margin-top: .65rem; }
+.file-text-editor > .team-actions > button { min-height: 44px; }
+
+@media (max-width: 480px) {
+  .file-text-editor > .team-actions > .team-primary { flex: 1 0 100%; }
+  .file-text-editor > .team-actions > .team-secondary { flex: 1 0 auto; }
+}

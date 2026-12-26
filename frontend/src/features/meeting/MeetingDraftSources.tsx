@@ -79,6 +79,7 @@ export function MeetingDraftSources({ teamId, meetingId, linkedMaterials, select
         <option value="">양식 선택 안 함</option>
         {templateOptions.map(item => <option key={item.id} value={item.id}>{item.title} · v{item.version}</option>)}
       </select>
+      <p className="team-meta">여기서는 양식을 출처로 연결해요. 원문에 바로 작성하려면 양식 탭의 ‘이 양식으로 작성’을 선택하세요.</p>
       <div className="meeting-inline-actions">
         {linked.data?.nextCursor && <button type="button" className="team-text-button" onClick={linked.loadMore}>회차 양식 더 보기</button>}
         {templates.data?.nextCursor && <button type="button" className="team-text-button" onClick={templates.loadMore}>팀 양식 더 보기</button>}

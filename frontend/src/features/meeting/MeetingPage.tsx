@@ -1,8 +1,8 @@
-import { useMobileViews } from '../../shared/ui/useMobileViews';
+import { OnFirstView, useMobileViews } from '../../shared/ui/useMobileViews';
 import { ChatButton } from '../chat/Chat';
 import { Welcome } from '../account/RoleHelp';
 import { AiPanel } from '../ai/AiPanel';
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ConsentStream } from './live/consentStream';
 import type { DeviceKind } from '../push/devicePush';
 import { meetingStatus, cancelMeeting, getMaterials, getMeeting, hasErrorStatus, isOpenMeeting, isUncertainWrite, revokeMaterial, updateSchedule } from './meetingApi';
@@ -22,7 +22,6 @@ import { MeetingMinutes } from './MeetingMinutes';
 import { AttachmentPanel, TaskFiles } from './AttachmentPanel';
 import { useFileEntry } from './useFileEntry';
 import { MeetingTemplates } from './TeamTemplates';
-import { MeetingDraftPanel } from './MeetingDraftPanel';
 import { LiveMeeting } from './live/LiveMeeting';
 import { getTeam } from '../team/teamApi';
 import type { TeamDetail } from '../team/teamApi';
@@ -33,6 +32,8 @@ import { getShares, revokeTaskShare } from '../today/taskShareApi';
 import type { SharedTask } from '../today/taskShareApi';
 import { SharedTaskList } from '../today/SharedTaskList';
 import { NoticeComposer } from '../notice/NoticeComposer';
+
+const MeetingDraftPanel = lazy(() => import('./MeetingDraftPanel').then(module => ({ default: module.MeetingDraftPanel })));
 
 function NextMeeting({ teamId, id, checkSession }: {
   teamId: string; id: string; checkSession: () => void;
@@ -355,9 +356,11 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
         }} onApplied={()=>setCoordinationRevision(v=>v+1)}/>}
     </div>
     <div ref={draftPanel} className="view-panel" {...views.panel('초안')}>
-      {myMembership && <MeetingDraftPanel key={coordinationRevision} teamId={teamId} meetingId={id} accountId={accountId}
-        membershipId={myMembership.membershipId} verified={verified} checkSession={checkSession}
-        canWrite={meeting.status !== 'CANCELED'} linkedMaterials={materials} />}
+      {myMembership && <Suspense fallback={<p role="status">회의 준비 문서를 여는 중…</p>}>
+        <MeetingDraftPanel key={coordinationRevision} teamId={teamId} meetingId={id} accountId={accountId}
+          membershipId={myMembership.membershipId} verified={verified} checkSession={checkSession}
+          canWrite={meeting.status !== 'CANCELED'} linkedMaterials={materials} />
+      </Suspense>}
     </div>
     <div className="view-panel" {...views.panel('실시간', '피드백')}>
       {myMembership && <LiveMeeting consentStream={consentStream} chatOpen={chatOpen && visible} setChatOpen={setChatOpen} openFiles={() => {
@@ -398,8 +401,10 @@ function MeetingRecord({ data, accountId, device, visible, verified, checkSessio
         }} />
     </div>
     <div className="view-panel" {...views.panel('양식')}>
-      <MeetingTemplates teamId={teamId} meetingId={id} accountId={accountId} verified={verified} checkSession={checkSession}
-        canSelect={leader && meeting.status !== 'CANCELED'} />
+      <OnFirstView key={id} selected={views.current === '양식'}>
+        <MeetingTemplates teamId={teamId} meetingId={id} accountId={accountId} verified={verified} checkSession={checkSession}
+          canSelect={leader && meeting.status !== 'CANCELED'} canUpload={canAddMaterial} />
+      </OnFirstView>
     </div>
       <div id="room-files" className="view-panel" {...views.panel('첨부')}>
         {myMembership && <button type="button" className="team-text-button"
