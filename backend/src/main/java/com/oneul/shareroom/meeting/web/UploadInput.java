@@ -66,6 +66,8 @@ public final class UploadInput {
             case "csv" -> text(bytes) ? "text/csv" : null;
             case "json" -> json(bytes) ? "application/json" : null;
             case "webp" -> webp(bytes) ? "image/webp" : null;
+            case "docx", "xlsx", "pptx", "hwpx", "hwp", "doc", "xls", "ppt" ->
+                    chat ? null : OfficeDocument.identify(lower.substring(lower.lastIndexOf('.') + 1), bytes);
             case "mp4", "m4v" -> chat && mediaBox(bytes, "isom", "iso2", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "M4V ") ? "video/mp4" : null;
             case "mov" -> chat && mediaBox(bytes, "qt  ") ? "video/quicktime" : null;
             case "m4a" -> chat && mediaBox(bytes, "M4A ", "isom", "mp42") ? "audio/mp4" : null;

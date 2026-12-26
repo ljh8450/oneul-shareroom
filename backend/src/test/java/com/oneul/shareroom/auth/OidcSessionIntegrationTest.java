@@ -7101,6 +7101,67 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void officeUploadTagsMatchImmutableBytesButNeverGrantReadAccess() throws Exception {
+        var member = signIn("office-author", "문서 작성자");
+        var outside = signIn("office-outsider", "다른 계정");
+        String csrf = csrfToken(member);
+        String key = UUID.randomUUID().toString();
+        String files = "/api/files";
+        byte[] first = hangulPackage("첫 번째");
+        byte[] second = hangulPackage("두 번째");
+        var rejected = member.upload(files, key, csrf, "fake.docx", first, null, "ATTACHMENT");
+        assertError(rejected, 400, "FILE_TYPE_UNSUPPORTED");
+        assertThat(rejected.headers().firstValue("X-File-ETag")).isEmpty();
+        var saved = member.upload(files, key, csrf, "report.hwpx", first, null, "ATTACHMENT");
+        assertThat(saved.statusCode()).isEqualTo(201);
+        assertPrivateNoStore(saved);
+        var version = json.readTree(saved.body());
+        var original = files + "/" + version.get("id").asString();
+        var tag = saved.headers().firstValue("X-File-ETag").orElseThrow();
+        var replay = member.upload(files, key, csrf, "report.hwpx", first, null, "ATTACHMENT");
+        assertThat(replay.statusCode()).isEqualTo(200);
+        assertThat(replay.headers().firstValue("X-File-ETag")).contains(tag);
+        var conflict = member.upload(files, key, csrf, "report.hwpx", second, null, "ATTACHMENT");
+        assertError(conflict, 409, "IDEMPOTENCY_KEY_REUSED");
+        assertThat(conflict.headers().firstValue("X-File-ETag")).isEmpty();
+        var downloaded = member.client.send(HttpRequest.newBuilder(app(original + "/content")).build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(downloaded.body()).isEqualTo(first);
+        assertThat(downloaded.headers().firstValue("ETag")).contains(tag);
+        assertThat(member.conditional(original + "/content", tag).statusCode()).isEqualTo(304);
+        assertError(outside.conditional(original + "/content", tag), 404, "NOT_FOUND");
+        String updateKey = UUID.randomUUID().toString();
+        var updated = member.upload(original + "/versions", updateKey, csrf, "report.hwpx", second, null, "ATTACHMENT");
+        assertThat(updated.statusCode()).isEqualTo(201);
+        var nextTag = updated.headers().firstValue("X-File-ETag").orElseThrow();
+        assertThat(nextTag).isNotEqualTo(tag);
+        var current = files + "/" + json.readTree(updated.body()).get("id").asString();
+        var different = member.client.send(HttpRequest.newBuilder(app(current + "/content"))
+                .header("If-None-Match", tag).build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(different.statusCode()).isEqualTo(200);
+        assertThat(different.body()).isEqualTo(second);
+        assertThat(different.headers().firstValue("ETag")).contains(nextTag);
+        assertThat(member.conditional(current + "/content", nextTag).statusCode()).isEqualTo(304);
+        assertThat(member.write(current, "DELETE", csrf, null).statusCode()).isEqualTo(204);
+        assertError(member.conditional(current + "/content", nextTag), 404, "NOT_FOUND");
+        assertError(member.conditional(original + "/content", tag), 404, "NOT_FOUND");
+    }
+
+    private static byte[] hangulPackage(String text) throws IOException {
+        var bytes = new java.io.ByteArrayOutputStream();
+        try (var zip = new java.util.zip.ZipOutputStream(bytes)) {
+            var parts = Map.of("mimetype", "application/hwp+zip", "Contents/content.hpf", "<package/>",
+                    "Contents/section0.xml", "<sec><p>" + text + "</p></sec>");
+            for (var part : parts.entrySet()) {
+                zip.putNextEntry(new java.util.zip.ZipEntry(part.getKey()));
+                zip.write(part.getValue().getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    @Test
     void validatesFileUploadsAndProtectsOriginalVersionsAndDownloads() throws Exception {
         var leader = signIn("asset-leader", "자료 팀장");
         var member = signIn("asset-member", "자료 멤버");
@@ -7134,6 +7195,7 @@ class OidcSessionIntegrationTest {
 
         var saved = member.upload(files, key, memberCsrf, "notes.txt", first, meetingId, "ATTACHMENT");
         assertThat(saved.statusCode()).isEqualTo(201);
+        assertThat(saved.headers().firstValue("X-File-ETag")).isEmpty();
         var original = json.readTree(saved.body());
         String originalId = original.get("id").asString();
         String originalPath = files + "/" + originalId;

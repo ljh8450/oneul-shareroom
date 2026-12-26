@@ -1,9 +1,11 @@
 package com.oneul.shareroom.meeting.web;
 
 import java.util.Map;
+import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.FileBodyCache;
+import com.oneul.shareroom.api.FileDelivery;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.meeting.application.FileAssets;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload;
@@ -28,6 +30,7 @@ import static com.oneul.shareroom.api.ApiRequest.accountId;
 import static com.oneul.shareroom.api.ApiRequest.enumValue;
 import static com.oneul.shareroom.api.ApiRequest.optionalUuid;
 import static com.oneul.shareroom.api.ApiRequest.parseUuid;
+import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 import static com.oneul.shareroom.meeting.web.TeamCatalogController.noContent;
 import static com.oneul.shareroom.meeting.web.TeamCatalogController.privateResponse;
 
@@ -59,14 +62,16 @@ class AttachmentController {
             @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file, @RequestParam String scope,
             @RequestParam Map<String, String> params, @RequestParam String kind,
             @RequestParam(defaultValue = "false") boolean reusePrivate) {
-        return saved(files.upload(accountId(user), parseUuid(key), input(file, scope, params, kind), reusePrivate));
+        var actor = accountId(user);
+        return saved(actor, files.upload(actor, parseUuid(key), input(file, scope, params, kind), reusePrivate));
     }
 
     @PostMapping(path = "/{fileId}/versions", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     ResponseEntity<AttachmentUpload.Info> replace(@AuthenticationPrincipal AccountOidcUser user, @PathVariable String fileId,
             @RequestHeader("Idempotency-Key") String key, @RequestParam MultipartFile file, @RequestParam String scope,
             @RequestParam Map<String, String> params, @RequestParam String kind) {
-        return saved(files.replace(accountId(user), parseUuid(fileId), parseUuid(key), input(file, scope, params, kind)));
+        var actor = accountId(user);
+        return saved(actor, files.replace(actor, parseUuid(fileId), parseUuid(key), input(file, scope, params, kind)));
     }
 
     @GetMapping("/{fileId}/content")
@@ -85,8 +90,14 @@ class AttachmentController {
         return noContent();
     }
 
-    private static ResponseEntity<AttachmentUpload.Info> saved(FileAssets.Written result) {
-        return privateResponse(result.created() ? HttpStatus.CREATED : HttpStatus.OK, result.value());
+    private static ResponseEntity<AttachmentUpload.Info> saved(UUID actor, FileAssets.Written result) {
+        var file = result.value();
+        var response = ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                .header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE);
+        if (OfficeDocument.supports(file.contentType())) {
+            response.header("X-File-ETag", FileDelivery.originalTag(actor, file.id()));
+        }
+        return response.body(file);
     }
 
     private static Target target(Map<String, String> params) {

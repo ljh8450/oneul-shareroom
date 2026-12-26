@@ -1,0 +1,28 @@
+.team-dialog.office-editor { width: min(48rem, 100% - 1rem); padding: clamp(.75rem, 3vw, 1.5rem); }
+.office-editor .office-hint { margin: .5rem 0; font-size: .9rem; line-height: 1.5; }
+.office-filters { display: grid; grid-template-columns: 2fr 3fr; gap: .6rem; }
+.office-editor label { display: block; font-size: .84rem; min-width: 0; font-weight: 650; }
+.office-editor :is(input,textarea,select) {
+  display: block; margin-top: .25rem; width: 100%; min-width: 0; min-height: 44px;
+  border: 1px solid #92aca0; background: var(--team-surface); color: var(--team-ink);
+  border-radius: .55rem; box-sizing: border-box; padding: .55rem; font: 400 1rem/1.45 system-ui,sans-serif;
+}
+.office-editor :is(input,textarea,select):focus { outline: 2px solid var(--team-primary); outline-offset: 1px; }
+.office-fields {
+  margin-block: .8rem; max-height: clamp(9rem, calc(var(--editor-viewport, 100dvh) * .44), 36rem);
+  overflow-y: auto; padding: .25rem; border-block: 1px solid var(--team-line);
+}
+.office-field { position: relative; padding-block: .6rem; }
+.office-field > button { position: absolute; top: 0; right: 0; min-height: 32px; }
+.office-field[data-modified] label { color: var(--team-primary); }
+.office-field[data-modified] :is(input, textarea) { margin-top: .6rem; }
+.office-field[data-modified] :is(input,textarea) { border-color: var(--team-primary); }
+.office-field :is(input,textarea)[readonly] { background: #edf2ef; color: #41554c; }
+.office-field textarea { resize: vertical; }
+.office-paging { display: flex; justify-content: space-between; align-items: center; }
+.office-credit { font-size: .78rem; margin: .4rem 0; }
+.office-credit summary { cursor: pointer; }
+@media(max-width: 440px) {
+  .office-editor .office-filters { grid-template-columns: 1fr; }
+  .office-editor .office-fields { max-height: clamp(8rem, calc(var(--editor-viewport, 100dvh) * .34), 20rem); }
+}

@@ -92,7 +92,7 @@ jobs:
           node --test ../scripts/field-value.test.mjs ../scripts/ai-review.test.mjs \
             ../scripts/retry-storage.test.mjs ../scripts/reliability/qualify.test.mjs \
             ../scripts/meeting-call.test.mjs ../scripts/chat-history.test.mjs ../scripts/write-binding.test.mjs \
-            ../scripts/material-text.test.mjs
+            ../scripts/material-text.test.mjs ../scripts/office-files.test.mjs
 
   openapi:
     name: OpenAPI syntax and internal references

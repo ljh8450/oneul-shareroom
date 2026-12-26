@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useMaterialDialog } from './useMaterialDialog';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 import type { pendingWrite } from '../../shared/api/pendingWrite';
@@ -12,27 +13,59 @@ import { fileRevision, fileTextProblem } from './fileText';
 import type { parseFileText } from './fileText';
 import './FileTextEditor.css';
 
-type Props = {
-  source: FileAsset; initial: ReturnType<typeof parseFileText>; target: FileTarget;
+export type EditorProps = {
+  source: FileAsset; target: FileTarget;
   accountId: string; verified: boolean; checkSession: () => void;
   prepare: (file: File, key: string | null) => ReturnType<typeof pendingWrite>;
   onSaved: (file: FileAsset, data: File) => void; onStale: () => void; close: () => void;
 };
 
-export default function FileTextEditor({ source, initial, target, accountId, verified,
-  checkSession, prepare, onSaved, onStale, close }: Props) {
-  const title = useId();
+export default function FileTextEditor({ initial, ...props }: EditorProps & { initial: ReturnType<typeof parseFileText> }) {
+  const { source } = props;
   const field = useId();
-  const action = useTeamAction(checkSession);
   const [text, setText] = useState('text' in initial ? initial.text : '');
-  const [asking, setAsking] = useState<'discard' | 'save' | null>(null);
-  const [blocked, setBlocked] = useState('');
-  const [retry, setRetry] = useState<string | null>(null);
   const dirty = 'text' in initial && text !== initial.text;
   const file = useMemo(() => 'text' in initial && dirty ? fileRevision(source, initial, text) : null,
     [source, initial, text, dirty]);
-  const invalid = file ? fileTextProblem(file, text) : '';
-  const ready = file && verified && !action.busy && !invalid && !blocked;
+  return <RevisionEditor {...props} dirty={dirty} invalid={file ? fileTextProblem(file, text) : ''}
+    error={'error' in initial ? initial.error : undefined} build={() => file!}>
+    {({ locked, change, invalid }) => 'text' in initial && <>
+      <p className="team-meta">v{source.version} · UTF-8{initial.bom ? ' BOM' : ''} · {
+        initial.newline === '\r\n' ? 'CRLF' : initial.newline === '\r' ? 'CR' : 'LF'
+      } · {((file?.size ?? source.size) / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} / 256 KiB</p>
+      <div className="file-text-label"><label htmlFor={field}>파일 내용</label><span data-field-assist-slot /></div>
+      <textarea id={field} value={text} readOnly={locked}
+        aria-invalid={!!invalid} autoCorrect="off" autoCapitalize="off" spellCheck={false} autoComplete="off"
+        onChange={event => { setText(event.target.value); change(); }} />
+    </>}
+  </RevisionEditor>;
+}
+
+export function RevisionEditor({ source, target, accountId, verified, dirty, invalid, error, build, children, office,
+  checkSession, prepare, onSaved, onStale, close }: EditorProps & {
+    office?: boolean; dirty: boolean; invalid?: string; error?: string; build: () => File | Promise<File>;
+    children: (state: { locked: boolean; invalid?: string; change: () => void }) => ReactNode;
+  }) {
+  const title = useId();
+  const action = useTeamAction(checkSession);
+  const [asking, setAsking] = useState<'discard' | 'save' | null>(null);
+  const [blocked, setBlocked] = useState('');
+  const [retry, setRetry] = useState<string | null>(null);
+  const [prepared, setPrepared] = useState<File | null>(null);
+  const [problem, setProblem] = useState('');
+  const ready = dirty && verified && !action.busy && !invalid && !blocked && !problem;
+  function change() { setPrepared(null); setProblem(''); action.setError(null); }
+
+  async function prepareFile() {
+    if (prepared) return prepared;
+    try {
+      const file = await build();
+      setPrepared(file);
+      return file;
+    } catch (failure) {
+      setProblem(failure instanceof Error ? failure.message : '수정본을 만들지 못했어요.');
+    }
+  }
 
   const dialog = useMaterialDialog(dirty);
 
@@ -44,8 +77,10 @@ export default function FileTextEditor({ source, initial, target, accountId, ver
 
   function save() {
     setAsking(null);
-    if (!ready || !file) return;
+    if (!ready) return;
     void action.run(async signal => {
+      const file = await prepareFile();
+      if (!file || signal.aborted) return;
       const intent = await prepare(file, retry);
       if (signal.aborted) return;
       try {
@@ -73,38 +108,36 @@ export default function FileTextEditor({ source, initial, target, accountId, ver
     });
   }
 
-  return <dialog className="team-dialog file-text-editor" aria-labelledby={title} ref={dialog}
+  return <dialog className={'team-dialog file-text-editor' + (office ? ' office-editor' : '')} aria-labelledby={title} ref={dialog}
+    data-no-ai={office || undefined}
     onCancel={event => {
       if (event.currentTarget !== event.target) return;
       event.preventDefault();
       requestClose();
     }}>
     <h2 id={title}>{source.name} 웹에서 수정</h2>
-    {'error' in initial ? <p className="team-message team-error" role="alert">
-      {initial.error} 파일을 내려받아 수정한 뒤 새 버전으로 올릴 수 있어요.
+    {error ? <p className="team-message team-error" role="alert">
+      {error} 파일을 내려받아 수정한 뒤 새 버전으로 올릴 수 있어요.
     </p> : <>
-      <p className="team-meta">v{source.version} · UTF-8{initial.bom ? ' BOM' : ''} · {
-        initial.newline === '\r\n' ? 'CRLF' : initial.newline === '\r' ? 'CR' : 'LF'
-      } · {((file?.size ?? source.size) / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} / 256 KiB</p>
-      <div className="file-text-label"><label htmlFor={field}>파일 내용</label><span data-field-assist-slot /></div>
-      <textarea id={field} value={text} readOnly={action.busy || !verified || !!retry || !!blocked}
-        aria-invalid={!!invalid} autoCorrect="off" autoCapitalize="off" spellCheck={false} autoComplete="off"
-        onChange={event => { setText(event.target.value); action.setError(null); }} />
-      {invalid && <p role="alert" className="team-message team-error">{invalid}</p>}
+      {children({ locked: action.busy || !verified || !!retry || !!blocked, change, invalid })}
+      {(invalid || problem) && <p role="alert" className="team-message team-error">{invalid || problem}</p>}
       {blocked ? <p role="alert" className="team-message team-error">{blocked}</p>
         : !verified ? <p role="status">최신 버전과 수정 권한을 확인해야 저장할 수 있어요.</p>
         : retry ? <p role="alert">저장 결과를 확인하지 못했어요. 같은 수정본으로 다시 저장하거나 내려받아 보관하세요.</p>
-        : <p className="team-meta">{dirty ? '아직 저장하지 않은 수정본이에요.' : '내용을 바꾸면 새 버전으로 저장할 수 있어요.'}</p>}
+        : office ? null : <p className="team-meta">{dirty ? '아직 저장하지 않은 수정본이에요.' : '내용을 바꾸면 새 버전으로 저장할 수 있어요.'}</p>}
       <RequestError error={action.error} />
     </>}
     <div className="team-actions">
-      {'text' in initial && <>
+      {!error && <>
         <button type="button" className="team-primary" disabled={!ready}
           onClick={() => retry ? save() : setAsking('save')}>
           {action.busy ? '저장 중' : retry ? '다시 저장' : '새 버전으로 저장'}
         </button>
-        <button type="button" className="team-secondary" disabled={!file}
-          onClick={() => file && downloadText(file)}>수정본 내려받기</button>
+        <button type="button" className="team-secondary" disabled={!dirty || action.busy || !!problem}
+          onClick={() => void action.run(async signal => {
+            const file = await prepareFile();
+            if (file && !signal.aborted) downloadText(file);
+          })}>수정본 내려받기</button>
       </>}
       <button type="button" className="team-secondary" disabled={action.busy} onClick={requestClose}>닫기</button>
     </div>
@@ -113,9 +146,10 @@ export default function FileTextEditor({ source, initial, target, accountId, ver
       button="저장하지 않고 닫기" close={() => setAsking(null)} busy={false} error={null}
       confirm={event => { event.preventDefault(); close(); }} />}
     {asking === 'save' && <ConfirmationDialog title={'v' + (source.version + 1) + '로 저장할까요?'}
-      description={!verified ? '최신 버전과 수정 권한을 다시 확인해 주세요.' : source.scope === 'PRIVATE'
+      description={<>{!verified ? '최신 버전과 수정 권한을 다시 확인해 주세요.' : source.scope === 'PRIVATE'
         ? '내 파일에 새 버전을 추가해요. 이전 버전도 남아요.'
         : '팀원 모두가 새 버전을 볼 수 있어요. 기존 회차에 첨부된 버전은 그대로예요.'}
+        {office && verified && ' 저장할 때만 수정한 문서 전체를 한 번 전송해요.'}</>}
       button={verified ? '저장 확인' : '확인'} close={() => setAsking(null)} busy={false} error={null}
       destructive={false} confirm={event => { event.preventDefault(); save(); }} />}
   </dialog>;
