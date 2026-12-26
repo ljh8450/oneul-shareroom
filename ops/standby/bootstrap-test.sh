@@ -56,13 +56,13 @@ _standby_migrations() {
     local root=backend/src/main/resources/db/migration version file
     local -a files
     local -a versions=("$root"/V*.sql) repeatable=("$root"/R__*.sql)
-    if [[ ${#versions[@]} != 47 || ${#repeatable[@]} != 1 ]]; then
-        echo 'Review schema drift before running a V48-only standby rehearsal' >&2
+    if [[ ${#versions[@]} != 48 || ${#repeatable[@]} != 1 ]]; then
+        echo 'Review schema drift before running a V49-only standby rehearsal' >&2
         return 1
     fi
     # Matches ShareroomApplicationTest.appliesFlywayMigrationsToAnEmptyDatabase.
     # V19 was never part of this history. No synthetic Flyway ledger is created.
-    for version in {1..18} {20..48}; do
+    for version in {1..18} {20..49}; do
         files=("$root"/V"${version}"__*.sql)
         if [[ ${#files[@]} != 1 || ! -s ${files[0]} ]]; then
             echo "Expected exactly one migration for V$version" >&2
@@ -108,11 +108,13 @@ BEGIN
        OR current_setting('server_version_num')::int / 10000 <> 17
        OR EXISTS (SELECT FROM pg_hba_file_rules
                   WHERE error IS NOT NULL OR (type LIKE 'host%' AND auth_method <> 'scram-sha-256'))
+       OR (SELECT count(*) FROM pg_attribute WHERE attrelid='file_assets'::regclass
+           AND attname IN ('preparation_id','goal_id') AND atttypid='uuid'::regtype AND NOT attisdropped) <> 2
        OR NOT EXISTS (SELECT FROM pg_trigger
                       WHERE tgrelid = 'friendships'::regclass AND tgname = 'notify_friendship' AND tgenabled = 'O')
        OR NOT EXISTS (SELECT FROM pg_class
                       WHERE oid = 'native_screen_grants'::regclass AND relpersistence = 'u') THEN
-        RAISE EXCEPTION 'Unexpected isolated V48 schema or host authentication';
+        RAISE EXCEPTION 'Unexpected isolated V49 schema or host authentication';
     END IF;
 END $$;
 SQL

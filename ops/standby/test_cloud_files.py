@@ -1,4 +1,4 @@
-"""V48 PG17 A/B, local Deno worker, isolated schema replay. No production inputs."""
+"""V48 and V49 PG17 A/B, local Deno worker, isolated schema replay. No production inputs."""
 import json
 import random
 import sys
@@ -75,6 +75,44 @@ def restored_scopes(db, _parent):
                 chatGenerated=scopes[3], activeMembers=scopes[4])
 
 
+def team_targets(a):
+    # All three uploads share a body. Only the preparation belongs to a meeting.
+    a.execute("""
+        INSERT INTO preparations(id,team_id,meeting_id,title,assignee_membership_id,due_kind,position)
+        VALUES (md5('prep')::uuid,md5('team')::uuid,md5('meeting')::uuid,'발표',
+                md5('member')::uuid,'MEETING_START',0);
+        INSERT INTO team_goals(id,team_id,owner_id,title,notes,state,updated_at)
+        VALUES (md5('goal')::uuid,md5('team')::uuid,md5('member')::uuid,'목표','','DOING',now());
+        INSERT INTO file_assets(id,root_id,version,owner_id,team_id,meeting_id,kind,name,content_type,
+                                content,size,created_at,preparation_id,goal_id)
+        SELECT md5(label)::uuid,md5(label)::uuid,1,md5('v4-user0')::uuid,md5('team')::uuid,
+               CASE WHEN label='prep-file' THEN md5('meeting')::uuid END,
+               'ATTACHMENT',label,'text/plain',repeat('x',16384)::bytea,16384,now(),
+               CASE WHEN label='prep-file' THEN md5('prep')::uuid END,
+               CASE WHEN label='goal-file' THEN md5('goal')::uuid END
+        FROM (VALUES ('shared-file'),('prep-file'),('goal-file')) AS files(label);
+        INSERT INTO meeting_file_versions(team_id,meeting_id,file_id)
+        VALUES (md5('team')::uuid,md5('meeting')::uuid,md5('prep-file')::uuid);
+    """, prepare=False)
+
+
+def restored_targets(db, _parent):
+    matched = db.execute("""
+        SELECT count(*)
+        FROM shareroom_pilot.visible_team_files f
+        LEFT JOIN shareroom_pilot.meeting_file_versions link ON link.file_id=f.id
+        WHERE f.team_id=md5('team')::uuid AND f.content=repeat('x',16384)::bytea
+          AND ((f.id=md5('shared-file')::uuid AND f.meeting_id IS NULL AND link.file_id IS NULL
+                AND f.preparation_id IS NULL AND f.goal_id IS NULL)
+            OR (f.id=md5('prep-file')::uuid AND f.meeting_id=md5('meeting')::uuid AND link.meeting_id=f.meeting_id
+                AND f.preparation_id=md5('prep')::uuid AND f.goal_id IS NULL)
+            OR (f.id=md5('goal-file')::uuid AND f.meeting_id IS NULL AND link.file_id IS NULL
+                AND f.preparation_id IS NULL AND f.goal_id=md5('goal')::uuid))
+    """).fetchone()[0]
+    check(matched == 3, 'restored task references')
+    return dict(teamTargets=matched)
+
+
 def compare(capture, table):
     meta, rows = capture.receipt()
     check(table in ('file_assets', 'chat_attachments'), 'table')
@@ -89,6 +127,15 @@ def minute(action, expected=None):
     result = action.save(error=expected)
     check(0 < result['totalBytes'] <= result['chargedBytes'], 'wire-bounds')
     return result
+
+
+def reject_schema(action, wrong_schema):
+    try:
+        cloud_restore.read_cloud(action.b, dict(action.keys, schema=wrong_schema))
+    except archive.Refused as error:
+        check(str(error) == 'schema', 'unexpected rejection')
+    else:
+        raise AssertionError('restored a receipt under the wrong schema')
 
 
 def scale(binaries, deno, parent):
@@ -137,11 +184,35 @@ def scale(binaries, deno, parent):
 
 def exercise(binaries, deno, parent):
     body = random.Random(48).randbytes(BODY)
+    with cloud_lab.lab(binaries, parent, version=48) as (a, b, cfg):
+        prepare(a)
+        post(a, 0, 1, 0)
+        asset(a, 1, body)
+        action = Capture(a, b, cfg, deno)
+        del action.keys['schema']  # Existing V48 configuration and receipt carry no schema field.
+        action.keys['fileBodies'] = True
+        minute(action)
+        legacy = compare(action, 'file_assets')
+        check(legacy['v'] == 5 and 'schema' not in legacy, 'legacy file schema')
+        reject_schema(action, 49)
+        legacy_replay = cloud_lab.replay(action.receipt(), binaries, parent)
+        # A real in-place migration must not turn the last V48 copy into a V49 chain.
+        old_keys = action.keys.copy()
+        migration, = cloud_lab.MIGRATIONS.glob('V49__*.sql')
+        with a.transaction():
+            a.execute(migration.read_text(encoding='utf-8'), prepare=False)
+            a.execute("INSERT INTO flyway_schema_history VALUES ('49',true)")
+        action.save(error={'source'})
+        with cipher_sync.transaction(a, read=True):
+            action.keys.update(schema=49, shape=cipher_sync.catalog(a, 49),
+                               history=cipher_sync.fingerprint(a)['flyway_schema_history'])
+        action.save(error={'schema'})
+        check(cloud_restore.read_cloud(b, old_keys)[0] == legacy, 'V48 preserved after source upgrade')
     with cloud_lab.lab(binaries, parent) as (a, b, cfg):
         b.execute("UPDATE sr_cloud.state SET budget=%s", (DAY,))
         prepare(a)
         action = Capture(a, b, cfg, deno)
-        out = {'v2': action.save(segments=False)}
+        out = {'legacyV48': legacy_replay, 'v2': action.save(segments=False)}
         check(action.receipt()[0]['v'] == 2, 'legacy')
         post(a, 0, 101, 0)
         out['v4'] = minute(action)
@@ -229,6 +300,16 @@ def exercise(binaries, deno, parent):
         out['smallAiLimit'] = minute(action, {'transfer'})
         check(cloud_restore.read_cloud(b, action.keys)[1] == empty[1], 'small file AI spill')
         a.execute('DELETE FROM file_assets')
+        team_targets(a)
+        for version in (4, 5):
+            action.keys['fileBodies'] = version == 5
+            if version == 5:
+                a.execute("UPDATE file_assets SET name='제출' WHERE id=md5('prep-file')::uuid")
+            minute(action)
+            meta = compare(action, 'file_assets')
+            check(meta['schema'] == 49 and meta['v'] == version, 'task file schema')
+            out[f'targetsV{version}'] = cloud_lab.replay(action.receipt(), binaries, parent, service=restored_targets)
+        reject_schema(action, 48)
         asset(a, 7, body)
         minute(action)
         b.execute("""UPDATE sr_cloud.parts SET payload=set_byte(payload,0,255-get_byte(payload,0))

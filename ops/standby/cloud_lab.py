@@ -52,27 +52,29 @@ def _reject(db, filename, setup=None):
     raise AssertionError('unexpected acceptance in ' + filename)
 
 
-def _migrate(owner):
-    versions = [n for n in range(1, 49) if n != 19]
+def _migrate(owner, schema):
+    archive.require(type(schema) is int and schema in (48, 49), 'schema')
+    versions = [n for n in range(1, 50) if n != 19]
     if (len(list(MIGRATIONS.glob('V*.sql'))) != len(versions)
             or len(list(MIGRATIONS.glob('R__*.sql'))) != 1):
-        raise AssertionError('expected the V48 migration set')
+        raise AssertionError('expected the V49 migration set')
     with owner.transaction():
         for version in versions:
             path, = MIGRATIONS.glob(f'V{version}__*.sql')
-            owner.execute(path.read_text(encoding='utf-8'), prepare=False)
+            if version <= schema:
+                owner.execute(path.read_text(encoding='utf-8'), prepare=False)
         owner.execute((MIGRATIONS / 'R__native_screen_grant.sql').read_text(encoding='utf-8'),
                       prepare=False)
-        # Only the V48 history fields used by the installer are synthetic.
+        # Only the history fields used by the installer are synthetic.
         owner.execute("""
             CREATE TABLE shareroom_pilot.flyway_schema_history (
                 version varchar(50), success boolean NOT NULL
             );
-            INSERT INTO shareroom_pilot.flyway_schema_history VALUES ('48', true);
         """, prepare=False)
+        owner.execute("INSERT INTO shareroom_pilot.flyway_schema_history VALUES (%s, true)", (str(schema),))
 
 
-def _source(connect, admin):
+def _source(connect, admin, version=49):
     _bootstrap_login(admin, 'sr_trial_admin')
     _bootstrap_login(admin, 'shareroom_migration')
     admin.execute("""
@@ -90,7 +92,8 @@ def _source(connect, admin):
     reader, grants = 'cloud-reader.sql', 'cloud-reader-grant.sql'
     with (connect('cloud_a', 'shareroom_migration') as owner,
           connect('cloud_a', 'sr_trial_admin') as installer):
-        _migrate(owner)
+        _migrate(owner, version)
+        owner.execute("SELECT set_config('sr.cloud_schema', %s, false)", (str(version),))
         # fixtures.sql already wraps its two inserts in a transaction.
         owner.execute((HERE / 'fixtures.sql').read_text(encoding='utf-8'), prepare=False)
         admin.execute('REVOKE CREATE ON DATABASE cloud_a FROM shareroom_migration')
@@ -104,6 +107,8 @@ def _source(connect, admin):
         _reject(owner, grants, 'CREATE TABLE shareroom_pilot.drift (n integer)')
         _reject(owner, grants, 'GRANT SELECT ON shareroom_pilot.accounts TO sr_cloud_read')
         _reject(owner, grants, 'UPDATE shareroom_pilot.flyway_schema_history SET success=false')
+        wrong = 48 if version == 49 else 49
+        _reject(owner, grants, f"SET LOCAL sr.cloud_schema='{wrong}'")
         _reject(owner, grants, 'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA shareroom_pilot TO sr_cloud_read')
         _run(owner, grants, rollback=True)
         if admin.execute("""
@@ -208,7 +213,7 @@ def _target(connect, admin):
 
 
 @contextmanager
-def lab(bin_dir, parent):
+def lab(bin_dir, parent, *, version=49):
     """Yield A and B lab administrators and in-memory client settings only."""
     with cluster(bin_dir, parent) as source, cluster(bin_dir, parent) as target:
         with source() as db:
@@ -216,7 +221,8 @@ def lab(bin_dir, parent):
         with target() as db:
             db.execute('CREATE DATABASE offline_trial')
         with source('cloud_a') as a_admin, target('offline_trial') as b_admin:
-            config = {'source': _source(source, a_admin), 'target': _target(target, b_admin)}
+            config = {'source': _source(source, a_admin, version), 'target': _target(target, b_admin),
+                      'schema': version}
             yield a_admin, b_admin, config
 
 
@@ -277,7 +283,7 @@ def replay(receipt, bin_dir, parent, *, service=None):
         with connect('sr_schema') as builder:
             builder.execute('CREATE SCHEMA shareroom_pilot')
             builder.execute('SET search_path=shareroom_pilot')
-            _migrate(builder)
+            _migrate(builder, meta.get('schema', 48))
             pre, post = _definitions(builder, bin_dir, parent)
         with connect('sr_replay') as db:
             # Direct pg_dump --schema includes CREATE SCHEMA in pre-data.
@@ -287,7 +293,7 @@ def replay(receipt, bin_dir, parent, *, service=None):
                 db.execute(post, prepare=False)
                 db.execute('REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA shareroom_pilot FROM PUBLIC')
                 db.execute(cipher_sync.SETTINGS, prepare=False)
-                archive.require(cipher_sync.catalog(db) == meta['shape']
+                archive.require(cipher_sync.catalog(db, meta.get('schema', 48)) == meta['shape']
                                 and cipher_sync.fingerprint(db) == meta['data']
                                 and cipher_sync.sequences(db) == meta['seq'], 'post-data')
                 archive.require(db.execute("""

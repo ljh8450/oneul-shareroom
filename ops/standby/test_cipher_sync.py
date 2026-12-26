@@ -72,6 +72,8 @@ def test(binaries, parent):
                 return sync.capture(a_reader, writer, key, pin, limit, **kwargs)
 
             refused(lambda: sync.capture(a_reader, b, key, None, 100), 'destination')
+            refused(lambda: cycle(None, schema=49), 'schema')
+            refused(lambda: cycle(None, schema=50), 'schema')
             refused(lambda: cycle(None, max_seconds=0.00001), 'deadline')
             one = cycle(None)
             unchanged = cycle(one['head'])

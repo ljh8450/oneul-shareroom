@@ -125,8 +125,8 @@ def _row_table(key, name, payload, buckets, size, fingerprint):
     return bytes(output)
 
 
-def _file_table(key, name, payload, descriptor, size, fingerprint):
-    """Restore the exact V48 COPY text, including generated data until copy_input."""
+def _file_table(key, name, payload, descriptor, size, fingerprint, schema):
+    """Restore the signed schema's COPY text, including generated data until copy_input."""
     require(isinstance(descriptor, list) and len(descriptor) == 2, 'file-index')
     length, total = descriptor
     require(_positive(total) and total == len(payload) and _positive(length)
@@ -150,7 +150,7 @@ def _file_table(key, name, payload, descriptor, size, fingerprint):
         data[body] = raw
         offset += k
     require(offset == total, 'file-end')
-    before_width, after_width = {'file_assets': (10, 3), 'chat_attachments': (6, 1)}[name]
+    before_width, after_width = {'file_assets': (10, 5 if schema == 49 else 3), 'chat_attachments': (6, 1)}[name]
     output, used, prior = bytearray(), set(), ''
     hashes = hashlib.sha256()
     for row in rows:
@@ -272,6 +272,11 @@ def read_cloud(db, keys, expected_ms=None):
             and sorted(meta['sizes'])==sorted(hashes) and sorted(meta['jobs'])==jobs
             and sorted(meta['data'])==cipher_sync.TABLES
             and sorted(meta['seq'])==cipher_sync.SEQUENCES, 'metadata')
+    # Pre-V49 receipts have no schema field. Never guess the width from file data.
+    schema = meta.get('schema', 48)
+    expected_schema = keys.get('schema', 48)
+    require(type(schema) is int and schema in (48, 49)
+            and type(expected_schema) is int and expected_schema == schema, 'schema')
     row_tables = _row_tables(meta)
     v4 = meta['v'] >= 4
     files = meta.get('files', {})
@@ -288,7 +293,7 @@ def read_cloud(db, keys, expected_ms=None):
         size = meta['sizes'][name]
         require(type(size) is int and 0 <= size <= ceiling - total, 'size')
         if name in files:
-            data = _file_table(key, name, blob, files[name], size, meta['data'][name])
+            data = _file_table(key, name, blob, files[name], size, meta['data'][name], schema)
         elif name in row_tables:
             data = _row_table(key, name, blob, row_tables[name], size, meta['data'][name])
         else:

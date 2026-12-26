@@ -1,4 +1,4 @@
-"""Read-only V48 daily snapshots. The backup host needs only the age recipient."""
+"""Read-only daily snapshots. The backup host needs only the age recipient."""
 import datetime as dt
 import json
 import os
@@ -18,7 +18,7 @@ import archive
 from archive import require
 import cipher_sync as sync
 
-# All interpolated identifiers are from the pinned V48 inventory.
+# All interpolated identifiers are from the pinned table inventory.
 DATED = ('write_requests', 'friend_chat_messages', 'team_chat_messages',
          'meeting_chat_messages', 'file_assets')
 DAY = "(r.created_at AT TIME ZONE 'UTC')::date - date '1970-01-01'"
@@ -49,7 +49,8 @@ def check_sha(value):
 
 
 def settings(cfg):
-    require(isinstance(cfg, dict) and set(cfg) == {'ddl_bundle', 'ddl_sha256', 'max_snapshot_bytes'},
+    require(isinstance(cfg, dict) and set(cfg) - {'schema'} == {'ddl_bundle', 'ddl_sha256', 'max_snapshot_bytes'}
+            and type(cfg.get('schema', 48)) is int and cfg.get('schema', 48) in (48, 49),
             'segments')
     require(isinstance(cfg['ddl_bundle'], str) and re.fullmatch(
         r'backup-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{24}', cfg['ddl_bundle']), 'segment-seed')
@@ -110,7 +111,7 @@ def _checked(bundle, pin):
 
 
 def seed_check(store, cfg):
-    """Match the previously approved V48 full archive without loading a private key."""
+    """Match the previously approved full archive without loading a private key."""
     settings(cfg)
     seed = archive.external(store / cfg['ddl_bundle'])
     seed_file = archive.external(seed / archive.CIPHER)
@@ -173,7 +174,8 @@ def capture(src, previous, current, recipient, cfg, budget):
                         OR rolbypassrls OR rolreplication OR rolcreaterole OR rolcreatedb))
         """).fetchone()
         require(valid and abs(time.time()-stamp) <= 15, 'source')
-        shape = sync.catalog(src)
+        schema = cfg.get('schema', 48)
+        shape = sync.catalog(src, schema)
         state = sync.fingerprint(src)
         # A changed seed/schema/key needs a separately reviewed new baseline.
         context = '/'.join((cfg['ddl_sha256'], shape, state['flyway_schema_history'],
@@ -211,6 +213,8 @@ def capture(src, previous, current, recipient, cfg, budget):
             require(time.monotonic() - started < 420, 'deadline')
         meta = dict(version=1, at=stamp, shape=shape, data=state, seq=sync.sequences(src),
                     parts=parts, ddl=cfg['ddl_sha256'])
+        if schema == 49:
+            meta['schema'] = schema
     raw = json.dumps(meta, separators=(',', ':')).encode()
     require(len(raw) <= MAX_HEAD, 'segment-count')
     current.writestr(HEAD, encrypt(raw, recipient))
