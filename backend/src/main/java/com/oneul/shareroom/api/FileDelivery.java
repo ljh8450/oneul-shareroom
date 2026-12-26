@@ -48,6 +48,11 @@ public final class FileDelivery {
                 .body(small == null ? file.bytes() : small);
     }
 
+    /** A validator for the exact immutable upload, still subject to read authorization. */
+    public static String originalTag(UUID actor, UUID version) {
+        return tag(actor, version, false);
+    }
+
     private static String tag(UUID actor, UUID version, boolean preview) {
         // A preview may fall back to the original under load, so its validator is weak.
         var digest = ApiRequest.sha256(actor + ":" + version + (preview ? ":preview-v1" : ":original"));

@@ -18,7 +18,7 @@ export function teamErrorMessage(error: unknown): string {
         ? `요청이 많아요. ${error.retrySeconds}초 후 다시 시도해 주세요.`
         : '요청이 많아요. 잠시 후 다시 시도해 주세요.';
       case 'VALIDATION_FAILED': return '입력값을 확인해 주세요.';
-      case 'FILE_TYPE_UNSUPPORTED': return '파일 형식을 확인해 주세요. 캡처는 PNG 또는 JPEG로 올릴 수 있어요.';
+      case 'FILE_TYPE_UNSUPPORTED': return '파일 형식과 내용을 확인해 주세요. 암호나 매크로가 있는 문서는 제한돼요. 캡처는 PNG 또는 JPEG로 올릴 수 있어요.';
       case 'FILE_TOO_LARGE': return '첨부 파일은 10 MiB까지 올릴 수 있어요.';
       case 'DRAFT_SOURCE_UNAVAILABLE': return '접근할 수 없는 참고 자료나 양식이 있어요. 선택을 확인해 주세요.';
       case 'CSRF_INVALID': return '요청을 확인하지 못했어요. 다시 시도해 주세요.';

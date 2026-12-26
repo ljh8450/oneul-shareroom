@@ -15,6 +15,7 @@ export type FileTarget = { scope: 'PRIVATE' }
   | { scope: 'TEAM'; teamId: string; goalId?: string }
   | { scope: 'MEETING'; meetingId: string; preparationId?: string };
 export type FileAsset = {
+  contentTag?: string;
   id: string; rootFileId: string; version: number; name: string; contentType: string; size: number;
   scope: FileTarget['scope']; meetingId: string | null; kind: FileKind; sourceFileId: string | null;
   preparationId?: string | null; goalId?: string | null; taskTitle?: string | null; canRevise?: boolean;
@@ -93,5 +94,8 @@ export async function uploadFile(file: File, target: FileTarget, kind: FileKind,
   const path = sourceId ? filePath(sourceId) + '/versions'
     : reusePrivate && target.scope === 'PRIVATE' ? '/api/files?reusePrivate=true' : '/api/files';
   const response = await write(path, actor, signal, { method: 'POST', body, headers: { 'Idempotency-Key': key } });
-  return { file: await response.json() as FileAsset, created: response.status === 201 };
+  const saved = await response.json() as FileAsset;
+  const tag = response.headers.get('X-File-ETag');
+  if (tag) saved.contentTag = tag;
+  return { file: saved, created: response.status === 201 };
 }

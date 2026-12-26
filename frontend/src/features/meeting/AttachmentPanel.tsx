@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import type { ComponentType, RefObject } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { fileContent, getAttachments, getLatestTeamFiles, getTaskFiles, revokeFile, selectFile, uploadFile } from './catalogApi';
 import type { FileAsset, FileKind, FileTarget, TaskTarget } from './catalogApi';
-import type { parseFileText } from './fileText';
+import type { EditorProps } from './FileTextEditor';
 import type { useFileEntry } from './useFileEntry';
 import { ConfirmationDialog } from '../../shared/ui/ConfirmationDialog';
 import { SeoulDate } from '../../shared/ui/SeoulDate';
 import { RequestError } from '../../shared/ui/RequestError';
 import { hasErrorStatus, isUncertainWrite } from './meetingApi';
 import { TeamApiError } from '../../shared/api/http';
-import { useTeamFile } from '../../shared/api/useTeamFile';
+import { useFileSeed, useTeamFile } from '../../shared/api/useTeamFile';
 import { pendingWrite } from '../../shared/api/pendingWrite';
 import { meetingPath } from '../../teamEntry';
 import { useCatalog } from '../../shared/api/useCatalog';
@@ -18,15 +18,28 @@ import { useTeamAction } from '../../shared/api/useTeamRequests';
 
 const maxBytes = 10 * 1024 * 1024;
 const fileSize = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 });
-type TextModule = typeof import('./FileTextEditor');
-type TextEdit = { Editor: TextModule['default']; initial: ReturnType<typeof parseFileText> };
+type FileEdit = { Editor: ComponentType<EditorProps> };
+const officeLimit = 3 * 1024 * 1024;
 
-export function FileDownload({ id, name, label = name, verified, checkSession, openText, remember }: {
+async function loadEditor(name: string, bytes: Blob, office: boolean): Promise<FileEdit> {
+  if (office) {
+    const { openOffice, default: OfficeEditor } = await import('./office/OfficeEditor');
+    const initial = await openOffice(name, bytes);
+    return { Editor: props => <OfficeEditor {...props} initial={initial} /> };
+  }
+  const [{ default: FileTextEditor }, { parseFileText }] = await Promise.all([
+    import('./FileTextEditor'), import('./fileText'),
+  ]);
+  const initial = parseFileText(await bytes.arrayBuffer());
+  return { Editor: props => <FileTextEditor {...props} initial={initial} /> };
+}
+
+export function FileDownload({ id, name, label = name, verified, checkSession, openEditor, remember, seed }: {
   id: string; name: string; label?: string; verified: boolean; checkSession: () => void;
-  openText?: (edit: TextEdit) => void; remember?: (data: Blob) => void;
+  openEditor?: (edit: FileEdit) => void; remember?: (data: Blob) => void; seed?: ReturnType<typeof useFileSeed>;
 }) {
   const action = useTeamAction(checkSession);
-  const readFile = useTeamFile(fileContent(id));
+  const readFile = useTeamFile(fileContent(id), seed);
   const [opening, setOpening] = useState(false);
   return <>
     <button className="team-text-button" type="button" aria-label={label + ' 내려받기'} disabled={!verified || action.busy}
@@ -42,18 +55,16 @@ export function FileDownload({ id, name, label = name, verified, checkSession, o
         download.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       })}>{action.busy && !opening ? '불러오는 중' : '내려받기'}</button>
-    {openText && <button type="button" className="team-text-button" aria-label={label + ' 웹에서 수정'}
+    {openEditor && <button type="button" className="team-text-button" aria-label={label + ' 웹에서 수정'}
       disabled={!verified || action.busy} onClick={() => void action.run(async signal => {
         setOpening(true);
         // Explicit clicks only. Share this row's revalidating reader with downloads.
-        const [data, editor, { parseFileText }] = await Promise.all([
-          readFile(signal), import('./FileTextEditor'), import('./fileText'),
-        ]);
+        const data = await readFile(signal);
         if (signal.aborted) return;
-        const initial = parseFileText(await data.arrayBuffer());
+        const editor = await loadEditor(name, data, officeName.test(name));
         if (signal.aborted) return;
         remember?.(data);
-        openText({ Editor: editor.default, initial });
+        openEditor(editor);
       })}>{action.busy && opening ? '열기 중' : '웹에서 수정'}</button>}
     <RequestError error={action.error} />
   </>;
@@ -78,6 +89,9 @@ export function notifyTeamFileChanged(teamId: string, file: FileAsset, local?: F
 function canRevise(file: FileAsset) {
   return file.canManage && file.canRevise !== false && file.latest;
 }
+
+const officeName = /\.(docx|xlsx|pptx|hwp|hwpx)$/i;
+const classic = /\.(doc|xls|ppt)$/i;
 
 function textFile(file: FileAsset) {
   return file.kind === 'ATTACHMENT' && /\.(txt|md|csv|json)$/i.test(file.name) &&
@@ -148,7 +162,8 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, ch
   const heading = useId();
   const action = useTeamAction(checkSession);
   const [editing, setEditing] = useState<{ source: FileAsset | null } | null>(null);
-  const [text, setText] = useState<(TextEdit & { source: FileAsset; location: string }) | null>(null);
+  const [editFile, setEditFile] = useState<(FileEdit & { source: FileAsset; location: string }) | null>(null);
+  const seed = useFileSeed(location);
   const last = useRef<LastFile | null>(null);
   const [asking, setAsking] = useState<FileAsset | null>(null);
   const [choosing, setChoosing] = useState(false);
@@ -186,6 +201,9 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, ch
     return () => changes.removeEventListener(teamId, listener);
   }, [teamId, preparationId, goalId]);
   function filesChanged(file: FileAsset, data?: File) {
+    if (data && file.contentTag && file.size === data.size && data.size <= officeLimit) {
+      seed.set(fileContent(file.id), data, file.contentTag);
+    } else seed.clear();
     if (teamId) notifyTeamFileChanged(teamId, file, data);
     else {
       if (data) remember(file, data);
@@ -197,7 +215,7 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, ch
     last.current = { accountId, id: file.id, version: file.version, digest: digest(data) };
   }
   function savedVersion(file: FileAsset, data: File) {
-    setText(null);
+    setEditFile(null);
     setEditing(null);
     filesChanged(file, data);
     setNotice(file.name + ' v' + file.version + (file.scope === 'PRIVATE'
@@ -227,6 +245,7 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, ch
     {catalog.data && !editing && !choosing && <>
       {catalog.data.items.some(editable) && <p className="team-meta">
         {catalog.data.items.some(item => editable(item) && textFile(item)) && 'UTF-8 TXT·MD·CSV·JSON은 256 KiB까지 웹에서 수정할 수 있어요. '}
+        {catalog.data.items.some(item => editable(item) && officeName.test(item.name)) && '한글·워드·엑셀·PPT는 3 MiB까지 본문이나 셀을 바로 수정할 수 있어요. '}
         기기에서 편집할 때는 파일을 내려받아 수정한 뒤 ‘새 버전 올리기’를 선택하세요.
       </p>}
       <ul className="meeting-preparations catalog-items">
@@ -234,15 +253,17 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, ch
           <strong>{file.name}</strong>
           {!task && file.taskTitle && <p className="team-meta">{file.preparationId ? '회차 준비' : '팀 업무'} · {file.taskTitle}</p>}
           {library && file.scope === 'TEAM' && !file.goalId && <p className="team-meta">팀 공용</p>}
-          <p className="team-meta">{file.kind === 'CAPTURE' ? '캡처' : '파일'} · {file.contentType} · v{file.version}
+          <p className="team-meta">{file.kind === 'CAPTURE' ? '캡처' : '파일'} · {officeName.test(file.name) || classic.test(file.name)
+            ? file.name.split('.').pop()?.toUpperCase() : file.contentType} · v{file.version}
             {' · '}{file.size < 1024 ? fileSize.format(file.size) + ' B' : fileSize.format(file.size / 1024) + ' KiB'}
             {' · '}<SeoulDate value={file.createdAt} /></p>
           <div className="meeting-inline-actions">
-            <FileDownload id={file.id} name={file.name} verified={enabled} checkSession={checkSession}
+            <FileDownload id={file.id} name={file.name} verified={enabled} checkSession={checkSession} seed={seed}
               remember={editable(file) ? data => remember(file, data) : undefined}
-              openText={editable(file) && textFile(file) && file.size <= 256 * 1024 ? edit => {
+              openEditor={editable(file) && (textFile(file) && file.size <= 256 * 1024 ||
+                file.kind === 'ATTACHMENT' && officeName.test(file.name) && file.size <= officeLimit) ? edit => {
                 // A second read finishing late must never replace an open draft.
-                setText(previous => previous?.location === location ? previous : { ...edit, source: file, location });
+                setEditFile(previous => previous?.location === location ? previous : { ...edit, source: file, location });
                 setNotice('');
               } : undefined} />
             {teamId && file.meetingId && file.meetingId !== meetingId &&
@@ -258,11 +279,11 @@ export function AttachmentPanel({ revision = 0, context, accountId, verified, ch
       </ul>
       <CatalogMore catalog={catalog} />
     </>}
-    {text && text.location === location && <text.Editor key={text.source.id} source={text.source}
-      initial={text.initial} target={uploadTarget(context, text.source)} accountId={accountId}
-      verified={enabled && current(text.source)} checkSession={checkSession}
-      prepare={(file, key) => uploadIntent(accountId, uploadTarget(context, text.source), text.source.kind, text.source, file, key)}
-      onSaved={savedVersion} onStale={catalog.reload} close={() => setText(null)} />}
+    {editFile && editFile.location === location && <editFile.Editor key={editFile.source.id} source={editFile.source}
+      target={uploadTarget(context, editFile.source)} accountId={accountId}
+      verified={enabled && current(editFile.source)} checkSession={checkSession}
+      prepare={(file, key) => uploadIntent(accountId, uploadTarget(context, editFile.source), editFile.source.kind, editFile.source, file, key)}
+      onSaved={savedVersion} onStale={catalog.reload} close={() => setEditFile(null)} />}
     {editing && <UploadEditor key={location}
       source={editing.source} context={context} accountId={accountId}
       last={last}
@@ -393,7 +414,7 @@ function UploadEditor({ source, context, accountId, verified, checkSession, clos
         </select>
       </div>}
       <label htmlFor={filename}>첨부할 파일</label>
-      <input autoFocus id={filename} type="file" accept={capture ? '.png,.jpg,.jpeg' : '.pdf,.png,.jpg,.jpeg,.txt,.md,.csv,.json,.webp'}
+      <input autoFocus id={filename} type="file" accept={capture ? '.png,.jpg,.jpeg' : '.pdf,.png,.jpg,.jpeg,.txt,.md,.csv,.json,.webp,.hwp,.hwpx,.docx,.xlsx,.pptx,.doc,.xls,.ppt'}
         required onChange={event => {
           setFile(event.target.files?.[0] ?? null);
           setReusePrivate(false);
@@ -402,7 +423,9 @@ function UploadEditor({ source, context, accountId, verified, checkSession, clos
           pending.current = null;
           action.setError(null);
         }} />
-      <p className="team-meta">{capture ? 'PNG 또는 JPEG' : 'PDF, PNG, JPEG, WebP 또는 UTF-8 TXT·MD·CSV·JSON'} · 최대 10 MiB</p>
+      <p className="team-meta">{capture ? 'PNG 또는 JPEG' : '한글(HWP·HWPX), 워드, 엑셀, PPT, PDF, PNG, JPEG, WebP 또는 UTF-8 TXT·MD·CSV·JSON'} · 최대 10 MiB</p>
+      {!capture && <p className="team-meta">웹 본문 편집은 HWP 5·HWPX·DOCX·XLSX·PPTX 중 3 MiB 이하 문서에서 지원해요.
+        구형 DOC·XLS·PPT는 기기에서 수정한 뒤 올려 주세요. 암호나 매크로가 있는 문서는 제한돼요.</p>}
       {privateUpload && file && <>
         <label className="meeting-check">
           <input type="checkbox" checked={reusePrivate} disabled={!!stale} onChange={event => {
