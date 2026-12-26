@@ -10,6 +10,12 @@ export type OfficeField = {
 
 export type OfficeSection = { label: string; fields: OfficeField[] };
 
+// A Hangul syllable replacing another at the same offset keeps the line
+// anchors. Moving a space or changing any other character requires reflow.
+export function sameHangulLayout(before: string, after: string) {
+  return before.length === after.length && before.replace(/[가-힣]/g, '가') === after.replace(/[가-힣]/g, '가');
+}
+
 export type OfficeModel = {
   sections: OfficeSection[];
   note?: string;

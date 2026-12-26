@@ -41,9 +41,10 @@ export default function FileTextEditor({ initial, ...props }: EditorProps & { in
   </RevisionEditor>;
 }
 
-export function RevisionEditor({ source, target, accountId, verified, dirty, invalid, error, build, children, office,
+export function RevisionEditor({ source, target, accountId, verified, dirty, invalid, error, build, children, office, onEdit,
   checkSession, prepare, onSaved, onStale, close }: EditorProps & {
     office?: boolean; dirty: boolean; invalid?: string; error?: string; build: () => File | Promise<File>;
+    onEdit?: () => void;
     children: (state: { locked: boolean; invalid?: string; change: () => void }) => ReactNode;
   }) {
   const title = useId();
@@ -53,7 +54,7 @@ export function RevisionEditor({ source, target, accountId, verified, dirty, inv
   const [retry, setRetry] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<File | null>(null);
   const [problem, setProblem] = useState('');
-  const ready = dirty && verified && !action.busy && !invalid && !blocked && !problem;
+  const ready = !onEdit && dirty && verified && !action.busy && !invalid && !blocked && !problem;
   function change() { setPrepared(null); setProblem(''); action.setError(null); }
 
   async function prepareFile() {
@@ -115,20 +116,22 @@ export function RevisionEditor({ source, target, accountId, verified, dirty, inv
       event.preventDefault();
       requestClose();
     }}>
-    <h2 id={title}>{source.name} 웹에서 수정</h2>
+    <h2 id={title}>{source.name} {onEdit ? '내용 보기' : '웹에서 수정'}</h2>
     {error ? <p className="team-message team-error" role="alert">
-      {error} 파일을 내려받아 수정한 뒤 새 버전으로 올릴 수 있어요.
+      {error} {onEdit ? '파일을 내려받아 원래 앱에서 확인해 주세요.' : '파일을 내려받아 수정한 뒤 새 버전으로 올릴 수 있어요.'}
     </p> : <>
       {children({ locked: action.busy || !verified || !!retry || !!blocked, change, invalid })}
       {(invalid || problem) && <p role="alert" className="team-message team-error">{invalid || problem}</p>}
       {blocked ? <p role="alert" className="team-message team-error">{blocked}</p>
+        : onEdit ? null
         : !verified ? <p role="status">최신 버전과 수정 권한을 확인해야 저장할 수 있어요.</p>
         : retry ? <p role="alert">저장 결과를 확인하지 못했어요. 같은 수정본으로 다시 저장하거나 내려받아 보관하세요.</p>
         : office ? null : <p className="team-meta">{dirty ? '아직 저장하지 않은 수정본이에요.' : '내용을 바꾸면 새 버전으로 저장할 수 있어요.'}</p>}
       <RequestError error={action.error} />
     </>}
     <div className="team-actions">
-      {!error && <>
+      {!error && onEdit && verified && <button type="button" className="team-primary" onClick={onEdit}>수정으로 전환</button>}
+      {!error && !onEdit && <>
         <button type="button" className="team-primary" disabled={!ready}
           onClick={() => retry ? save() : setAsking('save')}>
           {action.busy ? '저장 중' : retry ? '다시 저장' : '새 버전으로 저장'}

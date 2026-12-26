@@ -4,6 +4,8 @@ import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { openArchive, rawDeflate } from '../frontend/src/features/meeting/office/archive.ts';
 import { compound } from '../frontend/src/features/meeting/office/compound.ts';
 import { openHwp } from '../frontend/src/features/meeting/office/hwp.ts';
+import { mergedContinuation } from '../frontend/src/features/meeting/office/xml.ts';
+import { numberFormat, sheetColumns, tableHeaders } from '../frontend/src/features/meeting/office/xmlSpreadsheet.ts';
 
 function zip(parts) {
   const headers = [], directory = [];
@@ -123,6 +125,50 @@ test('HWP 5.0 keeps unedited streams and recalculates record size, paragraph len
   assert.equal((await openHwp(original)).sections[0].fields[0].value, '한글');
 });
 
+test('HWP keeps protected cells and their nested paragraphs unchanged when editing adjacent text', async () => {
+  const doc = compound(hangul()), path = 'BodyText/Section0';
+  const body = inflateRawSync(doc.streams.get(path));
+  const record = (tag, level, bytes) => {
+    const header = Buffer.alloc(4);
+    header.writeUInt32LE((bytes.length << 20) | (level << 10) | tag);
+    return Buffer.concat([header, bytes]);
+  };
+  const cell = (level, protectedCell, value) => {
+    const list = Buffer.alloc(47);
+    list[0] = 1;
+    list[6] = protectedCell ? 2 : 0;
+    const meta = Buffer.from(body.subarray(4, 28));
+    meta.writeUInt16LE(0, 16);
+    return Buffer.concat([record(72, level, list), record(66, level, meta),
+      record(67, level + 1, Buffer.from(value + '\r', 'utf16le')), record(68, level + 1, Buffer.alloc(8))]);
+  };
+  const locked = Buffer.concat([cell(2, true, '보호'), cell(4, false, '중첩')]);
+  const data = Buffer.concat([locked, cell(2, false, '장소'), body]);
+  const opened = await openHwp(doc.write(new Map([[path, deflateRawSync(data)]])));
+  const [sibling, outside] = opened.sections[0].fields;
+  assert.deepEqual(opened.sections[0].fields.map(f => f.value), ['장소', '한글']);
+  const saved = await opened.save(new Map([[sibling.id, '광장'], [outside.id, '본문']]));
+  assert.deepEqual(inflateRawSync(compound(saved).streams.get(path)).subarray(0, locked.length), locked);
+  assert.deepEqual((await openHwp(saved)).sections[0].fields.map(f => f.value), ['광장', '본문']);
+});
+
+test('Hangul-only substitutions retain cached line placement without keeping stale wrap points', async () => {
+  const { sameHangulLayout } = await import('../frontend/src/features/meeting/office/model.ts');
+  assert.equal(sameHangulLayout('중앙 광장', '북문 정원'), true);
+  for (const text of ['북 문정원', '북문 정', '북문 정원역', '북문 AB', '북문 🙂']) {
+    assert.equal(sameHangulLayout('중앙 광장', text), false);
+  }
+  const original = hangul();
+  const opened = await openHwp(original);
+  const field = opened.sections[0].fields[0];
+  const body = bytes => inflateRawSync(compound(bytes).streams.get('BodyText/Section0'));
+  const edit = async value => body(await opened.save(new Map([[field.id, value]])));
+  const expected = body(original);
+  expected.write('수정', expected.indexOf('한글', 0, 'utf16le'), 'utf16le');
+  assert.deepEqual(await edit('수정'), expected);
+  assert.equal((await edit('AB')).readUInt16LE(20), 0);
+});
+
 test('HWP signed, protected and invalid stream allocations are refused', async () => {
   const protectedDoc = hangul();
   protectedDoc[2084] |= 2;
@@ -132,4 +178,72 @@ test('HWP signed, protected and invalid stream allocations are refused', async (
   const invalid = hangul();
   new DataView(invalid.buffer).setUint32(1536,0,true);
   await assert.rejects(openHwp(invalid));
+});
+
+// The browser uses the XML DOM. Keep these format rules runnable in offline
+// Node checks with just the relevant elements and relationship attributes.
+function element(localName, attrs = {}, ...children) {
+  return {
+    localName, children, namespaceURI: 'urn:test',
+    attributes: Object.keys(attrs).map(key => ({localName:key, namespaceURI:'urn:test', value:attrs[key]})),
+    getAttribute: key => attrs[key] ?? null,
+    getAttributeNS: (ns, key) => ns === 'urn:test' ? attrs[key] ?? null : null,
+    hasAttribute: key => Object.hasOwn(attrs, key),
+    getElementsByTagNameNS: (_, tag) => children.filter(e => e.localName === tag),
+  };
+}
+
+test('merged DOCX and PPTX tables expose only the visible cell', () => {
+  const tc = (flag, attrs) => element('tc', {}, element('tcPr', {}, element(flag, attrs)));
+  for (const flag of ['vMerge', 'hMerge']) {
+    assert.equal(mergedContinuation(tc(flag, {}), 'docx'), true);
+    assert.equal(mergedContinuation(tc(flag, {val:'continue'}), 'docx'), true);
+    assert.equal(mergedContinuation(tc(flag, {val:'restart'}), 'docx'), false);
+    assert.equal(mergedContinuation(element('tc', {[flag]:'1'}), 'pptx'), true);
+    assert.equal(mergedContinuation(element('tc', {[flag]:'true'}), 'pptx'), true);
+    assert.equal(mergedContinuation(element('tc', {[flag]:'0'}), 'pptx'), false);
+  }
+  assert.equal(mergedContinuation(element('tc', {gridSpan:'2'}), 'pptx'), false);
+});
+
+test('XLSX date and time markers ignore literals, colours and currency text', () => {
+  for (const id of [14, 22, 31, 46, 58]) assert.equal(numberFormat(id), 'date');
+  for (const code of ['yyyy"년" m"월" d"일"', '[$-409]m/d/yy', '[h]:mm', 'hh:mm:ss']) {
+    assert.equal(numberFormat(164, code), 'date');
+  }
+  for (const code of ['[Red]#,##0', '[$USD]0.00', '0" days"', '0.00E+00', '0\\m', '0"%"']) {
+    assert.equal(numberFormat(164, code), undefined);
+  }
+  assert.equal(numberFormat(9), 'percent');
+  assert.equal(numberFormat(164, '0.00%'), 'percent');
+});
+
+test('hidden columns and column styles include the gaps between sparse XLSX cells', () => {
+  const sheet = element('worksheet', {}, element('col', {min:'4', max:'6', hidden:'1'}),
+    element('col', {min:'7', max:'9', width:'0'}), element('col', {min:'10', max:'11', style:'3'}));
+  const {hidden, styles} = sheetColumns(sheet);
+  assert.deepEqual(Array.from(hidden.slice(3, 11)), [0, 1, 1, 1, 1, 1, 1, 0]);
+  assert.equal(styles[11], 3);
+  assert.throws(() => sheetColumns(element('worksheet', {}, element('col', {min:'1', max:'9999999'}))));
+});
+
+test('XLSX header protection follows local table references and skips tables without headers', () => {
+  const sheet = element('worksheet', {}, element('tablePart', {id:'A'}), element('tablePart', {id:'B'}));
+  const files = new Map([
+    ['xl/worksheets/_rels/sheet2.xml.rels', element('Relationships', {},
+      element('Relationship', {Id:'A', Target:'../tables/table2.xml', Type:'urn:test/table'}),
+      element('Relationship', {Id:'B', Target:'/xl/tables/table1.xml', Type:'urn:test/table'}))],
+    ['xl/tables/table2.xml', {documentElement:element('table', {ref:'D2:G9'})}],
+    ['xl/tables/table1.xml', {documentElement:element('table', {ref:'A1:C9', headerRowCount:'0'})}],
+  ]);
+  const read = path => files.get(path);
+  const header = tableHeaders({read}, 'xl/worksheets/sheet2.xml', sheet);
+  assert.equal(header(3, 2), false);
+  assert.equal(header(4, 2), true);
+  assert.equal(header(7, 2), true);
+  assert.equal(header(8, 2), false);
+  assert.equal(header(4, 3), false);
+  assert.equal(header(2, 1), false);
+  const external = element('worksheet', {}, element('tablePart', {id:'unknown'}));
+  assert.throws(() => tableHeaders({read}, 'xl/worksheets/sheet2.xml', external));
 });

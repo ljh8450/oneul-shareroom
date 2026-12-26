@@ -35,9 +35,12 @@ export async function openOffice(name: string, data: Blob): Promise<Initial> {
   }
 }
 
-export default function OfficeEditor({ initial, ...props }: EditorProps & { initial: Initial }) {
+export default function OfficeEditor({ initial, preview, ...props }: EditorProps & { initial: Initial; preview: boolean }) {
   const doc = 'document' in initial ? initial.document : undefined;
   const { source } = props;
+  // Keep the selected section and search when entering the editor. Neither
+  // orientation changes nor keyboard resize should discard an in-progress edit.
+  const [reading, setReading] = useState(preview);
   const [section, select] = useState(0);
   const [query, search] = useState('');
   const [page, showPage] = useState(0);
@@ -74,14 +77,19 @@ export default function OfficeEditor({ initial, ...props }: EditorProps & { init
     return new File([bytes.slice()], source.name, { type: source.contentType });
   }
 
+  const sectionLabel = reading ? '볼 구역' : '편집할 구역';
   return <RevisionEditor {...props} office error={'error' in initial ? initial.error : undefined}
+    onEdit={reading ? () => setReading(false) : undefined}
     dirty={!!changes.size} build={build} invalid={invalid}>
     {({ locked, change }) => doc && current && <>
       <p className="team-meta">{format} · v{source.version} · {Math.ceil(source.size / 1024).toLocaleString('ko-KR')} KiB</p>
-      <p className="office-hint">{doc.note}</p>
+      <p className="office-hint">{reading
+        ? (format === 'XLSX' ? '셀 원본 값과 수식을 보여요. 계산 결과와 서식은 엑셀에서 확인하세요.'
+          : '글과 표 내용을 읽기 쉽게 표시해요. 그림과 실제 배치는 원본에서 확인하세요.')
+        : doc.note}</p>
       <div className="office-filters">
-        <label>편집할 구역
-          <select aria-label="편집할 구역" value={section} onChange={e => {
+        <label>{sectionLabel}
+          <select aria-label={sectionLabel} value={section} onChange={e => {
             select(Number(e.target.value)); search(''); showPage(0);
           }}>{doc.sections.map((item, index) => <option value={index} key={index}>{item.label}</option>)}</select>
         </label>
@@ -90,9 +98,14 @@ export default function OfficeEditor({ initial, ...props }: EditorProps & { init
             onChange={e => { search(e.target.value); showPage(0); }} />
         </label>
       </div>
-      <div className="office-fields" key={section + ':' + query + ':' + page} role="group" aria-label={current.label}>
+      <div className={'office-fields' + (reading ? ' office-preview' : '')} key={section + ':' + query + ':' + page}
+        role="group" aria-label={current.label}>
         {!fields.length && <p role="status">해당하는 항목이 없어요.</p>}
         {fields.slice(page * pageSize, (page + 1) * pageSize).map(field => {
+          if (reading) return <div className="office-line" key={field.id}>
+            <span>{field.label}{field.kind === 'formula' && ' · 수식'}</span>
+            <p>{field.value || <em>빈칸</em>}</p>
+          </div>;
           const modified = changes.has(field.id);
           const value = changes.get(field.id) ?? field.value;
           const input = { value, readOnly: field.readOnly || locked, maxLength: field.maxLength ?? 32767,
@@ -117,7 +130,7 @@ export default function OfficeEditor({ initial, ...props }: EditorProps & { init
         <span>{page + 1} / {pages} · {fields.length.toLocaleString('ko-KR')}개</span>
         <button className="team-text-button" type="button" disabled={page >= pages - 1} onClick={() => showPage(page + 1)}>다음</button>
       </div>}
-      <p className="team-meta" role="status">{changes.size ? '수정한 항목 ' + changes.size + '개 · 저장 전' : '수정한 뒤 저장하거나 기기에 내려받을 수 있어요.'}</p>
+      {!reading && <p className="team-meta" role="status">{changes.size ? '수정한 항목 ' + changes.size + '개 · 저장 전' : '수정한 뒤 저장하거나 기기에 내려받을 수 있어요.'}</p>}
       {(format === 'HWP' || format === 'HWPX') && <details className="office-credit">
         <summary>한글 문서 안내</summary>본 제품은 한글과컴퓨터의 한/글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
       </details>}

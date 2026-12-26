@@ -22,7 +22,17 @@
 .office-paging { display: flex; justify-content: space-between; align-items: center; }
 .office-credit { font-size: .78rem; margin: .4rem 0; }
 .office-credit summary { cursor: pointer; }
+.office-preview { margin-block: .75rem; overscroll-behavior: contain; }
+.office-line { display: grid; grid-template-columns: minmax(4rem, 24%) 1fr; gap: .75rem; padding: .7rem .25rem; }
+.office-line + .office-line { border-top: 1px solid var(--team-line); }
+.office-line span { color: var(--team-primary); font-size: .82rem; font-weight: 650; line-height: 1.6; }
+.office-line p { min-width: 0; white-space: pre-wrap; margin: 0; font-size: 1rem; line-height: 1.55; }
+.office-line em { font-style: normal; font-size: .88rem; color: #55685e; }
+.office-editor:has(.office-preview) > .team-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.office-editor:has(.office-preview) > .team-actions > button { padding-inline: .5rem; }
 @media(max-width: 440px) {
   .office-editor .office-filters { grid-template-columns: 1fr; }
   .office-editor .office-fields { max-height: clamp(8rem, calc(var(--editor-viewport, 100dvh) * .34), 20rem); }
+  .office-editor .office-preview { max-height: clamp(9rem, calc(var(--editor-viewport, 100dvh) - 25rem), 25rem); }
+  .office-editor:has(.office-credit) .office-preview { max-height: clamp(8rem, calc(var(--editor-viewport, 100dvh) - 27rem), 25rem); }
 }

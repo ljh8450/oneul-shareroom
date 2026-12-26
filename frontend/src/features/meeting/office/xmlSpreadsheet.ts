@@ -1,5 +1,5 @@
 import type { OfficeSection } from './model';
-import { child, elements, linkedPath, makeChild, protectedFile, relationships, setText, unsupported, XmlParts } from './xmlParts';
+import { child, elements, linkedPath, makeChild, protectedFile, relationships, setText, unsupported, XmlParts } from './xmlParts.ts';
 
 type Copy = (source: Element) => Element;
 const numberPattern = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
@@ -99,6 +99,90 @@ function stringFields(parts: XmlParts, section: OfficeSection, address: string, 
   }
 }
 
+// An Excel date is normally a serial number in a cell with a date style.
+// Do not let 20261226 replace a serial or infer a date system from a locale.
+export function numberFormat(id: number, code?: string) {
+  if (code !== undefined) {
+    if (code.length > 1024) throw new Error(unsupported);
+    // Ignore quoted suffixes, escaped characters, colour and locale tags.
+    const tokens = code.replace(/"[^"]*"|[\\_*].|\[[^\]]*\]/g, m => /^\[[hms]+\]$/i.test(m) ? m : '');
+    if (/[ymdhs]/i.test(tokens)) return 'date';
+    if (tokens.includes('%')) return 'percent';
+  } else {
+    if ((id >= 14 && id <= 22) || (id >= 27 && id <= 36) || (id >= 45 && id <= 47) ||
+        (id >= 50 && id <= 58) || (id >= 71 && id <= 81)) return 'date';
+    if (id === 9 || id === 10) return 'percent';
+  }
+}
+
+function formats(styles?: XMLDocument) {
+  if (!styles) return [];
+  const codes = new Map<number, ReturnType<typeof numberFormat>>();
+  const list = child(styles.documentElement, 'numFmts');
+  if (list) for (const fmt of elements(list, 'numFmt')) {
+    const id = Number(fmt.getAttribute('numFmtId'));
+    codes.set(id, numberFormat(id, fmt.getAttribute('formatCode') ?? ''));
+  }
+  const cells = child(styles.documentElement, 'cellXfs');
+  if (!cells) return [];
+  const base = child(styles.documentElement, 'cellStyleXfs')?.children;
+  return elements(cells, 'xf').map(xf => {
+    const parent = base?.[Number(xf.getAttribute('xfId'))];
+    const id = Number(xf.getAttribute('numFmtId') ?? parent?.getAttribute('numFmtId') ?? 0);
+    return codes.has(id) ? codes.get(id) : numberFormat(id);
+  });
+}
+
+// A table column's name also occurs in the table definition and possibly in
+// formulas. Only protect the header on the sheet owning this relationship.
+export function tableHeaders(parts: XmlParts, path: string, sheet: XMLDocument) {
+  const headers = new Map<number, { first: number; last: number }[]>();
+  const refs = elements(sheet, 'tablePart');
+  if (refs.length > 512) throw new Error(unsupported);
+  if (refs.length) {
+    const rels = parts.read(path.replace(/([^/]+)$/, '_rels/$1.rels'));
+    const links = new Map<string, string>();
+    for (const rel of elements(rels, 'Relationship')) {
+      const target = rel.getAttribute('Target')?.match(/^(?:\.\.\/|\/xl\/)(tables\/[^\\/:?#]+\.xml)$/);
+      const id = rel.getAttribute('Id');
+      if (!target || !id || rel.getAttribute('TargetMode') === 'External' || !rel.getAttribute('Type')?.endsWith('/table')) continue;
+      if (links.has(id)) throw new Error(unsupported);
+      links.set(id, 'xl/' + target[1]);
+    }
+    for (const ref of refs) {
+      const table = parts.read(linkedPath(ref, links)).documentElement;
+      if (table.localName !== 'table') throw new Error(unsupported);
+      if (table.getAttribute('headerRowCount') === '0') continue;
+      const [first, last = first] = (table.getAttribute('ref') ?? '').split(':');
+      const start = coordinate(first);
+      const columns = headers.get(start.row) ?? [];
+      columns.push({ first: start.column, last: coordinate(last).column });
+      headers.set(start.row, columns);
+    }
+  }
+  return (column: number, row: number) =>
+    headers.get(row)?.some(h => h.first <= column && column <= h.last) ?? false;
+}
+
+export function sheetColumns(sheet: XMLDocument) {
+  const hidden = new Uint8Array(16385);
+  const styles = new Uint32Array(hidden.length);
+  let span = 0;
+  for (const col of elements(sheet, 'col')) {
+    const first = Number(col.getAttribute('min'));
+    const last = Number(col.getAttribute('max'));
+    span += last - first + 1;
+    if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first ||
+        last >= hidden.length || span > 32768) throw new Error(unsupported);
+    if (/^(1|true)$/.test(col.getAttribute('hidden') ?? '') ||
+        (col.hasAttribute('width') && Number(col.getAttribute('width')) === 0)) {
+      hidden.fill(1, first, last + 1);
+    }
+    styles.fill(Number(col.getAttribute('style')), first, last + 1);
+  }
+  return { hidden, styles };
+}
+
 function requestRecalculation(book: Element) {
   let calc = child(book, 'calcPr');
   if (!calc) {
@@ -117,6 +201,7 @@ export function spreadsheet(parts: XmlParts, archive: ReadonlyMap<string, Uint8A
   }
   const links = relationships(parts.read('xl/_rels/workbook.xml.rels'), 'xl');
   const shared = archive.has('xl/sharedStrings.xml') ? elements(parts.read('xl/sharedStrings.xml'), 'si') : [];
+  const styles = formats(archive.has('xl/styles.xml') ? parts.read('xl/styles.xml') : undefined);
   const usages = new Map<number, number>();
   const formulas: Element[] = [];
   for (const entry of elements(book, 'sheet')) {
@@ -129,6 +214,8 @@ export function spreadsheet(parts: XmlParts, archive: ReadonlyMap<string, Uint8A
     const hidden = ['hidden', 'veryHidden'].includes(entry.getAttribute('state') ?? '');
     const data = child(sheet.documentElement, 'sheetData');
     if (!data) throw new Error(unsupported);
+    const columns = sheetColumns(sheet);
+    const header = tableHeaders(parts, path, sheet);
     // A merged region's first cell is the only visible value. Other cells,
     // including cells populated by array formulas, are never editable.
     const ranges = [...elements(sheet, 'mergeCell'), ...elements(data, 'f').filter(f => f.hasAttribute('ref'))]
@@ -147,14 +234,17 @@ export function spreadsheet(parts: XmlParts, archive: ReadonlyMap<string, Uint8A
       const f = child(cell, 'f');
       if (f) formulas.push(cell);
       if (type === 's') usages.set(Number(value), (usages.get(Number(value)) ?? 0) + 1);
-      if (hidden || /^(1|true)$/.test(cell.parentElement.getAttribute('hidden') ?? '')) continue;
+      if (hidden || /^(1|true)$/.test(cell.parentElement.getAttribute('hidden') ?? '') ||
+          (cell.parentElement.hasAttribute('ht') && Number(cell.parentElement.getAttribute('ht')) === 0)) continue;
       const { column, row } = coordinate(address);
+      const rowStyle = cell.parentElement.getAttribute('s');
+      const format = (col: number, style?: string | null) => styles[Number(style ?? rowStyle ?? columns.styles[col])];
       // Only expose short gaps between two explicit cells on the same row.
       // Never materialize the entire dimension of a sparse workbook.
       if (previousRow === cell.parentElement && column - previousColumn <= 9 &&
           cell.parentElement.getAttribute('r') === String(row) && ranges.length < 1000) {
         for (let col = previousColumn + 1; col < column && blanks < 256; col++) {
-          if (ranges.some(inRange => inRange(col, row))) continue;
+          if (columns.hidden[col] || format(col) === 'date' || header(col, row) || ranges.some(inRange => inRange(col, row))) continue;
           const label = columnName(col) + row;
           blanks++;
           parts.add(section, { label, value: '', kind: 'text', multiline: true }, (copy, input) => {
@@ -174,10 +264,16 @@ export function spreadsheet(parts: XmlParts, archive: ReadonlyMap<string, Uint8A
       }
       previousRow = cell.parentElement;
       previousColumn = column;
+      if (columns.hidden[column]) continue;
+      const display = format(column, cell.getAttribute('s'));
       if (f) {
         parts.add(section, { label: address, value: f.textContent ? '=' + f.textContent : '공유 수식', kind: 'formula' });
       } else if (ranges.some(inRange => inRange(column, row)) || cell.hasAttribute('cm') || cell.hasAttribute('vm')) {
         continue;
+      } else if (header(column, row) || type === 'd' || display === 'date') {
+        const text = type === 's' ? shared[Number(value)] : child(cell, 'is');
+        const kind = header(column, row) ? '표 머리글' : '날짜/시간';
+        parts.add(section, { label: address + ' · ' + kind, value: text?.textContent ?? value });
       } else if (type === 's') {
         const index = Number(value);
         if (!v || !/^\d+$/.test(value) || !shared[index]) throw new Error(unsupported);
@@ -194,7 +290,8 @@ export function spreadsheet(parts: XmlParts, archive: ReadonlyMap<string, Uint8A
     }
   }
 
-  return parts.model('기존 셀의 원본 값을 고쳐요. 날짜는 숫자로 보일 수 있어요. 수식은 읽기 전용이며 엑셀에서 열 때 다시 계산해요.',
+  const hint = styles.includes('percent') ? '백분율은 25% 대신 0.25처럼 입력하세요. ' : '';
+  return parts.model(hint + '표 머리글·날짜/시간·수식은 읽기 전용이에요. 날짜는 일련번호로 보일 수 있고, 수식은 엑셀에서 열 때 다시 계산해요.',
     copy => {
       if (!formulas.length) return;
       // A cached result could be stale after an edit on any sheet.

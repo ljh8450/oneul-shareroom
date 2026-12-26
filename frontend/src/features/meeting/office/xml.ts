@@ -1,6 +1,7 @@
 import type { OfficeModel, OfficeSection } from './model';
-import { child, elements, linkedPath, makeChild, protectedFile, relationships, setText, unsupported, XmlParts } from './xmlParts';
-import { spreadsheet } from './xmlSpreadsheet';
+import { sameHangulLayout } from './model.ts';
+import { child, elements, linkedPath, makeChild, protectedFile, relationships, setText, unsupported, XmlParts } from './xmlParts.ts';
+import { spreadsheet } from './xmlSpreadsheet.ts';
 
 type Format = 'docx' | 'xlsx' | 'pptx' | 'hwpx';
 
@@ -14,13 +15,43 @@ function ancestor(node: Element, name: string) {
   }
 }
 
+// Continuation cells still contain real paragraphs, even though typing in
+// them cannot change the visible text of the merged region.
+export function mergedContinuation(cell: Element, format: 'docx' | 'pptx') {
+  const flags = ['vMerge', 'hMerge'];
+  if (format === 'pptx') return flags.some(name => /^(1|true)$/.test(cell.getAttribute(name) ?? ''));
+  const properties = child(cell, 'tcPr');
+  return !!properties && flags.some(name => {
+    const flag = child(properties, name);
+    return flag && flag.getAttributeNS(cell.namespaceURI, 'val') !== 'restart';
+  });
+}
+
 // Each field belongs to one existing formatted run. No flattening of paragraphs,
 // tables, slide shapes or Hancom control codes into a new document.
 function paragraphs(parts: XmlParts, section: OfficeSection, doc: XMLDocument, format: Format) {
   const numbers = new Map<Element, number>();
   const within = new Map<Element, number>();
+  const skipped = new Set<Element>();
+  // A styled blank paragraph is visited before its run, so collect hidden
+  // runs first. An empty hidden run is not a fillable table field either.
+  if (format === 'docx') for (const marker of elements(doc, 'vanish')) {
+    if (/^(0|false|off)$/.test(marker.getAttributeNS(marker.namespaceURI, 'val') ?? '')) continue;
+    const run = ancestor(marker, 'r');
+    if (run) skipped.add(run);
+  }
   let fieldDepth = 0;
   for (const node of doc.querySelectorAll('*')) {
+    if (format === 'pptx' && node.localName === 'cNvPr' && /^(1|true)$/.test(node.getAttribute('hidden') ?? '')) {
+      const shape = node.parentElement?.parentElement;
+      if (shape) skipped.add(shape);
+    }
+    if ((format === 'pptx' || format === 'docx') && node.localName === 'tc' && mergedContinuation(node, format)) {
+      skipped.add(node);
+    }
+    if (format === 'hwpx' && node.localName === 'tc' && /^(1|true)$/i.test(node.getAttribute('protect')?.trim() ?? '')) {
+      skipped.add(node);
+    }
     if (node.localName === 'fldChar') {
       const role = Array.from(node.attributes).find(a => a.localName === 'fldCharType')?.value;
       if (role === 'begin') fieldDepth++;
@@ -29,6 +60,11 @@ function paragraphs(parts: XmlParts, section: OfficeSection, doc: XMLDocument, f
     if (node.localName === 'fieldBegin') fieldDepth++;
     if (node.localName === 'fieldEnd' && fieldDepth) fieldDepth--;
     if (fieldDepth || !['p', 't'].includes(node.localName)) continue;
+    if (skipped.size) {
+      let parent = node.parentElement;
+      while (parent && !skipped.has(parent)) parent = parent.parentElement;
+      if (parent) continue;
+    }
     const namespace = node.namespaceURI ?? '';
     if (format === 'docx' && !namespace.includes('/wordprocessingml/')) continue;
     if (format === 'pptx' && !namespace.includes('/drawingml/')) continue;
@@ -41,7 +77,7 @@ function paragraphs(parts: XmlParts, section: OfficeSection, doc: XMLDocument, f
       // run. Do not invent a Hancom character style or replace an existing object.
       if (!ancestor(node, 'tc')) continue;
       const runs = Array.from(node.children).filter(c => c.localName === runName);
-      if (runs.length > 1 || (format === 'hwpx' && !runs.length) ||
+      if (runs.length > 1 || skipped.has(runs[0]) || (format === 'hwpx' && !runs.length) ||
           Array.from(node.children).some(c => ![runName, 'pPr', 'endParaRPr', 'linesegarray'].includes(c.localName)) ||
           (runs[0] && Array.from(runs[0].children).some(c => c.localName !== 'rPr'))) continue;
       numbers.set(node, numbers.size + 1);
@@ -74,7 +110,7 @@ function paragraphs(parts: XmlParts, section: OfficeSection, doc: XMLDocument, f
         if (!plain) copy(node).childNodes[index].textContent = text;
         else if (format === 'docx') setText(copy(node), text);
         else copy(node).textContent = text;
-        if (format === 'hwpx') {
+        if (format === 'hwpx' && !sameHangulLayout(value, text)) {
           // The stored line offsets can point beyond the shortened paragraph.
           // Let Hancom lay out the edited paragraph again.
           child(copy(paragraph), 'linesegarray')?.remove();
@@ -95,6 +131,7 @@ function slides(parts: XmlParts) {
     const path = linkedPath(entry, links);
     if (!/^ppt\/slides\/[^/]+\.xml$/.test(path)) throw new Error(unsupported);
     const slide = parts.read(path);
+    if (/^(0|false)$/.test(slide.documentElement.getAttribute('show') ?? '')) continue;
     if (elements(slide, 'spLocks').some(lock => /^(1|true)$/.test(lock.getAttribute('noTextEdit') ?? ''))) {
       throw new Error(protectedFile);
     }
