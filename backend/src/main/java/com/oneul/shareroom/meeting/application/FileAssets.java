@@ -1,6 +1,7 @@
 package com.oneul.shareroom.meeting.application;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -14,7 +15,9 @@ import com.oneul.shareroom.meeting.domain.AttachmentUpload.Info;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload.Target;
 import com.oneul.shareroom.meeting.domain.AttachmentUpload.TaskPage;
 import com.oneul.shareroom.meeting.domain.CatalogPage;
+import com.oneul.shareroom.meeting.domain.FileTrash;
 import com.oneul.shareroom.meeting.domain.Meeting;
+import com.oneul.shareroom.meeting.infrastructure.FileTrashRepository;
 import com.oneul.shareroom.meeting.infrastructure.FileVersionRepository;
 import com.oneul.shareroom.meeting.infrastructure.FileVersionRepository.Stored;
 import com.oneul.shareroom.meeting.infrastructure.FileVersionRepository.Task;
@@ -32,14 +35,16 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
 @Service
 public class FileAssets {
     private final FileVersionRepository repository;
+    private final FileTrashRepository trash;
     private final TeamService teams;
     private final MeetingService meetings;
     private final WriteRequests writes;
     private final Clock clock;
     private final FileBodyCache bodies;
 
-    FileAssets(FileVersionRepository repository, TeamService teams, MeetingService meetings, WriteRequests writes,
-            Clock clock, FileBodyCache bodies) {
+    FileAssets(FileVersionRepository repository, FileTrashRepository trash, TeamService teams, MeetingService meetings,
+            WriteRequests writes, Clock clock, FileBodyCache bodies) {
+        this.trash = trash;
         this.bodies = bodies;
         this.repository = repository;
         this.teams = teams;
@@ -151,6 +156,29 @@ public class FileAssets {
         requireManager(file, actor);
         repository.revoke(file.rootId(), clock.instant());
         bodies.revoked(file.rootId());
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public FileTrash trash(UUID actor, Target target, UUID after, int limit) {
+        UUID team = resolveTeam(target);
+        boolean leader = team != null && teams.isLeader(team, actor);
+        if (target.task()) repository.requireTask(team, target);
+        else if (target.meetingId() != null) meetings.findMeeting(team, target.meetingId());
+        var now = clock.instant();
+        var rows = trash.list(actor, team, leader, target, after, limit, now);
+        var page = CatalogPage.of(rows, limit, item -> item.id().toString());
+        return new FileTrash(page.items(), page.nextCursor(), now);
+    }
+
+    @Transactional(timeout = 15)
+    public void restore(UUID root, UUID actor, Instant revokedAt) {
+        var file = repository.find(root);
+        if (!root.equals(file.rootId())) throw new ApiFailure(NOT_FOUND);
+        lockScope(file.teamId(), actor);
+        file = repository.find(root);
+        boolean leader = requireManager(file, actor);
+        if (!file.revoked()) throw new ApiFailure(VERSION_CONFLICT);
+        trash.restore(actor, file.teamId(), leader, root, revokedAt);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)

@@ -28,6 +28,9 @@ const teamPath = '/teams/' + team.id, roomPath = teamPath + '/meetings/' + room.
 const teamScope = { scope: 'TEAM', teamId: team.id };
 const goalScope = { ...teamScope, goalId: goals[0].id };
 const prepScope = { scope: 'MEETING', meetingId: room.id, preparationId: preparations[0].id };
+// Device clock is deliberately several days behind the server. Keep the full instant on restore.
+const revokedAt = '2026-12-31T12:00:00.123456Z', expiresAt = '2027-01-30T12:00:00.123456Z';
+const serverTime = '2027-01-01T13:00:00Z';
 const captured = { id: id(35), title: preparations[0].title, memo: '개인 메모', version: 1, plannedDate: null,
   capturedDate: today, dueAt: null, completedAt: null,
   source: { teamId: team.id, meetingId: room.id, preparationId: preparations[0].id, meetingStatus: 'COMPLETED' } };
@@ -45,6 +48,8 @@ try {
     await page.clock.setFixedTime(new Date(today + 'T09:00:00+09:00'));
     await page.context().addCookies([{ name: 'sr_analytics_v1', value: 'no', url: origin }]);
     const files = [], reads = [], writes = [], errors = [], saved = new Map();
+    const trash = [], trashReads = [], restores = [];
+    let downloads = 0, restoreTransfers = 0;
     let teamCatalogs = 0, teamTemplates = 0, roomTemplates = 0;
     let meeting = null, form, loseResponse = true, reassign = false;
     page.on('pageerror', e => errors.push(e.message));
@@ -70,6 +75,16 @@ try {
         assert.ok(file.startsWith(dist + sep));
         return route.fulfill({ path: file });
       }
+      if (path === '/api/files/trash' && req.method() === 'GET') {
+        if (req.headers()['x-expected-account'] !== me.accountId) errors.push('unbound trash read');
+        const { limit, ...query } = Object.fromEntries(url.searchParams);
+        trashReads.push(query);
+        const rows = trash.filter(file => (query.teamId === team.id || query.meetingId && file.meetingId === query.meetingId)
+          && (!query.goalId || file.goalId === query.goalId)
+          && (!query.preparationId || file.preparationId === query.preparationId));
+        return json({ ...catalog(rows.map(row => ({ id: row.rootFileId, name: row.name, versionCount: row.version,
+          revokedAt, expiresAt }))), serverTime });
+      }
       if (path === '/api/files' && req.method() === 'GET') {
         const query = Object.fromEntries(url.searchParams);
         reads.push(query);
@@ -94,6 +109,7 @@ try {
       if (path === '/api' + teamPath + '/templates') teamTemplates++;
       if (path === '/api' + roomPath + '/template-versions') roomTemplates++;
       if (path.startsWith('/api/files/') && path.endsWith('/content')) {
+        downloads++;
         return route.fulfill({ contentType: 'text/plain', body: 'fixture' });
       }
       if (path.startsWith('/api/files') && req.method() !== 'GET') {
@@ -102,7 +118,16 @@ try {
         if (req.method() === 'DELETE') {
           const index = files.findIndex(file => path === '/api/files/' + file.id);
           if (index < 0) return json({}, 404);
-          files.splice(index, 1);
+          trash.push(...files.splice(index, 1));
+          return route.fulfill({ status: 204 });
+        }
+        if (path.endsWith('/restore') && req.method() === 'POST') {
+          const index = trash.findIndex(file => path === '/api/files/' + file.rootFileId + '/restore');
+          if (index < 0) return json({}, 404);
+          if (url.searchParams.get('revokedAt') !== revokedAt) return json({ code: 'VERSION_CONFLICT' }, 409);
+          if (req.postDataBuffer()?.length || form) errors.push('restore sent a body');
+          restores.push(trash[index].rootFileId);
+          files.unshift(...trash.splice(index, 1));
           return route.fulfill({ status: 204 });
         }
         if (!form || !key || req.method() !== 'POST' || url.search) return json({}, 400);
@@ -168,6 +193,61 @@ try {
       await page.screenshot({ path: resolve(out, name + '-' + width + '.png'), animations: 'disabled' });
     };
     const download = (el, name) => button(el, name + ' 내려받기');
+    const revokeAndRestore = async (panel, file, target, testCancel = false) => {
+      const before = restores.length, uploadCount = writes.length, downloadCount = downloads;
+      const revoke = page.getByRole('dialog', { name: '이 첨부를 철회할까요?' });
+      await button(panel, file.name + ' 첨부 철회').click();
+      if (testCancel) {
+        await revoke.getByText(file.name, { exact: true }).waitFor();
+        const warning = await revoke.innerText();
+        assert.match(warning, /모든 버전이 즉시 숨겨지고/);
+        assert.match(warning, /권한이 있는 소유자나 팀장/);
+        assert.match(warning, /취소된 회차나 삭제된 업무/);
+        assert.match(warning, /휴지통.*복구/);
+        assert.match(warning, /30일.*영구 삭제/);
+        assert.match(warning, /다른 회차나 문서.*모든 버전을 숨긴 채 보관/);
+        await shot('team-revoke', revoke);
+        await button(revoke, '돌아가기').click();
+        assert.ok(files.includes(file));
+        await button(panel, file.name + ' 첨부 철회').click();
+      }
+      await button(revoke, '첨부 철회').click();
+      await download(panel, file.name).waitFor({ state: 'hidden' });
+      assert.ok(!files.includes(file));
+      assert.deepEqual(trash, [file]);
+      assert.equal(trashReads.length, before, 'no trash reads until explicitly opened');
+      await button(panel, '휴지통').click();
+      const bin = panel.getByRole('region', { name: '파일 휴지통' });
+      const recover = button(bin, file.name + ' 복구');
+      await recover.waitFor();
+      assert.deepEqual(trashReads.at(-1), target);
+      const meta = await bin.innerText();
+      assert.ok(meta.includes('버전 ' + file.version + '개'));
+      assert.match(meta, /29일 남음/);
+      assert.match(meta, /복구 기한/);
+      assert.equal(await bin.getByRole('button', { name: /내려받기|새 버전 올리기/ }).count(), 0);
+      await fits(bin);
+      const dialog = page.getByRole('dialog', { name: '이 파일을 복구할까요?' });
+      if (testCancel) {
+        await shot('team-trash', bin);
+        await recover.click();
+        assert.ok((await dialog.innerText()).includes(file.name));
+        assert.match(await dialog.innerText(), /팀원/);
+        await shot('team-restore', dialog);
+        await button(dialog, '돌아가기').click();
+        await recover.waitFor();
+        assert.equal(restores.length, before);
+      }
+      await recover.click();
+      await button(dialog, '복구하기').click();
+      await bin.waitFor({ state: 'hidden' });
+      await download(panel, file.name).waitFor();
+      assert.equal(restores.length, before + 1);
+      assert.equal(restores.at(-1), file.rootFileId);
+      assert.deepEqual(trash, []);
+      restoreTransfers += downloads - downloadCount + writes.length - uploadCount;
+      assert.equal(restoreTransfers, 0, 'restoration needs no file upload or download');
+    };
     const upload = async (el, name, scope, { source, retry = false } = {}) => {
       const before = writes.length, count = files.length;
       await button(el, source ? source.name + ' 새 버전 올리기' : '파일 첨부').click();
@@ -236,6 +316,7 @@ try {
     const boardFile = await upload(goal, '도서 목록.txt', goalScope);
     assert.deepEqual(reads.at(-1), { teamId: team.id, goalId: goals[0].id });
     await shot('board-files', goal);
+    await revokeAndRestore(goal, boardFile, { teamId: team.id, goalId: goals[0].id });
     const otherGoal = page.locator('.board-goal').nth(1);
     await openTask(otherGoal, goals[1]);
     assert.equal(await button(otherGoal, '파일 첨부').count(), 0);
@@ -243,21 +324,8 @@ try {
     await download(library, boardFile.name).waitFor();
     await library.getByText('팀 업무 · ' + goals[0].title, { exact: true }).waitFor();
     await upload(library, '도서 목록 수정.txt', goalScope, { source: boardFile });
-    await button(library, second.name + ' 첨부 철회').click();
-    const revoke = page.getByRole('dialog', { name: '이 첨부를 철회할까요?' });
-    await revoke.getByText(second.name, { exact: true }).waitFor();
-    const warning = await revoke.innerText();
-    assert.match(warning, /모든 버전이 즉시 숨겨지고/);
-    assert.match(warning, /30일.*영구 삭제/);
-    assert.match(warning, /다른 회차나 문서.*모든 버전을 숨긴 채 보관/);
-    await shot('team-revoke', revoke);
-    await button(revoke, '돌아가기').click();
-    assert.ok(files.includes(second));
-    await button(library, second.name + ' 첨부 철회').click();
-    await button(revoke, '첨부 철회').click();
+    await revokeAndRestore(library, second, { teamId: team.id }, true);
     await download(library, '도서 목록 수정.txt').waitFor();
-    await download(library, second.name).waitFor({ state: 'hidden' });
-    assert.ok(!files.includes(second));
 
     for (const status of ['UNSCHEDULED', 'SCHEDULED', 'COMPLETED']) {
       await openRoom(status);
@@ -268,6 +336,7 @@ try {
       assert.equal(await download(prep(0), '도서 목록 수정.txt').count(), 0);
       await shot(status.toLowerCase(), prep(0));
       if (status === 'UNSCHEDULED') {
+        await revokeAndRestore(prep(0), file, { meetingId: room.id, preparationId: preparations[0].id });
         await page.goto(origin + teamPath);
         await openTask(prep(0), preparations[0]);
         await download(prep(0), name).waitFor();
@@ -312,6 +381,7 @@ try {
         const attachments = page.getByRole('region', { name: '회차 첨부', exact: true });
         await download(attachments, file.name).waitFor();
         assert.equal(await button(attachments, '파일 첨부').count(), 0);
+        await revokeAndRestore(attachments, file, { meetingId: room.id });
       }
     }
     await page.goto(origin + '/today');
@@ -334,7 +404,11 @@ try {
     assert.equal(await prep(0).getByRole('button', { name: /새 버전 올리기/ }).count(), 0);
     assert.deepEqual(errors, []);
     if (mobile) assert.equal(roomTemplates, 0);
-    const summary = { width, teamEntry, roomTemplates, writes: writes.length, saved: saved.size, taskQueries: reads.filter(r => r.preparationId || r.goalId).length };
+    assert.equal(trashReads.length, 4);
+    assert.equal(restores.length, 4);
+    const summary = { width, teamEntry, roomTemplates, writes: writes.length, saved: saved.size,
+      taskQueries: reads.filter(r => r.preparationId || r.goalId).length,
+      trashReads: trashReads.length, restores: restores.length, restoreTransfers };
     results.push(summary);
     console.log('PASS', summary);
     await page.close();

@@ -7,7 +7,12 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
+import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.meeting.domain.AttachmentUpload.Target;
+import com.oneul.shareroom.meeting.domain.FileTrash;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,7 +23,9 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -34,6 +41,8 @@ class RevokedFileCleanupTest {
     private static final Instant DUE = NOW.minus(Duration.ofDays(30));
     private static JdbcTemplate db;
     private static RevokedFileCleanup cleanup;
+    private static FileTrashRepository trash;
+    private static TransactionTemplate tx;
     private final UUID owner = UUID.randomUUID(), member = UUID.randomUUID(), team = UUID.randomUUID();
     private final UUID origin = UUID.randomUUID(), other = UUID.randomUUID();
 
@@ -43,6 +52,8 @@ class RevokedFileCleanupTest {
         Flyway.configure().dataSource(source).load().migrate();
         db = new JdbcTemplate(source);
         cleanup = new RevokedFileCleanup(db, Clock.fixed(NOW, ZoneOffset.UTC));
+        trash = new FileTrashRepository(db, Clock.fixed(NOW, ZoneOffset.UTC));
+        tx = new TransactionTemplate(new JdbcTransactionManager(source));
     }
 
     @BeforeEach
@@ -54,6 +65,82 @@ class RevokedFileCleanupTest {
                 member, team, owner);
         db.update("INSERT INTO meetings(id,team_id,title,status) VALUES (?,?,'original','CANCELED'),(?,?,'other','UNSCHEDULED')",
                 origin, team, other, team);
+    }
+
+    @Test
+    void fileTrashDeadlineIsExclusiveEvenWhenAnotherMeetingProtectsTheFile() {
+        var expired = file(null, null, DUE);
+        link(expired, other);
+        var canceled = file(null, origin, DUE.plusSeconds(5));
+        var recent = DUE.plusNanos(1_000);
+        var allowed = file(null, null, recent);
+        var active = file(null, null, recent);
+        file(active, null, null);
+        var inconsistent = file(null, null, recent);
+        file(inconsistent, other, recent);
+        var target = new Target(team, null, null, null);
+        assertThat(trash.list(owner, team, true, target, null, 20, NOW))
+                .containsExactly(new FileTrash.Item(allowed, "a.txt", 1, recent, NOW.plusNanos(1_000)));
+        assertThatThrownBy(() -> restore(expired, DUE)).isInstanceOf(ApiFailure.class);
+        assertThatThrownBy(() -> restore(canceled, DUE.plusSeconds(5))).isInstanceOf(ApiFailure.class);
+        assertThatThrownBy(() -> restore(active, recent)).isInstanceOf(ApiFailure.class);
+        assertThatThrownBy(() -> restore(inconsistent, recent)).isInstanceOf(ApiFailure.class);
+        restore(allowed, recent);
+        assertThat(cleanup.purgeExpired()).isZero();
+        assertThat(ids()).contains(expired, allowed);
+        assertThat(activeVersions(expired)).isZero();
+        assertThat(activeVersions(allowed)).isOne();
+    }
+
+    @Test
+    void fileTrashRestoreHoldsTheFamilyAcrossCleanupAndNeverRecreatesDeletedRows() {
+        var recent = DUE.plusSeconds(1);
+        var root = file(null, other, recent);
+        var latest = file(root, other, recent);
+        var nextCleanup = new RevokedFileCleanup(db, Clock.fixed(NOW.plusSeconds(1), ZoneOffset.UTC));
+        tx.executeWithoutResult(status -> {
+            trash.restore(owner, team, true, root, recent);
+            // The worker sees the old, now expired snapshot on a different connection.
+            assertThat(CompletableFuture.supplyAsync(nextCleanup::purgeExpired)
+                    .orTimeout(5, TimeUnit.SECONDS).join()).isZero();
+        });
+        assertThat(nextCleanup.purgeExpired()).isZero();
+        assertThat(activeVersions(root)).isEqualTo(2);
+        assertThat(linkCount()).isOne();
+        var removed = file(null, null, DUE);
+        assertThat(cleanup.purgeExpired()).isOne();
+        assertThatThrownBy(() -> restore(removed, DUE)).isInstanceOf(ApiFailure.class);
+        assertThat(ids()).containsExactlyInAnyOrder(root, latest);
+    }
+
+    @Test
+    void fileTrashPartialWriteRollsBackAndCanBeRetried() {
+        var recent = DUE.plusSeconds(1);
+        var root = file(null, other, recent);
+        file(root, other, recent);
+        db.execute("""
+                CREATE FUNCTION skip_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN IF OLD.version = 2 THEN RETURN NULL; END IF; RETURN NEW; END $$;
+                CREATE TRIGGER skip_update BEFORE UPDATE ON file_assets FOR EACH ROW EXECUTE FUNCTION skip_revision()
+                """);
+        try {
+            assertThatThrownBy(() -> restore(root, recent)).isInstanceOf(ApiFailure.class);
+            assertThat(activeVersions(root)).isZero();
+            assertThat(linkCount()).isOne();
+        } finally {
+            db.execute("DROP TRIGGER skip_update ON file_assets; DROP FUNCTION skip_revision()");
+        }
+        restore(root, recent);
+        assertThat(activeVersions(root)).isEqualTo(2);
+    }
+
+    private void restore(UUID root, Instant revoked) {
+        tx.executeWithoutResult(status -> trash.restore(owner, team, true, root, revoked));
+    }
+
+    private int activeVersions(UUID root) {
+        return db.queryForObject("SELECT count(*) FROM file_assets WHERE root_id = ? AND revoked_at IS NULL",
+                Integer.class, root);
     }
 
     @Test

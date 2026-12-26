@@ -35,15 +35,17 @@ public class FileVersionRepository {
             COALESCE(p.title, g.title) AS task_title, m.status AS task_status,
             p.id IS NOT NULL AND p.assignee_membership_id IS NULL AS shared, a.account_id AS assignee
             """;
-    private static final String TASK_JOINS = """
-            LEFT JOIN visible_team_meetings m ON f.preparation_id IS NOT NULL
-                AND m.team_id = f.team_id AND m.id = f.meeting_id
+    static final String ASSIGNMENT_JOINS = """
             LEFT JOIN preparations p ON p.team_id = f.team_id AND p.meeting_id = m.id
                 AND p.id = f.preparation_id AND p.revoked_at IS NULL
             LEFT JOIN team_goals g ON g.team_id = f.team_id AND g.id = f.goal_id
             LEFT JOIN memberships a ON a.team_id = f.team_id AND a.id = COALESCE(p.assignee_membership_id, g.owner_id)
                 AND a.revoked_at IS NULL
             """;
+    private static final String TASK_JOINS = """
+            LEFT JOIN visible_team_meetings m ON f.preparation_id IS NOT NULL
+                AND m.team_id = f.team_id AND m.id = f.meeting_id
+            """ + ASSIGNMENT_JOINS;
     private static final String SELECT_FILE = FILE_COLUMNS + ", f.preparation_id, f.goal_id, " + TASK_COLUMNS
             + "FROM file_assets f\n" + TASK_JOINS;
 

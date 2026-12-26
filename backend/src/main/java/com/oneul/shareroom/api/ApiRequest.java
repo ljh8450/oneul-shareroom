@@ -95,7 +95,10 @@ public final class ApiRequest {
         if (value.isNull()) {
             return null;
         }
-        String text = stringValue(value);
+        return parseTimestamp(stringValue(value));
+    }
+
+    public static Instant parseTimestamp(String text) {
         if (!DATE_TIME.matcher(text).matches()) {
             throw new ApiFailure(VALIDATION_FAILED);
         }

@@ -10,6 +10,9 @@ export type TeamTemplate = {
 export type TemplateVersion = { id: string; number: number; title: string; body: string; createdAt: string };
 export type TemplateSelection = { templateId: string; kind: TemplateKind; version: TemplateVersion };
 export type FileKind = 'ATTACHMENT' | 'CAPTURE';
+export type TrashedFile = {
+  id: string; name: string; versionCount: number; revokedAt: string; expiresAt: string;
+};
 export type TaskTarget = { meetingId: string; preparationId: string } | { teamId: string; goalId: string };
 export type FileTarget = { scope: 'PRIVATE' }
   | { scope: 'TEAM'; teamId: string; goalId?: string }
@@ -82,6 +85,19 @@ const filePath = (id: string) => '/api/files/' + encodeURIComponent(id);
 export const fileContent = (id: string) => filePath(id) + '/content';
 export const revokeFile = (id: string, actor: string, signal: AbortSignal) =>
   write(filePath(id), actor, signal, { method: 'DELETE' });
+export function fileTrashQuery(target: FileTarget) {
+  const params = new URLSearchParams(target);
+  params.delete('scope');
+  return params.toString();
+}
+export function getFileTrash(query: string, cursor: string | null, signal: AbortSignal, actor: string) {
+  const params = new URLSearchParams(query);
+  if (cursor) params.set('cursor', cursor);
+  return readTeamJson<CatalogPage<TrashedFile> & { serverTime: string }>(
+    '/api/files/trash' + (params.size ? '?' + params : ''), signal, actor);
+}
+export const restoreFile = (file: TrashedFile, actor: string, signal: AbortSignal) =>
+  write(filePath(file.id) + '/restore?revokedAt=' + encodeURIComponent(file.revokedAt), actor, signal, { method: 'POST' });
 export const selectFile = (teamId: string, meetingId: string, id: string, actor: string, signal: AbortSignal) =>
   write(meetingCatalog(teamId, meetingId) + '/files/' + encodeURIComponent(id), actor, signal, { method: 'PUT' });
 
