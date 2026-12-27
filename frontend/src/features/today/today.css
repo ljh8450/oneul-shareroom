@@ -142,7 +142,7 @@
 .week-key span:first-child:before,.week-track i:first-child { background:#14765f; }
 .week-key span:last-child:before,.week-track i:last-child { background:#d89438; }
 @media (max-width:640px) {
-  .planner-top:not([data-view="일정"],[data-view="할 일"],[data-view="내 준비"],[data-view="루틴"]) .planner-focus:not(:has(.focus-controls > :only-child)) { display:none; }
+  .planner-top:not([data-view="일정"],[data-view="할 일"],[data-view="내 준비"],[data-view="루틴"]) .planner-focus[data-active=false] { display:none; }
   .team-main .planner-day-sections { margin-top: 0; }
   .planner-day-sections .team-card { margin:0; }
 }

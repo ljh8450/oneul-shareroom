@@ -31,6 +31,13 @@ public class AccountDataArchive {
             """;
     private static final List<Dataset> DATA = List.of(
             new Dataset("profile", "SELECT id, display_name, created_at FROM accounts WHERE id = ?"),
+            new Dataset("study-intervals", """
+                    SELECT timer_id, started_at, least(ends_at, CURRENT_TIMESTAMP) AS studied_until
+                    FROM study_intervals WHERE account_id = ? ORDER BY started_at, id
+                    """),
+            new Dataset("study-sharing", """
+                    SELECT friendship_id, mode, granted_at FROM study_shares WHERE account_id = ? ORDER BY friendship_id
+                    """),
             new Dataset("friend-notes", """
                     SELECT f.id, CASE WHEN f.sender = me.id THEN f.sender_note ELSE f.recipient_note END AS note
                     FROM friendships f CROSS JOIN (SELECT ?::uuid AS id) me

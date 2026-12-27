@@ -1,0 +1,567 @@
+// From the checkout after a frontend build:
+// node scripts/study-together-smoke.mjs <playwright-core/index.mjs> <output> [--webkit] [--width 390]
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const { chromium, webkit } = await import(pathToFileURL(resolve(process.argv[2])));
+const apple = process.argv.includes('--webkit');
+const engine = apple ? 'webkit' : 'chrome';
+const out = resolve(process.argv[3], engine);
+const dist = resolve('frontend/dist');
+const base = 'https://qa.invalid';
+const date = '2026-12-28';
+const id = i => '11111111-1111-4111-8110-' + String(i).padStart(12, '0');
+const account = { id:id(1), displayName:'지우', today:date, timeZone:'Asia/Seoul' };
+const seconds = minutes => minutes.map(n => n == null ? null : 60*n);
+const contacts = [['민서','저녁 스터디'], ['준호',null], ['하늘','독서 모임'], ['유진',null], ['지호',null]];
+
+// The clock advances explicitly, independently of how long a test takes to render.
+async function fixture(page) {
+  const now = Date.parse(date + 'T20:30:00+09:00');
+  const state = {
+    at:now, unavailable:false, dropStop:false, session:null, elapsed:0, added:0,
+    sharing:{ mode:'PRIVATE', friendIds:[] },
+    people:contacts.map(([displayName,note],i) => ({
+      id:id(i+2), displayName, note, status:'FRIEND', unreadMessages:i===0?3:0, unreadThrough:i===0?id(103):null,
+    })),
+    profiles:[
+      {mode:'BOTH',status:'FOCUS',elapsedSeconds:1920,week:seconds([100,165,0,75,210,120,135])},
+      {mode:'STATUS',status:'FOCUS',elapsedSeconds:null,week:null},
+      {mode:'BOTH',status:'BREAK',elapsedSeconds:null,week:seconds([65,0,40,55,30,155,100])},
+      {mode:'TIME',status:null,elapsedSeconds:null,week:seconds([null,null,null,0,135,165,0])},
+      {mode:'PRIVATE',status:null,elapsedSeconds:null,week:null},
+    ],
+    chatReads:[], receipts:[], cheers:[], timers:[], grants:[], grantKeys:[], errors:[],
+  };
+  const advance = async value => {
+    // Let React apply the write response and the parent snapshot in the same
+    // time slice before simulating the next elapsed interval.
+    if(value)await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+    if (state.session && !state.session.paused) {
+      state.elapsed+=Math.min(value,state.session.remainingSeconds);
+      state.session.remainingSeconds-=value;
+      if(state.session.remainingSeconds<=0){
+        state.added+=state.elapsed;
+        state.session=null;
+        state.elapsed=0;
+      }
+    }
+    state.at+=value*1000;
+    await page.clock.setFixedTime(new Date(state.at));
+  };
+  const me = () => ({
+    now:new Date(state.at).toISOString(), date, session:state.session,
+    week:[...seconds([60,115,30,0,95,0]),4800+state.added+state.elapsed],
+  });
+  const board = () => ({
+    ...me(),sharing:state.sharing,
+    friends:state.people.map(({id,displayName,note},i)=>({id,displayName,note,...state.profiles[i]})),
+  });
+  const processed = new Map();
+  const timer = (body,key) => {
+    state.timers.push({key,body});
+    assert.ok(key);
+    assert.deepEqual(Object.keys(body).sort(),['action',body.action==='START'?'minutes':'sessionId']);
+    if(processed.has(key)) {
+      assert.deepEqual(body,processed.get(key));
+      return;
+    }
+    processed.set(key,body);
+    if(body.action==='START'){
+      assert.equal(state.session,null,'second active timer');
+      state.session={id:id(60+processed.size),minutes:body.minutes,remainingSeconds:body.minutes*60,paused:false};
+    } else {
+      assert.equal(body.sessionId,state.session.id);
+      if(body.action==='STOP'){
+        state.added+=state.elapsed;
+        state.elapsed=0;
+        state.session=null;
+      }else{
+        assert.ok(['PAUSE','RESUME'].includes(body.action));
+        state.session.paused=body.action==='PAUSE';
+      }
+    }
+  };
+
+  await advance(0);
+  await page.context().addCookies([{name:'sr_analytics_v1',value:'no',url:base}]);
+  await page.routeWebSocket('**/*',socket=>socket.close());
+  page.on('pageerror',error=>state.errors.push(error.message));
+  await page.route('**/*',async route=>{
+    const req=route.request(), url=new URL(req.url()), path=url.pathname;
+    const send=(json,status=200)=>route.fulfill({json,status});
+    try{
+      if(url.origin!==base)return route.abort();
+      if(req.isNavigationRequest() || path.startsWith('/assets/') || path.startsWith('/icons/')){
+        const file=resolve(dist,req.isNavigationRequest()?'index.html':path.slice(1));
+        assert.ok(file.startsWith(dist+sep));
+        return route.fulfill({path:file});
+      }
+      if(path==='/api/me')return send(account);
+      if(path==='/api/csrf')return send({token:'qa',headerName:'X-CSRF-TOKEN',viewer:account.id});
+      if(path==='/api/inbox/unread-count')return send({viewer:account.id,notices:0,interactions:2});
+      if(path==='/api/friends'||path==='/api/friends/entry'){
+        const pending={id:id(77),displayName:'수락 전',status:'RECEIVED',note:null};
+        return send({account,viewer:account.id,items:[...state.people,pending]});
+      }
+      if(path==='/api/today')return send({date,meetings:[],events:[],tasks:[],unplannedTasks:[],progress:{total:0,done:0}});
+      if(path==='/api/today/panels')return send({},404);
+      if(path.endsWith('/routine'))return send({date,templateId:null,entries:[],templates:[]});
+      if(path.endsWith('/candidates'))return send({reflection:null,candidates:[]});
+      if(path.includes('/weeks/'))return send({days:[]});
+      if(path.startsWith('/api/ai/'))return send([]);
+      if(path.startsWith('/api/friends/') && path.endsWith('/chat')){
+        assert.equal(req.method(),'GET','study entry must never send a chat draft');
+        state.chatReads.push(path);
+        const items=[103,102,101].map(n=>({
+          id:id(n),sequence:n,mine:false,name:'민서',body:'질문 '+n,createdAt:date+'T09:00:00Z',
+        }));
+        return send({viewer:account.id,items,nextCursor:null});
+      }
+      if(path.startsWith('/api/interactions/read-chat/')){
+        state.receipts.push(path.split('/').at(-1));
+        state.people[0].unreadMessages=0;
+        state.people[0].unreadThrough=null;
+        return route.fulfill({status:204,headers:{'X-Inbox-Viewer':account.id,'X-Inbox-Count':'1'}});
+      }
+      if(path.startsWith('/api/study/'))assert.equal(req.headers()['x-expected-account'],account.id);
+      if(path==='/api/study/me')return send(me());
+      if(path==='/api/study/friends'){
+        if(state.gate)await state.gate;
+        return state.unavailable?send({},503):send(board());
+      }
+      if(path==='/api/study/sharing'||path==='/api/study/timer'||path.endsWith('/cheers')){
+        assert.equal(req.headers()['x-expected-account'],account.id);
+        assert.equal(req.headers()['x-csrf-token'],'qa');
+        const body=req.postDataJSON();
+        const key=req.headers()['idempotency-key'];
+        if(path==='/api/study/sharing'){
+          assert.equal(req.method(),'PUT');
+          assert.ok(key);
+          const {mode,friendIds,expected}=body;
+          if(!state.grantKeys.includes(key))assert.deepEqual(expected,state.sharing);
+          if(state.conflict){
+            state.sharing=state.conflict;
+            state.conflict=null;
+            return send({code:'CONFLICT'},409);
+          }
+          state.grants.push({mode,friendIds});
+          state.grantKeys.push(key);
+          state.sharing={mode,friendIds};
+          if(state.dropGrant){state.dropGrant=false;return send({code:'SERVER_ERROR'},503)}
+          return send(board());
+        }
+        assert.equal(req.method(),'POST');
+        if(path.endsWith('/cheers')){
+          assert.ok(key);
+          state.cheers.push({path,body});
+          return route.fulfill({status:204});
+        }
+        timer(body,key);
+        if(state.dropStop && body.action==='STOP'){
+          state.dropStop=false;
+          return send({code:'SERVER_ERROR'},503);
+        }
+        return send(me());
+      }
+      return send({items:[]});
+    }catch(error){
+      state.errors.push(path+' '+error.message);
+      return send({},500);
+    }
+  });
+  return {state,advance};
+}
+
+async function exercise(browser,width) {
+  const mobile=width<768;
+  const page=await browser.newPage({
+    viewport:{width,height:width===320?640:844},deviceScaleFactor:width===390?2:1,
+    hasTouch:mobile,isMobile:mobile,timezoneId:'Asia/Seoul',locale:'ko-KR',serviceWorkers:'block',
+  });
+  page.setDefaultTimeout(6500);
+  const {state,advance}=await fixture(page);
+  const result={width,checks:[],captures:[],targets:[]};
+  const byName=(name,root=page)=>root.getByRole('button',{name,exact:typeof name==='string'});
+  const act=async locator=>mobile ? locator.tap() : locator.click();
+  const press=async (name,root)=>act(byName(name,root));
+  const toggle=name=>byName(new RegExp('^'+name+' 공유 대상'));
+  const person=name=>byName(new RegExp('^'+name+' 공부 개요'));
+  const profile=page.locator('.study-profile');
+  const sharing=()=>press(/^내 공유 설정/);
+  const dialog=page.locator('dialog[open]');
+  const focus=page.locator('.study-focus');
+  const today=page.locator('.planner-focus');
+  const badge=page.locator('.friend-contact').first().locator('.new-messages');
+  const back=async()=>{
+    if(await byName('친구 목록').isVisible())await press('친구 목록');
+    await person('민서').waitFor();
+  };
+  const study=async()=>{
+    await press('같이 공부');
+    await page.waitForURL(base+'/friends/study');
+    await person('민서').waitFor();
+  };
+  const capture=async tag=>{
+    await page.evaluate(()=>document.fonts.ready);
+    const overflow=await page.evaluate(()=>{
+      const errors=[];
+      if(document.documentElement.scrollWidth>innerWidth+1)errors.push('screen');
+      for(const e of document.querySelectorAll('.study-person,.study-profile,.study-focus,dialog[open],.planner-focus')){
+        const r=e.getBoundingClientRect();
+        if(r.height && (r.left < -1 || r.right>innerWidth+1 || e.scrollWidth>e.clientWidth+1))errors.push(e.className);
+      }
+      return errors;
+    });
+    assert.deepEqual(overflow,[],tag+' overflow '+overflow.join(', '));
+    await page.mouse.move(0,0);
+    const filename=tag+'-'+width+'.png';
+    await page.screenshot({path:resolve(out,filename),animations:'disabled'});
+    result.captures.push(filename);
+  };
+  const target=async (name,locator)=>{
+    await locator.waitFor();
+    const r=await locator.boundingBox();
+    result.targets.push({name,w:Math.round(r.width),h:Math.round(r.height)});
+    if(mobile)assert.ok(r.width>=43.9 && r.height>=43.9,name+' too small '+JSON.stringify(r));
+  };
+  const expectTimer=async (root,value)=>{
+    await root.getByRole('timer').filter({hasText:value}).waitFor();
+  };
+  const assertUnseen=()=>{
+    assert.deepEqual(state.chatReads,[]);
+    assert.deepEqual(state.receipts,[]);
+  };
+  try{
+    await page.goto(base+'/friends');
+    await badge.getByText('3',{exact:true}).waitFor();
+    await target('같이 공부',byName('같이 공부'));
+    await capture('entry');
+    await study();
+    await target('친구별 개요',person('민서'));
+    assert.equal(await page.locator('.study-person').count(),5);
+    assert.match(await person('민서').innerText(),/2시간\s*15분/);
+    assert.match(await person('유진').innerText(),/0분/);
+    assert.doesNotMatch(await person('지호').innerText(),/0분/);
+    assert.doesNotMatch(await page.locator('main').innerText(),/수락 전/);
+    await capture('study');
+    result.checks.push('chat entry, five study contacts, zero vs private');
+
+    await act(person('민서'));
+    await profile.getByText('민서',{exact:true}).first().waitFor();
+    assert.match(await profile.innerText(),/13시간\s*25분/);
+    assert.match(await profile.innerText(),/32분/);
+    assert.match(await profile.innerText(),/4일/);
+    await capture('profile');
+    if(mobile){
+      const start=byName('나도 25분 시작',profile);
+      await target('나도 25분 시작',start);
+      const measure=()=>start.evaluate(button=>{
+        const r=button.getBoundingClientRect();
+        const nav=document.querySelector('.workspace-nav').getBoundingClientRect();
+        const hit=document.elementFromPoint(r.left+r.width/2,r.bottom-1);
+        return {y:Math.round(r.top),bottom:Math.round(r.bottom),nav:Math.round(nav.top),reachable:button.contains(hit)};
+      });
+      result.startAtOpen=await measure();
+      await start.scrollIntoViewIfNeeded();
+      result.startAfterScroll=await measure();
+      assert.ok(result.startAfterScroll.reachable,'mobile start button obscured after scrolling '+JSON.stringify(result.startAfterScroll));
+      if(!result.startAtOpen.reachable)await capture('profile-scrolled');
+    }
+    const compare=profile.getByRole('switch',{name:'나와 비교'});
+    await target('나와 비교',compare);
+    assert.equal(await compare.getAttribute('aria-checked'),'false');
+    if(mobile)await act(compare);
+    else await compare.press('Space');
+    assert.equal(await compare.getAttribute('aria-checked'),'true');
+    assert.match(await profile.innerText(),/1시간\s*20분/);
+    const saturday=profile.locator('.study-day').nth(4);
+    if(mobile)await act(saturday);
+    else await saturday.press('Enter');
+    assert.match(await profile.locator('.study-legend').innerText(),/12\.26.*민서\s*3시간\s*30분.*나\s*1시간\s*35분/s);
+    assert.equal(await profile.locator('.study-day[aria-pressed=true]').count(),1);
+    await capture('compare');
+    await target('응원',byName('응원하기',profile));
+    await press('응원하기',profile);
+    await dialog.getByText(/민서.*응원/).first().waitFor();
+    await press('취소',dialog);
+    assert.deepEqual(state.cheers,[]);
+    await press('응원하기',profile);
+    await press('달성을 축하해요',dialog);
+    await capture('cheer');
+    await press('응원 보내기',dialog);
+    await dialog.waitFor({state:'hidden'});
+    assert.deepEqual(state.cheers,[{path:'/api/friends/'+id(2)+'/cheers',body:{phrase:'CONGRATS'}}]);
+    assertUnseen();
+    result.checks.push('today and week totals, comparison, cheer cancel and send');
+    for(const name of ['준호','하늘','유진','지호']){
+      await back();
+      await act(person(name));
+      await profile.getByText(name,{exact:true}).first().waitFor();
+      const text=await profile.innerText();
+      assert.doesNotMatch(text,/13시간\s*25분|32분째/);
+      if(name==='하늘')assert.match(text,/7시간\s*25분/);
+      if(name==='유진'){
+        assert.match(text,/5시간\s*공부한 날/);
+        assert.match(text,/공유한 4일/);
+        assert.equal(await profile.locator('.study-day[aria-label*="미공개"]').count(),3);
+        assert.equal(await profile.locator('.study-day[aria-label$="유진 0분"]').count(),2);
+      }
+      if(name==='준호'||name==='지호')assert.equal(await profile.getByRole('switch').count(),0);
+      if(name==='준호')await capture('status');
+      if(name==='지호')await capture('private');
+    }
+    await back();
+    result.checks.push('switch profiles without leaking previous totals');
+
+    await target('내 공유 설정',byName(/^내 공유 설정/));
+    await sharing();
+    assert.equal(await byName('나만 보기',dialog).getAttribute('aria-pressed'),'true');
+    await press('상태와 시간',dialog);
+    await target('공유 대상',toggle('민서'));
+    assert.equal(await dialog.getByRole('checkbox').count(),0);
+    assert.ok(await byName('설정 적용',dialog).isDisabled());
+    await act(toggle('민서'));
+    await act(toggle('하늘'));
+    assert.equal(await toggle('민서').getAttribute('aria-pressed'),'true');
+    assert.equal(await toggle('준호').getAttribute('aria-pressed'),'false');
+    const preview=dialog.locator('.study-preview strong');
+    assert.equal(await preview.innerText(),'민서, 하늘 · 상태와 시간');
+    await target('설정 적용',byName('설정 적용',dialog));
+    await capture('sharing');
+    await press('취소',dialog);
+    assert.deepEqual(state.grants,[]);
+    await sharing();
+    await press('시간만',dialog);
+    await act(toggle('민서'));
+    await act(toggle('준호'));
+    await act(toggle('준호'));
+    state.dropGrant=true;
+    await press('설정 적용',dialog);
+    await byName('다시 시도',dialog).waitFor();
+    assert.equal(await preview.innerText(),'민서 · 시간만');
+    await press('다시 시도',dialog);
+    await dialog.waitFor({state:'hidden'});
+    assert.deepEqual(state.grants,[0,1].map(()=>({mode:'TIME',friendIds:[id(2)]})));
+    assert.equal(state.grantKeys[0],state.grantKeys[1]);
+    await sharing();
+    assert.equal(await toggle('민서').getAttribute('aria-pressed'),'true');
+    await press('나만 보기',dialog);
+    await press('설정 적용',dialog);
+    await dialog.waitFor({state:'hidden'});
+    assert.deepEqual(state.grants[2],{mode:'PRIVATE',friendIds:[]});
+    result.checks.push('avatar toggles, preview, cancellation, time-only sharing with retry, revocation');
+
+    await sharing();
+    await press('상태와 시간',dialog);
+    await act(toggle('민서'));
+    state.conflict={mode:'STATUS',friendIds:[id(3)]};
+    await press('설정 적용',dialog);
+    await dialog.waitFor({state:'hidden'});
+    await byName(/^내 공유 설정.*1명.*상태만/).waitFor();
+    await sharing();
+    assert.equal(await toggle('민서').getAttribute('aria-pressed'),'false');
+    assert.equal(await toggle('준호').getAttribute('aria-pressed'),'true');
+    await press('나만 보기',dialog);
+    state.dropGrant=true;
+    await press('설정 적용',dialog);
+    await byName('다시 시도',dialog).waitFor();
+    await press('취소',dialog);
+    await dialog.waitFor({state:'hidden'});
+    await byName(/^내 공유 설정.*나만 보기/).waitFor();
+    assert.equal(state.grants.length,4);
+    result.checks.push('conflicting write reloads remote settings, dismissing a lost response refreshes applied state');
+
+    state.unavailable=true;
+    await press('새로고침');
+    await byName('다시 시도').waitFor();
+    assert.doesNotMatch(await page.locator('main').innerText(),/민서|13시간\s*25분/);
+    await capture('retry');
+    state.unavailable=false;
+    await press('다시 시도');
+    await person('민서').waitFor();
+    assertUnseen();
+    result.checks.push('failed refresh removes stale study data and retry restores it');
+
+    await press('친구 채팅');
+    await badge.getByText('3',{exact:true}).waitFor();
+    assertUnseen();
+    await act(page.locator('.friend-contact').first());
+    await page.getByText('질문 103',{exact:true}).waitFor();
+    await capture('chat');
+    if(!mobile){
+      const editor=page.getByRole('textbox',{name:'채팅 메시지'});
+      const draft='내일 저녁에 같이 공부할래?';
+      await editor.fill(draft);
+      const [confirmation]=await Promise.all([
+        page.waitForEvent('dialog').then(async prompt=>{
+          await prompt.dismiss();
+          return prompt;
+        }),
+        press('같이 공부'),
+      ]);
+      assert.equal(confirmation.type(),'confirm');
+      assert.match(confirmation.message(),/보내지 않은.*같이 공부/);
+      assert.equal(page.url(),base+'/friends');
+      assert.equal(await editor.inputValue(),draft);
+      assert.ok(await page.getByText('질문 103',{exact:true}).isVisible());
+      await capture('draft-preserved');
+      await editor.fill('');
+      result.checks.push('desktop study confirmation dismissed, conversation and unsent draft preserved');
+    }
+    await press('채팅 닫기');
+    await badge.waitFor({state:'detached'});
+    assert.deepEqual(state.receipts,[id(103)]);
+    assert.ok(state.chatReads.every(path=>path==='/api/friends/'+id(2)+'/chat'));
+    result.checks.push('unread retained until chat viewed, one receipt for the displayed message');
+
+    await act(page.locator('.workspace-nav a[href="/today"]'));
+    await press('집중 시작',today);
+    await byName('일시정지',today).waitFor();
+    assert.equal(state.session.minutes,25);
+    await advance(420);
+    await act(page.locator('.workspace-nav a[href="/friends"]'));
+    await study();
+    await expectTimer(focus,'18:00');
+    await capture('timer');
+    await press('일시정지',focus);
+    await byName('계속하기',focus).waitFor();
+    await advance(180);
+    await page.waitForLoadState('networkidle');
+    await page.reload();
+    await expectTimer(focus,'18:00');
+    await press('계속하기',focus);
+    await byName('일시정지',focus).waitFor();
+    await advance(60);
+    await act(page.locator('.workspace-nav a[href="/today"]'));
+    await expectTimer(today,'17:00');
+    await capture('today');
+    await press('집중 중지',today);
+    await press('취소',dialog);
+    assert.equal(state.timers.length,3);
+    await press('집중 중지',today);
+    state.dropStop=true;
+    await press('기록하고 종료',dialog);
+    await byName('다시 시도',today).waitFor();
+    await press('다시 시도',today);
+    await byName('집중 시작',today).waitFor();
+    assert.deepEqual(state.timers.map(t=>t.body.action),['START','PAUSE','RESUME','STOP','STOP']);
+    assert.equal(state.timers[3].key,state.timers[4].key);
+    assert.equal(state.added,480);
+    result.checks.push('Today → study → pause and reload → resume → Today, lost response replay');
+
+    // Synthetic page visibility. Hold every board response, including any second
+    // read triggered by the account refresh, until the old snapshot is checked.
+    await act(page.locator('.workspace-nav a[href="/friends"]'));
+    await study();
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{value:true,configurable:true});
+      Object.defineProperty(document,'visibilityState',{value:'hidden',configurable:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.locator('.study-person').first().waitFor({state:'detached'});
+    const gate=Promise.withResolvers();
+    state.gate=gate.promise;
+    const refreshing=page.waitForRequest(req=>req.url()===base+'/api/study/friends');
+    try{
+      await page.evaluate(()=>{
+        delete document.hidden;
+        delete document.visibilityState;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await refreshing;
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      assert.equal(await page.locator('.study-person,.study-profile').count(),0,'stale names before revalidation');
+    }finally{
+      state.gate=null;
+      gate.resolve();
+    }
+    await person('민서').waitFor();
+    result.checks.push('synthetic visibility change with blocked revalidation does not expose stale records');
+
+    if(width===320||width===390){
+      // Long lists must scroll inside the picker without putting actions out of reach.
+      for(let i=0;i<18;i++){
+        state.people.push({id:id(200+i),displayName:'매일 아침 함께 공부를 시작하는 친구 '+(i+1),
+          note:'개인 메모 '+(i+1),status:'FRIEND',unreadMessages:0,unreadThrough:null});
+        state.profiles.push({mode:'PRIVATE',status:null,elapsedSeconds:null,week:null});
+      }
+      await press('새로고침');
+      await person('매일 아침 함께 공부를 시작하는 친구 18').waitFor();
+      await act(person('민서'));
+      await press('나도 25분 시작',profile);
+      await byName('일시정지',focus).waitFor();
+      assert.equal(state.timers.length,6);
+      await act(person('하늘'));
+      await press('내 타이머 보기',profile);
+      await expectTimer(focus,'25:00');
+      assert.equal(state.timers.length,6);
+      await press('종료',focus);
+      await press('기록하고 종료',dialog);
+      await byName('25분 시작',focus).waitFor();
+      result.checks.push('start from mobile profile, return to running timer without duplicate start');
+      await sharing();
+      await press('상태만',dialog);
+      await act(toggle('매일 아침 함께 공부를 시작하는 친구 18'));
+      await capture('long-list');
+      const search=dialog.getByRole('searchbox',{name:'친구 찾기'});
+      await search.fill('개인 메모 18');
+      assert.equal(await dialog.locator('.study-choices button').count(),1);
+      assert.equal(await toggle('매일 아침 함께 공부를 시작하는 친구 18').getAttribute('aria-pressed'),'true');
+      await search.fill('검색 결과 없음');
+      await dialog.getByText('일치하는 친구가 없어요.').waitFor();
+      assert.match(await preview.innerText(),/친구 18/);
+      await search.fill('');
+      await press('설정 적용',dialog);
+      await dialog.waitFor({state:'hidden'});
+      assert.deepEqual(state.grants.at(-1),{mode:'STATUS',friendIds:[id(217)]});
+      result.checks.push('23 contacts with long names, select last recipient by ID');
+
+      state.people=[];
+      state.sharing={mode:'PRIVATE',friendIds:[]};
+      await press('새로고침');
+      await page.locator('.study-person').first().waitFor({state:'detached'});
+      await focus.waitFor();
+      await capture('alone');
+      await press('집중 시간 설정',focus);
+      for(const value of ['0','181','1.5','','1']){
+        await dialog.locator('#focus-minutes').fill(value);
+        assert.equal(await byName('적용',dialog).isEnabled(),value==='1');
+      }
+      await press('적용',dialog);
+      await press('1분 시작',focus);
+      await byName('일시정지',focus).waitFor();
+      await advance(61);
+      await byName('1분 시작',focus).waitFor();
+      await act(page.locator('.workspace-nav a[href="/today"]'));
+      await expectTimer(today,'01:00');
+      assert.equal(state.added,540);
+      result.checks.push('solo focus, custom time validation, auto finish and Today preference');
+    }
+    assert.deepEqual(state.errors,[]);
+    return {...result,status:'pass'};
+  }catch(error){
+    await page.screenshot({path:resolve(out,'failure-'+width+'.png')}).catch(()=>{});
+    console.error(engine,width,error.message,state.errors,result.startAtOpen,result.startAfterScroll);
+    return {...result,status:'fail',reason:error.message,errors:state.errors};
+  }finally{await page.close()}
+}
+
+mkdirSync(out,{recursive:true});
+const widths=process.argv.includes('--width')?[Number(process.argv[process.argv.indexOf('--width')+1])]
+  :apple?[320,390]:[390,320,768,1366];
+const bundle=readFileSync(resolve(dist,'index.html'),'utf8').match(/\/assets\/(index-[^"]+\.js)/)?.[1];
+const browser=apple?await webkit.launch():await chromium.launch({channel:'chrome'});
+try{
+  const tests=[];
+  for(const width of widths){
+    const result=await exercise(browser,width);
+    tests.push(result);
+    console.log(engine,width,result.status,result.checks.length);
+    if(result.status!=='pass')process.exitCode=1;
+  }
+  const file=widths.length===1?'results-'+widths[0]+'.json':'results.json';
+  writeFileSync(resolve(out,file),JSON.stringify({engine,version:browser.version(),bundle,synthetic:true,tests},null,2));
+}finally{await browser.close()}

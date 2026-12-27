@@ -41,6 +41,7 @@ function PageUnavailable() {
 
 const unavailable = () => ({ default: PageUnavailable });
 const TodayPage = lazy(() => import('./features/today/TodayPage').then(m => ({ default: m.TodayPage })).catch(unavailable));
+const StudyPage = lazy(() => import('./features/study/StudyPage').catch(unavailable));
 const OperationsPage = lazy(() => import('./features/operations/OperationsPage').then(m => ({ default: m.OperationsPage })).catch(unavailable));
 
 const seoulDate = new Intl.DateTimeFormat('ko-KR', {
@@ -164,13 +165,13 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
         <nav className="workspace-nav" aria-label="주요 탐색">
           <a href="/today" aria-current={entry.kind === 'today' ? 'page' : entry.kind === 'personal-reminder' ? 'location' : undefined}><MobileIcon name="today" />오늘</a>
           <a href="/teams" aria-current={entry.kind === 'list' ? 'page'
-            : ['today', 'personal-reminder', 'inbox', 'notifications', 'profile', 'friends', 'support', 'operations'].includes(entry.kind) ? undefined : 'location'}><MobileIcon name="team" />팀</a>
-          <a href={friendsPath} aria-label="친구 채팅" aria-current={entry.kind === 'friends' ? 'page' : undefined}
+            : ['today', 'personal-reminder', 'inbox', 'notifications', 'profile', 'friends', 'study', 'support', 'operations'].includes(entry.kind) ? undefined : 'location'}><MobileIcon name="team" />팀</a>
+          <a href={friendsPath} aria-label="친구 채팅" aria-current={entry.kind === 'friends' ? 'page' : entry.kind === 'study' ? 'location' : undefined}
             onPointerDown={e => {
               if (active && entry.kind !== 'friends' && (friends.recent?.expires ?? 0) <= Date.now()
                 && e.isPrimary && e.button === 0 && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) prepareFriends(e.currentTarget);
             }}>
-            <MobileIcon name="chat" /><span>친구<span className="chat-nav-long"> 채팅</span></span>
+            <MobileIcon name="chat" /><span>친구</span>
           </a>
           <a href={inboxPath} aria-label="알림함" aria-describedby="inbox-unread"
             aria-current={entry.kind === 'inbox' ? 'page' : undefined}><MobileIcon name="bell" />알림함
@@ -208,6 +209,9 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {entry.kind === 'friends' && (active || (navigating && !loadingFriends)) &&
               <FriendsPage accountId={account.id} verified={active} checkSession={checkSession}
                 friends={friends} takeFriends={takeFriends} />}
+            {active && entry.kind === 'study' && <Suspense fallback={<p role="status">공부 기록을 불러오고 있어요.</p>}>
+              <StudyPage accountId={account.id} checkSession={checkSession} />
+            </Suspense>}
             {entry.kind === 'support' && <SupportPage accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'operations' && <Suspense fallback={<p role="status">운영 화면을 준비하고 있어요.</p>}><OperationsPage
               key={JSON.stringify([account.id, account.operator, account.aiUsage, account.incidentOperator, account.master])}

@@ -1,0 +1,21 @@
+export type StudyMe = {
+  date: string;
+  now: string;
+  // Seconds, from six days ago through today in Asia/Seoul.
+  week: number[];
+  session: { id: string; minutes: number; remainingSeconds: number; paused: boolean } | null;
+};
+
+export type ShareMode = 'PRIVATE' | 'STATUS' | 'TIME' | 'BOTH';
+export type StudySharing = { mode: ShareMode; friendIds: string[] };
+export type StudyFriend = {
+  id: string;
+  displayName: string;
+  note: string | null;
+  mode: ShareMode;
+  status: 'FOCUS' | 'BREAK' | 'IDLE' | null;
+  elapsedSeconds: number | null;
+  // A missing grant or day is never treated as a zero-minute record.
+  week: (number | null)[] | null;
+};
+export type StudyBoard = StudyMe & { friends: StudyFriend[]; sharing: StudySharing };

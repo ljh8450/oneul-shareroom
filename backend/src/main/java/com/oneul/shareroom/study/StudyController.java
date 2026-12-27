@@ -1,0 +1,89 @@
+package com.oneul.shareroom.study;
+
+import java.util.Collections;
+import java.util.List;
+import java.util.TreeSet;
+import java.util.UUID;
+
+import com.oneul.shareroom.api.ApiFailure;
+import com.oneul.shareroom.auth.AccountOidcUser;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+import tools.jackson.databind.JsonNode;
+
+import static com.oneul.shareroom.api.ApiFailure.Reason.AUTH_REQUIRED;
+import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
+import static com.oneul.shareroom.api.ApiRequest.*;
+import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
+
+@RestController
+@RequestMapping("/api/study")
+class StudyController {
+    private final StudyService study;
+
+    StudyController(StudyService study) { this.study = study; }
+
+    @GetMapping("/me")
+    ResponseEntity<StudyRead.Me> me(@AuthenticationPrincipal AccountOidcUser user, HttpServletRequest request) {
+        return data(study.me(viewer(user, request)));
+    }
+
+    @GetMapping("/friends")
+    ResponseEntity<StudyRead.Board> friends(@AuthenticationPrincipal AccountOidcUser user, HttpServletRequest request) {
+        return data(study.friends(viewer(user, request)));
+    }
+
+    @PostMapping("/timer")
+    ResponseEntity<StudyRead.Me> timer(@AuthenticationPrincipal AccountOidcUser user, HttpServletRequest request,
+            @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
+        UUID actor = viewer(user, request);
+        requireObjectSize(body, 2);
+        var action = enumValue(StudyService.Action.class, stringValue(body.path("action")));
+        StudyService.Command command;
+        if (action == StudyService.Action.START) {
+            JsonNode minutes = body.path("minutes");
+            if (!minutes.isIntegralNumber() || !minutes.canConvertToInt()
+                    || minutes.asInt() < 1 || minutes.asInt() > 180) throw new ApiFailure(VALIDATION_FAILED);
+            command = new StudyService.Command(action, minutes.asInt(), null);
+        } else {
+            command = new StudyService.Command(action, null, parseUuid(stringValue(body.path("sessionId"))));
+        }
+        return data(study.timer(actor, parseUuid(key), command));
+    }
+
+    @PutMapping("/sharing")
+    ResponseEntity<StudyRead.Board> share(@AuthenticationPrincipal AccountOidcUser user, HttpServletRequest request,
+            @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
+        UUID actor = viewer(user, request);
+        requireObjectSize(body, 3);
+        requireObjectSize(body.path("expected"), 2);
+        return data(study.share(actor, parseUuid(key), sharing(body), sharing(body.path("expected"))));
+    }
+
+    private StudyRead.Sharing sharing(JsonNode body) {
+        var mode = enumValue(StudyRead.Mode.class, stringValue(body.path("mode")));
+        JsonNode friends = body.path("friendIds");
+        if (!friends.isArray() || friends.isEmpty() != (mode == StudyRead.Mode.PRIVATE)) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+        var ids = new TreeSet<UUID>();
+        for (JsonNode id : friends) {
+            if (!ids.add(parseUuid(stringValue(id)))) throw new ApiFailure(VALIDATION_FAILED);
+        }
+        return new StudyRead.Sharing(mode, List.copyOf(ids));
+    }
+
+    private UUID viewer(AccountOidcUser user, HttpServletRequest request) {
+        UUID actor = accountId(user);
+        if (!Collections.list(request.getHeaders("X-Expected-Account")).equals(List.of(actor.toString()))) {
+            throw new ApiFailure(AUTH_REQUIRED);
+        }
+        return actor;
+    }
+
+    private <T> ResponseEntity<T> data(T body) {
+        return ResponseEntity.ok().header("Cache-Control", PRIVATE_NO_STORE).body(body);
+    }
+}

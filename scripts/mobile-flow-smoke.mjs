@@ -29,7 +29,8 @@ for(const width of [390,320,360,430]){
  p.setDefaultTimeout(3000);
  const errors=[];
  p.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});
- let account=id;
+ let account=id,shifted=0;
+ const timers=new Map();
  await p.route('**/*',r=>{
   const u=new URL(r.request().url()),path=u.pathname;
   if(u.host!=='qa.invalid')return r.abort();
@@ -38,6 +39,21 @@ for(const width of [390,320,360,430]){
   if(path==='/api/inbox/unread-count')return r.fulfill({json:{viewer:account,notices:1,interactions:0}});
   if(r.request().isNavigationRequest()||path.startsWith('/assets/'))return r.fulfill({path:resolve('frontend/dist',path.startsWith('/assets/')?path.slice(1):'index.html')});
   if(path==='/api/me')return r.fulfill({json:{id:account,displayName:'지민',timeZone:'Asia/Seoul',today:date}});
+  if(path==='/api/csrf')return r.fulfill({json:{token:'test',headerName:'X-CSRF-TOKEN',viewer:account}});
+  if(path==='/api/study/me'||path==='/api/study/timer'){
+   assert.equal(r.request().headers()['x-expected-account'],account);
+   const now=Date.now()+shifted;
+   if(path==='/api/study/timer'){
+    const body=r.request().postDataJSON();
+    assert.equal(r.request().headers()['x-csrf-token'],'test');
+    assert.ok(r.request().headers()['idempotency-key']);
+    if(body.action==='START')timers.set(account,{minutes:body.minutes,end:now+body.minutes*60000});
+    else {assert.equal(body.action,'STOP');assert.equal(body.sessionId,mid);timers.delete(account);}
+   }
+   const timer=timers.get(account);
+   const session=timer?.end>now?{id:mid,minutes:timer.minutes,remainingSeconds:Math.ceil((timer.end-now)/1000),paused:false}:null;
+   return r.fulfill({json:{date,now:new Date(now).toISOString(),week:Array(7).fill(0),session}});
+  }
   return r.fulfill({status:data[path]?200:404,json:data[path]||{}});
  });
  const go=path=>p.goto('https://qa.invalid'+path);
@@ -67,15 +83,36 @@ for(const width of [390,320,360,430]){
  await btn('적용').click();
  assert.equal(await timer.innerText(),'37:00');
  await btn('집중 시작').click();
+ await btn('집중 중지').waitFor();
  await p.reload();
  await btn('집중 중지').waitFor();
  assert.equal(await btn('시간 설정').count(),0);
  assert.match(await timer.innerText(),/^(37:00|36:\d\d)$/);
  await btn('집중 중지').click();
- account=mid;await p.reload();
+ await btn('기록하고 종료').click();
+ await btn('집중 시작').waitFor();
+ const switchTo=async viewer=>{
+  account=viewer;
+  await Promise.all([
+   p.waitForResponse(res=>res.url().endsWith('/api/study/me') && res.request().headers()['x-expected-account']===viewer),
+   p.reload(),
+  ]);
+ };
+ await switchTo(mid);
  assert.equal(await timer.innerText(),'25:00');
- account=id;await p.reload();
+ await switchTo(id);
  assert.equal(await timer.innerText(),'37:00');
+ if(width===390){
+  await p.evaluate(id=>localStorage.setItem('shareroom:focus-end:'+id,String(Date.now()+600000)),id);
+  await p.reload();
+  await p.getByText(/이전 타이머는 이 기기에서만/).waitFor();
+  assert.match(await timer.innerText(),/^(10:00|09:\d\d)$/);
+  await btn('집중 중지').click();
+  await btn('타이머 종료').click();
+  assert.equal(await timer.innerText(),'37:00');
+  assert.equal(await p.evaluate(id=>localStorage.getItem('shareroom:focus-end:'+id),id),null);
+  assert.equal(timers.size,0);
+ }
  await btn('할 일').click();
  await p.locator('.today-tasks').waitFor();
  await snap('tasks');
@@ -167,10 +204,14 @@ for(const width of [390,320,360,430]){
  await p.locator('#focus-minutes').fill('1');
  await btn('적용').click();
  await btn('집중 시작').click();
+ await btn('집중 중지').waitFor();
+ shifted+=61000;
  await p.clock.fastForward(61000);
  await p.getByText('집중 시간이 끝났어요.').waitFor();
  await btn('집중 시작').click();
  await btn('집중 중지').click();
+ await btn('기록하고 종료').click();
+ await btn('집중 시작').waitFor();
  assert.equal(await timer.innerText(),'01:00');
  assert.deepEqual(errors,[]);
  console.log(width,'passed');

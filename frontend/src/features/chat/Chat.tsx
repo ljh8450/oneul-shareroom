@@ -26,6 +26,7 @@ type ThreadProps = {
   path: string; accountId: string;
   close: () => void; revision?: number; readOnly?: boolean; paused?: boolean;
   onRead?: (messageId: string) => void;
+  onDraftChange?: (hasDraft: boolean) => void;
   tools?: ReactNode; noticeAction?: { disabled: boolean; select: (id: string) => void }; notice?: ReactNode;
 };
 const cursorOf = (item: Message) => String(item.sequence);
@@ -117,15 +118,16 @@ export async function readForViewer<T>(path: string, viewer: string, signal: Abo
   return data;
 }
 
-export function Room({ space, title, audience, accountId, path, close, checkSession, onRead }: {
+export function Room({ space, title, audience, accountId, path, close, checkSession, onRead, onDraftChange }: {
   space: '팀 채팅' | '친구 채팅'; title: string; audience: string; accountId: string;
   path: string; close: () => void; checkSession: () => void; onRead?: ThreadProps['onRead'];
+  onDraftChange?: ThreadProps['onDraftChange'];
 }) {
   const poll = useMemo(() => roomHistory<Message>((query, signal) =>
     withTimeout(signal, 20_000, child => readForViewer<CatalogPage<Message>>(path + query, accountId, child))),
     [path, accountId]);
   return <ChatThread key={accountId + path} read={poll.read}
-    {...{ space, title, audience, close, checkSession, poll, path, accountId, onRead }} />;
+    {...{ space, title, audience, close, checkSession, poll, path, accountId, onRead, onDraftChange }} />;
 }
 
 // Opening a room or fetching history alone does not mean a message was seen.
@@ -192,7 +194,7 @@ function useSeenMessage(event: string | undefined, accountId: string, checkSessi
 }
 
 export function ChatThread({ space, title, audience, read, poll, path, accountId, checkSession, close,
-  revision, readOnly, paused, tools, noticeAction, notice, onRead }: ThreadProps) {
+  revision, readOnly, paused, tools, noticeAction, notice, onRead, onDraftChange }: ThreadProps) {
   const [tick, refresh] = useState(0);
   // Coalesce meeting revisions while history is loading, without starving a slow request.
   const [accepted, accept] = useState(revision);
@@ -304,6 +306,10 @@ export function ChatThread({ space, title, audience, read, poll, path, accountId
   const busy = !catalog.data || paused || action.busy;
   const disabled = busy || failedWhileTyping || !!recovered;
   const hasDraft = !!text.trim() || !!file;
+  useEffect(() => {
+    onDraftChange?.(hasDraft);
+    return () => onDraftChange?.(false);
+  }, [hasDraft, onDraftChange]);
   const textLength = text.length > 1750 ? Array.from(text).length : text.length;
   const tooLong = textLength > 2000;
   const assist = () => setAssistField(input.current);

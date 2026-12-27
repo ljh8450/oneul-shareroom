@@ -5,6 +5,7 @@ export const supportPath = '/support';
 export const operationsPath = '/operations';
 export const profilePath = '/profile';
 export const friendsPath = '/friends';
+export const studyPath = '/friends/study';
 const friendKey = 'shareroom:friend-invite';
 let friendToken: string | null = null;
 export function clearFriendInvite() {
@@ -38,7 +39,7 @@ const todayReturn = (path: string) => path === '/today' || (path.startsWith('/to
 const teamReturn = (path: string) => {
   const [pathname, hash] = path.split('#');
   return path === '/teams' || path === invitePath || path === notificationsPath || path === profilePath || path === inboxPath
-    || path === supportPath || path === operationsPath || (pathname === friendsPath && (!hash || friendFragment.test('#' + hash)))
+    || path === supportPath || path === operationsPath || path === studyPath || (pathname === friendsPath && (!hash || friendFragment.test('#' + hash)))
     || personalRoute.test(path) || todayReturn(path) || (teamRoute.test(pathname)
       && (!hash || hash === 'team-notices' || hash === 'team-reminders' || hash === 'team-chat' || cheersFragment.test('#' + hash)))
     || (meetingRoute.test(pathname) && (!hash || minutesFragment.test('#' + hash)
@@ -52,7 +53,7 @@ export const teamNavigation = 'shareroom:navigate';
 export function workspaceLink(url: URL) {
   return url.origin === window.location.origin && !url.search
     && (url.pathname === '/' || url.pathname === '/teams' || url.pathname === notificationsPath || url.pathname === profilePath || url.pathname === inboxPath
-      || url.pathname === supportPath || url.pathname === operationsPath || url.pathname === friendsPath
+      || url.pathname === supportPath || url.pathname === operationsPath || url.pathname === friendsPath || url.pathname === studyPath
       || personalRoute.test(url.pathname) || todayReturn(url.pathname + url.hash)
       || teamRoute.test(url.pathname) || meetingRoute.test(url.pathname));
 }
@@ -152,6 +153,7 @@ export function readTeamEntry() {
   if (path === operationsPath) return { kind: 'operations' } as const;
   if (path === profilePath) return { kind: 'profile' } as const;
   if (path === friendsPath) return { kind: 'friends' } as const;
+  if (path === studyPath) return { kind: 'study' } as const;
   if (path === '/' || path === '/today') {
     const hash = window.location.hash;
     const day = todayDate.exec(hash);
