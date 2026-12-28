@@ -53,11 +53,11 @@ def _reject(db, filename, setup=None):
 
 
 def _migrate(owner, schema):
-    archive.require(type(schema) is int and schema in (48, 49, 50), 'schema')
-    versions = [n for n in range(1, 51) if n != 19]
+    archive.require(type(schema) is int and schema in (48, 49, 50, 51), 'schema')
+    versions = [n for n in range(1, 52) if n != 19]
     if (len(list(MIGRATIONS.glob('V*.sql'))) != len(versions)
             or len(list(MIGRATIONS.glob('R__*.sql'))) != 1):
-        raise AssertionError('expected the V50 migration set')
+        raise AssertionError('expected the V51 migration set')
     with owner.transaction():
         for version in versions:
             path, = MIGRATIONS.glob(f'V{version}__*.sql')
@@ -99,8 +99,8 @@ def _source(connect, admin, version=49):
         owner.execute((HERE / 'fixtures.sql').read_text(encoding='utf-8'), prepare=False)
         admin.execute('REVOKE CREATE ON DATABASE cloud_a FROM shareroom_migration')
         _reject(admin, reader)
-        if version == 50:
-            _reject(installer, reader, "SET LOCAL sr.cloud_schema='49'")
+        if version >= 50:
+            _reject(installer, reader, f"SET LOCAL sr.cloud_schema='{version - 1}'")
         _run(installer, reader, rollback=True)
         if admin.execute("SELECT to_regrole('sr_cloud_read') IS NOT NULL").fetchone()[0]:
             raise AssertionError('reader role survived rollback')
@@ -129,16 +129,16 @@ def _source(connect, admin, version=49):
                               WHEN 'S' THEN has_sequence_privilege('sr_cloud_read',oid,'SELECT')
                               ELSE false END
         """).fetchone()
-        if counts != (120 if version == 50 else 117, 13, 0):
+        if counts != (len(cipher_sync.table_names(version)), 13, 0):
             raise AssertionError('unexpected reader inventory')
-        if version == 50:
-            owner.execute("SET sr.archive_schema = '50'")
+        if version >= 50:
+            owner.execute("SELECT set_config('sr.archive_schema', %s, false)", (str(version),))
             archive_grant = (HERE / 'backup-reader.sql').read_text(encoding='utf8')
             owner.execute(archive_grant.removeprefix('\\set ON_ERROR_STOP on\n'), prepare=False)
             if owner.execute("""SELECT count(*) FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace
                     AND CASE relkind WHEN 'r' THEN has_table_privilege('sr_archive',oid,'SELECT')
                     WHEN 'S' THEN has_sequence_privilege('sr_archive',oid,'SELECT') ELSE false END"""
-                    ).fetchone()[0] != 137:
+                    ).fetchone()[0] != counts[0] + 3 + 14:
                 raise AssertionError('unexpected archive inventory')
     return _client(admin, 'sr_cloud_read')
 

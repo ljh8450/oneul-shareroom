@@ -50,7 +50,7 @@ def check_sha(value):
 
 def settings(cfg):
     require(isinstance(cfg, dict) and set(cfg) - {'schema'} == {'ddl_bundle', 'ddl_sha256', 'max_snapshot_bytes'}
-            and type(cfg.get('schema', 48)) is int and cfg.get('schema', 48) in (48, 49, 50),
+            and type(cfg.get('schema', 48)) is int and cfg.get('schema', 48) in (48, 49, 50, 51),
             'segments')
     require(isinstance(cfg['ddl_bundle'], str) and re.fullmatch(
         r'backup-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{24}', cfg['ddl_bundle']), 'segment-seed')

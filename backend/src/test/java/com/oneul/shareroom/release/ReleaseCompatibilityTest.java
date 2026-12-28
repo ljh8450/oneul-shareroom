@@ -101,10 +101,14 @@ class ReleaseCompatibilityTest {
                     .containsEntry("notifications_48",true).containsEntry("study_50",false);
             admin.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON study_timers,study_intervals,study_shares TO " + ROLE);
         }
+        if (version >= 51) {
+            assertThat(readOnly(database(schema,false),runtime)).containsEntry("books_51",false);
+            admin.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON community_posts,community_applications,community_flags,community_blocks TO " + ROLE);
+        }
         var checks = readOnly(database(schema,false),runtime);
         assertThat(checks).containsEntry("schema_name",schema).containsEntry("base_46",true)
                 .containsEntry("reactions_47",version>=47).containsEntry("notifications_48",version>=48)
-                .containsEntry("study_50",version>=50);
+                .containsEntry("study_50",version>=50).containsEntry("books_51",version>=51);
         System.out.printf("RELEASE schema=%s version=%d base=%s reactions=%s notifications=%s study=%s%n",
                 schema,version,checks.get("base_46"),checks.get("reactions_47"),checks.get("notifications_48"),
                 checks.get("study_50"));
@@ -148,7 +152,7 @@ class ReleaseCompatibilityTest {
 
     @Test
     void studyPreflightRejectsLostTimerPrivilegesAndInactiveRevocationTriggers() {
-        migrate("study_fresh",50);
+        migrate("study_fresh",51);
         var admin = database("study_fresh",true);
         var app = database("study_fresh",false);
         for (String table : List.of("study_timers","study_intervals","study_shares")) {
@@ -162,7 +166,10 @@ class ReleaseCompatibilityTest {
             assertThat(readOnly(app,runtime)).containsEntry("study_50",false).containsEntry("missing",trigger);
             admin.execute("ALTER TABLE " + table + " ENABLE TRIGGER " + trigger);
         }
-        assertThat(readOnly(app,runtime)).containsEntry("study_50",true).containsEntry("missing","");
+        assertThat(readOnly(app,runtime)).containsEntry("study_50",true).containsEntry("books_51",true).containsEntry("missing","");
+        admin.execute("ALTER TABLE memberships DISABLE TRIGGER end_leader_recruitment");
+        assertThat(readOnly(app,runtime)).containsEntry("study_50",true).containsEntry("books_51",false)
+                .containsEntry("missing","end_leader_recruitment");
     }
 
     @Test

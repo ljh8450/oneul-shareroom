@@ -11,6 +11,7 @@ import archive
 EXPECTED = archive.expected_records(False)
 TABLES = sorted(x.decode() for x in EXPECTED[b'TABLE DATA'])
 STUDY_TABLES = sorted(x.decode() for x in archive.expected_records(False, schema=50)[b'TABLE DATA'])
+BOOK_TABLES = sorted(x.decode() for x in archive.expected_records(False, schema=51)[b'TABLE DATA'])
 SEQUENCES = sorted(x.decode() for x in EXPECTED[b'SEQUENCE SET'])
 HEAD = '_head'
 MAX_TOTAL = 32 * 1024 * 1024
@@ -27,7 +28,9 @@ SET LOCAL extra_float_digits=3; SET LOCAL datestyle='ISO, YMD';
 SET LOCAL intervalstyle='postgres'; SET LOCAL row_security=off"""
 # Only checked-in names are interpolated. Each digest includes multiplicity and NULLs.
 def table_names(schema):
-    require(type(schema) is int and schema in (48, 49, 50), 'schema')
+    require(type(schema) is int and schema in (48, 49, 50, 51), 'schema')
+    if schema == 51:
+        return BOOK_TABLES
     return STUDY_TABLES if schema == 50 else TABLES
 
 
@@ -138,7 +141,7 @@ def fingerprint(db, schema=48):
 
 def packed_fingerprint(db, schema=48):
     names = table_names(schema)
-    row = db.execute(_packed(schema) if schema == 50 else PACKED, (names,), binary=True).fetchone()
+    row = db.execute(_packed(schema) if schema >= 50 else PACKED, (names,), binary=True).fetchone()
     require(row and isinstance(row[0], bytes) and len(row[0]) == 32 * len(names), 'tables')
     return {name: row[0][i*32:(i+1)*32].hex() for i, name in enumerate(names)}
 

@@ -40,8 +40,10 @@ BEGIN
                relname::text || ':' || relkind::text || ':' || relpersistence::text,
                E'\n' ORDER BY relname::text COLLATE "C"), 'UTF8')), 'hex')
       INTO inventory FROM pg_class WHERE relnamespace=ns AND relkind IN ('r','S','p','f');
-    IF expected NOT IN (48,49,50)
-       OR inventory IS DISTINCT FROM (CASE WHEN expected=50
+    IF expected NOT IN (48,49,50,51)
+       OR inventory IS DISTINCT FROM (CASE WHEN expected=51
+               THEN '5297a42aad8d96e621418f0986d30229a30ddd13b350b878876957523e733cd8'
+               WHEN expected=50
                THEN '659ad113ff5b54ba2a51568aec9c2f660cebe306eb714f4f303e87b02782434d'
                ELSE '7d71b05c5fad5745489bc1197b4e3f3d1f45192f8a1605c3ab4e906f2b062800' END)
        OR EXISTS (SELECT FROM pg_class WHERE relnamespace=ns AND relkind IN ('r','S')

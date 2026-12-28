@@ -55,17 +55,21 @@ BEGIN
                OR EXISTS (SELECT FROM aclexplode(p.proacl) a WHERE a.grantee=reader_id)
                OR (has_function_privilege(reader_id,p.oid,'EXECUTE') AND
                    (p.prosecdef OR NOT has_function_privilege(archive_id,p.oid,'EXECUTE')))))
-       OR expected NOT IN (48,49,50)
+       OR expected NOT IN (48,49,50,51)
        OR (SELECT count(*) FROM pg_attribute
            WHERE attrelid='shareroom_pilot.file_assets'::regclass AND NOT attisdropped
              AND attname IN ('preparation_id','goal_id') AND atttypid='uuid'::regtype)
-           <> (CASE WHEN expected IN (49,50) THEN 2 ELSE 0 END)
+           <> (CASE WHEN expected IN (49,50,51) THEN 2 ELSE 0 END)
+       OR (SELECT count(*) FROM pg_attribute
+           WHERE attrelid IN (to_regclass('shareroom_pilot.study_timers'),to_regclass('shareroom_pilot.study_intervals'))
+             AND attname='task_id' AND NOT attisdropped AND atttypid='uuid'::regtype)
+           <> (CASE WHEN expected=51 THEN 2 ELSE 0 END)
        OR NOT (SELECT count(*) FILTER (WHERE version=expected::text AND success)=1
                   AND bool_and(success) AND max(version::integer)=expected
                FROM shareroom_pilot.flyway_schema_history)
     THEN RAISE EXCEPTION 'unexpected function access or migration history'; END IF;
 
-    -- Pin all 134 (V50: 137) definitions. Grant only the 130 (V50: 133) persistent
+    -- Pin all 134/137/141 definitions. Grant only the 130/133/137 persistent
     -- objects from the same catalog snapshot. Never grant reads of live media.
     SELECT encode(sha256(convert_to(string_agg(
                relname::text || ':' || relkind::text || ':' || relpersistence::text,
@@ -79,11 +83,13 @@ BEGIN
                FILTER (WHERE relkind='S' AND relpersistence='p')
       INTO inventory,objects,table_count,sequence_count,tables_sql,sequences_sql
       FROM pg_class WHERE relnamespace=ns AND relkind IN ('r','S','p','f');
-    IF inventory IS DISTINCT FROM (CASE WHEN expected=50
+    IF inventory IS DISTINCT FROM (CASE WHEN expected=51
+               THEN '5297a42aad8d96e621418f0986d30229a30ddd13b350b878876957523e733cd8'
+               WHEN expected=50
                THEN '659ad113ff5b54ba2a51568aec9c2f660cebe306eb714f4f303e87b02782434d'
                ELSE '7d71b05c5fad5745489bc1197b4e3f3d1f45192f8a1605c3ab4e906f2b062800' END)
-       OR cardinality(objects)<>(CASE WHEN expected=50 THEN 137 ELSE 134 END)
-       OR table_count<>(CASE WHEN expected=50 THEN 120 ELSE 117 END) OR sequence_count<>13
+       OR cardinality(objects)<>(CASE expected WHEN 51 THEN 141 WHEN 50 THEN 137 ELSE 134 END)
+       OR table_count<>(CASE expected WHEN 51 THEN 124 WHEN 50 THEN 120 ELSE 117 END) OR sequence_count<>13
        OR EXISTS (SELECT FROM pg_class c WHERE c.relnamespace=ns
                   AND c.relkind IN ('r','S','v','m','f','p') AND (
                       (c.relkind IN ('r','S') AND (c.relowner<>current_user::regrole OR c.relrowsecurity))

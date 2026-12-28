@@ -9,6 +9,29 @@ const setting = () => ids.join(",");
 const result = { runs: 1, changed: 0 };
 const commit = async () => result;
 
+Deno.test("V51 requires V50 first and cannot silently replace active pins", () => {
+  const pins = (n) => String(n).repeat(64) + "." + String(n + 1).repeat(64);
+  const base = Object.freeze({ a: "source", b: "target" });
+  const next = schemaConfig(base, pins(1), pins(3), pins(5));
+  check(next.schema === 51 && next.history === "6".repeat(64));
+  check(schemaConfig(next, undefined, undefined, pins(5)).schema === 51);
+  for (
+    const args of [
+      [base, pins(1), undefined, pins(5)],
+      [next, undefined, undefined, pins(7)],
+      [base, pins(1), pins(3), ""],
+    ]
+  ) {
+    let refused = false;
+    try {
+      schemaConfig(...args);
+    } catch {
+      refused = true;
+    }
+    check(refused);
+  }
+});
+
 Deno.test("V50 activation keeps the existing V49 pins as an explicit predecessor", () => {
   const old = "1".repeat(64) + "." + "2".repeat(64);
   const pins = "3".repeat(64) + "." + "4".repeat(64);

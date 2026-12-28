@@ -151,7 +151,7 @@ def _file_table(key, name, payload, descriptor, size, fingerprint, schema):
         data[body] = raw
         offset += k
     require(offset == total, 'file-end')
-    before_width, after_width = {'file_assets': (10, 5 if schema in (49, 50) else 3), 'chat_attachments': (6, 1)}[name]
+    before_width, after_width = {'file_assets': (10, 5 if schema in (49, 50, 51) else 3), 'chat_attachments': (6, 1)}[name]
     output, used, prior = bytearray(), set(), ''
     hashes = hashlib.sha256()
     for row in rows:
@@ -278,7 +278,7 @@ def read_cloud(db, keys, expected_ms=None):
     # Pre-V49 receipts have no schema field. Never guess the width from file data.
     schema = meta.get('schema', 48)
     require(type(schema) is int and expected_schema == schema, 'schema')
-    if schema == 50:
+    if schema in (50,51):
         require(_digest(keys.get('shape')) and _digest(keys.get('history'))
                 and meta['shape'] == keys['shape'] and meta['data']['flyway_schema_history'] == keys['history'],
                 'schema')

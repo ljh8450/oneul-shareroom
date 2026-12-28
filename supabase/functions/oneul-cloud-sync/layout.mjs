@@ -124,6 +124,13 @@ export const studyTables = [
   "study_shares",
   "study_timers",
 ].sort();
+export const bookTables = [
+  ...studyTables,
+  "community_applications",
+  "community_blocks",
+  "community_flags",
+  "community_posts",
+].sort();
 export const sequences = [
   "data_request_events_id_seq",
   "delivery_status_events_id_seq",

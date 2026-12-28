@@ -6,6 +6,7 @@ import {
   client,
 } from "../../supabase/functions/oneul-cloud-sync/core.mjs";
 import {
+  bookTables,
   sequences,
   studyTables,
   tables,
@@ -36,7 +37,9 @@ const a = create(obj.source, "sr_cloud_read"),
   b = create(obj.target, "sr_cloud_writer");
 try {
   eq(
-    JSON.stringify(obj.schema === 50 ? studyTables : tables),
+    JSON.stringify(
+      obj.schema === 51 ? bookTables : obj.schema === 50 ? studyTables : tables,
+    ),
     JSON.stringify(obj.tables),
   );
   eq(JSON.stringify(sequences), JSON.stringify(obj.sequences));
