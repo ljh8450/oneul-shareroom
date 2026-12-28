@@ -12,6 +12,7 @@ Deno.serve(async (req) => {
       Deno.env.get("ONEUL_CLOUD_SCHEMA49_PINS"),
       Deno.env.get("ONEUL_CLOUD_SCHEMA50_PINS"),
       Deno.env.get("ONEUL_CLOUD_SCHEMA51_PINS"),
+      Deno.env.get("ONEUL_CLOUD_SCHEMA52_PINS"),
     );
     // Enable the compatible reader independently of credentials, alert URLs and the signing key.
     if (Deno.env.get("ONEUL_CLOUD_SEGMENTS") === "true") cfg.segments = true;

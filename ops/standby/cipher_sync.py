@@ -12,6 +12,7 @@ EXPECTED = archive.expected_records(False)
 TABLES = sorted(x.decode() for x in EXPECTED[b'TABLE DATA'])
 STUDY_TABLES = sorted(x.decode() for x in archive.expected_records(False, schema=50)[b'TABLE DATA'])
 BOOK_TABLES = sorted(x.decode() for x in archive.expected_records(False, schema=51)[b'TABLE DATA'])
+GOAL_TABLES = sorted(x.decode() for x in archive.expected_records(False, schema=52)[b'TABLE DATA'])
 SEQUENCES = sorted(x.decode() for x in EXPECTED[b'SEQUENCE SET'])
 HEAD = '_head'
 STUDY = 'study_intervals'
@@ -33,7 +34,9 @@ SET LOCAL extra_float_digits=3; SET LOCAL datestyle='ISO, YMD';
 SET LOCAL intervalstyle='postgres'; SET LOCAL row_security=off"""
 # Only checked-in names are interpolated. Each digest includes multiplicity and NULLs.
 def table_names(schema):
-    require(type(schema) is int and schema in (48, 49, 50, 51), 'schema')
+    require(type(schema) is int and schema in (48, 49, 50, 51, 52), 'schema')
+    if schema == 52:
+        return GOAL_TABLES
     if schema == 51:
         return BOOK_TABLES
     return STUDY_TABLES if schema == 50 else TABLES
@@ -201,7 +204,7 @@ def head(db, key, pinned, *, schema=None):
     version = v.get('schema', 48)
     require(table_names(version) == names and (schema is None or version == schema), 'schema-clock')
     require(((v['v'] == 1 and 'study' not in v) or
-             (v['v'] == 2 and version == 51 and type(v.get('study')) is int
+             (v['v'] == 2 and version in (51, 52) and type(v.get('study')) is int
               and 28 <= v['study'] <= MAX_DIRECTORY))
             and sorted(v['parts']) == names
             and sorted(v['data']) == names and sorted(v['seq']) == SEQUENCES
@@ -390,7 +393,7 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95, schema=48, reserve
                         'schema-clock')
             pending = [name for name in table_names(schema) if not previous or previous['data'][name] != state[name]]
             kept, updates = {}, {}
-            if STUDY in pending and schema == 51:
+            if STUDY in pending and schema >= 51:
                 study = None
                 if state[STUDY] != digest(b''):
                     kept, updates, framing = _study_plan(src, dest, key, previous)

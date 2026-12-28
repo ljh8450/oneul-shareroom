@@ -77,11 +77,11 @@ class ShareroomApplicationTest {
                 ORDER BY installed_rank
                 """, String.class);
 
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51", "52");
         assertThat(jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()
                 """, String.class)).contains("accounts", "spring_session", "spring_session_attributes",
-                "study_timers", "study_intervals", "study_shares", "team_goals", "cheer_links", "team_cheers", "team_cheer_reactions", "teams", "memberships", "invitations", "write_requests", "meetings", "preparations",
+                "study_timers", "study_intervals", "study_shares", "study_goals", "team_goals", "cheer_links", "team_cheers", "team_cheer_reactions", "teams", "memberships", "invitations", "write_requests", "meetings", "preparations",
                 "materials", "meeting_materials", "personal_tasks", "push_subscriptions", "reminder_preferences",
                 "reminder_jobs", "team_audit_events", "personal_events", "routine_templates", "routine_days", "routine_entries",
                 "reflections", "reflection_moves", "personal_task_shares", "meeting_availability",
@@ -116,6 +116,11 @@ class ShareroomApplicationTest {
         assertThat(upgrade.migrate().migrationsExecuted).isOne();
         upgrade.validate();
         assertThat(upgrade.migrate().migrationsExecuted).isZero();
+        var sync = Flyway.configure().dataSource(dataSource).schemas("study_v50").target("52").load();
+        assertThat(sync.migrate().migrationsExecuted).isOne();
+        sync.validate();
+        assertThat(sync.migrate().migrationsExecuted).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM study_v50.study_goals", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM study_v50.study_timers t
                 JOIN study_v50.study_intervals i ON i.timer_id=t.id AND i.account_id=t.account_id
@@ -158,7 +163,7 @@ class ShareroomApplicationTest {
         var production = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").target("33").load();
         assertThat(production.migrate().migrationsExecuted).isOne();
         var liveUpgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").load();
-        assertThat(liveUpgrade.migrate().migrationsExecuted).isEqualTo(18);
+        assertThat(liveUpgrade.migrate().migrationsExecuted).isEqualTo(19);
         assertThat(jdbc.queryForObject("SELECT guide_pending FROM upgrade_v16.accounts WHERE id = ?",
                 Boolean.class, account)).isFalse();
         assertThat(liveUpgrade.migrate().migrationsExecuted).isZero();
@@ -170,7 +175,7 @@ class ShareroomApplicationTest {
                 SELECT version FROM upgrade_v16.flyway_schema_history
                 WHERE success AND version IS NOT NULL AND installed_rank > (SELECT installed_rank FROM upgrade_v16.flyway_schema_history WHERE version = '16')
                 ORDER BY installed_rank
-                """, String.class)).containsExactly("17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51");
+                """, String.class)).containsExactly("17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51", "52");
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM information_schema.tables WHERE table_schema = 'upgrade_v16'
                   AND table_name = 'native_screen_grants'

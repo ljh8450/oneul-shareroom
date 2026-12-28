@@ -9,6 +9,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.PreparedRead;
@@ -165,6 +166,13 @@ public class PlannerRepository {
     public boolean lockDayTask(UUID ownerId, UUID taskId, LocalDate date) {
         return datedQuery(DAY_TASKS + " AND t.id = :taskId FOR SHARE OF t", ownerId, date, true)
                 .param("taskId", taskId).query(rows -> { return rows.next(); });
+    }
+
+    /** Validate one goal in a single round trip, without sending task titles or notes to the app. */
+    public boolean lockDayTasks(UUID ownerId, Set<UUID> taskIds, LocalDate date) {
+        if (taskIds.isEmpty()) return true;
+        String sql = "SELECT count(*) FROM (" + DAY_TASKS + " AND t.id IN (:ids) ORDER BY t.id FOR SHARE OF t) eligible";
+        return datedQuery(sql, ownerId, date, true).param("ids", taskIds).query(Integer.class).single() == taskIds.size();
     }
 
     public PreparedRead<List<PersonalTask>> openRead(UUID ownerId, LocalDate date) {

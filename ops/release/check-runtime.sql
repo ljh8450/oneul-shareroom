@@ -29,7 +29,8 @@ WITH required(since, relation_name, permissions) AS (
     (51,'community_posts','SELECT INSERT UPDATE DELETE'),
     (51,'community_applications','SELECT INSERT UPDATE DELETE'),
     (51,'community_flags','SELECT INSERT UPDATE DELETE'),
-    (51,'community_blocks','SELECT INSERT UPDATE DELETE')
+    (51,'community_blocks','SELECT INSERT UPDATE DELETE'),
+    (52,'study_goals','SELECT INSERT UPDATE DELETE')
 ), triggers(since, relation_name, trigger_name, function_name) AS (
     VALUES
     (46,'push_subscriptions','active_push_owner','enforce_active_data_owner'),
@@ -46,7 +47,8 @@ WITH required(since, relation_name, permissions) AS (
     -- Account erasure also depends on deleting friendships to cascade both grant directions.
     (50,'accounts','account_private_chats','clear_private_chats'),
     (51,'accounts','erase_account_community','erase_community'),
-    (51,'memberships','end_leader_recruitment','close_leader_recruitment')
+    (51,'memberships','end_leader_recruitment','close_leader_recruitment'),
+    (52,'accounts','erase_account_study_goal','erase_study_goal')
 ), checks AS (
     SELECT since, relation_name || '.' || permission AS name,
            coalesce(has_table_privilege(c.oid,permission),false)
@@ -90,6 +92,7 @@ SELECT current_schema() AS schema_name,
        bool_and(ok IS TRUE) FILTER (WHERE since<=47) AS reactions_47,
        bool_and(ok IS TRUE) FILTER (WHERE since<=48) AS notifications_48,
        bool_and(ok IS TRUE) FILTER (WHERE since<=50) AS study_50,
-       bool_and(ok IS TRUE) AS books_51,
+       bool_and(ok IS TRUE) FILTER (WHERE since<=51) AS books_51,
+       bool_and(ok IS TRUE) AS goals_52,
        coalesce(string_agg(name,', ' ORDER BY name) FILTER (WHERE ok IS NOT TRUE),'') AS missing
 FROM checks;

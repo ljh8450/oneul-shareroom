@@ -1267,6 +1267,10 @@ class OidcSessionIntegrationTest {
             return ok(command(UUID.randomUUID().toString(), "timer", Map.of("action", action, "sessionId", session)));
         }
 
+        HttpRequest goal(String key, int version, String date, Object daily, Object minutes) {
+            return command(key, "goal", Map.of("expectedVersion", version, "date", date, "daily", daily, "minutes", minutes));
+        }
+
         JsonNode start(int minutes, String taskId) throws Exception {
             return ok(command(UUID.randomUUID().toString(), "timer", taskId == null
                     ? Map.of("action","START","minutes",minutes)
@@ -1290,6 +1294,112 @@ class OidcSessionIntegrationTest {
             return ok(command(UUID.randomUUID().toString(), "sharing",
                     Map.of("mode", mode, "friendIds", ids, "expected", get("friends").path("sharing"))));
         }
+    }
+
+    @Test
+    void studyGoalFollowsOwnerAcrossDevicesAndOnlyTheAllocationExpiresAtSeoulMidnight() throws Exception {
+        var pc = new StudyClient("goal-owner");
+        var phone = new StudyClient("goal-owner");
+        var peer = new StudyClient("goal-peer");
+        var friend = pc.friendsWith(peer);
+        when(clock.instant()).thenReturn(Instant.parse("2026-12-28T14:59:00Z"));
+        var date = "2026-12-28";
+        var first = UUID.randomUUID();
+        var second = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO personal_tasks(id,owner_id,title,planned_date,due_at)
+                VALUES (?,?,'개인 목표','2026-12-28',NULL),(?,?,'마감',NULL,'2026-12-27 15:00Z')
+                """, first, pc.id, second, pc.id);
+        var initial = pc.get("me").get("goal");
+        assertThat(initial.get("version").asInt()).isZero();
+        assertThat(initial.get("daily").asInt()).isEqualTo(180);
+        assertThat(initial.get("minutes")).isEmpty();
+        String key = UUID.randomUUID().toString();
+        var body = pc.goal(key, 0, date, 230, Map.of(first, 41, second, 70));
+        var saved = pc.ok(body).get("goal");
+        assertThat(saved.get("version").asInt()).isOne();
+        assertThat(saved.get("daily").asInt()).isEqualTo(230);
+        assertThat(saved.get("minutes").get(first.toString()).asInt()).isEqualTo(41);
+        assertThat(saved.get("minutes").get(second.toString()).asInt()).isEqualTo(70);
+        assertThat(phone.get("me").get("goal")).isEqualTo(saved);
+        assertThat(phone.get("friends").get("goal")).isEqualTo(saved);
+        assertThat(pc.share("BOTH", friend).get("goal")).isEqualTo(saved);
+        assertThat(phone.start(25, first.toString()).get("goal")).isEqualTo(saved);
+        var shared = peer.get("friends");
+        var visible = shared.get("friends").get(0);
+        assertThat(visible.has("goal") || visible.has("daily") || visible.has("minutes")).isFalse();
+        assertThat(visible.toString()).doesNotContain(first.toString(), second.toString());
+        assertThat(shared.get("goal")).isEqualTo(initial);
+        assertThat(pc.ok(body).get("goal")).isEqualTo(saved);
+        assertError(pc.send(pc.goal(key, 0, date, 231, Map.of())), 409, "IDEMPOTENCY_KEY_REUSED");
+        when(clock.instant()).thenReturn(Instant.parse("2026-12-28T15:00:00Z"));
+        var next = phone.get("me");
+        assertThat(next.get("date").asString()).isEqualTo("2026-12-29");
+        assertThat(next.get("goal").get("minutes")).isEmpty();
+        assertThat(next.get("goal").get("daily").asInt()).isEqualTo(230);
+        assertError(pc.send(pc.goal(UUID.randomUUID().toString(), 1, date, 32, Map.of())), 409, "VERSION_CONFLICT");
+        var manual = phone.ok(phone.goal(UUID.randomUUID().toString(), 1, "2026-12-29", 1440, Map.of()));
+        assertThat(manual.get("goal").get("version").asInt()).isEqualTo(2);
+        assertThat(manual.get("goal").get("daily").asInt()).isEqualTo(1440);
+        assertThat(manual.get("session")).isEqualTo(next.get("session"));
+        assertThat(pc.ok(body).get("goal")).isEqualTo(manual.get("goal"));
+        jdbc.update("UPDATE accounts SET deleted_at=now() WHERE id=?", pc.id);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM study_goals WHERE account_id=?",Integer.class,pc.id)).isZero();
+    }
+
+    @Test
+    void studyGoalRejectsASecondImportAndConcurrentEditsWithoutOverwritingAPlan() throws Exception {
+        var a = new StudyClient("goal-race");
+        var b = new StudyClient("goal-race");
+        var date = a.get("me").get("date").asString();
+        for (int version : List.of(0,1)) {
+            var left = a.goal(UUID.randomUUID().toString(), version, date, 1, Map.of());
+            var right = b.goal(UUID.randomUUID().toString(), version, date, 137, Map.of());
+            var one = a.browser.client.sendAsync(left, HttpResponse.BodyHandlers.ofString());
+            var two = b.browser.client.sendAsync(right, HttpResponse.BodyHandlers.ofString());
+            assertThat(List.of(one.join().statusCode(), two.join().statusCode())).containsExactlyInAnyOrder(200,409);
+            var winner = one.join().statusCode() == 200 ? one.join() : two.join();
+            var goal = json.readTree(winner.body()).get("goal");
+            assertThat(goal.get("version").asInt()).isEqualTo(version + 1);
+            assertThat(a.get("me").get("goal")).isEqualTo(goal);
+            assertThat(b.get("me").get("goal")).isEqualTo(goal);
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM study_goals WHERE account_id=?", Integer.class,a.id)).isOne();
+    }
+
+    @Test
+    void studyGoalValidatesAccountDateAndEveryPersonalTaskBeforeCommitting() throws Exception {
+        var me = new StudyClient("goal-input");
+        var other = new StudyClient("goal-other");
+        when(clock.instant()).thenReturn(Instant.parse("2026-12-28T09:00:00Z"));
+        var date = "2026-12-28";
+        var key = UUID.randomUUID().toString();
+        var task = UUID.randomUUID();
+        var stale = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO personal_tasks(id,owner_id,title,planned_date)
+                VALUES (?,?,'오늘','2026-12-28'),(?,?,'내일','2026-12-29')
+                """, task, me.id, stale, me.id);
+        var path = "/api/study/goal";
+        assertError(me.browser.write(path,"PUT",null,"{}"), 403, "CSRF_INVALID");
+        assertError(me.send(me.browser.writeRequest(path, "PUT", me.csrf, "{}").header("Idempotency-Key", key)
+                .header("X-Expected-Account", other.id.toString()).build()), 401, "AUTH_REQUIRED");
+        for (Object invalid : List.of(-1,0,1441,1.5,12345678900L,true,"5")) {
+            assertError(me.send(me.goal(key,0,date,invalid,Map.of())),400,"VALIDATION_FAILED");
+            assertError(me.send(me.goal(key,0,date,1,Map.of(task,invalid))),400,"VALIDATION_FAILED");
+        }
+        assertError(me.send(me.goal(key,-1,date,1,Map.of())),400,"VALIDATION_FAILED");
+        assertError(me.send(me.goal(key,0,"2026-02-29",1,Map.of())),400,"VALIDATION_FAILED");
+        assertError(me.send(me.goal(key,0,date,1,List.of())),400,"VALIDATION_FAILED");
+        assertError(me.send(me.goal(key,0,date,1,Map.of("bad",2))),400,"VALIDATION_FAILED");
+        assertError(me.send(me.goal(key,0,date,1,Map.of(task,1440,stale,1))),400,"VALIDATION_FAILED");
+        assertError(me.send(me.goal(key,0,date,1,Map.of(task,2,stale,1))),409,"VERSION_CONFLICT");
+        assertError(other.send(other.goal(key,0,date,1,Map.of(task,10))),409,"VERSION_CONFLICT");
+        assertThat(me.get("me").get("goal").get("version").asInt()).isZero();
+        var saved = me.ok(me.goal(key,0,date,1,Map.of(task,1440))).get("goal");
+        jdbc.update("UPDATE personal_tasks SET deleted_at=now() WHERE id=?",task);
+        assertError(me.send(me.goal(UUID.randomUUID().toString(),1,date,5,Map.of(task,30))),409,"VERSION_CONFLICT");
+        assertThat(me.get("me").get("goal")).isEqualTo(saved);
     }
 
     @Test
@@ -1352,6 +1462,8 @@ class OidcSessionIntegrationTest {
         var task = captureFixedTask(createTeamPath(me.browser,me.csrf),me.browser,me.browser);
         String id = task.get("id").asString();
         String source = task.get("source").get("preparationId").asString();
+        assertThat(me.ok(me.goal(UUID.randomUUID().toString(),0,"2030-01-01",120,Map.of(id,45)))
+                .get("goal").get("minutes").get(id).asInt()).isEqualTo(45);
         assertError(me.send(me.command(UUID.randomUUID().toString(),"timer",
                 Map.of("action","START","minutes",5,"taskId",source))),404,"NOT_FOUND");
         me.start(5,id);
@@ -6807,6 +6919,9 @@ class OidcSessionIntegrationTest {
         String teamFile = uploadDataFixture(owner, csrf, "my-team.txt", "shared bytes", meetingId);
         String otherTeamFile = uploadDataFixture(successor, successorCsrf, "other-team.txt", "other team bytes", meetingId);
         String theirPrivate = uploadDataFixture(successor, successorCsrf, "other-private.txt", "other private bytes", null);
+        jdbc.update("""
+                INSERT INTO study_goals VALUES (?,1,171,CURRENT_DATE,'{}'),(?,1,254,CURRENT_DATE,'{}')
+                """, ownerId, accountId(successor));
         assertThat(successor.get("/api/files/" + teamFile + "/content").statusCode()).isEqualTo(200);
         assertError(successor.get("/api/files/" + mine + "/content"), 404, "NOT_FOUND");
         assertError(owner.get("/api/files/" + theirPrivate + "/content"), 404, "NOT_FOUND");
@@ -6836,6 +6951,9 @@ class OidcSessionIntegrationTest {
                 .containsEntry("files/" + teamFile + ".bin", "shared bytes")
                 .doesNotContainKeys("files/" + theirPrivate + ".bin", "files/" + otherTeamFile + ".bin");
         assertThat(entries.get("profile.json")).contains("삭제 검증 계정").doesNotContain("data-owner", "oidc_subject", "oidc_issuer");
+        var goals = json.readTree(entries.get("study-goals.json"));
+        assertThat(goals).hasSize(1);
+        assertThat(goals.get(0).get("daily").asInt()).isEqualTo(171);
 
         var savedTime = clock.instant();
         when(clock.instant()).thenReturn(Instant.parse(issued.path("downloadExpiresAt").asString()));
@@ -6918,6 +7036,8 @@ class OidcSessionIntegrationTest {
         postgres("pg_restore", "-U", user, "--exit-on-error", "-d", restored, "/tmp/shareroom-data-before.dump");
         assertThat(postgres("psql", "-U", user, "-d", restored, "-Atqc",
                 "SELECT deleted_at IS NULL FROM accounts WHERE id = '" + ownerId + "'")).isEqualTo("t");
+        assertThat(postgres("psql", "-U", user, "-d", restored, "-Atqc",
+                "SELECT daily FROM study_goals WHERE account_id = '" + ownerId + "'")).isEqualTo("171");
         postgres("psql", "-U", user, "-d", restored, "-v", "ON_ERROR_STOP=1", "-f", "/tmp/shareroom-data-ledgers.sql");
         for (int attempt = 0; attempt < 2; attempt++) {
             assertThat(postgres("psql", "-U", user, "-d", restored, "-v", "ON_ERROR_STOP=1", "-Atqc",
@@ -6926,6 +7046,9 @@ class OidcSessionIntegrationTest {
         assertThat(postgres("psql", "-U", user, "-d", restored, "-Atqc", """
                 SELECT account_id FROM memberships WHERE team_id = '%s' AND role = 'LEADER' AND revoked_at IS NULL
                 """.formatted(pathId(team)))).isEqualTo(survivor.toString());
+        assertThat(postgres("psql", "-U", user, "-d", restored, "-Atqc", """
+                SELECT daily FROM study_goals WHERE account_id IN ('%s','%s')
+                """.formatted(ownerId, survivor))).isEqualTo("254");
         assertThat(postgres("psql", "-U", user, "-d", restored, "-Atqc", """
                 SELECT a.deleted_at IS NOT NULL,
                     NOT EXISTS (SELECT 1 FROM spring_session WHERE principal_name = a.id::text),

@@ -1,7 +1,10 @@
 package com.oneul.shareroom.study;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Collections;
 import java.util.List;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 
@@ -33,6 +36,42 @@ class StudyController {
     @GetMapping("/friends")
     ResponseEntity<StudyRead.Board> friends(@AuthenticationPrincipal AccountOidcUser user, HttpServletRequest request) {
         return data(study.friends(viewer(user, request)));
+    }
+
+    @PutMapping("/goal")
+    ResponseEntity<StudyRead.Me> goal(@AuthenticationPrincipal AccountOidcUser user, HttpServletRequest request,
+            @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
+        UUID actor = viewer(user, request);
+        requireObjectSize(body, 4);
+        JsonNode version = body.path("expectedVersion");
+        JsonNode minutes = body.path("minutes");
+        if (!version.isIntegralNumber() || !version.canConvertToInt() || version.asInt() < 0
+                || !minutes.isObject() || minutes.size() > 1440) throw new ApiFailure(VALIDATION_FAILED);
+        String text = stringValue(body.path("date"));
+        LocalDate date;
+        try {
+            date = LocalDate.parse(text);
+        } catch (DateTimeParseException badDate) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+        if (text.length() != 10 || date.getYear() < 1) throw new ApiFailure(VALIDATION_FAILED);
+        // Sort by UUID so equivalent retries can serialize object properties in any order.
+        var plan = new TreeMap<UUID, Integer>();
+        int sum = 0;
+        for (String field : minutes.propertyNames()) {
+            int n = goalMinutes(minutes.get(field));
+            sum += n;
+            if (sum > 1440 || plan.put(parseUuid(field), n) != null) throw new ApiFailure(VALIDATION_FAILED);
+        }
+        var goal = new StudyRead.Goal(version.asInt(), goalMinutes(body.path("daily")), plan);
+        return data(study.goal(actor, parseUuid(key), date, goal));
+    }
+
+    private int goalMinutes(JsonNode value) {
+        if (!value.isIntegralNumber() || !value.canConvertToInt() || value.asInt() < 1 || value.asInt() > 1440) {
+            throw new ApiFailure(VALIDATION_FAILED);
+        }
+        return value.asInt();
     }
 
     @PostMapping("/timer")

@@ -25,7 +25,14 @@ export function FocusTimer(props: FocusProps) {
   const active = !!clock;
   const running = !!clock?.end;
   const me = timer.snapshot;
-  const goal = useFocusGoal(props.accountId, me?.date);
+  const goal = useFocusGoal({ accountId: props.accountId, checkSession: props.checkSession,
+    snapshot: me, refresh: timer.refresh, acceptGoal: timer.acceptGoal });
+  function editGoal() {
+    if (goal.busy) return;
+    setDialog('goal');
+    // Revalidate the displayed version when a device has stayed on this page.
+    void timer.refresh();
+  }
   const choice = useBookChoice(props.accountId, me, props.today, dialog === 'tasks' || dialog === 'goal', active);
   const start = () => timer.start(choice.id);
   const link = active
@@ -100,7 +107,7 @@ export function FocusTimer(props: FocusProps) {
         </div>
         <div className="study-focus-art" aria-hidden="true">{artwork}</div>
       </div>
-      {me && <button type="button" className="study-goal" onClick={() => setDialog('goal')} aria-haspopup="dialog">
+      {me && <button type="button" className="study-goal" onClick={editGoal} disabled={goal.busy} aria-haspopup="dialog">
         <span>오늘 목표 {bookTime(goal.target * 60)}</span>
         <span>{me.week[6] + timer.elapsed >= goal.target * 60 ? '달성 ✦' :
           bookTime(goal.target * 60 - me.week[6] - timer.elapsed) + ' 남음'} ﹀</span>
@@ -108,7 +115,7 @@ export function FocusTimer(props: FocusProps) {
       {link}
     </> : <>
       {me && <BookStack key={me.date} me={me} elapsed={timer.elapsed} tasks={choice.tasks}
-        selectedId={choice.id} goal={goal.target} change={() => setDialog('goal')}/>}
+        selectedId={choice.id} goal={goal.target} change={editGoal} busy={goal.busy}/>}
       <footer className="book-timer">
         {link}
         <div>
@@ -119,7 +126,11 @@ export function FocusTimer(props: FocusProps) {
         {timer.focusSeconds !== null && <small>전체 누적 {bookTime(timer.focusSeconds)} · 나만 보기</small>}
       </footer>
     </>}
-    {goal.saved.temporary && <p role="status">이 기기에 저장하지 못해 목표는 이 화면에서만 유지돼요.</p>}
+    {goal.busy && dialog !== 'goal' && <p role="status">계정에 목표를 저장하고 있어요.</p>}
+    {me && !goal.busy && (goal.conflict || goal.importError) && <div className="goal-recovery" role="status">
+      <span>{goal.conflict ? '이 기기의 이전 목표가 계정과 달라요.' : '이전 목표를 계정에 저장하지 못했어요.'}</span>
+      <button type="button" className="team-secondary" onClick={editGoal}>목표 확인</button>
+    </div>}
     {clock?.id === null && <p role="status">이전 타이머는 이 기기에서만 이어져요. 다음 집중부터 기록해요.</p>}
     {finished && <p role="status">집중 시간이 끝났어요.</p>}
     {timer.notice && <p role="status">{timer.notice}</p>}
@@ -127,7 +138,9 @@ export function FocusTimer(props: FocusProps) {
       {pending ? '저장 대기 · 요청 결과를 확인해 주세요.' : '최신 타이머를 확인하지 못했어요.'}
       <button type="button" className="team-secondary" onClick={timer.retry} disabled={busy}>다시 시도</button>
     </p>}
-    {dialog && <dialog ref={box} onClose={() => setDialog(null)} className={'team-dialog focus-settings' + (dialog === 'goal' ? ' goal-dialog' : '')} aria-labelledby="focus-title">
+    {dialog && <dialog ref={box} onClose={() => setDialog(null)}
+      onCancel={event => { if (dialog === 'goal' && goal.busy) event.preventDefault(); }}
+      className={'team-dialog focus-settings' + (dialog === 'goal' ? ' goal-dialog' : '')} aria-labelledby="focus-title">
       {dialog === 'tasks' && me ? <TaskChoices me={me} selection={choice} allocations={goal.allocations} close={() => box.current?.close()}/>
         : dialog === 'goal' && me ? <FocusGoal me={me} choice={choice} goal={goal} elapsed={timer.elapsed} close={() => box.current?.close()}/>
         : dialog === 'settings' ? <form onSubmit={event => {

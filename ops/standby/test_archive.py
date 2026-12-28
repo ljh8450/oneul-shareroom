@@ -65,11 +65,11 @@ if tool == failure:
 class ArchiveTest(unittest.TestCase):
     def test_reader_inventory_matches_backup(self):
         sections = ((b'TABLE', b'TABLE DATA', b'r'), (b'SEQUENCE', b'SEQUENCE SET', b'S'))
-        for version in (48, 49, 50, 51):
+        for version in (48, 49, 50, 51, 52):
             inventory = archive.expected_records(False, schema=version)
             rows = sorted((name, kind, b'p' if name in inventory[saved] else b'u')
                           for section, saved, kind in sections for name in inventory[section])
-            self.assertEqual(len(rows), {50:137,51:141}.get(version,134))
+            self.assertEqual(len(rows), {50:137,51:141,52:142}.get(version,134))
             fingerprint = hashlib.sha256(b'\n'.join(b':'.join(row) for row in rows)).hexdigest()
             for script in ('backup-reader.sql', 'cloud-reader.sql', 'cloud-reader-grant.sql'):
                 reader = Path(__file__).with_name(script).read_text(encoding='utf8')
@@ -77,7 +77,7 @@ class ArchiveTest(unittest.TestCase):
                 self.assertIn(f"{pin} '{fingerprint}'", reader)
 
     def test_study_archive_requires_exact_inventory(self):
-        for version in (50,51):
+        for version in (50,51,52):
             valid = b''.join(full_listing(version))
             archive.check_list(io.BytesIO(valid), False, schema=version)
             with self.assertRaisesRegex(archive.Refused, 'table-list'):

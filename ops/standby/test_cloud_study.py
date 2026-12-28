@@ -1,4 +1,4 @@
-"""V49/V50 preservation and V50/V51 cloud + PC replay. Disposable PG17, loopback clients only."""
+"""V49 to V52 transitions and cloud + PC replay. Disposable PG17, loopback clients only."""
 import json
 from pathlib import Path
 import secrets
@@ -27,7 +27,7 @@ def refused(call):
 def legacy(binaries, deno, parent, version=49):
     with cloud_lab.lab(binaries, parent, version=version) as (a, b, cfg):
         action = Capture(a, b, cfg, deno)
-        old_count = 120 if version == 50 else 117
+        old_count = len(cipher_sync.table_names(version))
         check(action.save()['changed'] == old_count, 'prior initial')
         receipt = action.receipt()
         old_keys = action.keys.copy()
@@ -37,7 +37,9 @@ def legacy(binaries, deno, parent, version=49):
             a.execute("SET LOCAL ROLE shareroom_migration")
             a.execute(migration.read_text(encoding='utf8'), prepare=False)
             a.execute("INSERT INTO flyway_schema_history VALUES (%s,true)", (str(target),))
-            if target == 51:
+            if target == 52:
+                a.execute('GRANT SELECT ON study_goals TO sr_cloud_read')
+            elif target == 51:
                 a.execute('GRANT SELECT ON community_posts,community_applications,community_blocks,community_flags TO sr_cloud_read')
             else:
                 a.execute('GRANT SELECT ON study_intervals,study_timers,study_shares TO sr_cloud_read')
@@ -188,9 +190,13 @@ def older(binaries, deno, parent):
     return legacy(binaries,deno,parent,50)
 
 
+def before_goals(binaries, deno, parent):
+    return legacy(binaries,deno,parent,51)
+
+
 if __name__ == '__main__':
     if len(sys.argv) != 3:
         sys.exit('usage: test_cloud_study.py PG_BIN DENO')
     with tempfile.TemporaryDirectory() as root:
-        for test in (study, legacy, books, older):
+        for test in (study, legacy, books, older, before_goals):
             print('STUDY_' + test.__name__.upper(), json.dumps(test(*sys.argv[1:], root)), flush=True)

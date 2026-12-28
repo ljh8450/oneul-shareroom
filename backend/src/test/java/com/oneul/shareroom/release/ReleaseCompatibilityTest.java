@@ -105,10 +105,15 @@ class ReleaseCompatibilityTest {
             assertThat(readOnly(database(schema,false),runtime)).containsEntry("books_51",false);
             admin.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON community_posts,community_applications,community_flags,community_blocks TO " + ROLE);
         }
+        if (version >= 52) {
+            assertThat(readOnly(database(schema,false),runtime)).containsEntry("goals_52",false);
+            admin.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON study_goals TO " + ROLE);
+        }
         var checks = readOnly(database(schema,false),runtime);
         assertThat(checks).containsEntry("schema_name",schema).containsEntry("base_46",true)
                 .containsEntry("reactions_47",version>=47).containsEntry("notifications_48",version>=48)
-                .containsEntry("study_50",version>=50).containsEntry("books_51",version>=51);
+                .containsEntry("study_50",version>=50).containsEntry("books_51",version>=51)
+                .containsEntry("goals_52",version>=52);
         System.out.printf("RELEASE schema=%s version=%d base=%s reactions=%s notifications=%s study=%s%n",
                 schema,version,checks.get("base_46"),checks.get("reactions_47"),checks.get("notifications_48"),
                 checks.get("study_50"));
@@ -152,7 +157,7 @@ class ReleaseCompatibilityTest {
 
     @Test
     void studyPreflightRejectsLostTimerPrivilegesAndInactiveRevocationTriggers() {
-        migrate("study_fresh",51);
+        migrate("study_fresh",52);
         var admin = database("study_fresh",true);
         var app = database("study_fresh",false);
         for (String table : List.of("study_timers","study_intervals","study_shares")) {
@@ -170,6 +175,20 @@ class ReleaseCompatibilityTest {
         admin.execute("ALTER TABLE memberships DISABLE TRIGGER end_leader_recruitment");
         assertThat(readOnly(app,runtime)).containsEntry("study_50",true).containsEntry("books_51",false)
                 .containsEntry("missing","end_leader_recruitment");
+    }
+
+    @Test
+    void goalPreflightRequiresOwnerErasureAndRuntimePrivileges() {
+        migrate("goals_fresh",52);
+        var admin = database("goals_fresh",true);
+        var app = database("goals_fresh",false);
+        admin.execute("REVOKE DELETE ON study_goals FROM " + ROLE);
+        assertThat(readOnly(app,runtime)).containsEntry("goals_52",false).containsEntry("missing","study_goals.DELETE");
+        admin.execute("GRANT DELETE ON study_goals TO " + ROLE);
+        admin.execute("ALTER TABLE accounts DISABLE TRIGGER erase_account_study_goal");
+        assertThat(readOnly(app,runtime)).containsEntry("goals_52",false).containsEntry("missing","erase_account_study_goal");
+        admin.execute("ALTER TABLE accounts ENABLE TRIGGER erase_account_study_goal");
+        assertThat(readOnly(app,runtime)).containsEntry("goals_52",true).containsEntry("missing","");
     }
 
     @Test

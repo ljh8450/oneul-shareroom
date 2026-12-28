@@ -14,23 +14,31 @@ import java.util.UUID;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 
 @Component
 class StudyRead {
     enum Mode { PRIVATE, STATUS, TIME, BOTH }
     record Session(UUID id, int minutes, int remainingSeconds, boolean paused, UUID taskId) {}
+    record Goal(int version, int daily, Map<UUID, Integer> minutes) {}
     record Me(LocalDate date, Instant now, Integer[] week, Session session, long focusSeconds,
-              Map<UUID, Integer> taskSeconds) {}
+              Map<UUID, Integer> taskSeconds, Goal goal) {}
     record Sharing(Mode mode, List<UUID> friendIds) {}
     record Friend(UUID id, String displayName, String note, Mode mode, String status,
                   Integer elapsedSeconds, Integer[] week, Integer[] overlapWeek) {}
     record Board(LocalDate date, Instant now, Integer[] week, Session session, long focusSeconds,
-                 Map<UUID, Integer> taskSeconds, Sharing sharing, List<Friend> friends) {}
+                 Map<UUID, Integer> taskSeconds, Goal goal, Sharing sharing, List<Friend> friends) {}
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    private static final TypeReference<Map<UUID, Integer>> ALLOCATIONS = new TypeReference<>() {};
     private final JdbcTemplate db;
+    private final ObjectMapper json;
 
-    StudyRead(JdbcTemplate db) { this.db = db; }
+    StudyRead(JdbcTemplate db, ObjectMapper json) {
+        this.db = db;
+        this.json = json;
+    }
 
     // The outgoing grant and the viewer's note are intentionally independent of the
     // other person's incoming grant. Only the relationship ID ever reaches the client.
@@ -88,6 +96,8 @@ class StudyRead {
             """;
     private static final String TOTALS = """
             SELECT p.friendship, p.name, p.note, p.outgoing, p.mode,
+                   g.version AS goal_version, g.daily AS goal_daily,
+                   CASE WHEN g.plan_date = v.today THEN g.minutes END AS goal_minutes,
                    CASE WHEN p.friendship IS NULL THEN t.id END AS timer,
                    task.id AS task_id,
                    CASE WHEN p.friendship IS NULL THEN (SELECT array_agg(id ORDER BY id) FROM tasks) END AS task_ids,
@@ -109,6 +119,7 @@ class StudyRead {
                    CASE WHEN p.mode = 'BOTH' AND t.deadline IS NOT NULL
                        THEN floor(totals.elapsed / 60)::integer * 60 END AS elapsed
             FROM input v CROSS JOIN people p
+            LEFT JOIN study_goals g ON p.friendship IS NULL AND g.account_id = v.actor
             LEFT JOIN study_timers t ON t.account_id = p.owner AND p.mode <> 'PRIVATE'
                 AND (t.deadline IS NULL OR t.deadline > v.as_of)
             LEFT JOIN personal_tasks task ON p.friendship IS NULL AND task.id = t.task_id
@@ -171,7 +182,7 @@ class StudyRead {
                         Mode.valueOf(rows.getString("mode")), rows.getString("status"),
                         rows.getObject("elapsed", Integer.class), seconds(rows, "week"), seconds(rows, "overlap_week")));
             }
-            return new Board(date, now, me.week(), me.session(), me.focusSeconds(), me.taskSeconds(),
+            return new Board(date, now, me.week(), me.session(), me.focusSeconds(), me.taskSeconds(), me.goal(),
                     new Sharing(mode, ids), friends);
         }, actor, Timestamp.from(now), date);
     }
@@ -187,7 +198,11 @@ class StudyRead {
             var values = seconds(row, "task_seconds");
             for (int i = 0; i < keys.length; i++) tasks.put(keys[i], values[i]);
         }
-        return new Me(date, now, seconds(row, "week"), session, row.getLong("focus_seconds"), tasks);
+        int version = row.getInt("goal_version");
+        String minutes = row.getString("goal_minutes");
+        var goal = new Goal(version, version == 0 ? 180 : row.getInt("goal_daily"),
+                minutes == null ? Map.of() : json.readValue(minutes, ALLOCATIONS));
+        return new Me(date, now, seconds(row, "week"), session, row.getLong("focus_seconds"), tasks, goal);
     }
 
     private Integer[] seconds(ResultSet row, String column) throws SQLException {

@@ -151,7 +151,7 @@ def _file_table(key, name, payload, descriptor, size, fingerprint, schema):
         data[body] = raw
         offset += k
     require(offset == total, 'file-end')
-    before_width, after_width = {'file_assets': (10, 5 if schema in (49, 50, 51) else 3), 'chat_attachments': (6, 1)}[name]
+    before_width, after_width = {'file_assets': (10, 5 if schema in (49, 50, 51, 52) else 3), 'chat_attachments': (6, 1)}[name]
     output, used, prior = bytearray(), set(), ''
     hashes = hashlib.sha256()
     for row in rows:
@@ -205,7 +205,7 @@ def _day(key, name, day, blob, length, size):
 
 def _assemble_segments(key, meta, parts, extras):
     directory = meta['segments']
-    allowed = SERIES | {'study_intervals'} if meta.get('schema') == 51 else SERIES
+    allowed = SERIES | {'study_intervals'} if meta.get('schema') in (51, 52) else SERIES
     require(isinstance(directory, dict) and directory and set(directory) <= allowed
             and not set(directory).intersection(meta.get('rows', {})), 'series')
     remaining = set(extras)
@@ -280,7 +280,7 @@ def read_cloud(db, keys, expected_ms=None):
     # Pre-V49 receipts have no schema field. Never guess the width from file data.
     schema = meta.get('schema', 48)
     require(type(schema) is int and expected_schema == schema, 'schema')
-    if schema in (50,51):
+    if schema in (50,51,52):
         require(_digest(keys.get('shape')) and _digest(keys.get('history'))
                 and meta['shape'] == keys['shape'] and meta['data']['flyway_schema_history'] == keys['history'],
                 'schema')

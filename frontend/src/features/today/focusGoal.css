@@ -78,6 +78,17 @@
 .goal-row label small { font-weight:750; color:#65509c; }
 .goal-row input { width:3.6rem; }
 .goal-message { display:grid; gap:.7rem; color:var(--goal-muted); font-size:.94rem; }
+.goal-review,.goal-recovery {
+  background:#edf7f2; border:1px solid #beddd0; border-radius:.85rem; padding:.75rem;
+  color:#16483b; font-size:.86rem; line-height:1.45; word-break:keep-all;
+}
+.goal-review { margin-bottom:1rem; gap:.45rem; }
+.goal-review[role=alert] { background:#fff7e8; border-color:#efd7aa; color:#754414; }
+.goal-review div,.goal-recovery { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
+.goal-review div button { flex:1 1 auto; }
+.team-main :is(.goal-recovery,.goal-review) button { min-height:44px; padding:.45rem .55rem; font-size:.83rem; }
+.goal-recovery { margin-top:.6rem; }
+.goal-recovery span { flex:1 1 8rem; }
 .goal-dialog form > footer {
   border-top:1px solid var(--goal-line); padding-top:.85rem; padding-bottom:max(1rem,env(safe-area-inset-bottom));
   background:linear-gradient(#f1faf6,#fff);

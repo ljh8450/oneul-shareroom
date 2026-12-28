@@ -89,7 +89,9 @@ export function useFocus({ accountId, checkSession, study, onStudyChange }: Opti
     }
     if (at < newest.current) return;
     newest.current = at;
-    setSnapshot(me);
+    // A timer or friends read can have started before a goal write on another connection.
+    setSnapshot(current => current?.date === me.date && current.goal?.version > me.goal?.version
+      ? { ...me, goal: current.goal } : me);
     setReady(true);
     setReadFailed(false);
     if (pending && !applicable(pending.command, me.session)) {
@@ -118,7 +120,15 @@ export function useFocus({ accountId, checkSession, study, onStudyChange }: Opti
       if (controller.signal.aborted) return;
       if (error instanceof TeamApiError && error.status === 401) checkSession?.();
       else setReadFailed(true);
+    } finally {
+      if (read.current === controller) read.current = null;
     }
+  }
+
+  // Goal-only changes must never rewind a running clock or overwrite a newer board.
+  function acceptGoal(me: StudyMe) {
+    setSnapshot(current => current?.date === me.date && me.goal.version >= current.goal.version
+      ? { ...current, goal: me.goal } : current);
   }
 
   // The live friends view already contains the account's own clock. On Today,
@@ -148,12 +158,14 @@ export function useFocus({ accountId, checkSession, study, onStudyChange }: Opti
       if (!document.hidden) void reconcile();
     }, Math.max(1000, midnight - Date.parse(snapshot.now) + 250));
     function show() {
-      if (!document.hidden && section.current?.getClientRects().length) void reconcile();
+      if (!document.hidden && section.current?.getClientRects().length && !read.current) void reconcile();
     }
     document.addEventListener('visibilitychange', show);
+    window.addEventListener('focus', show);
     return () => {
       window.clearTimeout(timeout);
       document.removeEventListener('visibilitychange', show);
+      window.removeEventListener('focus', show);
     };
   }, [inStudy, snapshot]);
   useEffect(() => {
@@ -284,5 +296,5 @@ export function useFocus({ accountId, checkSession, study, onStudyChange }: Opti
   const focusSeconds = snapshot && Number.isSafeInteger(snapshot.focusSeconds)
     ? snapshot.focusSeconds + elapsed : null;
   return { section, minutes, clock, seconds, snapshot, elapsed, focusSeconds, finished, busy, ready, pending, notice, readFailed, configure,
-    start, transition, retry: () => pending ? submit(pending.command, pending.intent) : refresh() };
+    start, transition, refresh, acceptGoal, retry: () => pending ? submit(pending.command, pending.intent) : refresh() };
 }

@@ -7,6 +7,7 @@ import {
 } from "../../supabase/functions/oneul-cloud-sync/core.mjs";
 import {
   bookTables,
+  goalTables,
   sequences,
   studyTables,
   tables,
@@ -38,7 +39,13 @@ const a = create(obj.source, "sr_cloud_read"),
 try {
   eq(
     JSON.stringify(
-      obj.schema === 51 ? bookTables : obj.schema === 50 ? studyTables : tables,
+      obj.schema === 52
+        ? goalTables
+        : obj.schema === 51
+        ? bookTables
+        : obj.schema === 50
+        ? studyTables
+        : tables,
     ),
     JSON.stringify(obj.tables),
   );
