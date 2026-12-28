@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { readTeamJson } from '../../shared/api/http';
 import { withTimeout } from '../../shared/api/session';
 import type { StudyMe } from '../study/types';
 import type { Today } from './todayApi';
+import type { Allocation } from './useFocusGoal';
 import reader from './reader.svg';
 
 export type Tasks = Pick<Today, 'date' | 'tasks'>;
 type Choice = { key: string; id: string };
-type Load = { key: string; today: Tasks | null };
+type Load = { key: string; request: { attempt: number } | null; today: Tasks | null };
 
 // Keep the chosen id across Today and Study in this tab. Never persist task text.
 function previous(key: string) {
@@ -23,20 +24,23 @@ export function useBookChoice(accountId: string, me: StudyMe | undefined, today:
   const [attempt, retry] = useState(0);
   const id = active ? me?.session?.taskId ?? '' : choice?.key === key ? choice.id : date ? previous(key) : '';
   const direct = today?.date === date ? today : undefined;
-  const loaded = load?.key === key ? load.today : undefined;
+  // Each opening must await its own list. A closed picker may reuse titles,
+  // but stale tasks must never become editable while a newer read is pending.
+  const request = useMemo(() => open ? { attempt } : null, [open, attempt]);
+  const loaded = load?.key === key && (!open || load.request === request) ? load.today : undefined;
   const tasks = direct?.tasks ?? loaded?.tasks;
   const need = !!date && !direct && (open || !!id);
-  const fetchTasks = need && (open || loaded === undefined);
+  const fetchTasks = need && loaded === undefined;
   useEffect(() => {
     if (!fetchTasks) return;
     const controller = new AbortController();
     withTimeout(controller.signal, 12000, signal =>
       readTeamJson<Tasks>('/api/today?pagedUnplanned=true', signal, accountId))
       .then(result => {
-        if (!controller.signal.aborted) setLoad({ key, today: result.date === date ? result : null });
-      }, () => { if (!controller.signal.aborted) setLoad({ key, today: null }); });
+        if (!controller.signal.aborted) setLoad({ key, request, today: result.date === date ? result : null });
+      }, () => { if (!controller.signal.aborted) setLoad({ key, request, today: null }); });
     return () => controller.abort();
-  }, [fetchTasks, key, accountId, date, attempt]);
+  }, [fetchTasks, key, accountId, date, request]);
 
   function select(value: string) {
     setChoice({ key, id: value });
@@ -67,7 +71,7 @@ export function BookStack({ me, elapsed, tasks, goal, selectedId, change }: {
 }) {
   const [expanded, expand] = useState(false);
   const total = me.week[6] + elapsed;
-  const gap = goal * 3600 - total;
+  const gap = goal * 60 - total;
   const titles = new Map(tasks?.map(item => [item.id, item.title]));
   const values = Object.entries(taskTimes(me, elapsed)).filter(([, time]) => time > 0);
   const loose = total - values.reduce((sum, [, time]) => sum + time, 0);
@@ -91,14 +95,14 @@ export function BookStack({ me, elapsed, tasks, goal, selectedId, change }: {
       onClick={() => expand(!expanded)}>{expanded ? '세 권만 보기' : '나머지 ' + (books.length - 3) + '권 보기'}</button>}
     <button type="button" className="book-goal" onClick={change} aria-haspopup="dialog">
       <span>{gap <= 0 ? '오늘 목표 달성 ✦' : '목표까지 ' + bookTime(gap)}</span>
-      <span>목표 {goal}시간 ﹀</span>
-      <i><i style={{ width: Math.min(100, 100 * total / (goal * 3600)) + '%' }}/></i>
+      <span>목표 {bookTime(goal * 60)} ﹀</span>
+      <i><i style={{ width: Math.min(100, 100 * total / (goal * 60)) + '%' }}/></i>
     </button>
   </header>;
 }
 
-export function TaskChoices({ selection, me, close }: {
-  selection: ReturnType<typeof useBookChoice>; me: StudyMe; close: () => void;
+export function TaskChoices({ selection, me, allocations, close }: {
+  selection: ReturnType<typeof useBookChoice>; me: StudyMe; allocations?: Allocation; close: () => void;
 }) {
   const { tasks, failed, id, select, retry } = selection;
   function choose(value: string) { select(value); close(); }
@@ -112,7 +116,9 @@ export function TaskChoices({ selection, me, close }: {
         : tasks.map(task =>
           <button type="button" key={task.id} aria-pressed={task.id === id} onClick={() => choose(task.id)}>
             <span>{task.title}{task.completedAt && ' · 완료'}</span>
-            <small>{bookTime(me.taskSeconds?.[task.id] ?? 0)}</small>
+            <small>{bookTime(me.taskSeconds?.[task.id] ?? 0)}
+              {allocations?.[task.id] && <span>예상 {bookTime(allocations[task.id] * 60)}</span>}
+            </small>
           </button>)}
     </div>
     <div className="team-actions">

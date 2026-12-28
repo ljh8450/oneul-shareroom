@@ -1,5 +1,6 @@
-// Bounded V4 extension. Day slots are opaque on B. Within a day the encrypted
-// directory addresses independent minute records. All SQL identifiers are static.
+// V4 slots have an encrypted directory of independently replaceable blocks.
+// Existing chat/ledger streams keep UTC days and minutes. Study uses wider
+// windows so a low-volume day doesn't consume a whole extra slot.
 export const series = new Set([
   "write_requests",
   "friend_chat_messages",
@@ -9,16 +10,30 @@ export const series = new Set([
 export const maxSlots = 192;
 export const maxEncrypted = 160 * 1024 * 1024;
 export const maxPlain = 288 * 1024 * 1024;
-const dayExpr = "floor(extract(epoch FROM r.created_at)/86400)::int";
-const minuteExpr =
-  "(extract(hour FROM r.created_at)::int*60+extract(minute FROM r.created_at)::int)";
+export const studyTable = "study_intervals";
+const daily = {
+  dayExpr: "floor(extract(epoch FROM r.created_at)/86400)::int",
+  minuteExpr:
+    "(extract(hour FROM r.created_at)::int*60+extract(minute FROM r.created_at)::int)",
+  range:
+    " WHERE r.created_at>=to_timestamp($1::bigint*86400) AND r.created_at<to_timestamp(($1::bigint+1)*86400)",
+};
+// Within a UTC fortnight split each day into 96 stable account buckets.
+// This localizes a pause, unlink or erasure even if everyone studied together.
+// record_send still detects edits to intervals in older windows.
+const study = {
+  dayExpr: "floor(extract(epoch FROM r.started_at)/1209600)::int",
+  minuteExpr:
+    "(floor((extract(epoch FROM r.started_at)-$1::bigint*1209600)/86400)::int*96+" +
+    "get_byte(sha256(uuid_send(r.account_id)),0)%96)",
+  range:
+    " WHERE r.started_at>=to_timestamp($1::bigint*1209600) AND r.started_at<to_timestamp(($1::bigint+1)*1209600)",
+};
 const fingerprint = "sha256(string_agg(h,''::bytea ORDER BY h))";
 const slotName = (table, i) => "v4_" + table + "_" + i;
 const directoryLimit = 128 * 1024;
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
 const cost64 = (n) => Math.ceil(n * 1.38) + 128;
-const range =
-  " WHERE r.created_at>=to_timestamp($1::bigint*86400) AND r.created_at<to_timestamp(($1::bigint+1)*86400)";
 
 // Called inside the same read-only repeatable-read transaction as the whole-table
 // fingerprint. Neither a monotonically increasing primary key nor a client timestamp
@@ -40,7 +55,9 @@ export async function segmentPatch(ctx, table) {
     copyRow,
     framePlan,
   } = helpers;
-  insist(series.has(table), "table");
+  const isStudy = table === studyTable && meta.schema === 51;
+  insist(isStudy || series.has(table), "table");
+  const { dayExpr, minuteExpr, range } = isStudy ? study : daily;
   const source = "shareroom_pilot." + table;
   const prev = meta.segments[table] ?? {};
   const next = {};

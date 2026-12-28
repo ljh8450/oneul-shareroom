@@ -30,11 +30,23 @@ NAME = 'segments.zip'
 HEAD = 'manifest.age'
 PATTERN = r'segments-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{24}'
 EMPTY = sync.digest(b'')
-GROUPS = ' UNION ALL '.join(
-    f"""(SELECT '{name}', {DAY} AS bucket, sha256(string_agg(sha256(record_send(r)), ''::bytea
-                   ORDER BY sha256(record_send(r))))
-         FROM {sync.NS}{name} r GROUP BY bucket LIMIT {MAX_PARTS+1})"""
-    for name in DATED)
+
+
+def _dated(schema):
+    columns = dict.fromkeys(DATED, DAY)
+    if schema == 51:
+        columns[sync.STUDY] = sync.STUDY_DAY
+    return columns
+
+
+def _groups(columns):
+    return ' UNION ALL '.join(
+        f"""(SELECT '{name}', {day} AS bucket, sha256(string_agg(sha256(record_send(r)), ''::bytea
+                       ORDER BY sha256(record_send(r))))
+             FROM {sync.NS}{name} r GROUP BY bucket LIMIT {MAX_PARTS+1})"""
+        for name, day in columns.items())
+
+
 # record_out doubles backslashes. COPY text also escapes control codes and represents
 # NULL with two bytes. Include CopyData framing and a margin per stream in preflight.
 ESTIMATE = r"""SELECT coalesce(sum(2 * octet_length(r::text)
@@ -128,10 +140,11 @@ def seed_check(store, cfg):
 
 
 def _plan(src, state, prior, context, budget, size_limit, schema=48):
-    dated = src.execute(GROUPS, binary=True).fetchall()
+    columns = _dated(schema)
+    dated = src.execute(_groups(columns), binary=True).fetchall()
     names = sync.table_names(schema)
     groups = [(name, None, state[name]) for name in names
-              if name not in DATED and state[name] != EMPTY]
+              if name not in columns and state[name] != EMPTY]
     groups += [(name, day, fingerprint.hex()) for name, day, fingerprint in dated]
     require(len(groups) <= MAX_PARTS, 'segment-count')
     require({name for name, _, _ in groups} == {name for name in names if state[name] != EMPTY},
@@ -140,9 +153,9 @@ def _plan(src, state, prior, context, budget, size_limit, schema=48):
     plan = []
     for table, day, fingerprint in groups:
         condition = ''
-        if table in DATED:
+        if table in columns:
             require(type(day) is int, 'date')
-            condition = f'WHERE {DAY} = {day}'
+            condition = f'WHERE {columns[table]} = {day}'
         locator = sync.digest(f'{context}/{table}/{day}/{fingerprint}'.encode())
         estimate = 0
         if locator not in prior:
