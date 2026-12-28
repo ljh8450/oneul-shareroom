@@ -53,11 +53,11 @@ def _reject(db, filename, setup=None):
 
 
 def _migrate(owner, schema):
-    archive.require(type(schema) is int and schema in (48, 49, 50, 51), 'schema')
-    versions = [n for n in range(1, 52) if n != 19]
+    archive.require(type(schema) is int and schema in (48, 49, 50, 51, 52), 'schema')
+    versions = [n for n in range(1, 53) if n != 19]
     if (len(list(MIGRATIONS.glob('V*.sql'))) != len(versions)
             or len(list(MIGRATIONS.glob('R__*.sql'))) != 1):
-        raise AssertionError('expected the V51 migration set')
+        raise AssertionError('expected the V52 migration set')
     with owner.transaction():
         for version in versions:
             path, = MIGRATIONS.glob(f'V{version}__*.sql')

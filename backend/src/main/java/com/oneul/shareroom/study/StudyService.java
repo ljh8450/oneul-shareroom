@@ -4,6 +4,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -15,6 +16,7 @@ import com.oneul.shareroom.today.infrastructure.PlannerRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 import static com.oneul.shareroom.api.ApiFailure.Reason.*;
 
@@ -31,13 +33,16 @@ class StudyService {
     private final WriteRequests requests;
     private final StudyRead reads;
     private final PlannerRepository planner;
+    private final ObjectMapper json;
 
-    StudyService(Clock clock, JdbcTemplate db, WriteRequests requests, StudyRead reads, PlannerRepository planner) {
+    StudyService(Clock clock, JdbcTemplate db, WriteRequests requests, StudyRead reads, PlannerRepository planner,
+            ObjectMapper json) {
         this.clock = clock;
         this.db = db;
         this.requests = requests;
         this.reads = reads;
         this.planner = planner;
+        this.json = json;
     }
 
     private Instant now() { return clock.instant().truncatedTo(ChronoUnit.MILLIS); }
@@ -50,6 +55,32 @@ class StudyService {
         if (db.queryForList("""
                 SELECT id FROM accounts WHERE id = ? AND deleted_at IS NULL FOR NO KEY UPDATE
                 """, UUID.class, actor).isEmpty()) throw new ApiFailure(AUTH_REQUIRED);
+    }
+
+    @Transactional
+    public StudyRead.Me goal(UUID actor, UUID key, LocalDate date, StudyRead.Goal change) {
+        lockOwner(actor);
+        if (requests.claimSingle(actor, "changeStudyGoal", key, date + ":" + change, actor).isPresent()) {
+            return me(actor);
+        }
+        Instant at = now();
+        if (!date.equals(at.atZone(ZoneId.of("Asia/Seoul")).toLocalDate())
+                || !planner.lockDayTasks(actor, change.minutes().keySet(), date)) {
+            throw new ApiFailure(VERSION_CONFLICT);
+        }
+        String minutes = json.writeValueAsString(change.minutes());
+        // Version zero is a create-only import, even when two devices open for the first time.
+        int saved = change.version() == 0
+                ? db.update("""
+                        INSERT INTO study_goals(account_id, version, daily, plan_date, minutes)
+                        VALUES (?, 1, ?, ?, ?::jsonb) ON CONFLICT (account_id) DO NOTHING
+                        """, actor, change.daily(), date, minutes)
+                : db.update("""
+                        UPDATE study_goals SET version = version + 1, daily = ?, plan_date = ?, minutes = ?::jsonb
+                        WHERE account_id = ? AND version = ?
+                        """, change.daily(), date, minutes, actor, change.version());
+        if (saved != 1) throw new ApiFailure(VERSION_CONFLICT);
+        return reads.me(actor, at);
     }
 
     @Transactional

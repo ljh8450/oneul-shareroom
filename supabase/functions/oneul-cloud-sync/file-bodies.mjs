@@ -58,7 +58,7 @@ export async function filePatch(ctx, name) {
     rebuild,
   } = helpers;
   insist(fileTables.includes(name), "table");
-  insist([48, 49, 50, 51].includes(ctx.schema), "schema");
+  insist([48, 49, 50, 51, 52].includes(ctx.schema), "schema");
   const spec = columns[name];
   const extra = name === "file_assets" && ctx.schema !== 48
     ? ",r.preparation_id,r.goal_id"

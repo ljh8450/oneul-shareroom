@@ -57,8 +57,8 @@ _standby_migrations() {
     local -a files
     local -a versions=("$root"/V*.sql) repeatable=("$root"/R__*.sql)
     # The legacy replication drill stays pinned to V49. test_cloud_study.py
-    # exercises V50 and V51 against independent 120/124-table inventories.
-    if [[ ${#versions[@]} != 50 || ${#repeatable[@]} != 1 || ! -s "$root/V50__study_together.sql" || ! -s "$root/V51__study_books.sql" ]]; then
+    # exercises V50 to V52 against independent 120/124/125-table inventories.
+    if [[ ${#versions[@]} != 51 || ${#repeatable[@]} != 1 || ! -s "$root/V50__study_together.sql" || ! -s "$root/V51__study_books.sql" || ! -s "$root/V52__study_goals.sql" ]]; then
         echo 'Review schema drift before running the V49 baseline drill' >&2
         return 1
     fi

@@ -1,6 +1,7 @@
 // Each chain pins one source schema. Never forward PG errors or row text.
 import {
   bookTables,
+  goalTables,
   sequences,
   studyTables,
   tables as legacyTables,
@@ -42,14 +43,15 @@ function pinSchema(cfg, pins, schema) {
     (schema === 49 && (cfg.schema === undefined || cfg.schema === 48)) ||
       (schema === 50 && cfg.schema === 49) ||
       (schema === 51 && cfg.schema === 50) ||
+      (schema === 52 && cfg.schema === 51) ||
       (cfg.schema === schema && cfg.shape === shape && cfg.history === history),
     "schema",
   );
   return { ...cfg, schema, shape, history };
 }
-export function schemaConfig(cfg, pins49, pins50, pins51) {
+export function schemaConfig(cfg, pins49, pins50, pins51, pins52) {
   const study = pinSchema(pinSchema(cfg, pins49, 49), pins50, 50);
-  return pinSchema(study, pins51, 51);
+  return pinSchema(pinSchema(study, pins51, 51), pins52, 52);
 }
 function macKey(s) {
   insist(valid(s), "secret");
@@ -158,7 +160,7 @@ const scan = (tables) =>
  AND current_setting('server_version_num')::int/10000=17
  AND (SELECT bool_and(success) AND count(*) FILTER(WHERE version=$2::int::text)=1
       AND max(version::int)=$2::int FROM shareroom_pilot.flyway_schema_history)
- AND (SELECT count(*)=CASE WHEN $2::int IN (49,50,51) THEN 2 ELSE 0 END FROM pg_attribute
+ AND (SELECT count(*)=CASE WHEN $2::int IN (49,50,51,52) THEN 2 ELSE 0 END FROM pg_attribute
       WHERE attrelid='shareroom_pilot.file_assets'::regclass AND NOT attisdropped
         AND attname IN ('preparation_id','goal_id') AND atttypid='uuid'::regtype)
  AND (SELECT count(*)=13 FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace AND relkind='S' AND relpersistence='p')`;
@@ -593,7 +595,7 @@ async function collect(
     meta.parts = old?.parts || {};
     const changed = tables.filter((t) => !old || old.data[t] !== meta.data[t]);
     const ai = changed.includes("ai_jobs");
-    const splitStudy = segments && schemaVersion === 51;
+    const splitStudy = segments && schemaVersion >= 51;
     // A legacy snapshot can already contain 4096 packed rows. Reserve the
     // larger existing 1 MiB allowance only to convert that table, never as
     // an ongoing increase to the regular 256 KiB transfer ceiling.
@@ -971,10 +973,12 @@ export async function capture(
   const state = await reserve(dest, stamp);
   try {
     insist(
-      keys.schema === undefined || [48, 49, 50, 51].includes(keys.schema),
+      keys.schema === undefined || [48, 49, 50, 51, 52].includes(keys.schema),
       "schema",
     );
-    const tables = keys.schema === 51
+    const tables = keys.schema === 52
+      ? goalTables
+      : keys.schema === 51
       ? bookTables
       : keys.schema === 50
       ? studyTables

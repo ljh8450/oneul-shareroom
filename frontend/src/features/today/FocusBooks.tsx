@@ -23,7 +23,8 @@ export function useBookChoice(accountId: string, me: StudyMe | undefined, today:
   const [load, setLoad] = useState<Load | null>(null);
   const [attempt, retry] = useState(0);
   const id = active ? me?.session?.taskId ?? '' : choice?.key === key ? choice.id : date ? previous(key) : '';
-  const direct = today?.date === date ? today : undefined;
+  const direct = today?.date === date && !(open && attempt) ? today : undefined;
+  useEffect(() => { if (!open) retry(0); }, [open]);
   // Each opening must await its own list. A closed picker may reuse titles,
   // but stale tasks must never become editable while a newer read is pending.
   const request = useMemo(() => open ? { attempt } : null, [open, attempt]);
@@ -66,8 +67,8 @@ export function taskTimes(me: StudyMe, elapsed: number) {
   return values;
 }
 
-export function BookStack({ me, elapsed, tasks, goal, selectedId, change }: {
-  me: StudyMe; elapsed: number; tasks?: Tasks['tasks']; goal: number; selectedId: string; change: () => void;
+export function BookStack({ me, elapsed, tasks, goal, selectedId, change, busy }: {
+  me: StudyMe; elapsed: number; tasks?: Tasks['tasks']; goal: number; selectedId: string; change: () => void; busy: boolean;
 }) {
   const [expanded, expand] = useState(false);
   const total = me.week[6] + elapsed;
@@ -93,7 +94,7 @@ export function BookStack({ me, elapsed, tasks, goal, selectedId, change }: {
     </div>
     {books.length > 3 && <button type="button" className="book-more team-text-button" aria-expanded={expanded}
       onClick={() => expand(!expanded)}>{expanded ? '세 권만 보기' : '나머지 ' + (books.length - 3) + '권 보기'}</button>}
-    <button type="button" className="book-goal" onClick={change} aria-haspopup="dialog">
+    <button type="button" className="book-goal" onClick={change} disabled={busy} aria-haspopup="dialog">
       <span>{gap <= 0 ? '오늘 목표 달성 ✦' : '목표까지 ' + bookTime(gap)}</span>
       <span>목표 {bookTime(goal * 60)} ﹀</span>
       <i><i style={{ width: Math.min(100, 100 * total / (goal * 60)) + '%' }}/></i>

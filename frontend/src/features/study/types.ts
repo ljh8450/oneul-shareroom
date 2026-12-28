@@ -1,6 +1,9 @@
+export type StudyGoal = { daily: number; minutes: Record<string, number>; version: number };
+
 export type StudyMe = {
   date: string;
   now: string;
+  goal: StudyGoal;
   // Seconds, from six days ago through today in Asia/Seoul.
   week: number[];
   // Lifetime seconds for this account only, independent of the seven visible dates.

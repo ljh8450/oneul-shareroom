@@ -9,6 +9,28 @@ const setting = () => ids.join(",");
 const result = { runs: 1, changed: 0 };
 const commit = async () => result;
 
+Deno.test("V52 requires the V51 chain and exact goal pins", () => {
+  const pins = (n) => String(n).repeat(64) + "." + String(n + 1).repeat(64);
+  const base = Object.freeze({ a: "source", b: "target" });
+  const next = schemaConfig(base, pins(1), pins(3), pins(5), pins(7));
+  check(next.schema === 52 && next.history === "8".repeat(64));
+  for (
+    const args of [
+      [base, pins(1), pins(3), undefined, pins(7)],
+      [next, undefined, undefined, undefined, pins(5)],
+      [base, pins(1), pins(3), pins(5), ""],
+    ]
+  ) {
+    let refused = false;
+    try {
+      schemaConfig(...args);
+    } catch {
+      refused = true;
+    }
+    check(refused);
+  }
+});
+
 Deno.test("V51 requires V50 first and cannot silently replace active pins", () => {
   const pins = (n) => String(n).repeat(64) + "." + String(n + 1).repeat(64);
   const base = Object.freeze({ a: "source", b: "target" });

@@ -294,7 +294,7 @@ def publish(store, recipient, limit, ledgers_only=False):
 
 
 def expected_records(ledgers_only, *, schema=48):
-    require(type(schema) is int and schema in (48, 49, 50, 51), 'schema')
+    require(type(schema) is int and schema in (48, 49, 50, 51, 52), 'schema')
     if ledgers_only:
         return {b'TABLE DATA': {table.encode('ascii') for table in LEDGERS}}
     # Reuse the pinned publication inventory. No database or source credentials during verification.
@@ -308,9 +308,12 @@ def expected_records(ledgers_only, *, schema=48):
     if schema >= 50:
         data |= {b'study_intervals', b'study_shares', b'study_timers'}
         require(len(data) == 120, 'layout')
-    if schema == 51:
+    if schema >= 51:
         data |= {b'community_posts', b'community_applications', b'community_blocks', b'community_flags'}
         require(len(data) == 124, 'layout')
+    if schema == 52:
+        data.add(b'study_goals')
+        require(len(data) == 125, 'layout')
     unlogged = {b'meeting_media_peers', b'meeting_media_signals', b'native_screen_grants'}
     sequences = {
         b'data_request_events_id_seq', b'delivery_status_events_id_seq',
@@ -390,7 +393,7 @@ def main():
     audit = commands.add_parser('verify', allow_abbrev=False)
     audit.add_argument('--bundle', type=Path, required=True)
     audit.add_argument('--identity', type=Path, required=True)
-    audit.add_argument('--schema', type=int, choices=(48, 49, 50, 51), default=48)
+    audit.add_argument('--schema', type=int, choices=(48, 49, 50, 51, 52), default=48)
     for command in (backup, audit):
         command.add_argument('--ledgers-only', action='store_true', help='Only deletion and export revocation rows')
     options = parser.parse_args()

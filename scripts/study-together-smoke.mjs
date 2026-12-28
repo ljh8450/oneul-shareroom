@@ -1,6 +1,7 @@
 // From the checkout after a frontend build:
 // node scripts/study-together-smoke.mjs <playwright-core/index.mjs> <output> [--webkit] [--width 390]
-// Pass --goals in a second output directory for local planning and AI estimation.
+// Pass --goals in a second output directory for account planning, sync and AI estimation.
+// Pass --sync for independent desktop and phone contexts with the same mock account.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
@@ -19,7 +20,7 @@ const seconds = minutes => minutes.map(n => n == null ? null : 60*n);
 const contacts = [['민서','저녁 스터디'], ['준호',null], ['하늘','독서 모임'], ['유진',null], ['지호',null]];
 
 // The clock advances explicitly, independently of how long a test takes to render.
-async function fixture(page) {
+async function fixture(page, sync = { version:0, daily:180, minutes:{}, writes:[], keys:new Map() }) {
   const now = Date.parse(date + 'T20:30:00+09:00');
   const state = {
     at:now, unavailable:false, dropStop:false, session:null, elapsed:0, added:0,
@@ -34,7 +35,7 @@ async function fixture(page) {
       {mode:'TIME',status:null,elapsedSeconds:null,week:seconds([null,null,null,0,135,165,0])},
       {mode:'PRIVATE',status:null,elapsedSeconds:null,week:null},
     ],
-    chatReads:[], receipts:[], cheers:[], timers:[], grants:[], grantKeys:[], errors:[],
+    chatReads:[], receipts:[], cheers:[], timers:[], grants:[], grantKeys:[], errors:[], sync, studyReads:0,
   };
   const advance = async value => {
     // Let React apply the write response and the parent snapshot in the same
@@ -54,6 +55,7 @@ async function fixture(page) {
   };
   const me = () => ({
     now:new Date(state.at).toISOString(), date:state.day ?? date, session:state.session,
+    goal:{version:sync.version,daily:sync.daily,minutes:sync.date===(state.day??date)?sync.minutes:{}},
     week:[...seconds([60,115,30,0,95,0]),4800+state.added+state.elapsed],
     taskSeconds:{[id(201)]:35*60+state.added+state.elapsed,[id(202)]:25*60},
     focusSeconds: 380*60+state.added+state.elapsed,
@@ -116,7 +118,7 @@ async function fixture(page) {
           id:id(201+i),title,plannedDate:date,capturedDate:null,dueAt:null,
           completedAt:i===state.done?date+'T05:20:00Z':null,memo:null,version:0,source:null
         }));
-        return send({date,meetings:[],events:[],tasks,unplannedTasks:[],progress:{total:tasks.length,done:tasks.filter(t=>t.completedAt).length}});
+        return send({date:state.day??date,meetings:[],events:[],tasks,unplannedTasks:[],progress:{total:tasks.length,done:tasks.filter(t=>t.completedAt).length}});
       }
       if(path==='/api/today/panels')return send({},404);
       if(path.endsWith('/routine'))return send({date,templateId:null,entries:[],templates:[]});
@@ -138,16 +140,34 @@ async function fixture(page) {
         return route.fulfill({status:204,headers:{'X-Inbox-Viewer':account.id,'X-Inbox-Count':'1'}});
       }
       if(path.startsWith('/api/study/'))assert.equal(req.headers()['x-expected-account'],account.id);
-      if(path==='/api/study/me')return send(me());
+      if(path==='/api/study/me'){state.studyReads++;return send(me());}
       if(path==='/api/study/friends'){
         if(state.gate)await state.gate;
         return state.unavailable?send({},503):send(board());
       }
-      if(path==='/api/study/sharing'||path==='/api/study/timer'||path.endsWith('/cheers')){
+      if(path==='/api/study/sharing'||path==='/api/study/timer'||path==='/api/study/goal'||path.endsWith('/cheers')){
         assert.equal(req.headers()['x-expected-account'],account.id);
         assert.equal(req.headers()['x-csrf-token'],'qa');
         const body=req.postDataJSON();
         const key=req.headers()['idempotency-key'];
+        if(path==='/api/study/goal'){
+          assert.equal(req.method(),'PUT');
+          assert.ok(key);
+          assert.deepEqual(Object.keys(body).sort(),['daily','date','expectedVersion','minutes']);
+          assert.ok(Number.isInteger(body.daily) && body.daily > 0 && body.daily <= 1440);
+          assert.ok(Object.values(body.minutes).every(n=>Number.isInteger(n)&&n>0));
+          assert.ok(Object.values(body.minutes).reduce((a,b)=>a+b,0)<=1440);
+          sync.writes.push({key,body});
+          if(sync.keys.has(key))assert.deepEqual(sync.keys.get(key),body);
+          else{
+            if(state.rejectGoal || sync.version!==body.expectedVersion || body.date!==(state.day??date))
+              return send({code:'VERSION_CONFLICT'},409);
+            sync.keys.set(key,body);
+            Object.assign(sync,{version:sync.version+1,daily:body.daily,minutes:body.minutes,date:body.date});
+          }
+          if(state.dropGoal){state.dropGoal=false;return send({code:'SERVER_ERROR'},503)}
+          return send(me());
+        }
         if(path==='/api/study/sharing'){
           assert.equal(req.method(),'PUT');
           assert.ok(key);
@@ -271,13 +291,14 @@ async function exercise(browser,width) {
       await target('목표 적용',commit);
       await capture('daily');
       await press('취소',dialog);
-      assert.equal(await read(),null);
+      assert.deepEqual(JSON.parse(await read()),{daily:300,synced:true});
+      assert.equal(state.sync.version,1);
       await open();
       await input('목표 시간').fill('2');
       await input('목표 분').fill('40');
       await act(commit);
       await byName(/목표까지 1시간 20분/,today).waitFor();
-      assert.equal(JSON.parse(await read()).daily,160);
+      assert.equal(state.sync.daily,160);
       await page.reload();
       await byName(/목표 2시간 40분/,today).waitFor();
       result.checks.push('legacy 5h retained, 1…1440 min, cancel, apply, refresh, account isolation');
@@ -313,7 +334,8 @@ async function exercise(browser,width) {
       await capture('adjust');
       await act(commit);
       await byName(/목표까지 31분/,today).waitFor();
-      assert.deepEqual(JSON.parse(await read()),{daily:160,plan:{date,minutes:{[id(201)]:41,[id(202)]:70}}});
+      assert.deepEqual(state.sync.writes.at(-1).body,{expectedVersion:2,daily:160,date,minutes:{[id(201)]:41,[id(202)]:70}});
+      assert.deepEqual(JSON.parse(await read()),{daily:300,synced:true});
       await capture('applied');
       result.checks.push('on device suggestions, edit, re-estimate blanks, exclusion, reject >24h, store only ids, date and minutes');
       await page.goto(base+'/friends/study');
@@ -329,10 +351,12 @@ async function exercise(browser,width) {
       result.checks.push('same allocation and task picker in Study, unsaved edits discarded');
       await press(/오늘 목표 1시간 51분/,focus);
       await first.fill('80');
+      Object.assign(state.sync,{daily:30,minutes:{},version:state.sync.version+1});
       await page.evaluate(key=>{
-        localStorage.setItem(key,JSON.stringify({daily:30}));
         window.dispatchEvent(new StorageEvent('storage',{key}));
-      },key);
+      },'shareroom:focus-change:'+account.id);
+      await byName('다시 불러오기',dialog).waitFor();
+      assert.equal(await first.inputValue(),'80');
       await press('다시 불러오기',dialog);
       assert.equal(await input('목표 분').inputValue(),'30');
       await press('취소',dialog);
@@ -374,16 +398,16 @@ async function exercise(browser,width) {
       await page.evaluate(key=>{
         const original=Storage.prototype.setItem;
         Storage.prototype.setItem=function(name,value) {
-          if (name===key)throw new DOMException('No space','QuotaExceededError');
+          if (name===key||name.startsWith('shareroom:focus-change:'))throw new DOMException('No space','QuotaExceededError');
           return original.call(this,name,value);
         };
       },key);
       await input('목표 분').fill('45');
       await act(commit);
       await byName(/오늘 목표 45분/,focus).waitFor();
-      await focus.getByText(/이 화면에서만 유지돼요/).waitFor();
+      assert.equal(state.sync.daily,45);
       assert.equal(await read(),persisted);
-      result.checks.push('empty list, manual input preserved in memory on storage error');
+      result.checks.push('empty list, manual input preserved on server despite browser storage error');
       assert.deepEqual(state.errors,[]);
       return {...result,status:'pass'};
     }
@@ -733,15 +757,175 @@ async function exercise(browser,width) {
   }finally{await page.close()}
 }
 
+// Real isolated browser storage areas sharing only the authenticated fake API.
+async function accountSync(browser,width) {
+  const pc=await browser.newPage({viewport:{width:1366,height:850},serviceWorkers:'block',locale:'ko-KR'});
+  const phone=await browser.newPage({viewport:{width,height:width===320?640:844},isMobile:true,hasTouch:true,
+    timezoneId:'America/New_York',serviceWorkers:'block',locale:'ko-KR'});
+  pc.setDefaultTimeout(6500);
+  phone.setDefaultTimeout(6500);
+  const {state:left}=await fixture(pc);
+  const {sync}=left;
+  const {state:right}=await fixture(phone,sync);
+  const key='shareroom:focus-goal:'+account.id;
+  const dialog=p=>p.locator('dialog[open]');
+  const textbox=(p,name)=>dialog(p).getByRole('textbox',{name,exact:true});
+  const press=async (p,name)=>{
+    const button=p.getByRole('button',{name,exact:typeof name==='string'});
+    if(p===phone)await button.tap();
+    else await button.click();
+  };
+  const apply=async p=>{
+    await press(p,'목표 적용');
+    await dialog(p).waitFor({state:'hidden'});
+  };
+  const input=async (p,h,m)=>{
+    await press(p,'직접 설정');
+    await textbox(p,'목표 시간').fill(String(h));
+    await textbox(p,'목표 분').fill(String(m));
+  };
+  const checkGoal=async (p,text)=>p.locator('.book-goal,.study-goal').filter({hasText:text}).waitFor();
+  const focus=async p=>p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  const result={width,checks:[],captures:[]};
+  const shot=async (p,name)=>{
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1
+      && [...document.querySelectorAll('dialog[open],.goal-body,.goal-review,.goal-recovery')].every(e=>e.scrollWidth<=e.clientWidth+1)));
+    const file=name+'-'+width+'.png';
+    await p.screenshot({path:resolve(out,file),animations:'disabled'});
+    result.captures.push(file);
+  };
+  try{
+    await phone.goto(base+'/today');
+    await checkGoal(phone,'목표 3시간');
+    assert.equal(sync.writes.length,0,'empty devices must not initialize account settings');
+    const saved={daily:165,plan:{date,minutes:{[id(201)]:40,[id(202)]:80}}};
+    await pc.addInitScript(({key,saved})=>{
+      if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(saved));
+    },{key,saved});
+    await pc.goto(base+'/today');
+    await checkGoal(pc,'목표 2시간');
+    await pc.waitForFunction(key=>JSON.parse(localStorage.getItem(key))?.synced,key);
+    assert.deepEqual(sync.writes.map(w=>w.body),[{date,daily:165,minutes:saved.plan.minutes,expectedVersion:0}]);
+    await focus(phone);
+    await checkGoal(phone,'목표 2시간');
+    assert.equal(await phone.evaluate(key=>localStorage.getItem(key),key),null);
+    await phone.goto(base+'/friends/study');
+    await press(phone,/오늘 목표 2시간/);
+    const title='알고리즘 오답 정리 예상 분';
+    await textbox(phone,title).waitFor();
+    assert.equal(await textbox(phone,title).inputValue(),'40');
+    assert.equal(await textbox(phone,'팀 발표 자료 준비 예상 분').inputValue(),'80');
+    await shot(phone,'synced-allocation');
+    result.checks.push('no write from fresh phone, one first-device import for both daily and allocations, independent browser storage and timezone');
+    await textbox(phone,title).fill('51');
+    await apply(phone);
+    await focus(pc);
+    await checkGoal(pc,'목표 2시간 11분');
+    await press(pc,/목표 2시간 11분/);
+    assert.equal(await textbox(pc,title).inputValue(),'51');
+    assert.equal(sync.writes.length,2);
+    await input(pc,2,46);
+    await press(phone,/오늘 목표 2시간 11분/);
+    await input(phone,3,15);
+    await apply(pc);
+    await press(phone,'목표 적용');
+    await phone.getByRole('button',{name:'내 입력 유지'}).waitFor();
+    assert.equal(await textbox(phone,'목표 분').inputValue(),'15');
+    assert.equal(sync.daily,166);
+    await shot(phone,'concurrent-edit');
+    await press(phone,'내 입력 유지');
+    assert.equal(sync.daily,166,'must wait for explicit confirmation');
+    await apply(phone);
+    assert.equal(sync.daily,195);
+    assert.deepEqual(sync.writes.slice(-3).map(w=>w.body.expectedVersion),[2,2,3]);
+    result.checks.push('phone to desktop refresh, stale version 409 preserves edits, explicit reapply');
+    await focus(pc);
+    await checkGoal(pc,'목표 3시간 15분');
+    await press(pc,/목표 3시간 15분/);
+    await input(pc,4,10);
+    left.dropGoal=true;
+    await press(pc,'목표 적용');
+    await dialog(pc).getByText(/저장 결과를 확인하지 못했어요/).waitFor();
+    assert.equal(await textbox(pc,'목표 분').inputValue(),'10');
+    await apply(pc);
+    assert.equal(sync.version,5);
+    assert.equal(sync.writes.at(-2).key,sync.writes.at(-1).key);
+    result.checks.push('lost write response, retry same key and one revision');
+    const prior={daily:101,plan:{date,minutes:{[id(201)]:55}}};
+    await phone.evaluate(({key,prior})=>localStorage.setItem(key,JSON.stringify(prior)),{key,prior});
+    await phone.reload();
+    await checkGoal(phone,'오늘 목표 4시간 10분');
+    await press(phone,'목표 확인');
+    await shot(phone,'review');
+    await press(phone,'기기 설정 보기');
+    await textbox(phone,title).waitFor();
+    assert.equal(await textbox(phone,title).inputValue(),'55');
+    await shot(phone,'preview');
+    await press(phone,'취소');
+    assert.equal(sync.version,5);
+    assert.deepEqual(await phone.evaluate(key=>JSON.parse(localStorage.getItem(key)),key),prior);
+    await press(phone,'목표 확인');
+    await press(phone,'기기 설정 보기');
+    await apply(phone);
+    assert.equal(sync.daily,101);
+    assert.deepEqual(sync.minutes,prior.plan.minutes);
+    await focus(pc);
+    await checkGoal(pc,'목표 55분');
+    await pc.reload();
+    await checkGoal(pc,'목표 55분');
+    assert.equal(sync.version,6);
+    result.checks.push('divergent device setting preview, cancel preserves both, confirmed recovery syncs default and minutes');
+    await phone.evaluate(key=>localStorage.setItem(key,JSON.stringify({daily:142})),key);
+    await phone.reload();
+    await press(phone,'목표 확인');
+    await press(phone,'계정 목표 유지');
+    await press(phone,'취소');
+    await phone.reload();
+    await checkGoal(phone,'오늘 목표 55분');
+    assert.equal(await phone.locator('.goal-recovery').count(),0);
+    assert.equal(sync.version,6);
+    left.day=right.day='2026-12-29';
+    await Promise.all([pc.reload(),phone.reload()]);
+    await checkGoal(pc,'목표 1시간 41분');
+    await checkGoal(phone,'오늘 목표 1시간 41분');
+    assert.equal(sync.version,6);
+    result.checks.push('account choice retained after reload, server Seoul midnight restores default on both devices');
+    // Another clean account state. A task disappeared before initial upload.
+    const unimported={daily:143,plan:{date:right.day,minutes:{[id(201)]:42,[id(999)]:19}}};
+    await phone.evaluate(({key,unimported})=>localStorage.setItem(key,JSON.stringify(unimported)),{key,unimported});
+    Object.assign(sync,{daily:180,version:0,date:right.day,minutes:{}});
+    right.rejectGoal=true;
+    await phone.reload();
+    await press(phone,'목표 확인');
+    assert.deepEqual(await phone.evaluate(key=>JSON.parse(localStorage.getItem(key)),key),unimported);
+    assert.equal(sync.version,0);
+    right.rejectGoal=false;
+    await dialog(phone).getByText(/목록에서 빠진 할 일/).waitFor();
+    assert.equal(await textbox(phone,title).inputValue(),'42');
+    await apply(phone);
+    assert.equal(sync.daily,143);
+    assert.deepEqual(sync.minutes,{[id(201)]:42});
+    result.checks.push('failed initial import preserved, missing task removed on explicit review and save');
+    assert.deepEqual([...left.errors,...right.errors],[]);
+    return {...result,status:'pass',reads:[left.studyReads,right.studyReads],writes:sync.writes.length,accepted:sync.keys.size};
+  }catch(error){
+    console.error(engine,width,error.message,left.errors,right.errors);
+    await Promise.all([phone,pc].map((p,i)=>p.screenshot({path:resolve(out,'failure-'+width+'-'+i+'.png')}).catch(()=>{})));
+    return {...result,status:'fail',reason:error.message,errors:[...left.errors,...right.errors]};
+  }finally{
+    await Promise.all([phone.close(),pc.close()]);
+  }
+}
+
 mkdirSync(out,{recursive:true});
 const widths=process.argv.includes('--width')?[Number(process.argv[process.argv.indexOf('--width')+1])]
-  :apple?[320,390]:[390,320,768,1366];
+  :apple||process.argv.includes('--sync')?[320,390]:[390,320,768,1366];
 const bundle=readFileSync(resolve(dist,'index.html'),'utf8').match(/\/assets\/(index-[^"]+\.js)/)?.[1];
 const browser=apple?await webkit.launch():await chromium.launch({channel:'chrome'});
 try{
   const tests=[];
   for(const width of widths){
-    const result=await exercise(browser,width);
+    const result=process.argv.includes('--sync')?await accountSync(browser,width):await exercise(browser,width);
     tests.push(result);
     console.log(engine,width,result.status,result.checks.length);
     if(result.status!=='pass')process.exitCode=1;

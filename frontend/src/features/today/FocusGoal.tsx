@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { bookTime, taskTimes, type useBookChoice } from './FocusBooks';
-import { validGoal, sumMinutes, type Allocation, type useFocusGoal } from './useFocusGoal';
+import { validGoal, sumMinutes, targetMinutes, type Allocation, type useFocusGoal } from './useFocusGoal';
 import { suggestFocus } from './focusEstimate';
 import type { StudyMe } from '../study/types';
 import './focusGoal.css';
@@ -20,12 +20,21 @@ function number(value: string) {
 }
 
 export function FocusGoal(props: Props) {
-  const [revision, reload] = useState(0);
-  return <Editor key={revision} {...props} reload={() => reload(n => n + 1)}/>;
+  const [revision, reload] = useState({ n: 0, device: false });
+  return <Editor key={revision.n} {...props} device={revision.device}
+    reload={(device = false) => reload(prev => ({ n: prev.n + 1, device }))}/>;
 }
 
-function Editor({ goal, choice, me, elapsed, close, reload }: Props & { reload: () => void }) {
-  const [initial] = useState(goal);
+function Editor({ goal, choice, me, elapsed, close, device, reload }: Props & {
+  device: boolean; reload: (device?: boolean) => void;
+}) {
+  const [initial] = useState(() => device && goal.conflict ? {
+    daily: goal.conflict.daily,
+    allocations: Object.keys(goal.conflict.minutes).length ? goal.conflict.minutes : undefined,
+  } : goal);
+  const [version, setVersion] = useState(goal.version);
+  const [error, setError] = useState('');
+  const message = useRef<HTMLDivElement>(null);
   const [byTask, setByTask] = useState(!!initial.allocations);
   const [hours, setHours] = useState(String(Math.floor(initial.daily / 60)));
   const [minutes, setMinutes] = useState(String(initial.daily % 60));
@@ -35,7 +44,10 @@ function Editor({ goal, choice, me, elapsed, close, reload }: Props & { reload: 
   const seconds = taskTimes(me, elapsed);
   const fingerprint = JSON.stringify(tasks.map(t => [t.id, t.version, t.title, t.completedAt]));
   const [editing, setEditing] = useState('');
-  const stale = goal.saved !== initial.saved || (byTask && !!editing && !!choice.tasks && editing !== fingerprint);
+  const stale = goal.version !== version || (byTask && !!editing && !!choice.tasks && editing !== fingerprint);
+  useEffect(() => {
+    if (stale || error) message.current?.scrollIntoView({ block: 'nearest' });
+  }, [stale, error]);
 
   const rows = tasks.map(task => {
     const planned = initial.allocations?.[task.id];
@@ -56,7 +68,7 @@ function Editor({ goal, choice, me, elapsed, close, reload }: Props & { reload: 
     ? !selected.length || !Object.values(assignments).every(validGoal)
     : number(minutes) >= 60;
   const incomplete = byTask && selected.every(r => !r.value || validGoal(number(r.value))) && invalid;
-  const ready = validGoal(total) && !invalid && !stale;
+  const ready = validGoal(total) && !invalid && !stale && version !== undefined && !goal.busy;
   const worked = me.week[6] + elapsed;
   const remaining = total * 60 - worked;
 
@@ -82,11 +94,18 @@ function Editor({ goal, choice, me, elapsed, close, reload }: Props & { reload: 
     }
   }
 
-  return <form data-no-ai="" onSubmit={event => {
+  return <form data-no-ai="" onSubmit={async event => {
     event.preventDefault();
-    if (ready && goal.apply(byTask ? assignments : direct)) close();
+    if (!ready) return;
+    const failure = await goal.apply({ daily: byTask ? (device ? initial.daily : goal.daily) : direct,
+      minutes: byTask ? assignments : {} });
+    if (!failure) close();
+    else {
+      setError(failure.message);
+      if (byTask && failure.refreshTasks) choice.retry();
+    }
   }}>
-    <header>
+    <header inert={goal.busy}>
       <h2 id="focus-title">오늘의 집중 목표</h2>
       <div className="goal-switch" role="group" aria-label="목표 설정 방식">
         <button type="button" aria-pressed={!byTask} onClick={() => setByTask(false)}>직접 설정</button>
@@ -95,11 +114,32 @@ function Editor({ goal, choice, me, elapsed, close, reload }: Props & { reload: 
         </button>
       </div>
     </header>
-    <div className="goal-body">
-      {stale ? <div className="goal-message" role="alert">
-        목표나 할 일이 바뀌었어요. 최신 설정을 불러온 뒤 다시 조정하세요.
-        <button type="button" className="team-secondary" onClick={reload}>다시 불러오기</button>
-      </div> : !byTask ? <>
+    <div className="goal-body" inert={goal.busy}>
+      {stale ? <div className="goal-message goal-review" role="alert" ref={message}>
+        <strong>목표나 할 일이 바뀌었어요.</strong>
+        <p>현재 계정 목표는 {bookTime(goal.target * 60)}예요. 다시 불러오면 편집 내용이 사라져요.</p>
+        <div>
+          <button type="button" className="team-secondary" onClick={() => reload()}>다시 불러오기</button>
+          <button type="button" className="team-secondary" onClick={() => {
+            setVersion(goal.version);
+            setEditing(fingerprint);
+            setError('');
+          }}>내 입력 유지</button>
+        </div>
+      </div> : error || goal.importError || version === undefined ? <div className="goal-message goal-review" role="alert" ref={message}>
+        {error || goal.importError || '계정 설정을 확인할 수 없어요. 새로고침해 주세요.'}
+      </div> : goal.conflict && <div className="goal-message goal-review">
+        <strong>{device ? '이 기기의 이전 설정을 확인하세요' : '계정과 이 기기의 이전 목표가 달라요'}</strong>
+        <p>계정 {bookTime(goal.target * 60)} · 이 기기 {bookTime(targetMinutes(goal.conflict) * 60)}</p>
+        {device ? <>
+          <p>목표 적용을 누르면 이 설정이 모든 기기에 반영돼요. 기본 목표는 {bookTime(initial.daily * 60)}예요.</p>
+          <button type="button" className="team-secondary" onClick={() => reload()}>계정 설정 보기</button>
+        </> : <div>
+          <button type="button" className="team-secondary" onClick={goal.resolveLegacy}>계정 목표 유지</button>
+          <button type="button" className="team-secondary" onClick={() => reload(true)}>기기 설정 보기</button>
+        </div>}
+      </div>}
+      {!byTask ? <>
         <div className="goal-duration">
           <label><input type="text" inputMode="numeric" autoComplete="off" aria-label="목표 시간"
             value={hours} onFocus={e => e.target.select()} onChange={e => setHours(e.target.value)}
@@ -115,7 +155,7 @@ function Editor({ goal, choice, me, elapsed, close, reload }: Props & { reload: 
               setMinutes('0');
             }}>{value}시간</button>)}
         </div>
-        <p>이 기기에서 매일 사용할 목표예요. {initial.allocations
+        <p>같은 계정의 모든 기기에서 매일 사용할 목표예요. {goal.allocations
           ? '적용하면 오늘의 할 일별 배분을 해제해요.' : '한 번에 집중할 시간은 타이머에서 따로 정해요.'}</p>
       </> : choice.failed ? <div className="goal-message" role="alert">
         오늘의 할 일을 불러오지 못했어요.
@@ -154,23 +194,23 @@ function Editor({ goal, choice, me, elapsed, close, reload }: Props & { reload: 
               </div>;
             })}
           </div>
-          <p>이미 집중한 시간을 포함해 입력해요. 자유 집중과 제외한 일의 기록도 오늘 누적에 포함돼요. 배분은 오늘만 적용돼요.</p>
+          <p>이미 집중한 시간을 포함해 입력해요. 자유 집중과 제외한 일의 기록도 오늘 누적에 포함돼요. 같은 계정의 모든 기기에 오늘만 적용돼요.</p>
         </>}
     </div>
     <footer>
       <div className="goal-total" aria-live="polite">
         <div><span>{byTask ? '하루 목표 합계' : '하루 목표'}</span>
-          <strong>{ready ? bookTime(total * 60) : '—'}</strong></div>
+          <strong>{validGoal(total) && !invalid ? bookTime(total * 60) : '—'}</strong></div>
         {ready ? <span>{remaining > 0 ? bookTime(remaining) + ' 남음' : '오늘 목표 달성 ✦'}</span>
-          : stale || (byTask && !tasks.length) ? null : <span className={incomplete ? '' : 'team-error'}>
+          : stale || goal.busy || (byTask && !tasks.length) ? null : <span className={incomplete ? '' : 'team-error'}>
             {!byTask ? '1분~24시간, 분은 0~59로 입력하세요.'
               : !selected.length ? '할 일을 선택하세요.' : incomplete ? '빈칸에 시간을 입력하세요.'
               : invalid ? '일마다 1~1,440분을 입력하세요.' : '합계를 24시간 이내로 조정하세요.'}
           </span>}
       </div>
       <div className="team-actions">
-        <button type="button" className="team-secondary" onClick={close}>취소</button>
-        <button type="submit" className="team-primary" disabled={!ready}>목표 적용</button>
+        <button type="button" className="team-secondary" disabled={goal.busy} onClick={close}>취소</button>
+        <button type="submit" className="team-primary" disabled={!ready}>{goal.busy ? '저장 중' : '목표 적용'}</button>
       </div>
     </footer>
   </form>;

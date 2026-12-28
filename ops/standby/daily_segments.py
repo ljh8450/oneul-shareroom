@@ -34,7 +34,7 @@ EMPTY = sync.digest(b'')
 
 def _dated(schema):
     columns = dict.fromkeys(DATED, DAY)
-    if schema == 51:
+    if schema >= 51:
         columns[sync.STUDY] = sync.STUDY_DAY
     return columns
 
@@ -62,7 +62,7 @@ def check_sha(value):
 
 def settings(cfg):
     require(isinstance(cfg, dict) and set(cfg) - {'schema'} == {'ddl_bundle', 'ddl_sha256', 'max_snapshot_bytes'}
-            and type(cfg.get('schema', 48)) is int and cfg.get('schema', 48) in (48, 49, 50, 51),
+            and type(cfg.get('schema', 48)) is int and cfg.get('schema', 48) in (48, 49, 50, 51, 52),
             'segments')
     require(isinstance(cfg['ddl_bundle'], str) and re.fullmatch(
         r'backup-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{24}', cfg['ddl_bundle']), 'segment-seed')

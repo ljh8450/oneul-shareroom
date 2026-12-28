@@ -38,6 +38,9 @@ public class AccountDataArchive {
                       ON t.id=i.task_id AND t.owner_id=i.account_id AND t.deleted_at IS NULL
                     WHERE i.account_id = ? ORDER BY i.started_at, i.id
                     """),
+            new Dataset("study-goals", """
+                    SELECT daily, plan_date, minutes FROM study_goals WHERE account_id = ?
+                    """),
             new Dataset("study-sharing", """
                     SELECT friendship_id, mode, granted_at FROM study_shares WHERE account_id = ? ORDER BY friendship_id
                     """),

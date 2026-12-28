@@ -55,7 +55,7 @@ export async function segmentPatch(ctx, table) {
     copyRow,
     framePlan,
   } = helpers;
-  const isStudy = table === studyTable && meta.schema === 51;
+  const isStudy = table === studyTable && meta.schema >= 51;
   insist(isStudy || series.has(table), "table");
   const { dayExpr, minuteExpr, range } = isStudy ? study : daily;
   const source = "shareroom_pilot." + table;
