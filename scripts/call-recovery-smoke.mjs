@@ -166,10 +166,29 @@ async function exercise(browser, origin, oidc) {
   await first.clock.install();
   for (const page of [first, second, owner]) {
     await instrument(page, origin);
+    // A successful SPA document alone can hide a missing classpath bundle.
+    // Check the browser's own responses without fetching assets a second time.
+    const assets = new Map();
+    const record = response => {
+      const target = new URL(response.url());
+      if (target.origin === origin && target.pathname.startsWith('/assets/')) {
+        assets.set(response.url(), { status: response.status(), type: response.headers()['content-type'] ?? '' });
+      }
+    };
+    page.on('response', record);
     step = 'document';
     const document = await page.goto(url, { waitUntil: 'domcontentloaded' });
     assert.equal(document.status(), 200);
     assert.equal(await page.locator('script[type="module"][src]').count(), 1);
+    step = 'assets';
+    const initial = await page.locator('script[type="module"][src],link[rel="stylesheet"][href]')
+      .evaluateAll(nodes => nodes.map(node => node.src || node.href));
+    for (const file of initial) {
+      const response = assets.get(file);
+      assert.equal(response?.status, 200);
+      assert.match(response.type, file.endsWith('.css') ? /^text\/css/i : /javascript/i);
+    }
+    page.off('response', record);
     step = 'panel';
     await button(page, '통화 입장').waitFor();
   }

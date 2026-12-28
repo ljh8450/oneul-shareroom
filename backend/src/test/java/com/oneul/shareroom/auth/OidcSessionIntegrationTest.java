@@ -746,8 +746,7 @@ class OidcSessionIntegrationTest {
             }
         }
         try (var reader = room.connect()) {
-            reader.socket.sendBinary(java.nio.ByteBuffer.wrap(new byte[]{1}), true).get(5, TimeUnit.SECONDS);
-            assertThat(reader.next()).isEqualTo("close:1008");
+            reader.requireBinaryPolicyClose();
         }
     }
 
@@ -2401,8 +2400,7 @@ class OidcSessionIntegrationTest {
             }
         }
         try (var reader = badgeReader(actor, room)) {
-            reader.socket.sendBinary(java.nio.ByteBuffer.wrap(new byte[]{1}), true).get(5, TimeUnit.SECONDS);
-            assertThat(reader.next()).isEqualTo("close:1008");
+            reader.requireBinaryPolicyClose();
         }
         try (var fast = badgeReader(actor, room); var duplicate = badgeReader(actor, room)) {
             assertChatBadge(fast, actor, 1, 0, 0);
@@ -2561,11 +2559,23 @@ class OidcSessionIntegrationTest {
         }
 
         void requirePolicyClose(String invalid) throws Exception {
-            // Repeated open/reject cycles must first complete a bidirectional exchange.
-            // Distinguish a transport error, timeout or unexpected data from an actual policy close.
+            awaitRoundTrip();
+            assertPolicyClose(request(invalid));
+        }
+
+        void requireBinaryPolicyClose() throws Exception {
+            awaitRoundTrip();
+            socket.sendBinary(java.nio.ByteBuffer.wrap(new byte[]{1}), true).get(5, TimeUnit.SECONDS);
+            assertPolicyClose(next());
+        }
+
+        private void awaitRoundTrip() throws Exception {
+            // The server sends its greeting asynchronously. Confirm a round trip before provoking a close.
             socket.sendPing(java.nio.ByteBuffer.allocate(0)).get(5, TimeUnit.SECONDS);
             pong.get(5, TimeUnit.SECONDS);
-            var outcome = request(invalid);
+        }
+
+        private void assertPolicyClose(String outcome) {
             assertThat(outcome).as("close frame timeout").isNotNull();
             assertThat(outcome).as("transport failure").doesNotStartWith("transport:");
             assertThat(outcome).as("unexpected data").startsWith("close:");

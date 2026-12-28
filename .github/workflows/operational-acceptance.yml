@@ -80,7 +80,8 @@ jobs:
         if: matrix.drill == 'calls'
         working-directory: backend
         env:
-          # Spring's test classpath has a stub static/index.html. Only this test serves the Vite build.
+          # Serve the real HTML instead of the test stub. BundledAssets also needs
+          # the same build on the classpath for content-addressed JS and CSS.
           SPRING_WEB_RESOURCES_STATIC_LOCATIONS: file:${{ github.workspace }}/frontend/dist/
           SHAREROOM_TEAM_BROWSER_SMOKE: ${{ github.workspace }}/scripts/call-recovery-smoke.mjs
           SHAREROOM_CALL_SUMMARY_FILE: ${{ runner.temp }}/calls.txt
@@ -92,7 +93,7 @@ jobs:
           SHAREROOM_AI_WORKER_ENABLED: 'false'
           SHAREROOM_AI_BASE_URL: 'http://127.0.0.1:1'
         run: |
-          ./gradlew --no-daemon --console=plain --max-workers=1 test \
+          ./gradlew --no-daemon --console=plain --max-workers=1 "-PfrontendDist=$GITHUB_WORKSPACE/frontend/dist" test \
             --tests com.oneul.shareroom.meeting.live.application.MeetingMediaLeaseBoundaryTest \
             --tests com.oneul.shareroom.auth.OidcSessionIntegrationTest.runsTeamAcceptanceInChromeWithMockOidcAndPostgres
       - name: Validate recovery time and commit boundaries before measurement
