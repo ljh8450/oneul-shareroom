@@ -153,7 +153,7 @@ def exercise(binaries, folder, prior=None):
             refusal(lambda: sync.head(b, key, pin, schema=51), 'inventory')
         payload, = b.execute("SELECT payload FROM sr_cipher.parts WHERE name='study_intervals'").fetchone()
         bad = payload[:-1] + bytes([payload[-1] ^ 1])
-        refusal(lambda: sync._study_read(key, latest[0], bad), 'study-checksum')
+        refusal(lambda: sync._segment_read(key, latest[0], bad, sync.STUDY), 'study-checksum')
         a.execute('DELETE FROM study_intervals')
         assert save('erased-all')[0]['v'] == 1
     restored, erased = (cloud_lab.replay(r, binaries, folder, service=replayed)

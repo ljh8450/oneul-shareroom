@@ -82,7 +82,11 @@ def exercise(binaries, deno, parent):
             check(samples['cloud']['changed']==stats['changed']==expected, 'change count')
             with sync_lab._without_pg_env(), client(conn['target'], 'sr_cipher_sync') as dest:
                 pc = sync.retrieve(dest, key, pin, schema=52)
-            check('study_intervals' in receipt[0]['segments'] and pc[0]['v']==2, 'study split')
+            check('study_intervals' in receipt[0]['segments'] and pc[0].get('study'), 'study split')
+            if pc[1]['write_requests']:
+                check(pc[0]['v']==3 and 'write_requests' in pc[0]['series'], 'goal request split')
+            else:
+                check(pc[0]['v']==2 and 'series' not in pc[0], 'study-only split')
             check(receipt[0]['data']==pc[0]['data'] and receipt[0]['seq']==pc[0]['seq'], 'PC contents')
             return receipt, pc
 

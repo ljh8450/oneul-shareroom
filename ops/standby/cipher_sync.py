@@ -18,6 +18,10 @@ HEAD = '_head'
 STUDY = 'study_intervals'
 STUDY_DAY = "(r.started_at AT TIME ZONE 'UTC')::date - date '1970-01-01'"
 STUDY_INDEX = 'study_intervals/days'
+# V52 PC receipts can reuse sealed time slices of high-churn tables. Keep a
+# single opaque payload per table and the original study directory format.
+SERIES = frozenset(('write_requests', 'friend_chat_messages', 'team_chat_messages', 'meeting_chat_messages'))
+TEN_MINUTES = "floor(extract(epoch FROM r.created_at)/600)::bigint"
 MAX_DAYS = 2048
 MAX_DIRECTORY = 384 * 1024
 MAX_TOTAL = 32 * 1024 * 1024
@@ -203,10 +207,15 @@ def head(db, key, pinned, *, schema=None):
     v = json.loads(unseal(key, HEAD, blob))
     version = v.get('schema', 48)
     require(table_names(version) == names and (schema is None or version == schema), 'schema-clock')
-    require(((v['v'] == 1 and 'study' not in v) or
-             (v['v'] == 2 and version in (51, 52) and type(v.get('study')) is int
-              and 28 <= v['study'] <= MAX_DIRECTORY))
-            and sorted(v['parts']) == names
+    def directory(n):
+        return type(n) is int and 28 <= n <= MAX_DIRECTORY
+    series = v.get('series')
+    require((v['v'] == 3 and version == 52 and type(series) is dict and 0 < len(series)
+             and set(series) <= SERIES and all(map(directory, series.values()))
+             and ('study' not in v or directory(v['study']))) or
+            ('series' not in v and ((v['v'] == 1 and 'study' not in v) or
+             (v['v'] == 2 and version in (51, 52) and directory(v.get('study'))))), 'format')
+    require(sorted(v['parts']) == names
             and sorted(v['data']) == names and sorted(v['seq']) == SEQUENCES
             and sorted(v['sizes']) == names and sum(v['sizes'].values()) <= MAX_CLEAR, 'inventory')
     require(observed == expected_stamp(dict(v['parts'], _head=[pinned, len(blob)])), 'inventory')
@@ -246,9 +255,19 @@ def copy_floor(src, names):
     return src.execute(query, binary=True).fetchone()[0]
 
 
-def _study_index(key, meta, prefix):
+def _directory(name):
+    return STUDY_INDEX if name == STUDY else f'{name}/slots'
+
+
+def _prefix(meta, name):
+    if not meta:
+        return 0
+    return meta.get('study', 0) if name == STUDY else meta.get('series', {}).get(name, 0)
+
+
+def _segment_index(key, meta, prefix, name):
     """The encrypted prefix is read only on change. Keep idle receipts constant in size."""
-    index = json.loads(unseal(key, STUDY_INDEX, prefix))
+    index = json.loads(unseal(key, _directory(name), prefix))
     require(type(index) is list and 0 < len(index) <= MAX_DAYS, 'study-index')
     start, clear, slots = len(prefix), 0, {}
     for day, fingerprint, raw, size, checksum in index:
@@ -257,60 +276,75 @@ def _study_index(key, meta, prefix):
         slots[day] = (fingerprint, raw, size, checksum, start)
         start += size
         clear += raw
-    require(start == meta['parts'][STUDY][1] and clear == meta['sizes'][STUDY], 'study-index')
+    require(start == meta['parts'][name][1] and clear == meta['sizes'][name], 'study-index')
     return slots
 
 
-def _study_plan(src, dest, key, previous):
-    """Plan new and edited days, including edits to old days and whole-day removals."""
-    old = {}
-    if previous and 'study' in previous:
-        prefix, = dest.execute(f'SELECT substring(payload FROM 1 FOR %s) FROM {STORE} WHERE name=%s',
-                               (previous['study'], STUDY), binary=True).fetchone()
-        old = _study_index(key, previous, prefix)
-    # V51 has three UUIDs, two UTC timestamps, one optional UUID, five tabs and a newline.
-    # No field here needs COPY escaping. A NULL task_id occupies two bytes.
+def _segment_plan(src, dest, key, previous, name):
+    """Hash every bucket so late edits and whole-bucket deletions are visible.
+    Study rows have an exact COPY size. For text/JSON rows use a conservative
+    upper bound on COPY quoting, then settle the actual bytes after transfer.
+    """
+    study = name == STUDY
+    require(study or name in SERIES, 'series')
+    bucket = STUDY_DAY if study else TEN_MINUTES
+    # Record output doubles quotes and backslashes. Add one byte for each
+    # control character escaped by COPY, and room for NULLs across <=16 fields.
+    size_sql = ("""114 + octet_length(started_at::text) + octet_length(ends_at::text)
+                + CASE WHEN task_id IS NULL THEN 2 ELSE 36 END""" if study else
+                r"""32 + 2*octet_length(r::text)
+                    - octet_length(translate(r::text,E'\t\n\r\b\f\013',''))""")
     groups = src.execute(f"""
-        SELECT {STUDY_DAY} AS day, sha256(string_agg(h,''::bytea ORDER BY h)), count(*),
-               sum(114 + octet_length(started_at::text) + octet_length(ends_at::text)
-                   + CASE WHEN task_id IS NULL THEN 2 ELSE 36 END)
-        FROM (SELECT r.*, sha256(record_send(r)) AS h FROM {NS}{STUDY} r) r
-        GROUP BY day ORDER BY day LIMIT {MAX_DAYS+1}""", binary=True).fetchall()
+        SELECT {bucket} AS slot, sha256(string_agg(sha256(record_send(r)),''::bytea
+               ORDER BY sha256(record_send(r)))), count(*), sum({size_sql})
+        FROM {NS}{name} r GROUP BY slot ORDER BY slot LIMIT {MAX_DAYS+1}""", binary=True).fetchall()
+    if not study and len(groups) > MAX_DAYS:
+        # Sparse very long histories still have their original whole-table path.
+        return None, None, 96 * len(groups)
     require(0 < len(groups) <= MAX_DAYS, 'study-days')
+    old = {}
+    prefix_len = _prefix(previous, name)
+    if prefix_len:
+        prefix, = dest.execute(f'SELECT substring(payload FROM 1 FOR %s) FROM {STORE} WHERE name=%s',
+                               (prefix_len, name), binary=True).fetchone()
+        old = _segment_index(key, previous, prefix, name)
     updates, kept = {}, {}
-    for day, h, count, size in groups:
-        require(type(day) is int and 0 < size <= MAX_CLEAR, 'study-size')
-        if day in old and old[day][:2] == (h.hex(), size):
-            kept[day] = old[day]
+    for slot, h, count, size in groups:
+        require(type(slot) is int and 0 < size <= MAX_CLEAR, 'study-size')
+        if slot in old and old[slot][0] == h.hex():
+            require(not study or old[slot][1] == size, 'study-size')
+            kept[slot] = old[slot]
         else:
-            updates[day] = (h.hex(), count, size)
-    # 96 bytes per binary results row (day, digest, count and sum), 8 per
-    # CopyData frame, plus the exact size of the encrypted directory read.
+            updates[slot] = (h.hex(), count, size)
     framing = 96 * len(groups) + 8 * sum(count for _, count, _ in updates.values())
-    return kept, updates, framing + (previous or {}).get('study', 0)
+    return kept, updates, framing + prefix_len
 
 
-def _study_pack(src, key, kept, updates):
+def _segment_pack(src, key, kept, updates, name):
     """Use one ordered COPY even for a large first conversion or an account erasure."""
-    blocks = {}
+    study = name == STUDY
+    require(study or name in SERIES, 'series')
+    bucket, order = (STUDY_DAY, 'r.id') if study else (TEN_MINUTES, 'r.created_at')
+    blocks, lengths = {}, {}
     if updates:
-        with src.cursor().copy(f"""COPY (SELECT r.* FROM {NS}{STUDY} r
-                WHERE {STUDY_DAY}=ANY(%s::int[]) ORDER BY {STUDY_DAY},r.id) TO STDOUT""",
+        with src.cursor().copy(f"""COPY (SELECT r.* FROM {NS}{name} r
+                WHERE {bucket}=ANY(%s::bigint[]) ORDER BY {bucket},{order}) TO STDOUT""",
                                (list(updates),)) as stream:
             rows = iter(stream)
-            for day, (h, count, n) in updates.items():
+            for slot, (_, count, n) in updates.items():
                 data = b''.join(next(rows) for _ in range(count))
-                require(len(data) == n, 'study-size')
-                blocks[day] = seal(key, f'{STUDY}/{day}', data)
+                require(len(data) == n if study else 0 < len(data) <= n, 'study-size')
+                lengths[slot] = len(data)
+                blocks[slot] = seal(key, f'{name}/{slot}', data)
             require(next(rows, None) is None, 'study-size')
     index = []
     for day in sorted(kept.keys() | updates.keys()):
         if day in kept:
             index.append([day, *kept[day][:4]])
         else:
-            h, _, n = updates[day]
-            index.append([day, h, n, len(blocks[day]), digest(blocks[day])])
-    prefix = seal(key, STUDY_INDEX, json.dumps(index, separators=(',', ':')).encode())
+            h, _, _ = updates[day]
+            index.append([day, h, lengths[day], len(blocks[day]), digest(blocks[day])])
+    prefix = seal(key, _directory(name), json.dumps(index, separators=(',', ':')).encode())
     require(len(prefix) <= MAX_DIRECTORY, 'study-index')
     # Negative offsets address new bytes, positive offsets the prior ciphertext.
     # Consecutive retained days normally form a single server-side slice.
@@ -326,10 +360,10 @@ def _study_pack(src, key, kept, updates):
         else:
             slices.append([offset, size])
     require(sum(n for _, n in slices) <= MAX_PART, 'part-limit')
-    return len(prefix), bytes(fresh), slices
+    return len(prefix), bytes(fresh), slices, sum(lengths.values())
 
 
-def _study_splice(dest, prior, fresh, slices):
+def _segment_splice(dest, prior, fresh, slices, name):
     """Reassemble in B, without downloading old rows or creating extra store records."""
     result = dest.execute(f"""
         WITH delta AS (SELECT %s::bytea AS data),
@@ -342,18 +376,18 @@ def _study_splice(dest, prior, fresh, slices):
         WHERE name=%s AND next_payload IS NOT NULL
         RETURNING sha256(payload),octet_length(payload)""",
         (fresh, [p for p, _ in slices], [n for _, n in slices],
-         STUDY, bytes.fromhex(prior), STUDY), binary=True).fetchone()
+         name, bytes.fromhex(prior), name), binary=True).fetchone()
     require(result and result[1] == sum(n for _, n in slices), 'write-check')
     return [result[0].hex(), result[1]]
 
 
-def _study_read(key, meta, payload):
-    slots = _study_index(key, meta, payload[:meta['study']])
+def _segment_read(key, meta, payload, name):
+    slots = _segment_index(key, meta, payload[:_prefix(meta, name)], name)
     data = bytearray()
     for day, (_, n, size, checksum, start) in slots.items():
         part = payload[start:start+size]
         require(digest(part) == checksum, 'study-checksum')
-        raw = unseal(key, f'{STUDY}/{day}', part)
+        raw = unseal(key, f'{name}/{day}', part)
         require(len(raw) == n, 'study-size')
         data.extend(raw)
     return bytes(data)
@@ -377,7 +411,9 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95, schema=48, reserve
         overhead = 0
         changed = {}
         study = previous.get('study') if previous else None
-        merge = None
+        series = previous.get('series', {}).copy() if previous else {}
+        plans, merges = {}, {}
+        framing = planned = 0
         with transaction(src, read=True):
             stamp, permitted = src.execute("""SELECT extract(epoch FROM transaction_timestamp())::float8,
                 current_user='sr_archive' AND session_user=current_user AND
@@ -392,33 +428,47 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95, schema=48, reserve
                         and state['flyway_schema_history'] == previous['data']['flyway_schema_history'],
                         'schema-clock')
             pending = [name for name in table_names(schema) if not previous or previous['data'][name] != state[name]]
-            kept, updates = {}, {}
-            if STUDY in pending and schema >= 51:
-                study = None
-                if state[STUDY] != digest(b''):
-                    kept, updates, framing = _study_plan(src, dest, key, previous)
-                    if reserve_copy is not None:
-                        # Keep 40 KiB of the relay's 64 KiB base for fixed query
-                        # responses. Charge metadata beyond the remaining 24 KiB.
-                        overhead = max(0, framing - 24 * 1024)
-                    pending.remove(STUDY)
-                    total = sum(n for _, _, n in updates.values())
-                    sizes[STUDY] = total + sum(slot[1] for slot in kept.values())
+            for name in tuple(pending):
+                if name == STUDY and schema >= 51:
+                    study = None
+                elif name in SERIES and schema == 52:
+                    series.pop(name, None)
+                else:
+                    continue
+                if state[name] == digest(b''):
+                    continue
+                kept, updates, cost = _segment_plan(src, dest, key, previous, name)
+                framing += cost
+                if kept is None:
+                    continue
+                plans[name] = (kept, updates)
+                pending.remove(name)
+                planned += sum(n for _, _, n in updates.values())
+                sizes[name] = sum(slot[1] for slot in kept.values())
+            if reserve_copy is not None:
+                # Keep 40 KiB of the relay's 64 KiB base for fixed responses.
+                overhead = max(0, framing - 24 * 1024)
             minimum = copy_floor(src, pending)
             if reserve_copy is not None:
-                limit = reserve_copy(minimum + total + overhead)
+                limit = reserve_copy(minimum + planned + overhead)
                 require(type(limit) is int and 0 < limit <= MAX_CLEAR, 'configuration')
                 limit -= overhead
-            require(minimum + total <= limit, 'transfer-limit')
-            require(minimum + sum(n for name, n in sizes.items() if name not in pending)
+            require(minimum + planned <= limit, 'transfer-limit')
+            require(minimum + planned + sum(n for name, n in sizes.items() if name not in pending)
                     <= MAX_CLEAR, 'aggregate-limit')
             require(time.monotonic()-begin < max_seconds, 'deadline')
-            if updates or kept:
-                study, fresh, slices = _study_pack(src, key, kept, updates)
-                if kept:
-                    merge = (parts[STUDY][0], fresh, slices)
+            for name, (kept, updates) in plans.items():
+                directory, fresh, slices, copied = _segment_pack(src, key, kept, updates, name)
+                total += copied
+                sizes[name] += copied
+                if name == STUDY:
+                    study = directory
                 else:
-                    changed[STUDY] = fresh
+                    series[name] = directory
+                if kept:
+                    merges[name] = (parts[name][0], fresh, slices)
+                else:
+                    changed[name] = fresh
                 require(time.monotonic()-begin < max_seconds, 'deadline')
             for name in pending:
                 data = bytearray()
@@ -433,12 +483,14 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95, schema=48, reserve
             seq = sequences(src)
         for name, payload in changed.items():
             parts[name] = [digest(payload), len(payload)]
-        if merge:
-            parts[STUDY] = _study_splice(dest, *merge)
+        for name, merge in merges.items():
+            parts[name] = _segment_splice(dest, *merge, name)
         require(sum(sizes.values()) <= MAX_CLEAR, 'aggregate-limit')
         manifest = dict(v=1, at=stamp, shape=shape, data=state, seq=seq, parts=parts, sizes=sizes)
         if study:
             manifest.update(v=2, study=study)
+        if series:
+            manifest.update(v=3, series=series)
         if schema != 48:
             manifest['schema'] = schema
         blob = seal(key, HEAD, json.dumps(manifest, separators=(',', ':')).encode())
@@ -450,7 +502,7 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95, schema=48, reserve
         expected = dict(parts, _head=[digest(blob), len(blob)])
         require(inventory_stamp(dest) == expected_stamp(expected), 'write-check')
         require(time.monotonic()-begin < max_seconds and abs(time.time()-stamp) < 120, 'deadline')
-    return dict(head=digest(blob), snapshot=stamp, changed=len(changed)+int(bool(merge)),
+    return dict(head=digest(blob), snapshot=stamp, changed=len(changed)+len(merges),
                 copyBytes=total, clearBytes=total + overhead,
                 storedBytes=sum(n for _, n in expected.values()),
                 gapSeconds=None if not previous else round(stamp-previous['at'], 3),
@@ -467,8 +519,8 @@ def retrieve(db, key, pinned, *, schema=None):
         for name, payload in db.execute(f'SELECT name,payload FROM {STORE} WHERE name<>%s',
                                         (HEAD,), binary=True):
             require(digest(payload) == meta['parts'][name][0], 'receipt')
-            tables[name] = (_study_read(key, meta, payload)
-                            if name == STUDY and meta['v'] == 2 else unseal(key, name, payload))
+            tables[name] = (_segment_read(key, meta, payload, name)
+                            if _prefix(meta, name) else unseal(key, name, payload))
             require(len(tables[name]) == meta['sizes'][name], 'size')
         require(sorted(tables) == table_names(meta.get('schema', 48))
                 and sum(map(len, tables.values())) <= MAX_CLEAR, 'size')
