@@ -32,11 +32,28 @@ public class AccountDataArchive {
     private static final List<Dataset> DATA = List.of(
             new Dataset("profile", "SELECT id, display_name, created_at FROM accounts WHERE id = ?"),
             new Dataset("study-intervals", """
-                    SELECT timer_id, started_at, least(ends_at, CURRENT_TIMESTAMP) AS studied_until
-                    FROM study_intervals WHERE account_id = ? ORDER BY started_at, id
+                    SELECT i.timer_id, i.started_at, least(i.ends_at, CURRENT_TIMESTAMP) AS studied_until,
+                           t.id AS task_id
+                    FROM study_intervals i LEFT JOIN personal_tasks t
+                      ON t.id=i.task_id AND t.owner_id=i.account_id AND t.deleted_at IS NULL
+                    WHERE i.account_id = ? ORDER BY i.started_at, i.id
                     """),
             new Dataset("study-sharing", """
                     SELECT friendship_id, mode, granted_at FROM study_shares WHERE account_id = ? ORDER BY friendship_id
+                    """),
+            new Dataset("community-posts", """
+                    SELECT id, kind, topic, slot, rhythm, style, created_at, expires_at, closed_at
+                    FROM community_posts WHERE owner_id = ? ORDER BY created_at, id
+                    """),
+            new Dataset("community-applications", """
+                    SELECT id, post_id, intent, status, created_at, updated_at
+                    FROM community_applications WHERE applicant_id = ? ORDER BY created_at, id
+                    """),
+            new Dataset("community-flags", """
+                    SELECT post_id, reason, created_at FROM community_flags WHERE reporter_id = ? ORDER BY created_at, post_id
+                    """),
+            new Dataset("community-blocks", """
+                    SELECT id, created_at FROM community_blocks WHERE blocker_id = ? ORDER BY created_at, id
                     """),
             new Dataset("friend-notes", """
                     SELECT f.id, CASE WHEN f.sender = me.id THEN f.sender_note ELSE f.recipient_note END AS note

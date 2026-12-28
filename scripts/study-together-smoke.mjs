@@ -54,17 +54,19 @@ async function fixture(page) {
   const me = () => ({
     now:new Date(state.at).toISOString(), date, session:state.session,
     week:[...seconds([60,115,30,0,95,0]),4800+state.added+state.elapsed],
+    taskSeconds:{[id(201)]:35*60+state.added+state.elapsed,[id(202)]:25*60},
     focusSeconds: 380*60+state.added+state.elapsed,
   });
   const board = () => ({
     ...me(),sharing:state.sharing,
-    friends:state.people.map(({id,displayName,note},i)=>({id,displayName,note,...state.profiles[i]})),
+    friends:state.people.map(({id,displayName,note},i)=>({id,displayName,note,...state.profiles[i],
+      overlapWeek:i===0 && state.sharing.mode==='BOTH' && state.sharing.friendIds.includes(id) ? seconds([35,20,0,0,40,0,15]) : null })),
   });
   const processed = new Map();
   const timer = (body,key) => {
     state.timers.push({key,body});
     assert.ok(key);
-    assert.deepEqual(Object.keys(body).sort(),['action',body.action==='START'?'minutes':'sessionId']);
+    assert.deepEqual(Object.keys(body).sort(),['action',body.action==='START'?'minutes':'sessionId',...(body.taskId ? ['taskId'] : [])]);
     if(processed.has(key)) {
       assert.deepEqual(body,processed.get(key));
       return;
@@ -72,7 +74,7 @@ async function fixture(page) {
     processed.set(key,body);
     if(body.action==='START'){
       assert.equal(state.session,null,'second active timer');
-      state.session={id:id(60+processed.size),minutes:body.minutes,remainingSeconds:body.minutes*60,paused:false};
+      state.session={id:id(60+processed.size),minutes:body.minutes,taskId:body.taskId??null,remainingSeconds:body.minutes*60,paused:false};
     } else {
       assert.equal(body.sessionId,state.session.id);
       if(body.action==='STOP'){
@@ -107,7 +109,7 @@ async function fixture(page) {
         const pending={id:id(77),displayName:'수락 전',status:'RECEIVED',note:null};
         return send({account,viewer:account.id,items:[...state.people,pending]});
       }
-      if(path==='/api/today')return send({date,meetings:[],events:[],tasks:[],unplannedTasks:[],progress:{total:0,done:0}});
+      if(path==='/api/today')return send({date,meetings:[],events:[],tasks:['알고리즘 오답 정리','팀 발표 자료 준비'].map((title,i)=>({id:id(201+i),title,plannedDate:date,capturedDate:null,dueAt:null,completedAt:null,memo:null,version:0,source:null})),unplannedTasks:[],progress:{total:2,done:0}});
       if(path==='/api/today/panels')return send({},404);
       if(path.endsWith('/routine'))return send({date,templateId:null,entries:[],templates:[]});
       if(path.endsWith('/candidates'))return send({reflection:null,candidates:[]});
@@ -250,28 +252,26 @@ async function exercise(browser,width) {
     await capture('study');
     result.checks.push('chat entry, five study contacts, zero vs private');
 
-    const garden=byName(/^집중 정원/,focus);
-    await target('집중 정원',garden);
-    assert.equal(await garden.getAttribute('data-stage'),'4');
-    assert.match(await garden.innerText(),/꽃 3송이/);
-    if(mobile)await act(garden);else await garden.press('Enter');
-    await dialog.getByRole('heading',{name:'집중 정원'}).waitFor();
-    assert.match(await dialog.innerText(),/6시간 20분/);
-    assert.match(await dialog.innerText(),/다음 꽃까지 20분/);
-    assert.match(await dialog.innerText(),/나만 볼 수 있어요/);
-    await capture('garden');
-    if(mobile)await press('닫기',dialog);else await page.keyboard.press('Escape');
-    await dialog.waitFor({state:'hidden'});
+    await target('오늘 할 일 연결',byName('오늘 할 일 연결',focus));
     assertUnseen();
-    assert.equal(await profile.locator('.focus-garden').count(),0);
-    result.checks.push('private cumulative garden, next bloom, keyboard and touch dismissal');
-
+    assert.equal(await profile.locator('.book-stack').count(),0);
+    state.sharing={mode:'BOTH',friendIds:[id(2)]};
+    await press('새로고침');
+    await person('민서').getByText('함께 15분').waitFor();
     await act(person('민서'));
+    await profile.getByText('동시에 집중한 시간').waitFor();
+    assert.match(await profile.locator('.study-shared-total').innerText(), /1시간\s*50분/);
+    assert.match(await profile.locator('.study-legend').innerText(), /함께\s*15분/);
+    assert.match(await profile.innerText(), /동시에 집중한 날 4일/);
+    result.checks.push('mutual interval shelf, 110 minutes instead of same-day totals');
     await profile.getByText('민서',{exact:true}).first().waitFor();
     assert.match(await profile.innerText(),/13시간\s*25분/);
     assert.match(await profile.innerText(),/32분/);
     assert.match(await profile.innerText(),/4일/);
     await capture('profile');
+    await act(profile.locator('.study-day').nth(3));
+    assert.match(await profile.locator('.study-legend').innerText(), /친구의 기록만/);
+    await act(profile.locator('.study-day').nth(6));
     if(mobile){
       const start=byName('나도 25분 시작',profile);
       await target('나도 25분 시작',start);
@@ -282,6 +282,7 @@ async function exercise(browser,width) {
         return {y:Math.round(r.top),bottom:Math.round(r.bottom),nav:Math.round(nav.top),reachable:button.contains(hit)};
       });
       result.startAtOpen=await measure();
+      assert.ok(result.startAtOpen.reachable,'mobile start must be reachable before scrolling');
       await start.scrollIntoViewIfNeeded();
       result.startAfterScroll=await measure();
       assert.ok(result.startAfterScroll.reachable,'mobile start button obscured after scrolling '+JSON.stringify(result.startAfterScroll));
@@ -333,6 +334,9 @@ async function exercise(browser,width) {
     await back();
     result.checks.push('switch profiles without leaking previous totals');
 
+    state.sharing={mode:'PRIVATE',friendIds:[]};
+    await press('새로고침');
+    await person('민서').getByText('함께 15분').waitFor({state:'hidden'});
     await target('내 공유 설정',byName(/^내 공유 설정/));
     await sharing();
     assert.equal(await byName('나만 보기',dialog).getAttribute('aria-pressed'),'true');
@@ -435,9 +439,17 @@ async function exercise(browser,width) {
     result.checks.push('unread retained until chat viewed, one receipt for the displayed message');
 
     await act(page.locator('.workspace-nav a[href="/today"]'));
+    await target('오늘 할 일 연결',byName('오늘 할 일 연결',today));
+    await press('오늘 할 일 연결',today);
+    await press(/알고리즘 오답 정리/,dialog);
+    await press(/목표까지/,today);
+    await press('2시간',dialog);
+    await press('닫기',dialog);
+    await byName(/목표까지 40분/,today).waitFor();
     await press('집중 시작',today);
     await byName('일시정지',today).waitFor();
     assert.equal(state.session.minutes,25);
+    assert.equal(state.session.taskId,id(201));
     await advance(420);
     await act(page.locator('.workspace-nav a[href="/friends"]'));
     await study();
@@ -454,6 +466,8 @@ async function exercise(browser,width) {
     await advance(60);
     await act(page.locator('.workspace-nav a[href="/today"]'));
     await expectTimer(today,'17:00');
+    assert.match(await today.locator('.book-stack').innerText(),/알고리즘 오답 정리\s*43분/);
+    assert.equal(await today.locator('.focus-spine[aria-current="true"]').count(),1);
     await capture('today');
     await press('집중 중지',today);
     await press('취소',dialog);
@@ -547,6 +561,10 @@ async function exercise(browser,width) {
         await dialog.locator('#focus-minutes').fill(value);
         assert.equal(await byName('적용',dialog).isEnabled(),value==='1');
       }
+      await press('1분 늘리기',dialog);
+      assert.equal(await dialog.locator('#focus-minutes').inputValue(),'2');
+      await press('1분 줄이기',dialog);
+      assert.ok(await byName('1분 줄이기',dialog).isDisabled());
       await press('적용',dialog);
       await press('1분 시작',focus);
       await byName('일시정지',focus).waitFor();

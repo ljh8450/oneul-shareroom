@@ -20,15 +20,17 @@ const clock = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hourCyc
 function FriendItem({ friend, selected, select }: { friend: StudyFriend; selected: boolean; select: () => void }) {
   const today = friend.week?.[6];
   const total = today != null ? duration(today) : friend.mode === 'STATUS' ? '상태만 공유' : '비공개';
+  const amount = friend.overlapWeek?.[6];
+  const overlap = amount ? '함께 ' + duration(amount) : '';
   const state = friend.status === 'FOCUS' ? '집중 중' : friend.status === 'BREAK' ? '휴식 중' : '';
   return <button type="button" className="study-person study-control" aria-pressed={selected}
-    aria-label={[friend.displayName + ' 공부 개요', friend.note, state, today != null ? '오늘 ' + total : total].filter(Boolean).join(' · ')}
+    aria-label={[friend.displayName + ' 공부 개요', friend.note, state, overlap, today != null ? '오늘 ' + total : total].filter(Boolean).join(' · ')}
     onClick={select}>
     <StudyAvatar id={friend.id}/>
     <span className="study-identity">
       <strong>{friend.displayName}</strong>
       {friend.note && <small className="study-note">{friend.note}</small>}
-      <StudyStatus friend={friend}/>
+      <span className="study-condition"><StudyStatus friend={friend}/>{overlap && <small>{overlap}</small>}</span>
     </span>
     {today != null ? <b>{total}</b> : <small>{total}</small>}
     <StudyIcon name="right" size={15}/>
@@ -58,6 +60,7 @@ export default function StudyPage({ accountId, checkSession }: { accountId: stri
   const board = !failed && !hidden && query.result.kind === 'ready' ? query.result.data : null;
   const people = board?.friends ?? [];
   const friend = people.find(f => f.id === selected) ?? (mobile ? undefined : people[0]);
+  const focused = people.filter(f => f.status === 'FOCUS');
   const recipient = people.find(f => f.id === cheer);
   useChangeRefresh('friends-changed', !hidden, query.checking, refresh);
 
@@ -132,9 +135,12 @@ export default function StudyPage({ accountId, checkSession }: { accountId: stri
         <FocusTimer accountId={accountId} study={board} checkSession={checkSession}
           onStudyChange={me => {
             if (me.date !== board.date) { query.reload(); return; }
+            if (board.friends.some(f => f.overlapWeek)) refresh(v => v + 1);
             query.update(current => Date.parse(current.now) > Date.parse(me.now) ? current : { ...current, ...me });
           }}
           onActiveChange={setActive} onMinutesChange={setMinutes} startSignal={startSignal}
+          studying={focused.length === 1 ? focused[0].displayName + ' 님이 집중 중이에요' :
+            focused.length ? '친구 ' + focused.length + '명이 집중 중이에요' : undefined}
           artwork={<img src={desk} alt=""/>}
           sharingControl={<button type="button" aria-label={'내 공유 설정 · ' + sharingLabel} aria-haspopup="dialog"
             onClick={() => setSharing(true)}>
@@ -143,7 +149,7 @@ export default function StudyPage({ accountId, checkSession }: { accountId: stri
         <section className="study-list study-surface" aria-label="공부 친구 목록">
           <div className="study-line study-list-head">
             <h2>친구 <b>{people.length}명</b></h2>
-            <span className="study-state active">집중 중 {people.filter(f => f.status === 'FOCUS').length}명</span>
+            <span className="study-state active">집중 중 {focused.length}명</span>
             <button type="button" className="study-control" aria-label="새로고침" onClick={query.reload} disabled={query.checking}>
               {clock.format(new Date(board.checkedAt))} 기준 <StudyIcon name="refresh" size={15}/>
             </button>

@@ -1,7 +1,7 @@
 """Boundary checks for the recovery comparison, without databases or external services."""
 import unittest
 
-from acceptance import RPO_US, RTO_US, cohort, objective
+from acceptance import RPO_US, RTO_US, check_completed, cohort, objective
 
 
 def score(low, high, write, read):
@@ -10,6 +10,18 @@ def score(low, high, write, read):
 
 
 class RecoveryObjectiveTest(unittest.TestCase):
+    def test_calls_require_every_drill_once(self):
+        lease = 'com.oneul.shareroom.meeting.live.application.MeetingMediaLeaseBoundaryTest'
+        completed = [(lease, name) for name in (
+            'beforeTwentySeconds()', 'exactlyTwentySeconds()', 'afterTwentySeconds()',
+            'threePublishersKeepIndependentScreenSlotsAcrossExpiryAndHandoff()')]
+        completed.append(('com.oneul.shareroom.auth.OidcSessionIntegrationTest',
+                          'runsTeamAcceptanceInChromeWithMockOidcAndPostgres()'))
+        check_completed('calls', completed[::-1])
+        for bad in [completed[:3] + completed[4:], completed[:-1] + completed[:1], completed + completed[:1]]:
+            with self.assertRaises(SystemExit):
+                check_completed('calls', bad)
+
     def test_cohort_must_match_once(self):
         header = ('COHORT seed=20261221 mode=restore-daily days=90 fingerprint=04d05f529c6d550ab5b291e839a48319 '
                   'smallRollback=eccce32e62d07a5a0840e0c74fd7a853')

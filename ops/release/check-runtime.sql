@@ -25,7 +25,11 @@ WITH required(since, relation_name, permissions) AS (
     (47,'team_cheer_reactions','SELECT INSERT DELETE'),
     (50,'study_timers','SELECT INSERT UPDATE DELETE'),
     (50,'study_intervals','SELECT INSERT UPDATE DELETE'),
-    (50,'study_shares','SELECT INSERT UPDATE DELETE')
+    (50,'study_shares','SELECT INSERT UPDATE DELETE'),
+    (51,'community_posts','SELECT INSERT UPDATE DELETE'),
+    (51,'community_applications','SELECT INSERT UPDATE DELETE'),
+    (51,'community_flags','SELECT INSERT UPDATE DELETE'),
+    (51,'community_blocks','SELECT INSERT UPDATE DELETE')
 ), triggers(since, relation_name, trigger_name, function_name) AS (
     VALUES
     (46,'push_subscriptions','active_push_owner','enforce_active_data_owner'),
@@ -40,7 +44,9 @@ WITH required(since, relation_name, permissions) AS (
     (50,'friendships','friendship_study_revoke','revoke_study_shares'),
     (50,'accounts','account_study_records','clear_study_records'),
     -- Account erasure also depends on deleting friendships to cascade both grant directions.
-    (50,'accounts','account_private_chats','clear_private_chats')
+    (50,'accounts','account_private_chats','clear_private_chats'),
+    (51,'accounts','erase_account_community','erase_community'),
+    (51,'memberships','end_leader_recruitment','close_leader_recruitment')
 ), checks AS (
     SELECT since, relation_name || '.' || permission AS name,
            coalesce(has_table_privilege(c.oid,permission),false)
@@ -57,6 +63,17 @@ WITH required(since, relation_name, permissions) AS (
           AND has_function_privilege(f.oid,'EXECUTE')
     ) FROM triggers
     UNION ALL
+    SELECT 51, rel || '.task_id', EXISTS (
+        SELECT FROM pg_attribute
+        WHERE attrelid=to_regclass(rel) AND attname='task_id' AND NOT attisdropped
+          AND atttypid='uuid'::regtype AND NOT attnotnull
+    ) FROM unnest(ARRAY['study_intervals','study_timers']) rel
+    UNION ALL
+    SELECT 51, 'presenter_index', EXISTS (
+        SELECT FROM pg_index WHERE indexrelid=to_regclass('meeting_media_presenter_idx')
+          AND indrelid=to_regclass('meeting_media_peers') AND indisvalid AND indisunique
+    ) AND to_regclass('meeting_media_screen_idx') IS NULL
+    UNION ALL
     SELECT 48,'friendship_view', coalesce(
         pg_get_viewdef(to_regclass('current_interactions')) LIKE '%FRIEND_REQUEST%'
         AND pg_get_viewdef(to_regclass('current_interactions')) LIKE '%FRIEND_ACCEPTED%',false)
@@ -72,6 +89,7 @@ SELECT current_schema() AS schema_name,
        bool_and(ok IS TRUE) FILTER (WHERE since<=46) AS base_46,
        bool_and(ok IS TRUE) FILTER (WHERE since<=47) AS reactions_47,
        bool_and(ok IS TRUE) FILTER (WHERE since<=48) AS notifications_48,
-       bool_and(ok IS TRUE) AS study_50,
+       bool_and(ok IS TRUE) FILTER (WHERE since<=50) AS study_50,
+       bool_and(ok IS TRUE) AS books_51,
        coalesce(string_agg(name,', ' ORDER BY name) FILTER (WHERE ok IS NOT TRUE),'') AS missing
 FROM checks;

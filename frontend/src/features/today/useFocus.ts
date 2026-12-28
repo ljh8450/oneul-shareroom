@@ -12,7 +12,7 @@ export function validMinutes(value: number) {
   return Number.isInteger(value) && value >= 1 && value <= maxMinutes;
 }
 
-type Action = { action: 'START'; minutes: number } | { action: 'PAUSE' | 'RESUME' | 'STOP'; sessionId: string };
+type Action = { action: 'START'; minutes: number; taskId?: string } | { action: 'PAUSE' | 'RESUME' | 'STOP'; sessionId: string };
 type Retry = { command: Action; intent: Awaited<ReturnType<typeof pendingWrite>> };
 type Clock = { id: string | null; minutes: number; end: number | null; pausedAt: number };
 type Options = {
@@ -142,6 +142,21 @@ export function useFocus({ accountId, checkSession, study, onStudyChange }: Opti
   }, [busy, reread]);
   const inStudy = !!study;
   useEffect(() => {
+    if (inStudy || !snapshot) return;
+    const midnight = Date.parse(snapshot.date + 'T00:00:00+09:00') + 86400000;
+    const timeout = window.setTimeout(() => {
+      if (!document.hidden) void reconcile();
+    }, Math.max(1000, midnight - Date.parse(snapshot.now) + 250));
+    function show() {
+      if (!document.hidden && section.current?.getClientRects().length) void reconcile();
+    }
+    document.addEventListener('visibilitychange', show);
+    return () => {
+      window.clearTimeout(timeout);
+      document.removeEventListener('visibilitychange', show);
+    };
+  }, [inStudy, snapshot]);
+  useEffect(() => {
     if (inStudy) return;
     const target = section.current;
     if (!target || !window.IntersectionObserver || readNumber(previous) > Date.now()) {
@@ -238,7 +253,9 @@ export function useFocus({ accountId, checkSession, study, onStudyChange }: Opti
         if (error.status === 401) checkSession?.();
         else {
           conflict = error.status === 409 || error.status === 404;
-          setNotice(conflict ? '타이머가 변경됐어요. 최신 상태를 확인해 주세요.' : teamErrorMessage(error));
+          setNotice(command.action === 'START' && command.taskId && error.status === 404
+            ? '오늘 목록에서 사라진 할 일이에요. 연결을 바꾸거나 해제해 주세요.'
+            : conflict ? '타이머가 변경됐어요. 최신 상태를 확인해 주세요.' : teamErrorMessage(error));
         }
       } else {
         setPending({ command, intent });
@@ -252,8 +269,8 @@ export function useFocus({ accountId, checkSession, study, onStudyChange }: Opti
     }
   }
 
-  function start() {
-    if (ready && !clock && !pending) void submit({ action: 'START', minutes });
+  function start(taskId?: string) {
+    if (ready && !clock && !pending) void submit({ action: 'START', minutes, ...(taskId ? { taskId } : {}) });
   }
   function transition(action: 'PAUSE' | 'RESUME' | 'STOP') {
     if (!clock || pending) return;
@@ -266,6 +283,6 @@ export function useFocus({ accountId, checkSession, study, onStudyChange }: Opti
     ? Math.max(0, running.remainingSeconds - seconds) : 0;
   const focusSeconds = snapshot && Number.isSafeInteger(snapshot.focusSeconds)
     ? snapshot.focusSeconds + elapsed : null;
-  return { section, minutes, clock, seconds, focusSeconds, finished, busy, ready, pending, notice, readFailed, configure,
+  return { section, minutes, clock, seconds, snapshot, elapsed, focusSeconds, finished, busy, ready, pending, notice, readFailed, configure,
     start, transition, retry: () => pending ? submit(pending.command, pending.intent) : refresh() };
 }

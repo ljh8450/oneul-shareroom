@@ -1,4 +1,5 @@
 import { MobileIcon } from '../../MobileIcon';
+import { CommunityEntry } from '../community/CommunityEntry';
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createTeam, listTeams } from './teamApi';
@@ -74,6 +75,7 @@ export function TeamList({ accountId, active, checkSession }: {
           </form>
         </section>
       )}
+      {active && <CommunityEntry from="teams" {...{accountId, checkSession}} refresh={reload}/>}
       <section className="team-card" aria-labelledby="joined-teams">
         <h2 id="joined-teams">참여 중인 팀</h2>
         {result.kind === 'loading' && <p role="status">팀 목록을 불러오고 있어요.</p>}

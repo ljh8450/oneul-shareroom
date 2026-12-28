@@ -33,3 +33,83 @@
   .study-focus .focus-controls button { font-size: .88rem; padding-inline: .65rem; }
   .planner-focus[data-active=true] .focus-controls > button { font-size: .84rem; padding-inline: .3rem; }
 }
+.focus-step { display:grid; align-items:center; grid-template-columns:44px minmax(0,1fr) 44px; gap:.5rem; }
+.focus-step input { text-align:center; min-width:0; font-variant-numeric:tabular-nums; }
+.team-main .focus-step .team-secondary { padding:0; font-size:1.3rem; }
+.team-main .book-focus .focus-presets [aria-pressed=true] { color:white; background:var(--team-primary); }
+.team-main .planner-top .planner-focus.book-focus {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:.25rem; min-width:0; padding:.85rem 1rem .75rem;
+  background:linear-gradient(140deg,#dff4e9,#eff8f3); color:#104739; font-variant-numeric:tabular-nums;
+}
+.book-summary, .book-timer { min-width:0; }
+.book-heading { display:grid; gap:.2rem; width:fit-content; }
+.book-focus .book-heading h2, .book-focus .book-timer h2 { font-size:.84rem; margin:0; color:inherit; }
+.book-heading strong { font-size:1.65rem; letter-spacing:-.05em; line-height:1.3; }
+.book-stack { display:grid; justify-items:center; margin:.65rem auto .1rem; position:relative; width:min(100%,20rem); }
+.book-stack img { position:absolute; bottom:calc(100% - 9px); right:4%; width:31%; max-height:3.25rem; z-index:1; }
+.focus-spine, .book-empty {
+  display:flex; align-items:center; justify-content:space-between; gap:.45rem; min-width:0; height:2.1rem;
+  padding:0 1.15rem; color:white; background:linear-gradient(#ffffff18,transparent 42%,#00000012),#137967;
+  border-radius:5px; font-size:.83rem; position:relative; box-shadow:inset 0 -2px #0002,inset 0 2px #fff2;
+}
+.focus-spine::before,.focus-spine::after { content:''; position:absolute; inset:0 auto 0 .52rem; width:2px; border-inline:1px solid #fff8; }
+.focus-spine::after { left:auto; right:.52rem; }
+.focus-spine:nth-of-type(3n+2) { color:#59350a; background:linear-gradient(#fbd486,#f1bd62); transform:translateX(4px); }
+.focus-spine:nth-of-type(3n) { background:linear-gradient(#7972b0,#625a94); }
+.focus-spine[aria-current=true] b::before {
+  content:''; width:.58rem; height:1rem; margin-right:.5rem; display:inline-block; vertical-align:middle;
+  background:#ffd788; clip-path:polygon(0 0,100% 0,100% 100%,50% 68%,0 100%);
+}
+.book-summary .book-more { display:block; margin-inline:auto; color:var(--team-primary); min-height:44px; font-size:.83rem; }
+.focus-spine b, .book-choice>span:first-child, .book-linked { text-overflow:ellipsis; white-space:nowrap; overflow:hidden; }
+.focus-spine b::before { content:'✦'; font-size:.9em; margin-right:.32rem; }
+.focus-spine small { flex:none; font-size:.76rem; font-weight:650; }
+.book-empty { color:#416859; background:#d1ebdf; width:96%; font-size:.78rem; }
+.book-goal,.book-choice,.book-list button {
+  cursor:pointer; min-height:44px; width:100%; background:none; color:inherit; border:0;
+  text-align:left; font:inherit; font-size:.8rem; font-weight:600; padding:0;
+}
+.book-goal { display:grid; align-content:center; gap:.4rem; grid-template-columns:1fr auto; }
+.book-goal span+span { font-weight:500; }
+.book-goal i { display:block; height:6px; background:#c7e3d6; grid-column:1/-1; border-radius:8px; }
+.book-goal i i { background:#08775e; }
+.book-timer { display:grid; align-items:center; grid-template-columns:auto minmax(0,1fr); gap:.5rem .35rem; }
+.book-timer > div { display:grid; justify-items:start; }
+.book-focus .book-timer .focus-dial { display:none; }
+.book-focus .book-timer time { font-size:1.42rem; font-weight:700; line-height:1.3; }
+.book-timer small { grid-column:1/-1; color:#45695c; font-size:.75rem; text-align:center; }
+.book-timer .focus-controls { justify-self:end; gap:.25rem; }
+.book-focus .book-timer .focus-controls button { font-size:.86rem; padding-inline:.55rem; color:#075948; }
+.team-main .book-focus .book-timer .focus-controls button.team-secondary { background:var(--team-primary); color:white; }
+.book-choice,.book-linked {
+  grid-column:1/-1; padding:.6rem .8rem; border-radius:.75rem; background:#ffffffb8; color:#155644;
+}
+.book-choice { display:flex; align-items:center; justify-content:space-between; gap:.5rem; font-size:.86rem; }
+.book-choice span:last-child { font-size:1.25rem; line-height:1; }
+.book-linked { font-size:.84rem; font-weight:650; text-align:center; display:block; }
+.study-focus :is(.book-choice,.book-linked) { margin-top:.75rem; }
+.book-list { display:grid; gap:.4rem; max-height:44dvh; overflow:auto; padding:.25rem; color:#39594e; }
+.book-list button { display:flex; align-items:center; justify-content:space-between; gap:.5rem; padding:.65rem; border-radius:.7rem; font-size:.92rem; background:#f4f8f6; }
+.book-list button span { overflow-wrap:anywhere; }
+.book-list button small { flex:none; }
+.book-list button[aria-pressed=true] { background:#e0f4ea; box-shadow:inset 0 0 0 1px #278269; color:#065641; }
+.book-list button[aria-pressed=true] span::before { content:'✓ '; }
+@media (hover:hover) {
+  .book-choice:hover, .book-list button:hover { background:#fff; box-shadow:inset 0 0 0 1px #79b3a0; }
+  .book-goal:hover span+span { text-decoration:underline; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .book-goal i i, .focus-spine { transition:width .3s; }
+}
+@media (min-width:641px) and (max-width:1099px) {
+  .team-main .planner-top .planner-focus.book-focus { grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.5rem; }
+}
+@media (max-width:640px) {
+  .team-main .planner-top:not([data-view="일정"],[data-view="할 일"],[data-view="내 준비"],[data-view="루틴"]) .planner-focus.book-focus[data-active=false],
+  .team-main:has(.planner-calendar) .planner-top .planner-focus.book-focus { display:none; }
+}
+@media (max-width:370px) {
+  .team-main .planner-top .planner-focus.book-focus { padding:.7rem; }
+  .book-focus .book-timer .focus-controls button { font-size:.79rem; padding-inline:.4rem; }
+  .book-heading strong { font-size:1.38rem; }
+}

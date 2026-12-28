@@ -1,5 +1,10 @@
 // Each chain pins one source schema. Never forward PG errors or row text.
-import { sequences, studyTables, tables as legacyTables } from "./layout.mjs";
+import {
+  bookTables,
+  sequences,
+  studyTables,
+  tables as legacyTables,
+} from "./layout.mjs";
 import { filePatch, fileTables } from "./file-bodies.mjs";
 import {
   maxEncrypted,
@@ -35,13 +40,15 @@ function pinSchema(cfg, pins, schema) {
   insist(
     (schema === 49 && (cfg.schema === undefined || cfg.schema === 48)) ||
       (schema === 50 && cfg.schema === 49) ||
+      (schema === 51 && cfg.schema === 50) ||
       (cfg.schema === schema && cfg.shape === shape && cfg.history === history),
     "schema",
   );
   return { ...cfg, schema, shape, history };
 }
-export function schemaConfig(cfg, pins49, pins50) {
-  return pinSchema(pinSchema(cfg, pins49, 49), pins50, 50);
+export function schemaConfig(cfg, pins49, pins50, pins51) {
+  const study = pinSchema(pinSchema(cfg, pins49, 49), pins50, 50);
+  return pinSchema(study, pins51, 51);
 }
 function macKey(s) {
   insist(valid(s), "secret");
@@ -150,7 +157,7 @@ const scan = (tables) =>
  AND current_setting('server_version_num')::int/10000=17
  AND (SELECT bool_and(success) AND count(*) FILTER(WHERE version=$2::int::text)=1
       AND max(version::int)=$2::int FROM shareroom_pilot.flyway_schema_history)
- AND (SELECT count(*)=CASE WHEN $2::int IN (49,50) THEN 2 ELSE 0 END FROM pg_attribute
+ AND (SELECT count(*)=CASE WHEN $2::int IN (49,50,51) THEN 2 ELSE 0 END FROM pg_attribute
       WHERE attrelid='shareroom_pilot.file_assets'::regclass AND NOT attisdropped
         AND attname IN ('preparation_id','goal_id') AND atttypid='uuid'::regtype)
  AND (SELECT count(*)=13 FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace AND relkind='S' AND relpersistence='p')`;
@@ -515,9 +522,9 @@ async function collect(
   const files = segments && packRows && keys.fileBodies === true;
   return src.begin("isolation level repeatable read read only", async (tx) => {
     await Promise.all(settings.map((q) => tx.unsafe(q)));
-    // Even a no-change tick must honor the operator's V50 pins. The compact
+    // Even a no-change tick must honor the operator's V50+ pins. The compact
     // response omits the full metadata when the signed root is unchanged.
-    const [s] = schemaVersion === 50
+    const [s] = schemaVersion >= 50
       ? await tx.unsafe(
         scan(tables) + " AND shape=$3 AND data->>'flyway_schema_history'=$4",
         [state.root, schemaVersion, keys.shape, keys.history],
@@ -942,11 +949,15 @@ export async function capture(
   const state = await reserve(dest, stamp);
   try {
     insist(
-      keys.schema === undefined || [48, 49, 50].includes(keys.schema),
+      keys.schema === undefined || [48, 49, 50, 51].includes(keys.schema),
       "schema",
     );
-    const tables = keys.schema === 50 ? studyTables : legacyTables;
-    if (keys.schema === 50) {
+    const tables = keys.schema === 51
+      ? bookTables
+      : keys.schema === 50
+      ? studyTables
+      : legacyTables;
+    if (keys.schema >= 50) {
       insist(valid(keys.shape) && valid(keys.history), "schema");
     }
     // Replace ai_jobs with 64 buckets and include the authenticated header.

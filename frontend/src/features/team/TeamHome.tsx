@@ -1,4 +1,5 @@
 import { InstantCall } from '../meeting/live/InstantCall';
+import { CommunityEntry } from '../community/CommunityEntry';
 import { QRCodeCanvas } from 'qrcode.react';
 import { TeamBoard } from './TeamBoard';
 import { FriendPicker } from './FriendInvites';
@@ -371,6 +372,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         {team.role === 'LEADER' && (
           <section className="team-card" {...views.panel('초대')} aria-labelledby="team-invites">
             <h2 id="team-invites">팀 초대</h2>
+            <CommunityEntry from="leader" {...{accountId, checkSession, teamId}} />
             {invitedFriendName && <p className="team-message">{invitedFriendName} 님이 초대를 수락하면 팀에 참여해요.</p>}
             <FriendPicker key={teamId + activeInvitationId + members.length} {...{ accountId, checkSession, teamId }}
               pending={invitedFriendshipId} disabled={checking || action.busy}

@@ -77,7 +77,7 @@ class ShareroomApplicationTest {
                 ORDER BY installed_rank
                 """, String.class);
 
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51");
         assertThat(jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()
                 """, String.class)).contains("accounts", "spring_session", "spring_session_attributes",
@@ -90,6 +90,40 @@ class ShareroomApplicationTest {
                 "meeting_document_drafts", "meeting_document_versions", "meeting_document_sources",
                 "presentation_states", "meeting_events", "meeting_feedback", "meeting_chat_messages", "chat_attachments",
                 "meeting_notice_message_sources", "meeting_followup_agenda", "feedback_transfers", "feedback_transfer_sources", "incident_delivery_alerts", "ai_call_attempts");
+    }
+
+    @Test
+    void upgradesFromV50LeavingExistingStudyTimeAndPausesUnassigned() {
+        Flyway.configure().dataSource(dataSource).schemas("study_v50").target("50").load().migrate();
+        UUID owner = UUID.randomUUID(), peer = UUID.randomUUID(), timer = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO study_v50.accounts(id, oidc_issuer, oidc_subject, display_name)
+                VALUES (?,'fixture','one','기존'),(?,'fixture','two','친구')
+                """, owner, peer);
+        jdbc.update("""
+                INSERT INTO study_v50.friendships(id,sender,recipient,created_at,accepted_at)
+                VALUES(gen_random_uuid(),?,?,now(),now())
+                """, owner,peer);
+        jdbc.update("""
+                INSERT INTO study_v50.study_shares(friendship_id,account_id,mode,granted_at)
+                SELECT id,sender,'TIME',now() FROM study_v50.friendships
+                """);
+        jdbc.update("INSERT INTO study_v50.study_timers VALUES(?,?,25,900000,NULL)", owner,timer);
+        jdbc.update("""
+                INSERT INTO study_v50.study_intervals VALUES(gen_random_uuid(),?,?,now()-interval '10 minutes',now())
+                """,owner,timer);
+        var upgrade = Flyway.configure().dataSource(dataSource).schemas("study_v50").target("51").load();
+        assertThat(upgrade.migrate().migrationsExecuted).isOne();
+        upgrade.validate();
+        assertThat(upgrade.migrate().migrationsExecuted).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM study_v50.study_timers t
+                JOIN study_v50.study_intervals i ON i.timer_id=t.id AND i.account_id=t.account_id
+                JOIN study_v50.study_shares s ON s.account_id=t.account_id
+                WHERE t.account_id=? AND t.id=? AND t.task_id IS NULL AND i.task_id IS NULL
+                  AND t.remaining_ms=900000 AND t.deadline IS NULL AND s.mode='TIME'
+                  AND i.ends_at-i.started_at=interval '10 minutes'
+                """,Integer.class,owner,timer)).isOne();
     }
 
     @Test
@@ -124,7 +158,7 @@ class ShareroomApplicationTest {
         var production = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").target("33").load();
         assertThat(production.migrate().migrationsExecuted).isOne();
         var liveUpgrade = Flyway.configure().dataSource(dataSource).schemas("upgrade_v16").load();
-        assertThat(liveUpgrade.migrate().migrationsExecuted).isEqualTo(17);
+        assertThat(liveUpgrade.migrate().migrationsExecuted).isEqualTo(18);
         assertThat(jdbc.queryForObject("SELECT guide_pending FROM upgrade_v16.accounts WHERE id = ?",
                 Boolean.class, account)).isFalse();
         assertThat(liveUpgrade.migrate().migrationsExecuted).isZero();
@@ -136,7 +170,7 @@ class ShareroomApplicationTest {
                 SELECT version FROM upgrade_v16.flyway_schema_history
                 WHERE success AND version IS NOT NULL AND installed_rank > (SELECT installed_rank FROM upgrade_v16.flyway_schema_history WHERE version = '16')
                 ORDER BY installed_rank
-                """, String.class)).containsExactly("17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50");
+                """, String.class)).containsExactly("17", "18", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51");
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM information_schema.tables WHERE table_schema = 'upgrade_v16'
                   AND table_name = 'native_screen_grants'
