@@ -183,13 +183,14 @@ def _day(key, name, day, blob, length, size):
     require(_positive(length) and length <= 131072 and length < len(blob)
             and 0 < size <= 32 * 1024 * 1024, 'day-size')
     entries = json.loads(unpack(key, f'{name}:dir:{day}', blob[:length], 192 * 1024))
-    require(isinstance(entries, list) and 0 < len(entries) <= 1440, 'minutes')
+    blocks = 14 * 96 if name.startswith('v4_study_intervals_') else 1440
+    require(isinstance(entries, list) and 0 < len(entries) <= blocks, 'minutes')
     result = bytearray()
     offset, last = length, -1
     for item in entries:
         require(isinstance(item, list) and len(item) == 4, 'minute-entry')
         minute, digest, plain, encrypted = item
-        require(type(minute) is int and last < minute < 1440 and _digest(digest)
+        require(type(minute) is int and last < minute < blocks and _digest(digest)
                 and _positive(plain) and plain <= size - len(result)
                 and _positive(encrypted) and 28 <= encrypted <= len(blob) - offset, 'minute-size')
         piece = unpack(key, f'{name}:minute:{day}:{minute}:{digest}',
@@ -204,7 +205,8 @@ def _day(key, name, day, blob, length, size):
 
 def _assemble_segments(key, meta, parts, extras):
     directory = meta['segments']
-    require(isinstance(directory, dict) and directory and set(directory) <= SERIES
+    allowed = SERIES | {'study_intervals'} if meta.get('schema') == 51 else SERIES
+    require(isinstance(directory, dict) and directory and set(directory) <= allowed
             and not set(directory).intersection(meta.get('rows', {})), 'series')
     remaining = set(extras)
     tables = {}

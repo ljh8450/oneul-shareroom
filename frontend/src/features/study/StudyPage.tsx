@@ -132,7 +132,7 @@ export default function StudyPage({ accountId, checkSession }: { accountId: stri
     {notice && <p className="team-message" role="status">{notice}</p>}
     <div className="study-layout" data-detail={showProfile}>
       <div className="study-main" hidden={showProfile}>
-        <FocusTimer accountId={accountId} study={board} checkSession={checkSession}
+        <FocusTimer key={accountId} accountId={accountId} study={board} checkSession={checkSession}
           onStudyChange={me => {
             if (me.date !== board.date) { query.reload(); return; }
             if (board.friends.some(f => f.overlapWeek)) refresh(v => v + 1);

@@ -12,6 +12,7 @@ import {
   maxSlots,
   segmentPatch,
   series,
+  studyTable,
 } from "./segments.mjs";
 const te = new TextEncoder(), td = new TextDecoder("utf-8", { fatal: true });
 const bytes = (s) => te.encode(s);
@@ -297,6 +298,11 @@ function meter(state, cap, overhead) {
     );
   }
   return {
+    // Account for promotion separately. Other tables still share the usual
+    // copy ceiling even when the study conversion reserved extra bytes.
+    finishPromotion() {
+      cap = Math.min(cap, used + 262144);
+    },
     reserve(n) {
       check(n);
     },
@@ -587,9 +593,15 @@ async function collect(
     meta.parts = old?.parts || {};
     const changed = tables.filter((t) => !old || old.data[t] !== meta.data[t]);
     const ai = changed.includes("ai_jobs");
+    const splitStudy = segments && schemaVersion === 51;
+    // A legacy snapshot can already contain 4096 packed rows. Reserve the
+    // larger existing 1 MiB allowance only to convert that table, never as
+    // an ongoing increase to the regular 256 KiB transfer ceiling.
+    const promotingStudy = !ai && splitStudy && changed.includes(studyTable) &&
+      !old?.segments?.[studyTable] && old?.sizes[studyTable] >= 131072;
     const cap = !state.counter
       ? 6291456
-      : ai
+      : ai || promotingStudy
       ? 1048576
       : changed.length
       ? 262144
@@ -605,7 +617,9 @@ async function collect(
     }
     // A stable UUID bucket survives deletes, input edits and row reordering.
     // The full table digest is still validated independently during replay.
-    const streams = changed.filter((t) => segments && series.has(t));
+    const streams = changed.filter((t) =>
+      segments && (series.has(t) || (splitStudy && t === studyTable))
+    );
     const chunksToCopy = changed.filter((t) =>
       t !== "ai_jobs" && !streams.includes(t)
     ).map((t) => ({
@@ -665,6 +679,12 @@ async function collect(
       framePlan,
       rebuild,
     };
+    // Convert study history first, limiting the rest of the transaction to
+    // a normal delta. The final debit still uses the original reservation.
+    if (promotingStudy) {
+      streams.splice(streams.indexOf(studyTable), 1);
+      streams.unshift(studyTable);
+    }
     for (const table of streams) {
       meta.segments ??= {};
       await segmentPatch({
@@ -678,6 +698,7 @@ async function collect(
         patches,
         helpers,
       }, table);
+      if (promotingStudy && table === studyTable) costs.finishPromotion();
     }
     // The two file tables share one allowance across V5, V3 and ordinary
     // COPY. Never borrow from a simultaneous AI job's larger reservation.
@@ -828,8 +849,9 @@ async function collect(
     }
     insist(
       sum(meta.sizes) <= (meta.segments ? maxPlain : limit) &&
-        Object.keys(meta.sizes).length >= 180 &&
-        Object.keys(meta.sizes).length <= 180 + (meta.segments ? maxSlots : 0),
+        Object.keys(meta.sizes).length >= tables.length + 63 &&
+        Object.keys(meta.sizes).length <=
+          tables.length + 63 + (meta.segments ? maxSlots : 0),
       "size",
     );
     async function finish(writer) {

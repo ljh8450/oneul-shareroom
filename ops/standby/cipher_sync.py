@@ -14,6 +14,11 @@ STUDY_TABLES = sorted(x.decode() for x in archive.expected_records(False, schema
 BOOK_TABLES = sorted(x.decode() for x in archive.expected_records(False, schema=51)[b'TABLE DATA'])
 SEQUENCES = sorted(x.decode() for x in EXPECTED[b'SEQUENCE SET'])
 HEAD = '_head'
+STUDY = 'study_intervals'
+STUDY_DAY = "(r.started_at AT TIME ZONE 'UTC')::date - date '1970-01-01'"
+STUDY_INDEX = 'study_intervals/days'
+MAX_DAYS = 2048
+MAX_DIRECTORY = 384 * 1024
 MAX_TOTAL = 32 * 1024 * 1024
 MAX_PART = 16 * 1024 * 1024
 MAX_CLEAR = 64 * 1024 * 1024
@@ -195,7 +200,10 @@ def head(db, key, pinned, *, schema=None):
     v = json.loads(unseal(key, HEAD, blob))
     version = v.get('schema', 48)
     require(table_names(version) == names and (schema is None or version == schema), 'schema-clock')
-    require(v['v'] == 1 and sorted(v['parts']) == names
+    require(((v['v'] == 1 and 'study' not in v) or
+             (v['v'] == 2 and version == 51 and type(v.get('study')) is int
+              and 28 <= v['study'] <= MAX_DIRECTORY))
+            and sorted(v['parts']) == names
             and sorted(v['data']) == names and sorted(v['seq']) == SEQUENCES
             and sorted(v['sizes']) == names and sum(v['sizes'].values()) <= MAX_CLEAR, 'inventory')
     require(observed == expected_stamp(dict(v['parts'], _head=[pinned, len(blob)])), 'inventory')
@@ -235,8 +243,125 @@ def copy_floor(src, names):
     return src.execute(query, binary=True).fetchone()[0]
 
 
-def capture(src, dest, key, pinned, limit, *, max_seconds=95, schema=48):
-    """Compare a single snapshot and publish one transaction. Pin only after COMMIT."""
+def _study_index(key, meta, prefix):
+    """The encrypted prefix is read only on change. Keep idle receipts constant in size."""
+    index = json.loads(unseal(key, STUDY_INDEX, prefix))
+    require(type(index) is list and 0 < len(index) <= MAX_DAYS, 'study-index')
+    start, clear, slots = len(prefix), 0, {}
+    for day, fingerprint, raw, size, checksum in index:
+        require(type(day) is int and day not in slots and type(raw) is int and raw > 0
+                and type(size) is int and 28 <= size <= MAX_PART, 'study-index')
+        slots[day] = (fingerprint, raw, size, checksum, start)
+        start += size
+        clear += raw
+    require(start == meta['parts'][STUDY][1] and clear == meta['sizes'][STUDY], 'study-index')
+    return slots
+
+
+def _study_plan(src, dest, key, previous):
+    """Plan new and edited days, including edits to old days and whole-day removals."""
+    old = {}
+    if previous and 'study' in previous:
+        prefix, = dest.execute(f'SELECT substring(payload FROM 1 FOR %s) FROM {STORE} WHERE name=%s',
+                               (previous['study'], STUDY), binary=True).fetchone()
+        old = _study_index(key, previous, prefix)
+    # V51 has three UUIDs, two UTC timestamps, one optional UUID, five tabs and a newline.
+    # No field here needs COPY escaping. A NULL task_id occupies two bytes.
+    groups = src.execute(f"""
+        SELECT {STUDY_DAY} AS day, sha256(string_agg(h,''::bytea ORDER BY h)), count(*),
+               sum(114 + octet_length(started_at::text) + octet_length(ends_at::text)
+                   + CASE WHEN task_id IS NULL THEN 2 ELSE 36 END)
+        FROM (SELECT r.*, sha256(record_send(r)) AS h FROM {NS}{STUDY} r) r
+        GROUP BY day ORDER BY day LIMIT {MAX_DAYS+1}""", binary=True).fetchall()
+    require(0 < len(groups) <= MAX_DAYS, 'study-days')
+    updates, kept = {}, {}
+    for day, h, count, size in groups:
+        require(type(day) is int and 0 < size <= MAX_CLEAR, 'study-size')
+        if day in old and old[day][:2] == (h.hex(), size):
+            kept[day] = old[day]
+        else:
+            updates[day] = (h.hex(), count, size)
+    # 96 bytes per binary results row (day, digest, count and sum), 8 per
+    # CopyData frame, plus the exact size of the encrypted directory read.
+    framing = 96 * len(groups) + 8 * sum(count for _, count, _ in updates.values())
+    return kept, updates, framing + (previous or {}).get('study', 0)
+
+
+def _study_pack(src, key, kept, updates):
+    """Use one ordered COPY even for a large first conversion or an account erasure."""
+    blocks = {}
+    if updates:
+        with src.cursor().copy(f"""COPY (SELECT r.* FROM {NS}{STUDY} r
+                WHERE {STUDY_DAY}=ANY(%s::int[]) ORDER BY {STUDY_DAY},r.id) TO STDOUT""",
+                               (list(updates),)) as stream:
+            rows = iter(stream)
+            for day, (h, count, n) in updates.items():
+                data = b''.join(next(rows) for _ in range(count))
+                require(len(data) == n, 'study-size')
+                blocks[day] = seal(key, f'{STUDY}/{day}', data)
+            require(next(rows, None) is None, 'study-size')
+    index = []
+    for day in sorted(kept.keys() | updates.keys()):
+        if day in kept:
+            index.append([day, *kept[day][:4]])
+        else:
+            h, _, n = updates[day]
+            index.append([day, h, n, len(blocks[day]), digest(blocks[day])])
+    prefix = seal(key, STUDY_INDEX, json.dumps(index, separators=(',', ':')).encode())
+    require(len(prefix) <= MAX_DIRECTORY, 'study-index')
+    # Negative offsets address new bytes, positive offsets the prior ciphertext.
+    # Consecutive retained days normally form a single server-side slice.
+    fresh = bytearray(prefix)
+    slices = [[-1, len(prefix)]]
+    for day, _, _, size, _ in index:
+        offset = kept[day][4]+1 if day in kept else -len(fresh)-1
+        if day not in kept:
+            fresh.extend(blocks[day])
+        start, length = slices[-1]
+        if offset == start + (length if start > 0 else -length):
+            slices[-1][1] += size
+        else:
+            slices.append([offset, size])
+    require(sum(n for _, n in slices) <= MAX_PART, 'part-limit')
+    return len(prefix), bytes(fresh), slices
+
+
+def _study_splice(dest, prior, fresh, slices):
+    """Reassemble in B, without downloading old rows or creating extra store records."""
+    result = dest.execute(f"""
+        WITH delta AS (SELECT %s::bytea AS data),
+        merged AS (SELECT string_agg(substring(
+                    CASE WHEN pos>0 THEN payload ELSE data END FROM abs(pos) FOR n),
+                    ''::bytea ORDER BY ordinal) AS next_payload
+            FROM {STORE}, delta, unnest(%s::int[],%s::int[]) WITH ORDINALITY AS s(pos,n,ordinal)
+            WHERE name=%s AND sha256(payload)=%s)
+        UPDATE {STORE} SET payload=next_payload FROM merged
+        WHERE name=%s AND next_payload IS NOT NULL
+        RETURNING sha256(payload),octet_length(payload)""",
+        (fresh, [p for p, _ in slices], [n for _, n in slices],
+         STUDY, bytes.fromhex(prior), STUDY), binary=True).fetchone()
+    require(result and result[1] == sum(n for _, n in slices), 'write-check')
+    return [result[0].hex(), result[1]]
+
+
+def _study_read(key, meta, payload):
+    slots = _study_index(key, meta, payload[:meta['study']])
+    data = bytearray()
+    for day, (_, n, size, checksum, start) in slots.items():
+        part = payload[start:start+size]
+        require(digest(part) == checksum, 'study-checksum')
+        raw = unseal(key, f'{STUDY}/{day}', part)
+        require(len(raw) == n, 'study-size')
+        data.extend(raw)
+    return bytes(data)
+
+
+def capture(src, dest, key, pinned, limit, *, max_seconds=95, schema=48, reserve_copy=None):
+    """Compare a snapshot and publish one transaction. Pin only after COMMIT.
+
+    copyBytes is raw COPY data. A capacity-v1 relay reserves and settles
+    clearBytes, which also covers excess study metadata on long histories.
+    """
     begin = time.monotonic()
     require(src is not dest and 0 < limit <= MAX_CLEAR and 0 < max_seconds <= 110, 'configuration')
     with transaction(dest):
@@ -246,7 +371,10 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95, schema=48):
         parts = previous['parts'].copy() if previous else {}
         sizes = previous['sizes'].copy() if previous else {}
         total = 0
+        overhead = 0
         changed = {}
+        study = previous.get('study') if previous else None
+        merge = None
         with transaction(src, read=True):
             stamp, permitted = src.execute("""SELECT extract(epoch FROM transaction_timestamp())::float8,
                 current_user='sr_archive' AND session_user=current_user AND
@@ -261,11 +389,34 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95, schema=48):
                         and state['flyway_schema_history'] == previous['data']['flyway_schema_history'],
                         'schema-clock')
             pending = [name for name in table_names(schema) if not previous or previous['data'][name] != state[name]]
+            kept, updates = {}, {}
+            if STUDY in pending and schema == 51:
+                study = None
+                if state[STUDY] != digest(b''):
+                    kept, updates, framing = _study_plan(src, dest, key, previous)
+                    if reserve_copy is not None:
+                        # Keep 40 KiB of the relay's 64 KiB base for fixed query
+                        # responses. Charge metadata beyond the remaining 24 KiB.
+                        overhead = max(0, framing - 24 * 1024)
+                    pending.remove(STUDY)
+                    total = sum(n for _, _, n in updates.values())
+                    sizes[STUDY] = total + sum(slot[1] for slot in kept.values())
             minimum = copy_floor(src, pending)
-            require(minimum <= limit, 'transfer-limit')
+            if reserve_copy is not None:
+                limit = reserve_copy(minimum + total + overhead)
+                require(type(limit) is int and 0 < limit <= MAX_CLEAR, 'configuration')
+                limit -= overhead
+            require(minimum + total <= limit, 'transfer-limit')
             require(minimum + sum(n for name, n in sizes.items() if name not in pending)
                     <= MAX_CLEAR, 'aggregate-limit')
             require(time.monotonic()-begin < max_seconds, 'deadline')
+            if updates or kept:
+                study, fresh, slices = _study_pack(src, key, kept, updates)
+                if kept:
+                    merge = (parts[STUDY][0], fresh, slices)
+                else:
+                    changed[STUDY] = fresh
+                require(time.monotonic()-begin < max_seconds, 'deadline')
             for name in pending:
                 data = bytearray()
                 with src.cursor().copy(f'COPY {NS}{name} TO STDOUT') as copy:
@@ -279,8 +430,12 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95, schema=48):
             seq = sequences(src)
         for name, payload in changed.items():
             parts[name] = [digest(payload), len(payload)]
+        if merge:
+            parts[STUDY] = _study_splice(dest, *merge)
         require(sum(sizes.values()) <= MAX_CLEAR, 'aggregate-limit')
         manifest = dict(v=1, at=stamp, shape=shape, data=state, seq=seq, parts=parts, sizes=sizes)
+        if study:
+            manifest.update(v=2, study=study)
         if schema != 48:
             manifest['schema'] = schema
         blob = seal(key, HEAD, json.dumps(manifest, separators=(',', ':')).encode())
@@ -292,7 +447,8 @@ def capture(src, dest, key, pinned, limit, *, max_seconds=95, schema=48):
         expected = dict(parts, _head=[digest(blob), len(blob)])
         require(inventory_stamp(dest) == expected_stamp(expected), 'write-check')
         require(time.monotonic()-begin < max_seconds and abs(time.time()-stamp) < 120, 'deadline')
-    return dict(head=digest(blob), snapshot=stamp, changed=len(changed), clearBytes=total,
+    return dict(head=digest(blob), snapshot=stamp, changed=len(changed)+int(bool(merge)),
+                copyBytes=total, clearBytes=total + overhead,
                 storedBytes=sum(n for _, n in expected.values()),
                 gapSeconds=None if not previous else round(stamp-previous['at'], 3),
                 seconds=round(time.monotonic()-begin, 3))
@@ -308,7 +464,8 @@ def retrieve(db, key, pinned, *, schema=None):
         for name, payload in db.execute(f'SELECT name,payload FROM {STORE} WHERE name<>%s',
                                         (HEAD,), binary=True):
             require(digest(payload) == meta['parts'][name][0], 'receipt')
-            tables[name] = unseal(key, name, payload)
+            tables[name] = (_study_read(key, meta, payload)
+                            if name == STUDY and meta['v'] == 2 else unseal(key, name, payload))
             require(len(tables[name]) == meta['sizes'][name], 'size')
         require(sorted(tables) == table_names(meta.get('schema', 48))
                 and sum(map(len, tables.values())) <= MAX_CLEAR, 'size')

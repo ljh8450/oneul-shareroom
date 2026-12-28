@@ -1,5 +1,6 @@
 // From the checkout after a frontend build:
 // node scripts/study-together-smoke.mjs <playwright-core/index.mjs> <output> [--webkit] [--width 390]
+// Pass --goals in a second output directory for local planning and AI estimation.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
@@ -52,7 +53,7 @@ async function fixture(page) {
     await page.clock.setFixedTime(new Date(state.at));
   };
   const me = () => ({
-    now:new Date(state.at).toISOString(), date, session:state.session,
+    now:new Date(state.at).toISOString(), date:state.day ?? date, session:state.session,
     week:[...seconds([60,115,30,0,95,0]),4800+state.added+state.elapsed],
     taskSeconds:{[id(201)]:35*60+state.added+state.elapsed,[id(202)]:25*60},
     focusSeconds: 380*60+state.added+state.elapsed,
@@ -109,7 +110,14 @@ async function fixture(page) {
         const pending={id:id(77),displayName:'수락 전',status:'RECEIVED',note:null};
         return send({account,viewer:account.id,items:[...state.people,pending]});
       }
-      if(path==='/api/today')return send({date,meetings:[],events:[],tasks:['알고리즘 오답 정리','팀 발표 자료 준비'].map((title,i)=>({id:id(201+i),title,plannedDate:date,capturedDate:null,dueAt:null,completedAt:null,memo:null,version:0,source:null})),unplannedTasks:[],progress:{total:2,done:0}});
+      if(path==='/api/today'){
+        if(state.noToday)return send({},503);
+        const tasks=(state.titles ?? ['알고리즘 오답 정리','팀 발표 자료 준비']).map((title,i)=>({
+          id:id(201+i),title,plannedDate:date,capturedDate:null,dueAt:null,
+          completedAt:i===state.done?date+'T05:20:00Z':null,memo:null,version:0,source:null
+        }));
+        return send({date,meetings:[],events:[],tasks,unplannedTasks:[],progress:{total:tasks.length,done:tasks.filter(t=>t.completedAt).length}});
+      }
       if(path==='/api/today/panels')return send({},404);
       if(path.endsWith('/routine'))return send({date,templateId:null,entries:[],templates:[]});
       if(path.endsWith('/candidates'))return send({reflection:null,candidates:[]});
@@ -238,6 +246,147 @@ async function exercise(browser,width) {
     assert.deepEqual(state.receipts,[]);
   };
   try{
+    if(process.argv.includes('--goals')){
+      const key='shareroom:focus-goal:'+account.id;
+      const read=()=>page.evaluate(key=>localStorage.getItem(key),key);
+      const input=name=>dialog.getByRole('textbox',{name,exact:true});
+      const commit=byName('목표 적용',dialog);
+      await page.addInitScript(({account,other})=>{
+        localStorage.setItem('shareroom:goal-hours:'+account,'5');
+        localStorage.setItem('shareroom:focus-goal:'+other,JSON.stringify({daily:11}));
+      },{account:account.id,other:id(8)});
+      const requests=[];
+      page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/ai/') || r.method()==='POST')requests.push(r.method()+' '+new URL(r.url()).pathname)});
+      await page.goto(base+'/today');
+      const open=()=>act(today.locator('.book-goal'));
+      await byName(/목표 5시간/,today).waitFor();
+      await open();
+      for(const [hr,min,ok] of [['24','1',false],['24','0',true],['0','0',false],['0','1',true],['1','60',false],['0','1.',false],['1','100',false],['100','0',false],['2','40',true]]){
+        await input('목표 시간').fill(hr);
+        await input('목표 분').fill(min);
+        assert.equal(await commit.isEnabled(),ok);
+      }
+      await target('목표 시간',input('목표 시간'));
+      await target('할 일별 배분',byName('할 일별 배분',dialog));
+      await target('목표 적용',commit);
+      await capture('daily');
+      await press('취소',dialog);
+      assert.equal(await read(),null);
+      await open();
+      await input('목표 시간').fill('2');
+      await input('목표 분').fill('40');
+      await act(commit);
+      await byName(/목표까지 1시간 20분/,today).waitFor();
+      assert.equal(JSON.parse(await read()).daily,160);
+      await page.reload();
+      await byName(/목표 2시간 40분/,today).waitFor();
+      result.checks.push('legacy 5h retained, 1…1440 min, cancel, apply, refresh, account isolation');
+      await open();
+      await press('할 일별 배분',dialog);
+      const ai=byName('AI로 빈칸 채우기',dialog);
+      await target('AI 배분',ai);
+      await capture('allocate');
+      assert.ok(await commit.isDisabled());
+      const first=input('알고리즘 오답 정리 예상 분'),second=input('팀 발표 자료 준비 예상 분');
+      await target('시간 직접 입력',first);
+      const before=requests.length;
+      await act(ai);
+      assert.ok(Number(await first.inputValue())>=35);
+      assert.ok(Number(await second.inputValue())>=25);
+      assert.ok(await commit.isEnabled());
+      await capture('suggest');
+      await first.fill('41');
+      await second.fill('');
+      await act(ai);
+      assert.equal(await first.inputValue(),'41','keep manual edit');
+      assert.equal(requests.length,before,'no remote AI or writes');
+      await second.fill('10000');
+      assert.ok(await commit.isDisabled());
+      await second.fill('1440');
+      assert.ok(await commit.isDisabled());
+      await second.fill('70');
+      await press('알고리즘 오답 정리 목표에 포함',dialog);
+      await dialog.locator('.goal-total strong').getByText('1시간 10분').waitFor();
+      await press('알고리즘 오답 정리 목표에 포함',dialog);
+      assert.equal(await first.inputValue(),'41');
+      await dialog.locator('.goal-total strong').getByText('1시간 51분').waitFor();
+      await capture('adjust');
+      await act(commit);
+      await byName(/목표까지 31분/,today).waitFor();
+      assert.deepEqual(JSON.parse(await read()),{daily:160,plan:{date,minutes:{[id(201)]:41,[id(202)]:70}}});
+      await capture('applied');
+      result.checks.push('on device suggestions, edit, re-estimate blanks, exclusion, reject >24h, store only ids, date and minutes');
+      await page.goto(base+'/friends/study');
+      await press(/오늘 목표 1시간 51분/,focus);
+      await first.waitFor();
+      assert.equal(await second.inputValue(),'70');
+      await first.fill('99');
+      await press('취소',dialog);
+      await press('오늘 할 일 연결',focus);
+      await dialog.getByText('예상 41분').waitFor();
+      await press('취소',dialog);
+      await capture('study-plan');
+      result.checks.push('same allocation and task picker in Study, unsaved edits discarded');
+      await press(/오늘 목표 1시간 51분/,focus);
+      await first.fill('80');
+      await page.evaluate(key=>{
+        localStorage.setItem(key,JSON.stringify({daily:30}));
+        window.dispatchEvent(new StorageEvent('storage',{key}));
+      },key);
+      await press('다시 불러오기',dialog);
+      assert.equal(await input('목표 분').inputValue(),'30');
+      await press('취소',dialog);
+      await byName(/오늘 목표 30분/,focus).waitFor();
+      result.checks.push('cross-tab conflict rejected and newest settings loaded');
+      state.titles=['A'.repeat(95),'확률 복습','면접 연습 45분',...Array.from({length:16},(_,n)=>'과제 '+n)];
+      state.done=1;
+      await page.goto(base+'/today');
+      await open();
+      await press('할 일별 배분',dialog);
+      await act(ai);
+      assert.equal(await input('확률 복습 예상 분').count(),0,'completed task excluded');
+      assert.equal(await input('면접 연습 45분 예상 분').inputValue(),'45');
+      await capture('long-plan');
+      await input('과제 15 예상 분').fill('20');
+      await act(commit);
+      await dialog.waitFor({state:'hidden'});
+      state.day='2026-12-29';
+      await page.goto(base+'/friends/study');
+      await byName(/오늘 목표 30분/,focus).waitFor();
+      result.checks.push('long task list, completed excluded, Seoul day restores personal daily goal');
+      state.day=date;
+      state.noToday=true;
+      await page.reload();
+      await act(focus.locator('.study-goal'));
+      await dialog.getByText('오늘의 할 일을 불러오지 못했어요.').waitFor();
+      assert.ok(await commit.isDisabled());
+      state.noToday=false;
+      await press('다시 시도',dialog);
+      await input('과제 15 예상 분').waitFor();
+      await press('취소',dialog);
+      result.checks.push('failed task read cannot reset a goal, retry recovers input');
+      state.titles=[];
+      await act(focus.locator('.study-goal'));
+      await dialog.getByText(/오늘 목록에 할 일을 추가하면/).waitFor();
+      assert.ok(await commit.isDisabled());
+      await press('직접 설정',dialog);
+      const persisted=await read();
+      await page.evaluate(key=>{
+        const original=Storage.prototype.setItem;
+        Storage.prototype.setItem=function(name,value) {
+          if (name===key)throw new DOMException('No space','QuotaExceededError');
+          return original.call(this,name,value);
+        };
+      },key);
+      await input('목표 분').fill('45');
+      await act(commit);
+      await byName(/오늘 목표 45분/,focus).waitFor();
+      await focus.getByText(/이 화면에서만 유지돼요/).waitFor();
+      assert.equal(await read(),persisted);
+      result.checks.push('empty list, manual input preserved in memory on storage error');
+      assert.deepEqual(state.errors,[]);
+      return {...result,status:'pass'};
+    }
     await page.goto(base+'/friends');
     await badge.getByText('3',{exact:true}).waitFor();
     await target('같이 공부',byName('같이 공부'));
@@ -444,7 +593,7 @@ async function exercise(browser,width) {
     await press(/알고리즘 오답 정리/,dialog);
     await press(/목표까지/,today);
     await press('2시간',dialog);
-    await press('닫기',dialog);
+    await press('목표 적용',dialog);
     await byName(/목표까지 40분/,today).waitFor();
     await press('집중 시작',today);
     await byName('일시정지',today).waitFor();
