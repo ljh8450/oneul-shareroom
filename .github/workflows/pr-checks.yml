@@ -45,6 +45,10 @@ jobs:
             exit 1
           fi
       - run: python3 -B -m unittest discover -s ops/quota -v
+      - name: Check cloud alerts offline with synthetic counters
+        run: |
+          node --test ops/quota/cloud/*.test.cjs
+          node ops/quota/cloud/replay.cjs
 
   backend:
     name: Spring unit and PostgreSQL integration tests
