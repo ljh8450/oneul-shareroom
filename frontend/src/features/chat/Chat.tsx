@@ -118,16 +118,16 @@ export async function readForViewer<T>(path: string, viewer: string, signal: Abo
   return data;
 }
 
-export function Room({ space, title, audience, accountId, path, close, checkSession, onRead, onDraftChange }: {
+export function Room({ space, title, audience, accountId, path, close, checkSession, onRead, onDraftChange, paused }: {
   space: '팀 채팅' | '친구 채팅'; title: string; audience: string; accountId: string;
   path: string; close: () => void; checkSession: () => void; onRead?: ThreadProps['onRead'];
-  onDraftChange?: ThreadProps['onDraftChange'];
+  onDraftChange?: ThreadProps['onDraftChange']; paused?: boolean;
 }) {
   const poll = useMemo(() => roomHistory<Message>((query, signal) =>
     withTimeout(signal, 20_000, child => readForViewer<CatalogPage<Message>>(path + query, accountId, child))),
     [path, accountId]);
   return <ChatThread key={accountId + path} read={poll.read}
-    {...{ space, title, audience, close, checkSession, poll, path, accountId, onRead, onDraftChange }} />;
+    {...{ space, title, audience, close, checkSession, poll, path, accountId, onRead, onDraftChange, paused }} />;
 }
 
 // Opening a room or fetching history alone does not mean a message was seen.

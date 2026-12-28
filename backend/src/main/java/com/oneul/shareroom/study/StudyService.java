@@ -4,12 +4,14 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.api.WriteRequests;
+import com.oneul.shareroom.today.infrastructure.PlannerRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,7 +22,7 @@ import static com.oneul.shareroom.api.ApiFailure.Reason.*;
 class StudyService {
     enum Action { START, PAUSE, RESUME, STOP }
     record Command(Action action, Integer minutes, UUID sessionId) {}
-    private record Timer(UUID id, int minutes, int remainingMs, Instant deadline) {
+    private record Timer(UUID id, int minutes, int remainingMs, Instant deadline, UUID taskId) {
         boolean paused() { return deadline == null; }
     }
 
@@ -28,12 +30,14 @@ class StudyService {
     private final JdbcTemplate db;
     private final WriteRequests requests;
     private final StudyRead reads;
+    private final PlannerRepository planner;
 
-    StudyService(Clock clock, JdbcTemplate db, WriteRequests requests, StudyRead reads) {
+    StudyService(Clock clock, JdbcTemplate db, WriteRequests requests, StudyRead reads, PlannerRepository planner) {
         this.clock = clock;
         this.db = db;
         this.requests = requests;
         this.reads = reads;
+        this.planner = planner;
     }
 
     private Instant now() { return clock.instant().truncatedTo(ChronoUnit.MILLIS); }
@@ -49,21 +53,29 @@ class StudyService {
     }
 
     @Transactional
-    public StudyRead.Me timer(UUID actor, UUID key, Command command) {
+    public StudyRead.Me timer(UUID actor, UUID key, Command command, UUID taskId) {
         lockOwner(actor);
-        if (requests.claimSingle(actor, "changeStudyTimer", key, command.toString(), actor).isPresent()) {
+        // Preserve fingerprints for retries of existing, unlinked commands across the upgrade.
+        String request = taskId == null ? command.toString() : command + ":task:" + taskId;
+        if (requests.claimSingle(actor, "changeStudyTimer", key, request, actor).isPresent()) {
             return me(actor); // A lost response may arrive after another device changed the timer.
         }
         Instant at = now();
+        if (taskId != null && !planner.lockDayTask(actor, taskId, at.atZone(ZoneId.of("Asia/Seoul")).toLocalDate())) {
+            throw new ApiFailure(NOT_FOUND);
+        }
         var timer = db.query("""
-                SELECT id, minutes, remaining_ms, deadline FROM study_timers
-                WHERE account_id = ? AND (deadline IS NULL OR deadline > ?)
+                SELECT t.id, t.minutes, t.remaining_ms, t.deadline, task.id FROM study_timers t
+                LEFT JOIN personal_tasks task ON task.id = t.task_id AND task.owner_id = t.account_id
+                    AND task.deleted_at IS NULL
+                WHERE t.account_id = ? AND (t.deadline IS NULL OR t.deadline > ?)
                 """, (r, i) -> new Timer(r.getObject(1, UUID.class), r.getInt(2), r.getInt(3),
-                    r.getTimestamp(4) == null ? null : r.getTimestamp(4).toInstant()), actor, Timestamp.from(at))
+                    r.getTimestamp(4) == null ? null : r.getTimestamp(4).toInstant(), r.getObject(5, UUID.class)),
+                actor, Timestamp.from(at))
                 .stream().findFirst().orElse(null);
         if (command.action() == Action.START) {
             if (timer != null) throw new ApiFailure(VERSION_CONFLICT);
-            run(actor, new Timer(UUID.randomUUID(), command.minutes(), command.minutes() * 60_000, null), at);
+            run(actor, new Timer(UUID.randomUUID(), command.minutes(), command.minutes() * 60_000, null, taskId), at);
         } else {
             if (timer == null || !timer.id().equals(command.sessionId())) throw new ApiFailure(VERSION_CONFLICT);
             switch (command.action()) {
@@ -96,13 +108,13 @@ class StudyService {
     private void run(UUID actor, Timer timer, Instant at) {
         Timestamp end = Timestamp.from(at.plusMillis(timer.remainingMs()));
         db.update("""
-                INSERT INTO study_timers (account_id, id, minutes, remaining_ms, deadline) VALUES (?, ?, ?, ?, ?)
+                INSERT INTO study_timers (account_id, id, minutes, remaining_ms, deadline, task_id) VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (account_id) DO UPDATE SET id = excluded.id, minutes = excluded.minutes,
-                    remaining_ms = excluded.remaining_ms, deadline = excluded.deadline
-                """, actor, timer.id(), timer.minutes(), timer.remainingMs(), end);
+                    remaining_ms = excluded.remaining_ms, deadline = excluded.deadline, task_id = excluded.task_id
+                """, actor, timer.id(), timer.minutes(), timer.remainingMs(), end, timer.taskId());
         db.update("""
-                INSERT INTO study_intervals (id, account_id, timer_id, started_at, ends_at) VALUES (?, ?, ?, ?, ?)
-                """, UUID.randomUUID(), actor, timer.id(), Timestamp.from(at), end);
+                INSERT INTO study_intervals (id, account_id, timer_id, started_at, ends_at, task_id) VALUES (?, ?, ?, ?, ?, ?)
+                """, UUID.randomUUID(), actor, timer.id(), Timestamp.from(at), end, timer.taskId());
     }
 
     @Transactional

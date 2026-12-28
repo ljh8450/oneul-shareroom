@@ -74,3 +74,42 @@ test('a freeze after a successful admission leaves once, even if pagehide follow
   assert.equal(ended[0].lost, false);
   assert.match(ended[0].message, /연결이 끊겨/);
 });
+
+test('an idle room slows down, foregrounding wakes a single sync and leaving cancels it', async t => {
+  const { call, requests } = callWith(t, Response.json({
+    selfId: 'self', peers: [{ id: 'self' }], signals: [], ice: {},
+  }));
+  let now = 0;
+  const timers = new Set();
+  const delays = [];
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(window, 'setTimeout', (callback, delay) => {
+    const timer = { callback, delay };
+    delays.push(delay);
+    timers.add(timer);
+    return timer;
+  });
+  t.mock.method(window, 'clearTimeout', timer => timers.delete(timer));
+  async function next(expected) {
+    assert.equal(timers.size, 1);
+    const [timer] = timers;
+    assert.equal(timer.delay, expected);
+    timers.delete(timer);
+    now += expected;
+    await timer.callback();
+  }
+  try {
+    await call.join();
+    for (const delay of [900, 900, 900, 5000, 5000]) await next(delay);
+    assert.ok(delays.includes(6500));
+    assert.ok(5000 + 2 * 6500 + 250 < 20000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await next(0);
+    await next(900);
+    assert.equal(requests.filter(url => url.includes('/sync?')).length, 7);
+  } finally {
+    call.close();
+  }
+  assert.equal(timers.size, 0);
+});

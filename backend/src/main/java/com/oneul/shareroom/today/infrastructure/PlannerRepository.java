@@ -161,6 +161,12 @@ public class PlannerRepository {
         return openRead(ownerId, date).read(jdbc);
     }
 
+    /** Match the actual Today list, including captured preparations and effective due dates. */
+    public boolean lockDayTask(UUID ownerId, UUID taskId, LocalDate date) {
+        return datedQuery(DAY_TASKS + " AND t.id = :taskId FOR SHARE OF t", ownerId, date, true)
+                .param("taskId", taskId).query(rows -> { return rows.next(); });
+    }
+
     public PreparedRead<List<PersonalTask>> openRead(UUID ownerId, LocalDate date) {
         Timestamp start = Timestamp.from(date.atStartOfDay(SEOUL).toInstant());
         Timestamp end = Timestamp.from(date.plusDays(1).atStartOfDay(SEOUL).toInstant());

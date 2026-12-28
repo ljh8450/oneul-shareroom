@@ -5,7 +5,8 @@ export type StudyMe = {
   week: number[];
   // Lifetime seconds for this account only, independent of the seven visible dates.
   focusSeconds: number;
-  session: { id: string; minutes: number; remainingSeconds: number; paused: boolean } | null;
+  taskSeconds: Record<string, number>;
+  session: { id: string; minutes: number; remainingSeconds: number; paused: boolean; taskId: string | null } | null;
 };
 
 export type ShareMode = 'PRIVATE' | 'STATUS' | 'TIME' | 'BOTH';
@@ -19,5 +20,6 @@ export type StudyFriend = {
   elapsedSeconds: number | null;
   // A missing grant or day is never treated as a zero-minute record.
   week: (number | null)[] | null;
+  overlapWeek: (number | null)[] | null;
 };
 export type StudyBoard = StudyMe & { friends: StudyFriend[]; sharing: StudySharing };

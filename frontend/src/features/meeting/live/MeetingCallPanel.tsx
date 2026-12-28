@@ -5,28 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { TeamMember } from '../../team/teamApi';
 import { canShareScreen, emptyCall, MeetingCall } from './meetingCall';
 import type { Source } from './meetingMediaSession';
-
-function Playback({ stream, label, sound = false, primary = false }: {
-  stream: MediaStream; label: string; sound?: boolean; primary?: boolean;
-}) {
-  const element = useRef<HTMLMediaElement | null>(null);
-  const [blocked, setBlocked] = useState(false);
-  useEffect(() => {
-    const player = element.current;
-    if (!player) return;
-    let active = true;
-    player.srcObject = stream;
-    void player.play().then(() => { if (active) setBlocked(false); }).catch(() => { if (active) setBlocked(true); });
-    return () => { active = false; player.srcObject = null; };
-  }, [stream]);
-  const attach = (node: HTMLMediaElement | null) => { element.current = node; };
-  return <div className={primary ? 'call-screen' : 'call-tile'}>
-    {sound ? <audio data-meeting-audio ref={attach} autoPlay aria-label={label} />
-      : <><video ref={attach} muted playsInline autoPlay aria-label={label} /><span>{label}</span></>}
-    {blocked && <button className="team-secondary" type="button"
-      onClick={() => void element.current?.play().then(() => setBlocked(false)).catch(() => setBlocked(true))}>{label} 재생</button>}
-  </div>;
-}
+import { CallGallery, Playback } from './CallGallery';
 
 export function MeetingCallPanel(props: {
   accountId: string; verified: boolean; checkSession: () => void;
@@ -67,10 +46,12 @@ export function MeetingCallPanel(props: {
   const names = props.instant ? props.peerName : (id: string) => props.members.find(m => m.membershipId === id)?.displayName ?? '팀 멤버';
   const androidScreen = useSyncExternalStore(observeAndroidScreen, hasAndroidScreen);
   const captureAvailable = canShareScreen();
-  const presenter = view.peers.find(peer => peer.screen);
-  const sharing = view.peers.find(peer => peer.screen && peer.streams.screen);
+  const presenters = view.peers.filter(peer => peer.screen);
+  const screenLimit = presenters.some(p => p.membershipId === view.selfMembershipId)
+    ? '다른 기기에서 내 화면을 공유 중이에요. 그 기기에서 먼저 중지해 주세요.'
+    : presenters.length >= 3 ? '3명이 화면을 공유 중이에요. 한 명이 중지하면 새로 공유할 수 있어요.' : '';
   const button = (source: Source, off: string, on: string) => <button type="button" className="team-secondary"
-    disabled={view.busy.includes(source) || (source === 'screen' && !view.local.screen && !!presenter)}
+    disabled={view.busy.includes(source) || (source === 'screen' && !view.local.screen && !!screenLimit)}
     aria-pressed={!!view.local[source]} onClick={() => void session.current?.toggle(source)}>{view.local[source] ? on : off}</button>;
 
   const panel = useRef<HTMLElement>(null);
@@ -102,29 +83,23 @@ export function MeetingCallPanel(props: {
         <button type="button" className="team-secondary call-leave" onClick={() => session.current?.close('통화에서 나왔어요.')}>통화 나가기</button>
       </div>
       {view.chooseApp && <p className="team-meta">시스템 선택기에서 ‘앱 하나 공유’를 선택하세요. 다른 앱에서는 화면 공유 알림에서 공유를 중지할 수 있어요.</p>}
-      <p className="team-meta">참가자 {view.peers.length + 1}명 · {view.local.microphone ? '내 음성 전송 중' : '내 음소거 · 상대 음성은 들려요'} · 내 카메라 {view.local.camera ? '켜짐' : '꺼짐'}</p>
-      <small>통화 나가기를 누르면 나만 퇴장하고 다른 참여자는 계속 통화할 수 있어요.</small>
-      {presenter && <p className="team-meta">{names(presenter.membershipId)}님이 화면을 공유하고 있어요.
-        {sharing && <> <a className="team-text-link" href="#meeting-shared-screen">공유 화면 보기</a></>}
-      </p>}
-      {!props.instant && verified && <p className="team-meta">
-        {!captureAvailable && !presenter && '이 브라우저에서는 상대가 공유한 화면만 볼 수 있어요. '}
-        팀에 올린 발표 자료는 <a className="team-text-link" href="#meeting-presentation">회차 자료 발표로 이동</a>에서 확인하세요.
-      </p>}
-      {view.local.screen && <Playback primary stream={view.local.screen} label="내 공유 화면" />}
-      {sharing && <div id="meeting-shared-screen" tabIndex={-1}>
-        <Playback key={sharing.id} primary stream={sharing.streams.screen!} label={names(sharing.membershipId) + ' 공유 화면'} />
-      </div>}
+      <p className="team-meta call-summary">참가자 {view.peers.length + 1}명 · {view.local.microphone ? '내 음성 전송 중' : '내 음소거 · 상대 음성은 들려요'} · 내 카메라 {view.local.camera ? '켜짐' : '꺼짐'}</p>
+      {screenLimit && captureAvailable && !view.local.screen && <p className="team-meta">{screenLimit}</p>}
+      {view.message && <p role="status" className="team-message">{view.message}</p>}
+      <CallGallery view={view} names={names} stopSharing={() => void session.current?.toggle('screen')} />
       <div className="call-participants">
-        {view.local.camera && <Playback stream={view.local.camera} label="내 카메라 미리보기" />}
         {view.peers.map(peer => <div key={peer.id}>
           <p>{names(peer.membershipId)} · {peer.connection === 'connected' ? (peer.microphone ? '마이크 켜짐' : '마이크 꺼짐')
             : peer.connection === 'closed' ? '연결 종료 · 재입장 대기' : '연결 중'}</p>
           {peer.microphone && peer.streams.microphone && <Playback stream={peer.streams.microphone} sound label={names(peer.membershipId) + ' 음성'} />}
-          {peer.camera && peer.streams.camera && <Playback stream={peer.streams.camera} label={names(peer.membershipId) + ' 카메라'} />}
         </div>)}
       </div>
+      <small>통화 나가기를 누르면 나만 퇴장하고 다른 참여자는 계속 통화할 수 있어요.</small>
+      {!props.instant && verified && <p className="team-meta">
+        {!captureAvailable && !presenters.length && '이 브라우저에서는 상대가 공유한 화면만 볼 수 있어요. '}
+        팀에 올린 발표 자료는 <a className="team-text-link" href="#meeting-presentation">회차 자료 발표로 이동</a>에서 확인하세요.
+      </p>}
     </>}
-    {(notice || view.message) && <p role="status" className="team-message">{notice || view.message}</p>}
+    {notice && <p role="status" className="team-message">{notice}</p>}
   </section>;
 }

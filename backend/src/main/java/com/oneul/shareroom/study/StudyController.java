@@ -39,8 +39,10 @@ class StudyController {
     ResponseEntity<StudyRead.Me> timer(@AuthenticationPrincipal AccountOidcUser user, HttpServletRequest request,
             @RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
         UUID actor = viewer(user, request);
-        requireObjectSize(body, 2);
         var action = enumValue(StudyService.Action.class, stringValue(body.path("action")));
+        boolean linked = action == StudyService.Action.START && body.has("taskId");
+        requireObjectSize(body, linked ? 3 : 2);
+        UUID taskId = linked ? parseUuid(stringValue(body.path("taskId"))) : null;
         StudyService.Command command;
         if (action == StudyService.Action.START) {
             JsonNode minutes = body.path("minutes");
@@ -50,7 +52,7 @@ class StudyController {
         } else {
             command = new StudyService.Command(action, null, parseUuid(stringValue(body.path("sessionId"))));
         }
-        return data(study.timer(actor, parseUuid(key), command));
+        return data(study.timer(actor, parseUuid(key), command, taskId));
     }
 
     @PutMapping("/sharing")

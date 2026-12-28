@@ -306,11 +306,18 @@ export async function exerciseMeetingMedia({ page, signIn, address, output }) {
   await a.evaluate(() => { window.testMedia.denyScreen = false; });
   await click(a, '화면 공유 시작');
   await flowing(b, 'screen');
-  await api(b, media + '/' + ids.get(b) + '/sources/SCREEN', 'PUT', { enabled: true }, 409);
   await panel(b).locator('video[aria-label$="공유 화면"]').waitFor();
-  assert.equal(await panel(b).getByRole('button', { name: '화면 공유 시작' }).isDisabled(), true);
+  assert.equal(await panel(b).getByRole('button', { name: '화면 공유 시작' }).isEnabled(), true);
   await panel(b).getByText(/님이 화면을 공유하고 있어요/).waitFor();
   await panel(b).screenshot({ path: resolve(output, '54-camera-and-screen-mobile.png') });
+  await click(b, '화면 공유 시작');
+  await Promise.all([flowing(a, 'screen'), flowing(b, 'screen')]);
+  for (const tab of [a, b]) {
+    await panel(tab).locator('video[aria-label$="공유 화면"]').nth(1).waitFor();
+    assert.equal(await panel(tab).locator('video').count(), 4);
+  }
+  await click(b, '화면 공유 중지');
+  await panel(a).locator('video[aria-label$="공유 화면"]').nth(1).waitFor({ state: 'detached' });
   await click(a, '카메라 끄기');
   await panel(b).locator('video[aria-label$=" 카메라"]').waitFor({ state: 'detached' });
   await Promise.all([flowing(b, 'screen'), flowing(b, 'microphone')]);

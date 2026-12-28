@@ -235,7 +235,7 @@ async function exercise(browser, origin, oidc) {
   await panel(owner).getByRole('link', { name: '공유 화면 보기' }).waitFor({ timeout: 32_000 });
   await Promise.all(['microphone', 'camera', 'screen'].map(source => flowing(owner, source)));
   await watchCapture(second, 3);
-  assert.ok(await button(owner, '화면 공유 시작').isDisabled());
+  assert.ok(await button(owner, '화면 공유 시작').isEnabled());
 
   step = 'revoke';
   const revokeStart = performance.now();
@@ -267,10 +267,11 @@ async function exercise(browser, origin, oidc) {
   step = 'handoff';
   await enable(owner, '화면 공유 시작', '화면 공유 중지');
   await flowing(second, 'screen');
-  assert.equal(await screen(second, fresh.selfId), 409);
+  await enable(second, '화면 공유 시작', '화면 공유 중지');
+  await flowing(owner, 'screen');
+  assert.equal((await sync(second, fresh.selfId)).peers.filter(p => p.screen).length, 2);
   await click(owner, '화면 공유 중지');
   await panel(second).locator('#meeting-shared-screen').waitFor({ state: 'detached' });
-  await enable(second, '화면 공유 시작', '화면 공유 중지');
   await flowing(owner, 'screen');
   await watchCapture(second, 1);
   step = 'leave';

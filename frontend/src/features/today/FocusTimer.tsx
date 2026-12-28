@@ -1,20 +1,24 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { maxMinutes, useFocus, validMinutes } from './useFocus';
-import { FocusGarden } from './FocusGarden';
+import { BookStack, bookTime, TaskChoices, useBookChoice, type Tasks } from './FocusBooks';
 import './focus.css';
 
 type FocusProps = Parameters<typeof useFocus>[0] & {
+  today?: Tasks;
   artwork?: ReactNode;
+  studying?: string;
   sharingControl?: ReactNode;
   startSignal?: number;
   onMinutesChange?: (minutes: number) => void;
   onActiveChange?: (active: boolean) => void;
 };
 
-function duration(seconds: number) {
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return minutes + '분';
-  return Math.floor(minutes / 60) + '시간' + (minutes % 60 ? ' ' + minutes % 60 + '분' : '');
+function savedGoal(key: string) {
+  try {
+    const value = Number(localStorage.getItem(key));
+    if ([2,3,4,5].includes(value)) return value;
+  } catch { /* Use the default on shared browsers. */ }
+  return 3;
 }
 
 export function FocusTimer(props: FocusProps) {
@@ -22,14 +26,27 @@ export function FocusTimer(props: FocusProps) {
   const timer = useFocus(props);
   const { minutes, seconds, clock, pending, busy, finished } = timer;
   const [draft, setDraft] = useState('');
-  const [dialog, setDialog] = useState<'settings' | 'stop' | null>(null);
+  const [dialog, setDialog] = useState<'settings' | 'stop' | 'goal' | 'tasks' | null>(null);
   const box = useRef<HTMLDialogElement>(null);
   const active = !!clock;
   const running = !!clock?.end;
+  const goalKey = 'shareroom:goal-hours:' + props.accountId;
+  const [goal, setGoal] = useState(() => savedGoal(goalKey));
+  const [localOnly, setLocalOnly] = useState(false);
+  const me = timer.snapshot;
+  const choice = useBookChoice(props.accountId, me, props.today, dialog === 'tasks', active);
+  const start = () => timer.start(choice.id);
+  const link = active
+    ? <span className="book-linked">{choice.id ? (choice.title ?? '연결한 할 일') + (running ? ' · 기록 중' : ' · 일시정지') : '자유 집중'}</span>
+    : <button className="book-choice" type="button" disabled={busy || !!pending || !me} aria-haspopup="dialog"
+        onClick={() => setDialog('tasks')}>
+        <span>{choice.id ? choice.title ?? '연결한 할 일 확인' : '오늘 할 일 연결'}</span>
+        <span aria-hidden="true">›</span>
+      </button>;
   const disabled = busy || !!pending || !timer.ready;
   const selected = clock?.minutes ?? minutes;
   const signal = useRef(startSignal);
-  const startFromProfile = useEffectEvent(timer.start);
+  const startFromProfile = useEffectEvent(start);
   useEffect(() => {
     if (signal.current !== startSignal) {
       signal.current = startSignal;
@@ -56,7 +73,7 @@ export function FocusTimer(props: FocusProps) {
     <button type="button" className={study ? 'team-secondary' : 'team-text-button'} disabled={disabled}
       onClick={() => setDialog('stop')}>{study ? '종료' : '집중 중지'}</button>
   </> : study ? <>
-    <button type="button" className="team-primary" onClick={timer.start} disabled={disabled}>
+    <button type="button" className="team-primary" onClick={start} disabled={disabled}>
       <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24">
         <path d="M6 4.6q0-1.5 1.5-.7l12 7.4q1.2.7 0 1.4l-12 7.4q-1.5.8-1.5-.7z" fill="currentColor"/>
       </svg>{minutes}분 시작
@@ -68,38 +85,39 @@ export function FocusTimer(props: FocusProps) {
     </button>
   </> : <>
     <button type="button" className="team-text-button" onClick={edit} disabled={disabled}>시간 설정</button>
-    <button type="button" className="team-secondary" onClick={timer.start} disabled={disabled}>집중 시작</button>
+    <button type="button" className="team-secondary" onClick={start} disabled={disabled}>집중 시작</button>
   </>;
 
-  return <section ref={timer.section} className={study ? 'study-focus' : 'team-card planner-focus'}
+  return <section ref={timer.section} className={study ? 'study-focus' : 'team-card planner-focus book-focus'}
     aria-label="집중 타이머" aria-busy={busy || (!timer.ready && !timer.readFailed)} data-running={running} data-active={active}>
     {study ? <>
       <div className="study-focus-heading">
-        <h2>{active ? running ? '집중 중' : '잠시 쉬는 중' : '오늘 내 공부'}</h2>
+        <h2>{active ? running ? '집중 중' : '잠시 쉬는 중' : props.studying ?? '오늘 내 공부'}</h2>
         <span className="study-focus-share">{sharingControl}</span>
       </div>
       <div className="study-focus-body">
         <div>
           <div className="study-focus-total">
-            {active ? <>{countdown}<small>남음</small></> : duration(study.week[6])}
+            {active ? <>{countdown}<small>남음</small></> : bookTime(me?.week[6] ?? study.week[6])}
           </div>
           <span className="focus-controls">{controls}</span>
         </div>
         <div className="study-focus-art" aria-hidden="true">{artwork}</div>
       </div>
+      {link}
     </> : <>
-      <div>
-        <svg className="focus-dial" aria-hidden="true" viewBox="0 0 36 36">
-          <circle cx="18" cy="18" r="15" strokeOpacity=".25" />
-          <circle cx="18" cy="18" r="15" pathLength="100" strokeDasharray={Math.min(100, 100 * seconds / (selected * 60)) + ' 100'} />
-          <path d="M18 9v9l5 3" strokeWidth="2" />
-        </svg>
-        <h2>{active && !running ? '잠시 쉬는 중' : selected + '분 집중'}</h2>
-        {countdown}
-      </div>
-      <span className="focus-controls">{controls}</span>
+      {me && <BookStack key={me.date} me={me} elapsed={timer.elapsed} tasks={choice.tasks}
+        selectedId={choice.id} goal={goal} change={() => setDialog('goal')}/>}
+      <footer className="book-timer">
+        {link}
+        <div>
+          <h2>{active && !running ? '잠시 쉬는 중' : selected + '분 집중'}</h2>
+          {countdown}
+        </div>
+        <span className="focus-controls">{controls}</span>
+        {timer.focusSeconds !== null && <small>전체 누적 {bookTime(timer.focusSeconds)} · 나만 보기</small>}
+      </footer>
     </>}
-    {timer.focusSeconds !== null && <FocusGarden seconds={timer.focusSeconds}/>}
     {clock?.id === null && <p role="status">이전 타이머는 이 기기에서만 이어져요. 다음 집중부터 기록해요.</p>}
     {finished && <p role="status">집중 시간이 끝났어요.</p>}
     {timer.notice && <p role="status">{timer.notice}</p>}
@@ -108,7 +126,22 @@ export function FocusTimer(props: FocusProps) {
       <button type="button" className="team-secondary" onClick={timer.retry} disabled={busy}>다시 시도</button>
     </p>}
     {dialog && <dialog ref={box} onClose={() => setDialog(null)} className="team-dialog focus-settings" aria-labelledby="focus-title">
-      {dialog === 'settings' ? <form onSubmit={event => {
+      {dialog === 'tasks' && me ? <TaskChoices me={me} selection={choice} close={() => box.current?.close()}/>
+        : dialog === 'goal' ? <>
+        <h2 id="focus-title">오늘의 집중 목표</h2>
+        <p>매일 서울 시간 자정부터 새로 쌓여요. 목표는 이 기기에 저장돼요.</p>
+        <div className="focus-presets">
+          {[2,3,4,5].map(value => <button key={value} type="button" className="team-secondary"
+            aria-pressed={goal === value} onClick={() => {
+              setGoal(value);
+              try { localStorage.setItem(goalKey, String(value)); } catch { setLocalOnly(true); }
+            }}>{value}시간</button>)}
+        </div>
+        {localOnly && <p role="status">이 화면을 벗어나면 목표가 초기화돼요.</p>}
+        <div className="team-actions">
+          <button type="button" className="team-primary" onClick={() => box.current?.close()}>닫기</button>
+        </div>
+      </> : dialog === 'settings' ? <form onSubmit={event => {
         event.preventDefault();
         const value = Number(draft);
         if (active || !validMinutes(value)) return;
@@ -121,8 +154,17 @@ export function FocusTimer(props: FocusProps) {
             aria-pressed={Number(draft) === value} onClick={() => setDraft(String(value))}>{value}분</button>)}
         </div>
         <label htmlFor="focus-minutes">직접 입력 (1~180분)</label>
+        <div className="focus-step">
+        <button className="team-secondary" type="button" aria-label="1분 줄이기"
+          disabled={!validMinutes(Number(draft)) || Number(draft) <= 1}
+          onClick={() => setDraft(String(Number(draft) - 1))}>−</button>
         <input id="focus-minutes" type="number" inputMode="numeric" min={1} max={maxMinutes} step={1}
-          required onFocus={event => event.target.select()} value={draft} onChange={event => setDraft(event.target.value)} />
+          required onFocus={event => event.target.select()} value={draft} aria-invalid={!validMinutes(Number(draft))} onChange={event => setDraft(event.target.value)} />
+        <button className="team-secondary" type="button" aria-label="1분 늘리기"
+          disabled={!validMinutes(Number(draft)) || Number(draft) >= maxMinutes}
+          onClick={() => setDraft(String(Number(draft) + 1))}>+</button>
+        </div>
+        {!validMinutes(Number(draft)) && <p role="status">1부터 180까지 정수로 입력해 주세요.</p>}
         <div className="team-actions">
           <button type="button" className="team-secondary" onClick={() => box.current?.close()}>취소</button>
           <button className="team-primary" disabled={!validMinutes(Number(draft))}>적용</button>

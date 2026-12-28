@@ -4,10 +4,18 @@ import { MeetingMediaSession } from './meetingMediaSession';
 import type { Description, Participant, RoomState, Source } from './meetingMediaSession';
 
 const sources: Source[] = ['microphone', 'camera', 'screen'];
+const fastPoll = 900;
+const steadyPoll = 5000;
 type Streams = Partial<Record<Source, MediaStream>>;
 export type Remote = Participant & { streams: Streams; connection: RTCPeerConnectionState };
-type Link = { pc: RTCPeerConnection; streams: Streams; slots: RTCRtpTransceiver[]; abort: AbortController; deadline?: number };
-export type CallView = { joined: boolean; chooseApp?: string; peers: Remote[]; local: Streams; busy: Source[]; message: string };
+type Link = {
+  pc: RTCPeerConnection; streams: Streams; slots: RTCRtpTransceiver[]; abort: AbortController;
+  deadline?: number; budget?: number; settingBudget?: boolean;
+};
+export type CallView = {
+  joined: boolean; chooseApp?: string; selfMembershipId?: string;
+  peers: Remote[]; local: Streams; busy: Source[]; message: string;
+};
 
 export const emptyCall = (): CallView => ({ joined: false, peers: [], local: {}, busy: [], message: '' });
 const labels = { microphone: '마이크', camera: '카메라', screen: '화면 공유' };
@@ -20,14 +28,19 @@ export function canShareScreen() {
 function capture(source: Source) {
   if (source === 'screen') {
     if (!canShareScreen()) throw new Error('이 브라우저에서는 내 화면을 공유할 수 없어요.');
-    return navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    return navigator.mediaDevices.getDisplayMedia({
+      video: { width: { ideal: 1280, max: 1600 }, height: { ideal: 720, max: 900 }, frameRate: { max: 12 } },
+      audio: false,
+    });
   }
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('HTTPS 주소와 브라우저의 장치 사용 설정을 확인해 주세요.');
-  return navigator.mediaDevices.getUserMedia(source === 'camera' ? { video: true } : { audio: true });
+  return navigator.mediaDevices.getUserMedia(source === 'camera'
+    ? { video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 15 } } }
+    : { audio: true });
 }
 
 function captureError(source: Source, error: unknown) {
-  if (error instanceof TeamApiError && error.code === 'SCREEN_IN_USE') return '다른 참가자가 화면을 공유하고 있어요. 공유가 끝나면 다시 시도해 주세요.';
+  if (error instanceof TeamApiError && error.code === 'SCREEN_IN_USE') return '화면 공유는 최대 3명, 한 사람당 한 화면까지 가능해요. 다른 공유가 끝나면 다시 시도해 주세요.';
   if (error instanceof DOMException) {
     if (error.name === 'NotAllowedError') return labels[source] + ' 권한을 허용하거나 선택을 다시 시도해 주세요.';
     if (error.name === 'NotFoundError') return labels[source] + ' 장치를 찾을 수 없어요. 장치를 연결한 뒤 다시 켜 주세요.';
@@ -41,6 +54,7 @@ function stop(stream?: MediaStream) { stream?.getTracks().forEach(track => track
 // Each pair negotiates audio, camera and screen once. Adding a source only replaces its sender track.
 export class MeetingCall {
   private id = '';
+  private selfMembershipId?: string;
   private readonly session: MeetingMediaSession;
   private readonly abort = new AbortController();
   private readonly links = new Map<string, Link>();
@@ -50,6 +64,8 @@ export class MeetingCall {
   private members: Participant[] = [];
   private cursor = 0;
   private timer?: number;
+  private nextSync = 0;
+  private fastUntil = 0;
   private android?: AndroidScreen;
   private chooseApp?: string;
   private joined = false;
@@ -64,7 +80,9 @@ export class MeetingCall {
 
   private show() {
     if (this.abort.signal.aborted) return;
-    this.notify({ joined: this.joined, chooseApp: this.chooseApp, local: { ...this.local, microphone: this.micEnabled() ? this.local.microphone : undefined }, busy: [...this.busy], message: this.message || (this.micSyncPending ? '마이크 표시를 다시 동기화하고 있어요.' : ''),
+    this.notify({ joined: this.joined, chooseApp: this.chooseApp, selfMembershipId: this.selfMembershipId,
+      local: { ...this.local, microphone: this.micEnabled() ? this.local.microphone : undefined }, busy: [...this.busy],
+      message: this.message || (this.micSyncPending ? '마이크 표시를 다시 동기화하고 있어요.' : ''),
       peers: this.members.map(peer => {
         const link = this.links.get(peer.id);
         return { ...peer, streams: { ...link?.streams }, connection: link?.pc.connectionState ?? 'new' };
@@ -75,19 +93,42 @@ export class MeetingCall {
     window.addEventListener('offline', this.disconnected);
     window.addEventListener('pagehide', this.disconnected);
     document.addEventListener('freeze', this.disconnected);
+    document.addEventListener('visibilitychange', this.returned);
     try {
       const state = await this.session.join();
       if (this.abort.signal.aborted) return;
       this.id = state.selfId;
       this.joined = true;
+      this.activity();
       this.apply(state);
       this.schedule();
     } catch (error) { this.fail(error); }
   }
 
-  private schedule() {
+  // Wake one existing timer. A sync already in flight will see fastUntil on completion.
+  private activity(delay = fastPoll) {
+    const now = Date.now();
+    this.fastUntil = now + 3 * fastPoll;
+    if (this.timer !== undefined && this.nextSync > now + delay) {
+      window.clearTimeout(this.timer);
+      this.schedule(delay);
+    }
+  }
+
+  private returned = () => {
+    if (!document.hidden) this.activity(0);
+  };
+
+  private schedule(delay?: number) {
     if (this.abort.signal.aborted) return;
+    // Native capture compares its receiver list with a 2s authorization check.
+    // Keep that publisher's roster current. Stable browser peers only need a heartbeat.
+    const fast = this.android || this.micSyncPending || Date.now() < this.fastUntil
+      || [...this.links.values()].some(link => !['connected', 'closed'].includes(link.pc.connectionState));
+    const interval = delay ?? (fast ? fastPoll : steadyPoll);
+    this.nextSync = Date.now() + interval;
     this.timer = window.setTimeout(async () => {
+      this.timer = undefined;
       try {
         const state = await this.session.sync(this.id, this.cursor);
         if (this.abort.signal.aborted) return;
@@ -95,15 +136,21 @@ export class MeetingCall {
         if (this.micSyncPending && !this.micPublishing) void this.syncMicrophone();
         this.schedule();
       } catch (error) { this.fail(error); }
-    }, 900);
+    }, interval);
   }
 
   private apply(state: RoomState) {
-    if (!state.peers.some(p => p.id === this.id)) { this.close('통화 입장 시간이 만료됐어요. 다시 입장해 주세요.'); return; }
     const self = state.peers.find(p => p.id === this.id);
-    this.members = state.peers.filter(p => p.id !== this.id);
+    if (!self) { this.close('통화 입장 시간이 만료됐어요. 다시 입장해 주세요.'); return; }
+    this.selfMembershipId = self.membershipId;
+    const resized = this.members.length !== state.peers.length - 1;
+    const peers = state.peers.filter(p => p.id !== this.id);
+    if (resized || state.signals.length || peers.some((p, i) => p.id !== this.members[i].id
+      || sources.some(source => p[source] !== this.members[i][source]))) this.activity();
+    this.members = peers;
     for (const id of this.links.keys()) if (!this.members.some(p => p.id === id)) this.drop(id);
-    if (self?.screen) this.android?.renew(this.members.map(peer => peer.id));
+    if (self.screen) this.android?.renew(this.members.map(peer => peer.id));
+    if (resized) for (const link of this.links.values()) void this.limitVideo(link);
     for (const peer of this.members) {
       if (this.links.has(peer.id)) continue;
       const pc = new RTCPeerConnection({ ...state.ice, bundlePolicy: 'max-bundle' });
@@ -112,7 +159,12 @@ export class MeetingCall {
       pc.ontrack = event => {
         const index = pc.getTransceivers().indexOf(event.transceiver);
         const source = sources[index];
-        if (source) link.streams[source] = new MediaStream([event.track]);
+        if (source) {
+          link.streams[source] = new MediaStream([event.track]);
+          // New RTP may arrive before the next roster read. Never use it to infer publication.
+          event.track.addEventListener('unmute', () => this.activity(), { signal: link.abort.signal });
+          event.track.addEventListener('mute', () => this.activity(), { signal: link.abort.signal });
+        }
         this.show();
       };
       // A peer closing its tab can disconnect ICE just before its departure appears in the room.
@@ -130,6 +182,7 @@ export class MeetingCall {
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'connected') window.clearTimeout(link.deadline);
         if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') deadline(2500);
+        this.activity();
         this.show();
       };
       if (this.id < peer.id) {
@@ -153,13 +206,38 @@ export class MeetingCall {
       if (link.slots.length !== sources.length) throw new Error('Unexpected media tracks');
       for (const slot of link.slots) slot.direction = 'sendrecv';
       await this.describe(signal.sender, link, 'answer');
-    }
+    } else void this.limitVideo(link);
+  }
+
+  // With a mesh, each additional viewer needs another copy. Bound both video
+  // senders after negotiation and on roster changes, independently of tile selection.
+  private async limitVideo(link: Link) {
+    const budget = Math.max(2, Math.min(this.members.length, 6));
+    if (link.abort.signal.aborted || link.settingBudget || link.budget === budget
+      || !link.pc.remoteDescription || link.pc.signalingState !== 'stable') return;
+    link.settingBudget = true;
+    link.budget = budget;
+    await Promise.all(link.slots.map(async ({ sender }, i) => {
+      if (sources[i] === 'microphone') return;
+      const screen = sources[i] === 'screen';
+      try {
+        const parameters = sender.getParameters();
+        if (!parameters.encodings.length) return;
+        parameters.encodings[0].maxBitrate = Math.floor((screen ? 2_400_000 : 960_000) / budget);
+        parameters.encodings[0].maxFramerate = screen ? 12 : 15;
+        await sender.setParameters(parameters);
+      } catch { /* Some mobile engines support capture constraints only. */ }
+    }));
+    link.settingBudget = false;
+    // Someone may have joined or left while the encoders were updating.
+    void this.limitVideo(link);
   }
 
   private async describe(peer: string, link: Link, type: 'offer' | 'answer') {
     await Promise.all(link.slots.map((slot, i) => slot.sender.replaceTrack(this.local[sources[i]]?.getTracks()[0] ?? null)));
     const { pc } = link;
     await pc.setLocalDescription(type === 'offer' ? await pc.createOffer() : await pc.createAnswer());
+    if (type === 'answer') void this.limitVideo(link);
     // Send a single description with gathered ICE candidates. A newer join always has a new peer ID.
     if (pc.iceGatheringState !== 'complete' && !link.abort.signal.aborted) await new Promise<void>(resolve => {
       const finish = () => {
@@ -256,6 +334,7 @@ export class MeetingCall {
 
   async toggle(source: Source) {
     if (!this.joined || this.busy.has(source) || this.abort.signal.aborted) return;
+    this.activity();
     if (source === 'microphone' && this.local.microphone) {
       const track = this.local.microphone.getAudioTracks()[0];
       track.enabled = !track.enabled;
@@ -313,6 +392,7 @@ export class MeetingCall {
   }
 
   private async unpublish(source: Source) {
+    this.activity();
     const stream = this.local[source];
     delete this.local[source];
     if (stream) for (const track of stream.getTracks()) { track.onended = null; track.stop(); }
@@ -345,6 +425,7 @@ export class MeetingCall {
     window.removeEventListener('offline', this.disconnected);
     window.removeEventListener('pagehide', this.disconnected);
     document.removeEventListener('freeze', this.disconnected);
+    document.removeEventListener('visibilitychange', this.returned);
     for (const id of this.links.keys()) this.drop(id);
     for (const source of sources) { stop(this.local[source]); delete this.local[source]; }
     this.pending.forEach(stop);

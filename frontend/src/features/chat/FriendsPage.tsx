@@ -13,6 +13,7 @@ import { ChatDock, readForViewer, Room } from './Chat';
 import { FriendCheer } from './FriendCheer';
 import { CheerIcon } from '../../shared/ui/CheerChoices';
 import type { Friend, FriendList } from './friendEntry';
+import { CommunityEntry } from '../community/CommunityEntry';
 
 type Props = { accountId: string; checkSession: () => void };
 const phone = matchMedia('(max-width:767px)');
@@ -141,6 +142,7 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
   const link = friendFragment.exec(location.hash.toLowerCase());
   const [selected, select] = useState(link?.[1] === 'chat' ? link[2] : '');
   const [hasDraft, setHasDraft] = useState(false);
+  const [communityOpen, setCommunityOpen] = useState(false);
   const requested = link?.[1] === 'request' ? link[2] : '';
   const linkedRequest = useRef<HTMLDivElement>(null);
   const opened = useRef('');
@@ -229,6 +231,7 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
   if (query.result.kind === 'loading' && !preview && !adding) return <FriendsLoading />;
   const close = () => select('');
   const room = active && <Room space="친구 채팅" title={active.displayName}
+    paused={communityOpen}
     onDraftChange={setHasDraft}
     audience={active.note ? '내 메모 · ' + active.note : '두 사람만 볼 수 있어요'}
     onRead={messageId => {
@@ -270,6 +273,9 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
         </h2>
           {preview ? <span role="status">{selected || cheering ? '친구 확인 중…' : '업데이트 중…'}</span>
             : <button type="button" className="chat-link" onClick={query.reload} disabled={query.checking}>새로고침</button>}</header>
+        {loaded && <CommunityEntry from="friends" {...{ accountId, checkSession, hasDraft }}
+          onOpenChange={setCommunityOpen}
+          refresh={() => refresh(value => value + 1)} />}
         {requests.length > 0 && <div className="friend-requests">
           <h3>친구 요청</h3>
           {requests.map(p => <div key={p.id} role="group" aria-label={p.displayName + ' 친구 요청'}

@@ -28,7 +28,7 @@ public final class ApiFailure extends RuntimeException {
         INCIDENT_STATE_CONFLICT(HttpStatus.CONFLICT, "현재 상태에서는 이 장애를 처리할 수 없어요."),
         SHARE_ALREADY_PUBLISHED(HttpStatus.CONFLICT, "이 회차의 기존 공개본을 철회한 뒤 다시 공유해 주세요."),
         INVALID_MEETING_STATE(HttpStatus.CONFLICT, "마무리되거나 취소된 회차의 일정은 바꿀 수 없어요."),
-        SCREEN_IN_USE(HttpStatus.CONFLICT, "다른 참가자가 화면을 공유하고 있어요."),
+        SCREEN_IN_USE(HttpStatus.CONFLICT, "화면 공유는 통화당 최대 3명, 한 사람당 한 화면까지 가능해요."),
         IDEMPOTENCY_KEY_REUSED(HttpStatus.CONFLICT, "이전 요청과 내용이 달라요. 저장 결과를 확인해 주세요."),
         INVITE_USED(HttpStatus.CONFLICT, "이미 사용한 초대예요. 팀장에게 새 초대를 요청해 주세요."),
         LEADER_REQUIRED(HttpStatus.CONFLICT, "팀에는 팀장이 한 명 필요해요."),

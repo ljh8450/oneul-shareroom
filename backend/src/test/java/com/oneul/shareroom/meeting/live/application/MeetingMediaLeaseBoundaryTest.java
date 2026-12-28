@@ -112,6 +112,40 @@ class MeetingMediaLeaseBoundaryTest {
     }
 
     @Test
+    void threePublishersKeepIndependentScreenSlotsAcrossExpiryAndHandoff() {
+        UUID third = UUID.randomUUID(), fourth = UUID.randomUUID();
+        addMember(third, "MEMBER");
+        addMember(fourth, "MEMBER");
+        var a = login(leader);
+        var b = login(member);
+        var c = login(third);
+        var d = login(fourth);
+        var one = media.join(a, UUID.randomUUID()).selfId();
+        media.publish(a, one, Source.SCREEN, true);
+        at(START.plusSeconds(1));
+        var two = media.join(b, UUID.randomUUID()).selfId();
+        var three = media.join(c, UUID.randomUUID()).selfId();
+        var four = media.join(d, UUID.randomUUID()).selfId();
+        String grant = media.startNativeScreen(b, two);
+        media.publish(c, three, Source.SCREEN, true);
+        media.publish(a, one, Source.SCREEN, true);
+        media.publish(d, four, Source.CAMERA, true);
+        assertThatThrownBy(() -> media.startNativeScreen(d, four)).isInstanceOf(ApiFailure.class)
+                .hasMessage(new ApiFailure(ApiFailure.Reason.SCREEN_IN_USE).getMessage());
+        assertThat(media.sync(d, four, 0).peers()).filteredOn(Peer::screen).extracting(Peer::id)
+                .containsExactlyInAnyOrder(one, two, three);
+        at(START.plusSeconds(20));
+        media.publish(d, four, Source.SCREEN, true);
+        var current = media.sync(d, four, 0);
+        assertThat(current.peers()).filteredOn(Peer::screen).extracting(Peer::id)
+                .containsExactlyInAnyOrder(two, three, four);
+        assertThat(current.peers()).filteredOn(Peer::camera).extracting(Peer::id).containsExactly(four);
+        media.checkNativeScreen(grant, true);
+        assertThat(media.sync(d, four, 0).peers()).filteredOn(Peer::screen).extracting(Peer::id)
+                .containsExactlyInAnyOrder(three, four);
+    }
+
+    @Test
     void beforeTwentySeconds() {
         checkBoundary(19_999_999, true);
     }

@@ -28,9 +28,9 @@ export class MeetingMediaSession {
   }
 
   private async roomState(path: string): Promise<RoomState> {
-    // A lost admission response can be replayed with the same join key. The
-    // two attempts fit in the 20s room lease. Authorization failures end it.
-    const load = () => this.request<RoomState>(path, 'POST');
+    // A 5s heartbeat and both sync attempts (including backoff) must fit the
+    // 20s lease. A lost admission response is replayed with the same join key.
+    const load = () => this.request<RoomState>(path, 'POST', undefined, path ? 6500 : 8000);
     try { return await load(); }
     catch (error) {
       if (this.signal.aborted || (error instanceof TeamApiError && error.status < 500)) throw error;
@@ -57,11 +57,11 @@ export class MeetingMediaSession {
       keepalive: true, headers: { 'X-CSRF-TOKEN': this.token } }).catch(() => {});
   }
 
-  private async request<T = void>(path: string, method: string, body?: object): Promise<T> {
+  private async request<T = void>(path: string, method: string, body?: object, timeout = 8000): Promise<T> {
     const headers = new Headers({ 'X-CSRF-TOKEN': this.token! });
     if (!path) headers.set('Idempotency-Key', this.joinKey);
     if (body) headers.set('Content-Type', 'application/json');
-    return withTimeout(this.signal, 8000, async signal => {
+    return withTimeout(this.signal, timeout, async signal => {
       const response = await sessionRequest(this.path + path, signal, {
         method, headers, body: body && JSON.stringify(body),
       });

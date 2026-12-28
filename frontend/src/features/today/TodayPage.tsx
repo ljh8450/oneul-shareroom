@@ -309,7 +309,8 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         </div>
       </div>
       {visible && data && <div className="planner-compact-actions" {...views.panel('일정', '할 일', '내 준비')}>{addTask}{addEvent}</div>}
-      {active && <FocusTimer key={accountId} accountId={accountId} checkSession={checkSession} />}
+      {active && <FocusTimer key={accountId} accountId={accountId} checkSession={checkSession}
+        today={visible && data ? data : undefined} />}
       <div className="view-panel" {...views.panel('일정')}>
         {(!singlePanel || views.current === '일정') && <TodayLiveStages active={active} checkSession={checkSession} />}
       </div>

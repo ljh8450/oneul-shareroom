@@ -1268,10 +1268,198 @@ class OidcSessionIntegrationTest {
             return ok(command(UUID.randomUUID().toString(), "timer", Map.of("action", action, "sessionId", session)));
         }
 
+        JsonNode start(int minutes, String taskId) throws Exception {
+            return ok(command(UUID.randomUUID().toString(), "timer", taskId == null
+                    ? Map.of("action","START","minutes",minutes)
+                    : Map.of("action","START","minutes",minutes,"taskId",taskId)));
+        }
+
+        String friendsWith(StudyClient peer) throws Exception {
+            var body = json.writeValueAsString(Map.of("accountId", peer.id));
+            assertThat(browser.write("/api/friends", "POST", csrf, body).statusCode()).isEqualTo(204);
+            var relation = friendEntryItems(peer.browser).get(0).get("id").asString();
+            assertThat(peer.browser.write("/api/friends/" + relation + "/accept", "POST", peer.csrf, null)
+                    .statusCode()).isEqualTo(204);
+            return relation;
+        }
+
+        JsonNode overlap() throws Exception {
+            return get("friends").get("friends").get(0).get("overlapWeek");
+        }
+
         JsonNode share(String mode, String... ids) throws Exception {
             return ok(command(UUID.randomUUID().toString(), "sharing",
                     Map.of("mode", mode, "friendIds", ids, "expected", get("friends").path("sharing"))));
         }
+    }
+
+    @Test
+    void studyTaskLinkIsPrivateAndSurvivesRetriesPauseAndTaskRemoval() throws Exception {
+        var me = new StudyClient("books-owner");
+        var peer = new StudyClient("books-other");
+        var friend = me.friendsWith(peer);
+        var at = Instant.parse("2026-12-28T04:00:00Z");
+        when(clock.instant()).thenReturn(at);
+        me.share("BOTH", friend);
+        var task = UUID.randomUUID();
+        jdbc.update("INSERT INTO personal_tasks(id,owner_id,title,planned_date) VALUES (?,?,'비밀 과제','2026-12-28')",
+                task, me.id);
+        var key = UUID.randomUUID().toString();
+        var body = Map.of("action","START","minutes",25,"taskId",task);
+        assertError(peer.send(peer.command(key,"timer",body)),404,"NOT_FOUND");
+        assertError(me.send(me.command(key,"timer",Map.of("action","START","minutes",25,"taskId","bad"))),
+                400,"VALIDATION_FAILED");
+        var command = me.command(key,"timer",body);
+        var start = me.ok(command).get("session");
+        assertThat(start.get("taskId").asString()).isEqualTo(task.toString());
+        var session = start.get("id").asString();
+        assertThat(me.ok(command).get("session")).isEqualTo(start);
+        assertError(me.send(me.command(key,"timer",Map.of("action","START","minutes",25))),
+                409,"IDEMPOTENCY_KEY_REUSED");
+        assertError(me.send(me.command(UUID.randomUUID().toString(),"timer",
+                Map.of("action","PAUSE","sessionId",session,"taskId",task))),400,"VALIDATION_FAILED");
+        when(clock.instant()).thenReturn(at.plusMillis(62750));
+        var paused = me.timer("PAUSE",session);
+        assertThat(paused.get("taskSeconds").get(task.toString()).asInt()).isEqualTo(62);
+        jdbc.update("UPDATE personal_tasks SET planned_date='2026-12-30' WHERE id=?",task);
+        assertError(me.send(me.command(UUID.randomUUID().toString(),"timer",body)),404,"NOT_FOUND");
+        when(clock.instant()).thenReturn(at.plusSeconds(90));
+        assertThat(me.timer("RESUME",session).get("session").get("taskId")).isEqualTo(start.get("taskId"));
+        when(clock.instant()).thenReturn(at.plusMillis(120250));
+        var live = me.get("friends");
+        assertThat(live.get("taskSeconds").get(task.toString()).asInt()).isEqualTo(93);
+        assertThat(live.get("week").get(6).asInt()).isEqualTo(93);
+        var theirs = peer.get("friends");
+        assertThat(theirs.get("taskSeconds")).isEmpty();
+        assertThat(theirs.get("friends").toString()).doesNotContain(task.toString(),"비밀 과제","taskSeconds","taskId");
+        assertThat(theirs.get("friends").get(0).get("week").get(6).asInt()).isEqualTo(60);
+        jdbc.update("UPDATE personal_tasks SET deleted_at=now() WHERE id=?",task);
+        var without = me.ok(command);
+        assertThat(without.get("session").get("taskId").isNull()).isTrue();
+        assertThat(without.get("taskSeconds")).isEmpty();
+        assertThat(me.timer("STOP",session).get("focusSeconds").asLong()).isEqualTo(93);
+        assertError(me.send(me.command(UUID.randomUUID().toString(),"timer",body)),404,"NOT_FOUND");
+        jdbc.update("DELETE FROM personal_tasks WHERE id=?",task);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM study_intervals WHERE account_id=? AND task_id IS NULL",
+                Integer.class,me.id)).isEqualTo(2);
+        assertThat(me.get("me").get("week").get(6).asInt()).isEqualTo(93);
+    }
+
+    @Test
+    void studyBooksUseTheCapturedPersonalTaskAndSplitAtSeoulMidnight() throws Exception {
+        var me = new StudyClient("books-capture");
+        var at = Instant.parse("2030-01-01T14:58:00Z");
+        when(clock.instant()).thenReturn(at);
+        var task = captureFixedTask(createTeamPath(me.browser,me.csrf),me.browser,me.browser);
+        String id = task.get("id").asString();
+        String source = task.get("source").get("preparationId").asString();
+        assertError(me.send(me.command(UUID.randomUUID().toString(),"timer",
+                Map.of("action","START","minutes",5,"taskId",source))),404,"NOT_FOUND");
+        me.start(5,id);
+        when(clock.instant()).thenReturn(at.plusSeconds(119));
+        assertThat(me.get("me").get("taskSeconds").get(id).asInt()).isEqualTo(119);
+        when(clock.instant()).thenReturn(at.plusSeconds(300));
+        var today = me.get("me");
+        assertThat(today.get("session").isNull()).isTrue();
+        assertThat(today.get("taskSeconds").get(id).asInt()).isEqualTo(180);
+        assertThat(today.get("week").toString()).isEqualTo("[0,0,0,0,0,120,180]");
+        me.start(1,id);
+        when(clock.instant()).thenReturn(at.plusSeconds(360));
+        var unassigned = me.start(1,null);
+        assertThat(unassigned.get("session").get("taskId").isNull()).isTrue();
+        when(clock.instant()).thenReturn(at.plusSeconds(420));
+        var manual = UUID.randomUUID();
+        jdbc.update("INSERT INTO personal_tasks(id,owner_id,title,due_at) VALUES (?,?,'다른 과제','2030-01-01 15:00Z')",
+                manual, me.id);
+        me.start(1,manual.toString());
+        when(clock.instant()).thenReturn(at.plusSeconds(480));
+        var board = me.get("friends");
+        assertThat(board.get("taskSeconds")).hasSize(2);
+        assertThat(board.get("taskSeconds").get(id).asInt()).isEqualTo(240);
+        assertThat(board.get("taskSeconds").get(manual.toString()).asInt()).isEqualTo(60);
+        assertThat(board.get("week").get(6).asInt()).isEqualTo(360);
+        assertThat(board.get("focusSeconds").asLong()).isEqualTo(480);
+        when(clock.instant()).thenReturn(at.plus(Duration.ofDays(2)));
+        assertThat(me.get("me").get("taskSeconds")).isEmpty();
+    }
+
+    @Test
+    void studyOverlapRequiresBothTimeGrantsAndSkipsUnfinishedTimeOnlyTimersInEitherDirection() throws Exception {
+        var me = new StudyClient("books-me");
+        var peer = new StudyClient("books-peer");
+        var friend = me.friendsWith(peer);
+        var at = Instant.parse("2026-12-28T14:56:00Z");
+        when(clock.instant()).thenReturn(at);
+        me.share("BOTH",friend);
+        String one = me.start(25,null).get("session").get("id").asString();
+        when(clock.instant()).thenReturn(at.plusSeconds(60));
+        String two = peer.start(25,null).get("session").get("id").asString();
+        assertThat(peer.overlap().isNull()).isTrue();
+        peer.share("STATUS",friend);
+        assertThat(me.overlap().isNull() && peer.overlap().isNull()).isTrue();
+        when(clock.instant()).thenReturn(at.plusSeconds(90));
+        peer.share("BOTH",friend);
+        when(clock.instant()).thenReturn(at.plusSeconds(210));
+        me.timer("PAUSE",one);
+        when(clock.instant()).thenReturn(at.plusSeconds(240));
+        me.timer("RESUME",one);
+        when(clock.instant()).thenReturn(at.plusSeconds(300));
+        peer.timer("PAUSE",two);
+        when(clock.instant()).thenReturn(at.plusSeconds(420));
+        peer.timer("RESUME",two);
+        when(clock.instant()).thenReturn(at.plusSeconds(480));
+        var expected = "[null,null,null,null,null,120,120]";
+        var unfinished = "[null,null,null,null,null,0,0]";
+        assertThat(me.overlap().toString()).isEqualTo(expected);
+        assertThat(peer.overlap().toString()).isEqualTo(expected);
+        me.share("TIME",friend);
+        assertThat(me.overlap().toString()).isEqualTo(unfinished);
+        assertThat(peer.overlap().toString()).isEqualTo(unfinished);
+        me.timer("STOP",one);
+        assertThat(peer.overlap().toString()).isEqualTo(expected);
+        peer.share("TIME",friend);
+        assertThat(me.overlap().toString()).isEqualTo(unfinished);
+        assertThat(peer.overlap().toString()).isEqualTo(unfinished);
+        peer.timer("STOP",two);
+        assertThat(me.overlap().toString()).isEqualTo(expected);
+        me.share("PRIVATE");
+        assertThat(me.overlap().isNull() && peer.overlap().isNull()).isTrue();
+        me.share("BOTH",friend);
+        assertThat(peer.overlap().toString()).isEqualTo("[null,null,null,null,null,null,0]");
+        assertThat(me.overlap()).isEqualTo(peer.overlap());
+    }
+
+    @Test
+    void studyOverlapMergesDuplicateSpansBeforeRoundingAndNeverCountsASharedDateAlone() throws Exception {
+        var me = new StudyClient("overlap-union");
+        var peer = new StudyClient("overlap-parts");
+        var friend = me.friendsWith(peer);
+        var at = Instant.parse("2026-12-22T01:00:00Z");
+        when(clock.instant()).thenReturn(at);
+        me.share("BOTH",friend);
+        peer.share("BOTH",friend);
+        // 35s + 35s on day one. Repeated rows must not multiply the total.
+        for (int repeat=0; repeat<2; repeat++) {
+            interval(me.id,at,0,90);
+            interval(peer.id,at,0,35);
+            interval(peer.id,at,45,80);
+        }
+        interval(me.id,at,86400,86490);
+        interval(peer.id,at,86490,86580);
+        interval(me.id,at,518460,518600);
+        interval(peer.id,at,518460,518600);
+        when(clock.instant()).thenReturn(at.plus(Duration.ofDays(6)));
+        assertThat(me.overlap().toString()).isEqualTo("[60,0,0,0,0,0,0]");
+        assertThat(peer.overlap()).isEqualTo(me.overlap());
+        when(clock.instant()).thenReturn(at.plus(Duration.ofDays(7)));
+        assertThat(me.overlap().toString()).isEqualTo("[0,0,0,0,0,120,0]");
+    }
+
+    private void interval(UUID account, Instant time, int from, int until) {
+        jdbc.update("""
+                INSERT INTO study_intervals(id,account_id,timer_id,started_at,ends_at)
+                VALUES(gen_random_uuid(),?,gen_random_uuid(),?,?)
+                """, account,Timestamp.from(time.plusSeconds(from)),Timestamp.from(time.plusSeconds(until)));
     }
 
     @Test
@@ -8012,7 +8200,8 @@ class OidcSessionIntegrationTest {
         assertError(member.write(publish, "POST", b, null), 404, "NOT_FOUND");
         assertError(leader.write(publish, "POST", null, null), 403, "CSRF_INVALID");
         String grant = json.readTree(leader.write(publish, "POST", a, null).body()).get("grant").asString();
-        assertError(member.write(media + "/" + second + "/native-screen", "POST", b, null), 409, "SCREEN_IN_USE");
+        String otherGrant = json.readTree(member.write(media + "/" + second + "/native-screen", "POST", b, null)
+                .body()).get("grant").asString();
         assertError(leader.write("/api/native-screen/lease", "POST", a, null), 401, "AUTH_REQUIRED");
         try (var device = HttpClient.newHttpClient()) {
             jdbc.update("UPDATE meeting_media_peers SET expires_at = clock_timestamp() + interval '5 seconds' WHERE id = ?",
@@ -8023,11 +8212,13 @@ class OidcSessionIntegrationTest {
             assertThat(jdbc.queryForObject("SELECT expires_at > clock_timestamp() + interval '15 seconds' FROM meeting_media_peers WHERE id = ?",
                     Boolean.class, UUID.fromString(first))).isTrue();
             assertThat(nativeLease(device, grant, true).statusCode()).isEqualTo(200);
+            assertThat(nativeLease(device, otherGrant, false).statusCode()).isEqualTo(200);
             String replacement = json.readTree(leader.write(publish, "POST", a, null).body()).get("grant").asString();
             assertThat(nativeLease(device, grant, true).statusCode()).isEqualTo(404);
             assertThat(nativeLease(device, replacement, false).statusCode()).isEqualTo(200);
             assertThat(leader.write(room + "/cancel", "POST", a, versionWrite(1)).statusCode()).isEqualTo(200);
             assertThat(nativeLease(device, replacement, false).statusCode()).isEqualTo(404);
+            assertThat(nativeLease(device, otherGrant, false).statusCode()).isEqualTo(404);
         }
     }
 
@@ -8061,7 +8252,11 @@ class OidcSessionIntegrationTest {
         String startScreen = "{\"enabled\":true}";
         var firstClaim = leader.writeAsync(firstPath + "/sources/SCREEN", "PUT", a, startScreen);
         var secondClaim = member.writeAsync(secondPath + "/sources/SCREEN", "PUT", b, startScreen);
-        assertThat(List.of(firstClaim.join().statusCode(), secondClaim.join().statusCode())).containsExactlyInAnyOrder(204, 409);
+        assertThat(List.of(firstClaim.join().statusCode(), secondClaim.join().statusCode())).containsExactly(204, 204);
+        String otherCsrf = csrfToken(secondLogin);
+        String otherId = json.readTree(secondLogin.postWithKey(media, key, otherCsrf, null).body()).get("selfId").asString();
+        String otherPublish = media + "/" + otherId + "/sources/SCREEN";
+        assertError(secondLogin.write(otherPublish, "PUT", otherCsrf, startScreen), 409, "SCREEN_IN_USE");
         String type = first.compareTo(second) < 0 ? "offer" : "answer";
         String description = json.createObjectNode().put("type", type).put("sdp", "v=0\r\n").toString();
         String signal = firstPath + "/signals/" + second;
@@ -8074,14 +8269,10 @@ class OidcSessionIntegrationTest {
                 .path("signals").size()).isZero();
         assertThat(json.readTree(leader.write(firstPath + "/sync", "POST", a, null).body()).path("signals").size()).isZero();
 
-        boolean firstWon = firstClaim.join().statusCode() == 204;
-        String expired = firstWon ? first : second;
         jdbc.update("UPDATE meeting_media_peers SET expires_at = CURRENT_TIMESTAMP - interval '1 second' WHERE id = ?",
-                UUID.fromString(expired));
-        assertError((firstWon ? leader : member).write(media + "/" + expired + "/sync", "POST", firstWon ? a : b, null),
-                404, "NOT_FOUND");
-        assertThat((firstWon ? member : leader).write((firstWon ? secondPath : firstPath) + "/sources/SCREEN", "PUT",
-                firstWon ? b : a, startScreen).statusCode()).isEqualTo(204);
+                UUID.fromString(first));
+        assertError(leader.write(firstPath + "/sync", "POST", a, null), 404, "NOT_FOUND");
+        assertThat(secondLogin.write(otherPublish, "PUT", otherCsrf, startScreen).statusCode()).isEqualTo(204);
         assertThat(leader.write(room + "/cancel", "POST", a, versionWrite(1)).statusCode()).isEqualTo(200);
         assertError(member.postWithKey(media, UUID.randomUUID().toString(), b, null), 404, "NOT_FOUND");
     }

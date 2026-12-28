@@ -36,6 +36,7 @@ public class MeetingMedia {
     public enum Source { MICROPHONE, CAMERA, SCREEN }
 
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final int MAX_SCREEN_SHARES = 3;
     private final JdbcTemplate jdbc;
     private final MediaIce ice;
 
@@ -134,7 +135,7 @@ public class MeetingMedia {
 
     @Transactional
     public void publish(Access a, UUID id, Source source, boolean enabled) {
-        lockRoom(a);
+        var grant = lockRoom(a);
         own(a, id);
         if (source == Source.SCREEN && enabled) {
             // An abandoned or revoked screen lease must not block the next presenter.
@@ -142,9 +143,13 @@ public class MeetingMedia {
                     UPDATE meeting_media_peers p SET screen = FALSE WHERE room_key = ? AND screen
                     AND NOT EXISTS (SELECT 1 FROM active_meeting_media_peers live WHERE live.id = p.id)
                     """, a.roomKey());
+            // The room lock serializes claims across devices and instances. Repeating the
+            // same publication costs no extra slot, even when all three are occupied.
+            UUID publisher = grant.membership() == null ? a.account() : grant.membership();
             if (Boolean.TRUE.equals(jdbc.queryForObject("""
-                    SELECT EXISTS (SELECT 1 FROM meeting_media_peers WHERE room_key = ? AND screen AND id <> ?)
-                    """, Boolean.class, a.roomKey(), id))) throw new ApiFailure(SCREEN_IN_USE);
+                    SELECT count(*) >= ? OR bool_or(coalesce(membership_id, friend_account) = ?) IS TRUE
+                    FROM meeting_media_peers WHERE room_key = ? AND screen AND id <> ?
+                    """, Boolean.class, MAX_SCREEN_SHARES, publisher, a.roomKey(), id))) throw new ApiFailure(SCREEN_IN_USE);
         }
         String column = source.name().toLowerCase(Locale.ROOT);
         if (source == Source.SCREEN) jdbc.update("DELETE FROM native_screen_grants WHERE peer_id = ?", id);

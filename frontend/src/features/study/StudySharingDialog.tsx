@@ -130,6 +130,7 @@ export function StudySharingDialog({ board, accountId, checkSession, close, save
       {changedElsewhere ? <p role="alert">공개 설정이나 친구 목록이 변경됐어요. 닫고 다시 확인해 주세요.</p>
         : !isPrivate && <div className="study-preview" aria-live="polite">
           <strong>{recipients.length ? recipients.map(f => f.displayName).join(', ') + ' · ' + modes[mode] : '공유할 친구를 골라 주세요'}</strong>
+          {(mode === 'TIME' || mode === 'BOTH') && <small>서로 시간을 공유하면 그때부터 겹친 집중 시간도 보여요.</small>}
           <small>공유 전 기록과 할 일 제목, 내 메모는 보이지 않아요.</small>
         </div>}
       {action.error != null && <p className="team-error" role="alert">{teamErrorMessage(action.error)}</p>}
