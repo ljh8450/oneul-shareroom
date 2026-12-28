@@ -1,5 +1,5 @@
 // Each chain pins one source schema. Never forward PG errors or row text.
-import { sequences, tables } from "./layout.mjs";
+import { sequences, studyTables, tables as legacyTables } from "./layout.mjs";
 import { filePatch, fileTables } from "./file-bodies.mjs";
 import {
   maxEncrypted,
@@ -20,7 +20,6 @@ const sha = async (data) => hex(await crypto.subtle.digest("SHA-256", data));
 const valid = (s) => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
 const encode = (s) => bytes(JSON.stringify(s));
 const from64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-const digestOrder = [...tables].sort(); // ASCII identifiers, same as COLLATE "C".
 const overheadLimit = 96 * 1024;
 const ceil = 16 * 1024 * 1024, limit = 64 * 1024 * 1024;
 class Stop extends Error {}
@@ -28,17 +27,21 @@ function insist(x, code) {
   if (!x) throw new Stop(code);
 }
 // An operator can pin the new layout without exporting or replacing login keys.
-export function schemaConfig(cfg, pins) {
+function pinSchema(cfg, pins, schema) {
   if (pins === undefined) return cfg;
   insist(typeof pins === "string" && pins.length === 129, "schema");
   const [shape, history] = pins.split(".");
   insist(valid(shape) && valid(history), "schema");
   insist(
-    cfg.schema === undefined || cfg.schema === 48 ||
-      (cfg.schema === 49 && cfg.shape === shape && cfg.history === history),
+    (schema === 49 && (cfg.schema === undefined || cfg.schema === 48)) ||
+      (schema === 50 && cfg.schema === 49) ||
+      (cfg.schema === schema && cfg.shape === shape && cfg.history === history),
     "schema",
   );
-  return { ...cfg, schema: 49, shape, history };
+  return { ...cfg, schema, shape, history };
+}
+export function schemaConfig(cfg, pins49, pins50) {
+  return pinSchema(pinSchema(cfg, pins49, 49), pins50, 50);
 }
 function macKey(s) {
   insist(valid(s), "secret");
@@ -109,11 +112,12 @@ export async function unseal(key, name, blob) {
   return zipped(new Uint8Array(data), true);
 }
 const schema = "shareroom_pilot.";
-const dataSql = tables.map((t) =>
-  "SELECT '" + t +
-  "' n,encode(sha256(coalesce(string_agg(h,''::bytea ORDER BY h),''::bytea)),'hex') h FROM (SELECT sha256(record_send(r)) h FROM " +
-  schema + t + " r) x"
-).join(" UNION ALL ");
+const dataSql = (tables) =>
+  tables.map((t) =>
+    "SELECT '" + t +
+    "' n,encode(sha256(coalesce(string_agg(h,''::bytea ORDER BY h),''::bytea)),'hex') h FROM (SELECT sha256(record_send(r)) h FROM " +
+    schema + t + " r) x"
+  ).join(" UNION ALL ");
 const sequenceSql = sequences.map((s) =>
   "SELECT '" + s + "' n,last_value::text v,is_called c FROM " + schema + s
 ).join(" UNION ALL ");
@@ -126,8 +130,10 @@ const shapeSql = `SELECT encode(sha256(convert_to(string_agg(
    AND c.relpersistence='p' AND a.attnum>0 AND NOT a.attisdropped`;
 // A single compact signature on unchanged ticks. The materialized facts are read once.
 // Sequences are not MVCC. Retain their observed values and always re-align before promotion.
-const scan =
-  `WITH d AS MATERIALIZED (${dataSql}), s AS MATERIALIZED (${sequenceSql}),
+const scan = (tables) =>
+  `WITH d AS MATERIALIZED (${
+    dataSql(tables)
+  }), s AS MATERIALIZED (${sequenceSql}),
  f AS (${shapeSql}), info AS MATERIALIZED (SELECT f.shape, f.n,
  (SELECT jsonb_object_agg(n,h) FROM d) AS data,
  (SELECT jsonb_object_agg(n,jsonb_build_array(v,c)) FROM s) AS seq FROM f),
@@ -135,7 +141,7 @@ const scan =
  SELECT root, (extract(epoch FROM transaction_timestamp())*1000)::bigint::text AS ms,
  CASE WHEN root IS DISTINCT FROM $1::text THEN jsonb_build_object('shape',shape,'seq',seq,
  'data',(SELECT encode(string_agg(decode(h,'hex'),''::bytea ORDER BY n COLLATE "C"),'base64') FROM d))::text END AS detail
- FROM signature WHERE n=117 AND current_user='sr_cloud_read' AND session_user=current_user
+ FROM signature WHERE n=${tables.length} AND current_user='sr_cloud_read' AND session_user=current_user
  AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname=current_user AND (rolsuper OR rolcreatedb
       OR rolcreaterole OR rolreplication OR rolbypassrls OR rolinherit OR rolconnlimit<>1))
  AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=current_user::regrole)
@@ -144,7 +150,7 @@ const scan =
  AND current_setting('server_version_num')::int/10000=17
  AND (SELECT bool_and(success) AND count(*) FILTER(WHERE version=$2::int::text)=1
       AND max(version::int)=$2::int FROM shareroom_pilot.flyway_schema_history)
- AND (SELECT count(*)=CASE WHEN $2::int=49 THEN 2 ELSE 0 END FROM pg_attribute
+ AND (SELECT count(*)=CASE WHEN $2::int IN (49,50) THEN 2 ELSE 0 END FROM pg_attribute
       WHERE attrelid='shareroom_pilot.file_assets'::regclass AND NOT attisdropped
         AND attname IN ('preparation_id','goal_id') AND atttypid='uuid'::regtype)
  AND (SELECT count(*)=13 FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace AND relkind='S' AND relpersistence='p')`;
@@ -210,7 +216,7 @@ async function reserve(dest, stamp) {
     return { ...state, charge };
   });
 }
-async function prior(dest, state, mac, segments) {
+async function prior(dest, state, mac, segments, base) {
   const [inv] = await dest.unsafe(invSql);
   if (!state.counter) {
     insist(
@@ -220,8 +226,8 @@ async function prior(dest, state, mac, segments) {
     return inv.hash;
   }
   insist(
-    inv.n >= 181 && inv.n <= 181 + (segments ? maxSlots : 0) &&
-      inv.size <= (segments && inv.n > 181 ? maxEncrypted : 2 * ceil) &&
+    inv.n >= base && inv.n <= base + (segments ? maxSlots : 0) &&
+      inv.size <= (segments && inv.n > base ? maxEncrypted : 2 * ceil) &&
       valid(state.root) &&
       await rootPin(mac, state.root, inv.hash, state.ms) === state.pin,
     "integrity",
@@ -230,7 +236,8 @@ async function prior(dest, state, mac, segments) {
 }
 // The root is still computed from the original JSONB. Only its wire representation
 // changes. Reconstruct the complete v2 inventory before deciding what to copy.
-function metadata(detail) {
+function metadata(detail, tables) {
+  const digestOrder = [...tables].sort(); // ASCII identifiers, same as COLLATE "C".
   const meta = JSON.parse(detail);
   const raw = from64(meta.data);
   insist(raw.length === digestOrder.length * 32, "schema");
@@ -492,14 +499,30 @@ function rebuild(meta, name, added, slices, total) {
   };
 }
 
-async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
+async function collect(
+  src,
+  dest,
+  state,
+  aes,
+  started,
+  stamp,
+  keys,
+  packRows,
+  tables,
+) {
   const schemaVersion = keys.schema === undefined ? 48 : keys.schema;
-  insist(schemaVersion === 48 || schemaVersion === 49, "schema");
   const segments = keys.segments === true;
   const files = segments && packRows && keys.fileBodies === true;
   return src.begin("isolation level repeatable read read only", async (tx) => {
     await Promise.all(settings.map((q) => tx.unsafe(q)));
-    const [s] = await tx.unsafe(scan, [state.root, schemaVersion]);
+    // Even a no-change tick must honor the operator's V50 pins. The compact
+    // response omits the full metadata when the signed root is unchanged.
+    const [s] = schemaVersion === 50
+      ? await tx.unsafe(
+        scan(tables) + " AND shape=$3 AND data->>'flyway_schema_history'=$4",
+        [state.root, schemaVersion, keys.shape, keys.history],
+      )
+      : await tx.unsafe(scan(tables), [state.root, schemaVersion]);
     insist(s && valid(s.root), "source");
     insist(
       Number(s.ms) > Number(state.ms) &&
@@ -508,8 +531,8 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
     );
     const changes = [];
     if (!s.detail) return { ...s, changes, transferred: 0, segments };
-    const meta = metadata(s.detail);
-    if (schemaVersion === 49) meta.schema = schemaVersion;
+    const meta = metadata(s.detail, tables);
+    if (schemaVersion !== 48) meta.schema = schemaVersion;
     insist(
       meta.shape === keys.shape &&
         meta.data.flyway_schema_history === keys.history,
@@ -834,7 +857,7 @@ async function collect(src, dest, state, aes, started, stamp, keys, packRows) {
     };
   });
 }
-async function write(dest, state, oldHash, now, stamp, mac, started) {
+async function write(dest, state, oldHash, now, stamp, mac, started, base) {
   return dest.begin(async (tx) => {
     const [s] = await tx.unsafe(gate + " FOR UPDATE NOWAIT");
     insist(
@@ -863,8 +886,8 @@ async function write(dest, state, oldHash, now, stamp, mac, started) {
     }
     const inv = now.changes.length ? (await tx.unsafe(invSql))[0] : before;
     insist(
-      inv.n >= 181 && inv.n <= 181 + (now.segments ? maxSlots : 0) &&
-        inv.size <= (now.segments && inv.n > 181 ? maxEncrypted : 2 * ceil),
+      inv.n >= base && inv.n <= base + (now.segments ? maxSlots : 0) &&
+        inv.size <= (now.segments && inv.n > base ? maxEncrypted : 2 * ceil),
       "size",
     );
     insist(inv.hash === inventory, "conflict");
@@ -918,7 +941,17 @@ export async function capture(
   );
   const state = await reserve(dest, stamp);
   try {
-    const oldHash = await prior(dest, state, mac, keys.segments === true);
+    insist(
+      keys.schema === undefined || [48, 49, 50].includes(keys.schema),
+      "schema",
+    );
+    const tables = keys.schema === 50 ? studyTables : legacyTables;
+    if (keys.schema === 50) {
+      insist(valid(keys.shape) && valid(keys.history), "schema");
+    }
+    // Replace ai_jobs with 64 buckets and include the authenticated header.
+    const base = tables.length - 1 + 64 + 1;
+    const oldHash = await prior(dest, state, mac, keys.segments === true, base);
     const now = await collect(
       src,
       dest,
@@ -928,8 +961,9 @@ export async function capture(
       stamp,
       keys,
       packRows,
+      tables,
     );
-    return await write(dest, state, oldHash, now, stamp, mac, started);
+    return await write(dest, state, oldHash, now, stamp, mac, started, base);
   } catch (e) {
     const category = e instanceof Stop ? e.message : "transport";
     await dest.unsafe(

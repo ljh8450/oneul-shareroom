@@ -50,7 +50,7 @@ def check_sha(value):
 
 def settings(cfg):
     require(isinstance(cfg, dict) and set(cfg) - {'schema'} == {'ddl_bundle', 'ddl_sha256', 'max_snapshot_bytes'}
-            and type(cfg.get('schema', 48)) is int and cfg.get('schema', 48) in (48, 49),
+            and type(cfg.get('schema', 48)) is int and cfg.get('schema', 48) in (48, 49, 50),
             'segments')
     require(isinstance(cfg['ddl_bundle'], str) and re.fullmatch(
         r'backup-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{24}', cfg['ddl_bundle']), 'segment-seed')
@@ -127,13 +127,14 @@ def seed_check(store, cfg):
             'segment-seed')
 
 
-def _plan(src, state, prior, context, budget, size_limit):
+def _plan(src, state, prior, context, budget, size_limit, schema=48):
     dated = src.execute(GROUPS, binary=True).fetchall()
-    groups = [(name, None, state[name]) for name in sync.TABLES
+    names = sync.table_names(schema)
+    groups = [(name, None, state[name]) for name in names
               if name not in DATED and state[name] != EMPTY]
     groups += [(name, day, fingerprint.hex()) for name, day, fingerprint in dated]
     require(len(groups) <= MAX_PARTS, 'segment-count')
-    require({name for name, _, _ in groups} == {name for name in sync.TABLES if state[name] != EMPTY},
+    require({name for name, _, _ in groups} == {name for name in names if state[name] != EMPTY},
             'segment-tables')
     reserve = 0
     plan = []
@@ -160,7 +161,8 @@ def capture(src, previous, current, recipient, cfg, budget):
     require(type(budget) is int and 0 < budget <= MAX_TOTAL, 'transfer-limit')
     started = time.monotonic()
     prior = _files(previous) if previous else set()
-    parts = {name: [] for name in sync.TABLES}
+    schema = cfg.get('schema', 48)
+    parts = {name: [] for name in sync.table_names(schema)}
     copied = reused = transferred = daily = raw_total = 0
     with sync.transaction(src, read=True):
         stamp, valid = src.execute("""
@@ -174,15 +176,14 @@ def capture(src, previous, current, recipient, cfg, budget):
                         OR rolbypassrls OR rolreplication OR rolcreaterole OR rolcreatedb))
         """).fetchone()
         require(valid and abs(time.time()-stamp) <= 15, 'source')
-        schema = cfg.get('schema', 48)
         shape = sync.catalog(src, schema)
-        state = sync.fingerprint(src)
+        state = sync.fingerprint(src, schema)
         # A changed seed/schema/key needs a separately reviewed new baseline.
         context = '/'.join((cfg['ddl_sha256'], shape, state['flyway_schema_history'],
                             sync.digest(recipient.read_bytes())))
         current.comment = sync.digest(context.encode()).encode()
         require(previous is None or current.comment == previous.comment, 'segment-context')
-        plan, reserve = _plan(src, state, prior, context, budget, cfg['max_snapshot_bytes'])
+        plan, reserve = _plan(src, state, prior, context, budget, cfg['max_snapshot_bytes'], schema)
         for table, condition, locator, estimate in plan:
             if not estimate:
                 blob = previous.read(locator)
@@ -213,7 +214,7 @@ def capture(src, previous, current, recipient, cfg, budget):
             require(time.monotonic() - started < 420, 'deadline')
         meta = dict(version=1, at=stamp, shape=shape, data=state, seq=sync.sequences(src),
                     parts=parts, ddl=cfg['ddl_sha256'])
-        if schema == 49:
+        if schema != 48:
             meta['schema'] = schema
     raw = json.dumps(meta, separators=(',', ':')).encode()
     require(len(raw) <= MAX_HEAD, 'segment-count')
@@ -292,7 +293,7 @@ def retrieve(snapshot, identity, ddl_pin):
     names = _files(snapshot)
     meta = json.loads(decrypt(snapshot.read(HEAD), identity, MAX_HEAD))
     require(meta['version'] == 1 and meta['ddl'] == check_sha(ddl_pin)
-            and sorted(meta['parts']) == sorted(meta['data']) == sync.TABLES
+            and sorted(meta['parts']) == sorted(meta['data']) == sync.table_names(meta.get('schema', 48))
             and sorted(meta['seq']) == sync.SEQUENCES, 'manifest')
     tables, total = {}, 0
     for name, index in meta['parts'].items():

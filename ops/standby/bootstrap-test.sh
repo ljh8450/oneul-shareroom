@@ -56,8 +56,10 @@ _standby_migrations() {
     local root=backend/src/main/resources/db/migration version file
     local -a files
     local -a versions=("$root"/V*.sql) repeatable=("$root"/R__*.sql)
-    if [[ ${#versions[@]} != 48 || ${#repeatable[@]} != 1 ]]; then
-        echo 'Review schema drift before running a V49-only standby rehearsal' >&2
+    # The legacy replication drill stays pinned to V49. V50 is exercised
+    # separately by test_cloud_study.py with an independent 120-table inventory.
+    if [[ ${#versions[@]} != 49 || ${#repeatable[@]} != 1 || ! -s "$root/V50__study_together.sql" ]]; then
+        echo 'Review schema drift before running the V49 baseline drill' >&2
         return 1
     fi
     # Matches ShareroomApplicationTest.appliesFlywayMigrationsToAnEmptyDatabase.

@@ -10,6 +10,7 @@ SET LOCAL sr.cloud_install = 'reader';
 DO $reader$
 DECLARE
     ns oid := 'shareroom_pilot'::regnamespace;
+    expected integer := coalesce(current_setting('sr.cloud_schema',true)::integer,48);
     admin_id oid := current_user::regrole;
     migration_id oid := 'shareroom_migration'::regrole;
     archive_id oid := 'sr_archive'::regrole;
@@ -33,22 +34,25 @@ BEGIN
                   (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication))
     THEN RAISE EXCEPTION 'unexpected source, administrator or existing reader'; END IF;
 
-    -- Same pinned V48 definitions as backup-reader.sql, including four unlogged
+    -- Same pinned definitions as backup-reader.sql, including four unlogged
     -- objects for drift detection only. The administrator needs no access to rows.
     SELECT encode(sha256(convert_to(string_agg(
                relname::text || ':' || relkind::text || ':' || relpersistence::text,
                E'\n' ORDER BY relname::text COLLATE "C"), 'UTF8')), 'hex')
       INTO inventory FROM pg_class WHERE relnamespace=ns AND relkind IN ('r','S','p','f');
-    IF inventory IS DISTINCT FROM '7d71b05c5fad5745489bc1197b4e3f3d1f45192f8a1605c3ab4e906f2b062800'
+    IF expected NOT IN (48,49,50)
+       OR inventory IS DISTINCT FROM (CASE WHEN expected=50
+               THEN '659ad113ff5b54ba2a51568aec9c2f660cebe306eb714f4f303e87b02782434d'
+               ELSE '7d71b05c5fad5745489bc1197b4e3f3d1f45192f8a1605c3ab4e906f2b062800' END)
        OR EXISTS (SELECT FROM pg_class WHERE relnamespace=ns AND relkind IN ('r','S')
                   AND (relowner<>migration_id OR relrowsecurity))
-    THEN RAISE EXCEPTION 'unexpected V48 inventory or owner'; END IF;
+    THEN RAISE EXCEPTION 'unexpected inventory or owner'; END IF;
 
     CREATE ROLE sr_cloud_read NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
         NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 1;
     ALTER ROLE sr_cloud_read SET default_transaction_read_only = on;
     ALTER ROLE sr_cloud_read SET search_path = pg_catalog;
-    COMMENT ON ROLE sr_cloud_read IS 'Dedicated V48 cloud snapshot reader. Persistent tables and sequences only.';
+    COMMENT ON ROLE sr_cloud_read IS 'Dedicated cloud snapshot reader. Persistent tables and sequences only.';
     GRANT USAGE ON SCHEMA shareroom_pilot TO sr_cloud_read;
     reader_id := 'sr_cloud_read'::regrole;
 

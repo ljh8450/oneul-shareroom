@@ -21,7 +21,8 @@ def restore(receipt, bundle, identity, binaries, folder, *, service=None):
     """Optionally rehearse the service on this disposable cluster after verification."""
     start = time.monotonic()
     meta, tables = receipt
-    archive.verify(Path(bundle), identity)
+    schema = meta.get('schema', 48)
+    archive.verify(Path(bundle), identity, schema=schema)
     pre = definition(bundle, identity, 'pre-data')
     post = definition(bundle, identity, 'post-data')
     with sync_lab.cluster(binaries, folder) as connect:
@@ -36,7 +37,7 @@ def restore(receipt, bundle, identity, binaries, folder, *, service=None):
                 db.execute(post, prepare=False)
                 db.execute('REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA shareroom_pilot FROM PUBLIC')
                 db.execute(sync.SETTINGS, prepare=False)
-                archive.require(sync.fingerprint(db) == meta['data'] and sync.sequences(db) == meta['seq'],
+                archive.require(sync.fingerprint(db, schema) == meta['data'] and sync.sequences(db) == meta['seq'],
                                 'post-data')
                 archive.require(db.execute("""
                     SELECT NOT EXISTS(SELECT FROM pg_constraint WHERE

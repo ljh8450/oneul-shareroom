@@ -54,6 +54,7 @@ async function fixture(page) {
   const me = () => ({
     now:new Date(state.at).toISOString(), date, session:state.session,
     week:[...seconds([60,115,30,0,95,0]),4800+state.added+state.elapsed],
+    focusSeconds: 380*60+state.added+state.elapsed,
   });
   const board = () => ({
     ...me(),sharing:state.sharing,
@@ -248,6 +249,22 @@ async function exercise(browser,width) {
     assert.doesNotMatch(await page.locator('main').innerText(),/수락 전/);
     await capture('study');
     result.checks.push('chat entry, five study contacts, zero vs private');
+
+    const garden=byName(/^집중 정원/,focus);
+    await target('집중 정원',garden);
+    assert.equal(await garden.getAttribute('data-stage'),'4');
+    assert.match(await garden.innerText(),/꽃 3송이/);
+    if(mobile)await act(garden);else await garden.press('Enter');
+    await dialog.getByRole('heading',{name:'집중 정원'}).waitFor();
+    assert.match(await dialog.innerText(),/6시간 20분/);
+    assert.match(await dialog.innerText(),/다음 꽃까지 20분/);
+    assert.match(await dialog.innerText(),/나만 볼 수 있어요/);
+    await capture('garden');
+    if(mobile)await press('닫기',dialog);else await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
+    assertUnseen();
+    assert.equal(await profile.locator('.focus-garden').count(),0);
+    result.checks.push('private cumulative garden, next bloom, keyboard and touch dismissal');
 
     await act(person('민서'));
     await profile.getByText('민서',{exact:true}).first().waitFor();

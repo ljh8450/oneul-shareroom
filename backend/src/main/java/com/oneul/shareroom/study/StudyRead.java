@@ -17,11 +17,12 @@ import org.springframework.stereotype.Component;
 class StudyRead {
     enum Mode { PRIVATE, STATUS, TIME, BOTH }
     record Session(UUID id, int minutes, int remainingSeconds, boolean paused) {}
-    record Me(LocalDate date, Instant now, Integer[] week, Session session) {}
+    record Me(LocalDate date, Instant now, Integer[] week, Session session, long focusSeconds) {}
     record Sharing(Mode mode, List<UUID> friendIds) {}
     record Friend(UUID id, String displayName, String note, Mode mode, String status,
                   Integer elapsedSeconds, Integer[] week) {}
-    record Board(LocalDate date, Instant now, Integer[] week, Session session, Sharing sharing, List<Friend> friends) {}
+    record Board(LocalDate date, Instant now, Integer[] week, Session session, long focusSeconds,
+                 Sharing sharing, List<Friend> friends) {}
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private final JdbcTemplate db;
@@ -71,6 +72,11 @@ class StudyRead {
                        CASE WHEN t.id IS NULL THEN 'IDLE' WHEN t.deadline IS NULL THEN 'BREAK' ELSE 'FOCUS' END
                    END AS status,
                    totals.week,
+                   -- One uncorrelated aggregate for the viewer only. No peer lifetime total is read.
+                   CASE WHEN p.friendship IS NULL THEN (
+                       SELECT coalesce(floor(sum(extract(epoch FROM least(i.ends_at, own.as_of) - i.started_at))), 0)::bigint
+                       FROM input own JOIN study_intervals i ON i.account_id = own.actor AND i.started_at < own.as_of
+                   ) END AS focus_seconds,
                    CASE WHEN p.mode = 'BOTH' AND t.deadline IS NOT NULL
                        THEN floor(totals.elapsed / 60)::integer * 60 END AS elapsed
             FROM input v CROSS JOIN people p
@@ -123,7 +129,7 @@ class StudyRead {
                         Mode.valueOf(rows.getString("mode")), rows.getString("status"),
                         rows.getObject("elapsed", Integer.class), week(rows)));
             }
-            return new Board(date, now, me.week(), me.session(), new Sharing(mode, ids), friends);
+            return new Board(date, now, me.week(), me.session(), me.focusSeconds(), new Sharing(mode, ids), friends);
         }, actor, Timestamp.from(now), date);
     }
 
@@ -131,7 +137,7 @@ class StudyRead {
         UUID id = row.getObject("timer", UUID.class);
         var session = id == null ? null : new Session(id, row.getInt("minutes"), row.getInt("remaining"),
                 "BREAK".equals(row.getString("status")));
-        return new Me(date, now, week(row), session);
+        return new Me(date, now, week(row), session, row.getLong("focus_seconds"));
     }
 
     private Integer[] week(ResultSet row) throws SQLException {

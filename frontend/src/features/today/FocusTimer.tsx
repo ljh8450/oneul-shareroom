@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { maxMinutes, useFocus, validMinutes } from './useFocus';
+import { FocusGarden } from './FocusGarden';
 import './focus.css';
 
 type FocusProps = Parameters<typeof useFocus>[0] & {
@@ -98,6 +99,7 @@ export function FocusTimer(props: FocusProps) {
       </div>
       <span className="focus-controls">{controls}</span>
     </>}
+    {timer.focusSeconds !== null && <FocusGarden seconds={timer.focusSeconds}/>}
     {clock?.id === null && <p role="status">이전 타이머는 이 기기에서만 이어져요. 다음 집중부터 기록해요.</p>}
     {finished && <p role="status">집중 시간이 끝났어요.</p>}
     {timer.notice && <p role="status">{timer.notice}</p>}

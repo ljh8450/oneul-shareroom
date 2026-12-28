@@ -8688,10 +8688,11 @@ components:
   schemas:
     StudyMe:
       type: object
-      required: [date, now, week, session]
+      required: [date, now, week, session, focusSeconds]
       properties:
         date: { type: string, format: date, description: "서울 기준 오늘" }
         now: { type: string, format: date-time, description: "집계 기준 서버 시각" }
+        focusSeconds: { type: integer, format: int64, minimum: 0, description: "본인 전용 전체 누적 집중 초. 진행 중인 구간은 서버 시각까지만 반영하며, 휴식은 제외한다. 친구 항목에는 없다." }
         week:
           type: array
           description: "6일 전부터 오늘까지 날짜별 집중 초. 진행 중인 시간은 포함하고 휴식은 제외한다."

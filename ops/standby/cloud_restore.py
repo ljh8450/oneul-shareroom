@@ -67,7 +67,8 @@ def _row_tables(meta):
         require('rows' not in meta, 'version')
         return {}
     rows = meta.get('rows')
-    require(isinstance(rows, dict) and rows and set(rows) <= set(cipher_sync.TABLES) - {'ai_jobs'},
+    require(isinstance(rows, dict) and rows
+            and set(rows) <= set(cipher_sync.table_names(meta.get('schema', 48))) - {'ai_jobs'},
             'row-tables')
     return rows
 
@@ -150,7 +151,7 @@ def _file_table(key, name, payload, descriptor, size, fingerprint, schema):
         data[body] = raw
         offset += k
     require(offset == total, 'file-end')
-    before_width, after_width = {'file_assets': (10, 5 if schema == 49 else 3), 'chat_attachments': (6, 1)}[name]
+    before_width, after_width = {'file_assets': (10, 5 if schema in (49, 50) else 3), 'chat_attachments': (6, 1)}[name]
     output, used, prior = bytearray(), set(), ''
     hashes = hashlib.sha256()
     for row in rows:
@@ -231,12 +232,14 @@ def _assemble_segments(key, meta, parts, extras):
 
 def read_cloud(db, keys, expected_ms=None):
     """One read-only snapshot. Caller pins the project and checks freshness/rollback independently."""
+    expected_schema = keys.get('schema', 48)
+    expected_tables = cipher_sync.table_names(expected_schema)
     with cipher_sync.transaction(db, read=True):
         ms, root, pin = db.execute("""SELECT (extract(epoch FROM snapshot)*1000)::bigint,root,pin
             FROM sr_cloud.state WHERE id=1 AND runs>0""").fetchone()
         require(expected_ms is None or ms >= expected_ms, 'stale')
         jobs = [f'ai_jobs_{n:02d}' for n in range(64)]
-        names = [t for t in cipher_sync.TABLES if t != 'ai_jobs'] + jobs + ['_head']
+        names = [t for t in expected_tables if t != 'ai_jobs'] + jobs + ['_head']
         sizes = dict(db.execute("SELECT name,octet_length(payload) FROM sr_cloud.parts"))
         extras = set(sizes) - set(names)
         require(set(names) <= set(sizes) and sizes['_head'] <= 65536 and len(extras) <= MAX_SLOTS
@@ -270,13 +273,15 @@ def read_cloud(db, keys, expected_ms=None):
     del hashes['_head']
     require(meta['root']==root and meta['parts']==hashes
             and sorted(meta['sizes'])==sorted(hashes) and sorted(meta['jobs'])==jobs
-            and sorted(meta['data'])==cipher_sync.TABLES
+            and sorted(meta['data'])==expected_tables
             and sorted(meta['seq'])==cipher_sync.SEQUENCES, 'metadata')
     # Pre-V49 receipts have no schema field. Never guess the width from file data.
     schema = meta.get('schema', 48)
-    expected_schema = keys.get('schema', 48)
-    require(type(schema) is int and schema in (48, 49)
-            and type(expected_schema) is int and expected_schema == schema, 'schema')
+    require(type(schema) is int and expected_schema == schema, 'schema')
+    if schema == 50:
+        require(_digest(keys.get('shape')) and _digest(keys.get('history'))
+                and meta['shape'] == keys['shape'] and meta['data']['flyway_schema_history'] == keys['history'],
+                'schema')
     row_tables = _row_tables(meta)
     v4 = meta['v'] >= 4
     files = meta.get('files', {})
@@ -302,7 +307,7 @@ def read_cloud(db, keys, expected_ms=None):
         require(len(data)==meta['sizes'][name] and total<=ceiling, 'size')
         tables[name]=copy_input(name, data)
     tables['ai_jobs'] = b''.join(tables.pop(name) for name in jobs)
-    require(sorted(tables)==cipher_sync.TABLES, 'tables')
+    require(sorted(tables)==expected_tables, 'tables')
     for val in meta['seq'].values():
         require(isinstance(val[0],str) and isinstance(val[1],bool), 'sequence')
         val[0]=int(val[0])

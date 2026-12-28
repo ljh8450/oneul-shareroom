@@ -9,6 +9,38 @@ const setting = () => ids.join(",");
 const result = { runs: 1, changed: 0 };
 const commit = async () => result;
 
+Deno.test("V50 activation keeps the existing V49 pins as an explicit predecessor", () => {
+  const old = "1".repeat(64) + "." + "2".repeat(64);
+  const pins = "3".repeat(64) + "." + "4".repeat(64);
+  const cfg = Object.freeze({ a: "source", b: "dest" });
+  const previous = schemaConfig(cfg, old);
+  const next = schemaConfig(cfg, old, pins);
+  check(previous.schema === 49 && previous.history === "2".repeat(64));
+  check(next.schema === 50 && next.history === "4".repeat(64));
+  check(next.a === cfg.a && next.b === cfg.b);
+  check(schemaConfig(previous, undefined, pins).shape === next.shape);
+  check(schemaConfig(next, undefined, pins).schema === 50);
+  for (
+    const args of [
+      [cfg, undefined, pins],
+      [previous, pins, pins],
+      [cfg, old, ""],
+      [cfg, old, pins + "."],
+      [cfg, old, pins.replace(".", "/")],
+      [next, old, pins],
+      [next, undefined, old],
+    ]
+  ) {
+    let refused = false;
+    try {
+      schemaConfig(...args);
+    } catch {
+      refused = true;
+    }
+    check(refused);
+  }
+});
+
 Deno.test("V49 schema pins leave existing credentials and V48 intact", () => {
   const cfg = Object.freeze({ a: "source", b: "standby", shape: "old" });
   check(schemaConfig(cfg, undefined) === cfg);

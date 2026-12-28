@@ -3,6 +3,8 @@ export type StudyMe = {
   now: string;
   // Seconds, from six days ago through today in Asia/Seoul.
   week: number[];
+  // Lifetime seconds for this account only, independent of the seven visible dates.
+  focusSeconds: number;
   session: { id: string; minutes: number; remainingSeconds: number; paused: boolean } | null;
 };
 

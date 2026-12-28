@@ -61,6 +61,7 @@ export function useFocus({ accountId, checkSession, study, onStudyChange }: Opti
   const [minutes, setMinutes] = useState(() => preference(setting));
   const [clock, setClock] = useState(() => countdown(study?.session ?? null) ?? legacy(previous, minutes));
   const [now, setNow] = useState(Date.now);
+  const [snapshot, setSnapshot] = useState<StudyMe | undefined>(study);
   const [notice, setNotice] = useState('');
   const [finished, setFinished] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -88,6 +89,7 @@ export function useFocus({ accountId, checkSession, study, onStudyChange }: Opti
     }
     if (at < newest.current) return;
     newest.current = at;
+    setSnapshot(me);
     setReady(true);
     setReadFailed(false);
     if (pending && !applicable(pending.command, me.session)) {
@@ -258,6 +260,12 @@ export function useFocus({ accountId, checkSession, study, onStudyChange }: Opti
     if (clock.id) void submit({ action, sessionId: clock.id });
     else if (action === 'STOP') { clearLegacy(); setClock(null); }
   }
-  return { section, minutes, clock, seconds, finished, busy, ready, pending, notice, readFailed, configure,
+  // Advance only the server-confirmed session. Pauses and legacy device timers earn no extra time.
+  const running = snapshot?.session;
+  const elapsed = running && !running.paused && (clock?.id === running.id || finished)
+    ? Math.max(0, running.remainingSeconds - seconds) : 0;
+  const focusSeconds = snapshot && Number.isSafeInteger(snapshot.focusSeconds)
+    ? snapshot.focusSeconds + elapsed : null;
+  return { section, minutes, clock, seconds, focusSeconds, finished, busy, ready, pending, notice, readFailed, configure,
     start, transition, retry: () => pending ? submit(pending.command, pending.intent) : refresh() };
 }

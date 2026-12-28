@@ -58,9 +58,9 @@ export async function filePatch(ctx, name) {
     rebuild,
   } = helpers;
   insist(fileTables.includes(name), "table");
-  insist(ctx.schema === 48 || ctx.schema === 49, "schema");
+  insist([48, 49, 50].includes(ctx.schema), "schema");
   const spec = columns[name];
-  const extra = name === "file_assets" && ctx.schema === 49
+  const extra = name === "file_assets" && ctx.schema !== 48
     ? ",r.preparation_id,r.goal_id"
     : "";
   const table = " FROM shareroom_pilot." + name + " r";

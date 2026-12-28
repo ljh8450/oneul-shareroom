@@ -1318,6 +1318,7 @@ class OidcSessionIntegrationTest {
         var command = owner.command(UUID.randomUUID().toString(), "timer", Map.of("action", "START", "minutes", 25));
         var initial = owner.ok(command);
         assertThat(initial.get("date").asString()).isEqualTo("2026-12-28");
+        assertThat(initial.get("focusSeconds").asLong()).isZero();
         var id = initial.get("session").get("id").asString();
         when(clock.instant()).thenReturn(start.minusMillis(1));
         assertThat(owner.get("me").get("session").get("remainingSeconds").asInt()).isEqualTo(25 * 60);
@@ -1326,9 +1327,11 @@ class OidcSessionIntegrationTest {
         assertThat(paused.get("session").get("remainingSeconds").asInt()).isEqualTo(18 * 60);
         assertThat(paused.get("date").asString()).isEqualTo("2026-12-29");
         assertThat(paused.get("week").toString()).isEqualTo("[0,0,0,0,0,300,120]");
+        assertThat(paused.get("focusSeconds").asLong()).isEqualTo(420);
         when(clock.instant()).thenReturn(start.plusSeconds(600));
         var replay = owner.ok(command);
         assertThat(replay.get("week")).isEqualTo(paused.get("week"));
+        assertThat(replay.get("focusSeconds").asLong()).isEqualTo(420);
         assertThat(replay.get("session").get("paused").asBoolean()).isTrue();
         owner.timer("RESUME", id);
         when(clock.instant()).thenReturn(start.plusSeconds(780));
@@ -1340,9 +1343,11 @@ class OidcSessionIntegrationTest {
         when(clock.instant()).thenReturn(start.plusSeconds(3600));
         var expired = owner.get("me");
         assertThat(expired.get("week").toString()).isEqualTo("[0,0,0,0,0,300,360]");
+        assertThat(expired.get("focusSeconds").asLong()).isEqualTo(660);
         assertThat(expired.get("session").isNull()).isTrue();
         when(clock.instant()).thenReturn(start.plus(Duration.ofDays(8)));
         assertThat(owner.get("me").get("week").toString()).isEqualTo("[0,0,0,0,0,0,0]");
+        assertThat(owner.get("friends").get("focusSeconds").asLong()).isEqualTo(660);
     }
 
     @Test
@@ -1396,7 +1401,9 @@ class OidcSessionIntegrationTest {
         var exposed = peer.get("friends").get("friends").get(0);
         assertThat(exposed.get("week").toString()).isEqualTo("[null,null,null,null,null,null,120]");
         assertThat(exposed.get("elapsedSeconds").asInt()).isEqualTo(120);
-        assertThat(exposed.toString()).doesNotContain("나만 보는 메모", id, owner.id.toString());
+        assertThat(exposed.toString()).doesNotContain("나만 보는 메모", id, owner.id.toString(), "focusSeconds");
+        assertThat(peer.get("friends").get("focusSeconds").asLong()).isZero();
+        assertThat(owner.get("me").get("focusSeconds").asLong()).isEqualTo(570);
         owner.timer("PAUSE", id);
         assertThat(peer.get("friends").get("friends").get(0).get("status").asString()).isEqualTo("BREAK");
         owner.share("TIME", friend);
