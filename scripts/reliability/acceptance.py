@@ -93,13 +93,30 @@ def calls(lines, browser):
     publish('CALL_RECOVERY', fixed)
 
 
+def check_completed(drill, passed):
+    if drill != 'calls':
+        require(len(passed) == 1, 'Wrong number of completed JUnit tests')
+        return
+    lease = 'com.oneul.shareroom.meeting.live.application.MeetingMediaLeaseBoundaryTest'
+    login = 'com.oneul.shareroom.auth.OidcSessionIntegrationTest'
+    expected = {
+        (lease, 'beforeTwentySeconds()'),
+        (lease, 'exactlyTwentySeconds()'),
+        (lease, 'afterTwentySeconds()'),
+        (lease, 'threePublishersKeepIndependentScreenSlotsAcrossExpiryAndHandoff()'),
+        (login, 'runsTeamAcceptanceInChromeWithMockOidcAndPostgres()'),
+    }
+    require(len(passed) == len(expected) and set(passed) == expected,
+            'Expected the three lease boundaries, screen handoff and Chrome recovery exactly once')
+
+
 def main(drill, path):
     browser = path.read_text(encoding='utf8').splitlines() if drill == 'calls' and path.is_file() else []
     for line in browser:
         if re.fullmatch(r'CALL_FAILED \{"step":"[a-z]{1,20}"\}', line):
             print(line)
     lines = []
-    passed = 0
+    passed = []
     for file in Path('backend/build/test-results/test').glob('TEST-*.xml'):
         suite = ET.parse(file).getroot()
         for case in suite.iter('testcase'):
@@ -109,9 +126,10 @@ def main(drill, path):
                 for state in re.findall(r'SQL State\s*:\s*([A-Z0-9]{5})\b', failure.text or '')[:1]:
                     print('SQLSTATE', state)
                 raise SystemExit('JUnit did not complete')
-            passed += case.find('skipped') is None
+            if case.find('skipped') is None:
+                passed.append((case.get('classname'), case.get('name')))
         lines.extend((suite.findtext('system-out') or '').splitlines())
-    require(passed == (4 if drill == 'calls' else 1), 'Wrong number of completed JUnit tests')
+    check_completed(drill, passed)
     if drill == 'calls':
         calls(lines, browser)
     elif drill == 'usage':
