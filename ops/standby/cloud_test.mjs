@@ -7,6 +7,7 @@ import {
 } from "../../supabase/functions/oneul-cloud-sync/core.mjs";
 import {
   sequences,
+  studyTables,
   tables,
 } from "../../supabase/functions/oneul-cloud-sync/layout.mjs";
 const obj = JSON.parse(await new Response(Deno.stdin.readable).text());
@@ -34,7 +35,10 @@ function eq(a, b) {
 const a = create(obj.source, "sr_cloud_read"),
   b = create(obj.target, "sr_cloud_writer");
 try {
-  eq(JSON.stringify(tables), JSON.stringify(obj.tables));
+  eq(
+    JSON.stringify(obj.schema === 50 ? studyTables : tables),
+    JSON.stringify(obj.tables),
+  );
   eq(JSON.stringify(sequences), JSON.stringify(obj.sequences));
   const stamp = obj.stamp;
   const fake = (sig, ts = stamp) =>

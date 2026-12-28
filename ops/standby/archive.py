@@ -293,7 +293,8 @@ def publish(store, recipient, limit, ledgers_only=False):
                 stage.rmdir()
 
 
-def expected_records(ledgers_only):
+def expected_records(ledgers_only, *, schema=48):
+    require(type(schema) is int and schema in (48, 49, 50), 'schema')
     if ledgers_only:
         return {b'TABLE DATA': {table.encode('ascii') for table in LEDGERS}}
     # Reuse the pinned publication inventory. No database or source credentials during verification.
@@ -304,6 +305,9 @@ def expected_records(ledgers_only):
     names = re.findall(rb"'([a-z_0-9]+)'", block[0])
     require(len(names) == len(set(names)) == 116, 'layout')
     data = set(names) | {b'flyway_schema_history'}
+    if schema == 50:
+        data |= {b'study_intervals', b'study_shares', b'study_timers'}
+        require(len(data) == 120, 'layout')
     unlogged = {b'meeting_media_peers', b'meeting_media_signals', b'native_screen_grants'}
     sequences = {
         b'data_request_events_id_seq', b'delivery_status_events_id_seq',
@@ -318,8 +322,8 @@ def expected_records(ledgers_only):
             b'SEQUENCE': sequences | {b'meeting_media_signals_sequence_seq'}, b'SEQUENCE SET': sequences}
 
 
-def check_list(output, ledgers_only):
-    remaining = expected_records(ledgers_only)
+def check_list(output, ledgers_only, *, schema=48):
+    remaining = expected_records(ledgers_only, schema=schema)
     for row in output:
         if row.startswith(b';') or not row.strip():
             continue
@@ -337,14 +341,14 @@ def check_list(output, ledgers_only):
     require(not any(remaining.values()), 'table-list')
 
 
-def inspect(ciphertext, identity, listing, ledgers_only):
+def inspect(ciphertext, identity, listing, ledgers_only, *, schema=48):
     ciphertext.seek(0)
     args = ['pg_restore', '--no-password']
     args += ['--list'] if listing else ['--file=' + os.devnull, '--no-owner', '--no-privileges']
     with child(['age', '-d', '-i', str(identity)], stdin=ciphertext) as plaintext:
         with child(args, stdin=plaintext) as output:
             if listing:
-                check_list(output, ledgers_only)
+                check_list(output, ledgers_only, schema=schema)
             else:
                 require(not output.read(1), 'payload')
         # --list may stop after the TOC. Drain the stream so age authenticates the last block.
@@ -352,7 +356,7 @@ def inspect(ciphertext, identity, listing, ledgers_only):
             pass
 
 
-def verify(bundle, identity, ledgers_only=False):
+def verify(bundle, identity, ledgers_only=False, *, schema=48):
     bundle = external(bundle)
     require(bundle.is_dir() and bundle.name.startswith(prefix(ledgers_only)), 'bundle')
     identity = keyfile(identity, bundle.parent, True)
@@ -364,8 +368,8 @@ def verify(bundle, identity, ledgers_only=False):
     with data.open('rb') as source:
         size, expected = digest(source, data.stat().st_size)
         require(manifest.stat().st_size == len(expected) and manifest.read_bytes() == expected, 'checksum')
-        inspect(source, identity, True, ledgers_only)
-        inspect(source, identity, False, ledgers_only)
+        inspect(source, identity, True, ledgers_only, schema=schema)
+        inspect(source, identity, False, ledgers_only, schema=schema)
     return size
 
 
@@ -383,6 +387,7 @@ def main():
     audit = commands.add_parser('verify', allow_abbrev=False)
     audit.add_argument('--bundle', type=Path, required=True)
     audit.add_argument('--identity', type=Path, required=True)
+    audit.add_argument('--schema', type=int, choices=(48, 49, 50), default=48)
     for command in (backup, audit):
         command.add_argument('--ledgers-only', action='store_true', help='Only deletion and export revocation rows')
     options = parser.parse_args()
@@ -392,7 +397,7 @@ def main():
         if options.action == 'create':
             size = create(options.store, options.recipient_file, options.max_bytes, options.ledgers_only)
         else:
-            size = verify(options.bundle, options.identity, options.ledgers_only)
+            size = verify(options.bundle, options.identity, options.ledgers_only, schema=options.schema)
     except (Exception, KeyboardInterrupt) as error:
         reason = str(error) if isinstance(error, Refused) else 'interrupted-or-tool-failed'
         print(json.dumps(dict(action=options.action, status='failed', reason=reason)), file=sys.stderr)

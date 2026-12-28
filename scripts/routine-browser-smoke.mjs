@@ -110,10 +110,17 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   await phone.reload();
   await button(focus, '집중 중지').waitFor();
   assert.match(await focus.getByRole('timer').innerText(), /^24:/);
-  assert.equal(await region(desktop, '집중 타이머').getByRole('timer').innerText(), '25:00');
+  const peer = region(desktop, '집중 타이머');
+  await peer.scrollIntoViewIfNeeded();
+  await desktop.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await button(peer, '일시정지').waitFor();
+  assert.match(await peer.getByRole('timer').innerText(), /^24:/);
   await phone.screenshot({ path: resolve(output, '43-focus-mobile.png') });
   await button(focus, '집중 중지').click();
+  await button(dialog(phone, '집중을 마칠까요?'), '기록하고 종료').click();
   await focus.getByText('25:00', { exact: true }).waitFor();
+  await desktop.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await button(peer, '집중 시작').waitFor();
 
   await label(reflections, '회고 메모').fill('초안만 내일 이어서 검토');
   const fresh = '같은 화면에서 추가한 이월 후보';

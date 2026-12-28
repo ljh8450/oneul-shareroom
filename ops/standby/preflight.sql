@@ -36,7 +36,8 @@ WITH app AS (
         SELECT max(CASE WHEN success AND version ~ '^[0-9]{1,8}$' THEN version::int END) AS latest,
                count(*) FILTER (WHERE NOT success) AS failures,
                count(*) FILTER (WHERE success AND version='48' AND type='SQL') AS applied,
-               count(*) FILTER (WHERE success AND version='49' AND type='SQL') AS applied49
+               count(*) FILTER (WHERE success AND version='49' AND type='SQL') AS applied49,
+               count(*) FILTER (WHERE success AND version='50' AND type='SQL') AS applied50
         FROM shareroom_pilot.flyway_schema_history
     $history$,false,false,'') END AS doc
 ), fields AS (
@@ -88,6 +89,7 @@ SELECT jsonb_build_object(
     'flyway_failures',((xpath('/table/row/failures/text()',doc))[1]::text)::int,
     'v48_applied',((xpath('/table/row/applied/text()',doc))[1]::text)::int = 1,
     'v49_applied',((xpath('/table/row/applied49/text()',doc))[1]::text)::int = 1,
+    'v50_applied',((xpath('/table/row/applied50/text()',doc))[1]::text)::int = 1,
     'schema_sha256',CASE WHEN EXISTS (SELECT FROM tables) THEN
         (SELECT encode(sha256(convert_to(string_agg(item,E'\n' ORDER BY item COLLATE "C"),'UTF8')),'hex') FROM definitions) END,
     'relations',(SELECT jsonb_build_object(

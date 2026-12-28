@@ -96,11 +96,18 @@ class ReleaseCompatibilityTest {
             if (version == 47) assertThat(readOnly(database(schema,false),runtime)).containsEntry("reactions_47",false);
             admin.execute("GRANT SELECT,INSERT,DELETE ON team_cheer_reactions TO " + ROLE);
         }
+        if (version >= 50) {
+            assertThat(readOnly(database(schema,false),runtime))
+                    .containsEntry("notifications_48",true).containsEntry("study_50",false);
+            admin.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON study_timers,study_intervals,study_shares TO " + ROLE);
+        }
         var checks = readOnly(database(schema,false),runtime);
         assertThat(checks).containsEntry("schema_name",schema).containsEntry("base_46",true)
-                .containsEntry("reactions_47",version>=47).containsEntry("notifications_48",version>=48);
-        System.out.printf("RELEASE schema=%s version=%d base=%s reactions=%s notifications=%s%n",
-                schema,version,checks.get("base_46"),checks.get("reactions_47"),checks.get("notifications_48"));
+                .containsEntry("reactions_47",version>=47).containsEntry("notifications_48",version>=48)
+                .containsEntry("study_50",version>=50);
+        System.out.printf("RELEASE schema=%s version=%d base=%s reactions=%s notifications=%s study=%s%n",
+                schema,version,checks.get("base_46"),checks.get("reactions_47"),checks.get("notifications_48"),
+                checks.get("study_50"));
     }
 
     private TransactionTemplate transaction(JdbcTemplate db) {
@@ -133,10 +140,62 @@ class ReleaseCompatibilityTest {
         admin.execute("ALTER TABLE friendships DISABLE TRIGGER notify_friendship");
         assertThat(readOnly(app,runtime)).containsEntry("notifications_48",false);
         admin.execute("ALTER TABLE friendships ENABLE TRIGGER notify_friendship");
-        assertThat(readOnly(app,runtime)).containsEntry("notifications_48",true).containsEntry("missing","");
+        assertThat(readOnly(app,runtime)).containsEntry("notifications_48",true).containsEntry("study_50",false);
         seed(app);
         String session = signIn(sessions(app));
         exercise(app,session,1,true);
+    }
+
+    @Test
+    void studyPreflightRejectsLostTimerPrivilegesAndInactiveRevocationTriggers() {
+        migrate("study_fresh",50);
+        var admin = database("study_fresh",true);
+        var app = database("study_fresh",false);
+        for (String table : List.of("study_timers","study_intervals","study_shares")) {
+            admin.execute("REVOKE DELETE ON " + table + " FROM " + ROLE);
+            assertThat(readOnly(app,runtime)).containsEntry("study_50",false).containsEntry("missing",table+".DELETE");
+            admin.execute("GRANT DELETE ON " + table + " TO " + ROLE);
+        }
+        for (String trigger : List.of("friendship_study_revoke","account_study_records","account_private_chats")) {
+            String table = trigger.startsWith("account") ? "accounts" : "friendships";
+            admin.execute("ALTER TABLE " + table + " DISABLE TRIGGER " + trigger);
+            assertThat(readOnly(app,runtime)).containsEntry("study_50",false).containsEntry("missing",trigger);
+            admin.execute("ALTER TABLE " + table + " ENABLE TRIGGER " + trigger);
+        }
+        assertThat(readOnly(app,runtime)).containsEntry("study_50",true).containsEntry("missing","");
+    }
+
+    @Test
+    void oldFriendshipWritesRevokeStudyOnV50WithoutLosingTheSessionOrTimer() {
+        migrate("study_upgrade",49);
+        var old = database("study_upgrade",false);
+        seed(old);
+        String session = signIn(sessions(old));
+        var request = friendship(old);
+        old.update("UPDATE friendships SET accepted_at=now() WHERE id=?",request);
+        migrate("study_upgrade",50);
+        var app = database("study_upgrade",false);
+        assertThat(app.queryForObject("SELECT count(*) FROM study_shares",Integer.class)).isZero();
+        app.update("""
+                INSERT INTO study_timers(account_id,id,minutes,remaining_ms,deadline)
+                VALUES(?,gen_random_uuid(),25,1500000,now()+interval '25 minutes')
+                """,sender);
+        app.update("""
+                INSERT INTO study_intervals(id,account_id,timer_id,started_at,ends_at)
+                SELECT gen_random_uuid(),account_id,id,deadline-interval '25 minutes',deadline FROM study_timers
+                """);
+        app.update("""
+                INSERT INTO study_shares(friendship_id,account_id,mode,granted_at)
+                VALUES(?,?,'STATUS',now()),(?,?,'BOTH',now())
+                """,request,sender,request,recipient);
+        assertThat(app.queryForObject("SELECT count(*) FROM study_shares",Integer.class)).isEqualTo(2);
+        exercise(old,session,1,true);
+        old.update("UPDATE friendships SET ended_at=now() WHERE id=?",request);
+        assertThat(app.queryForObject("SELECT count(*) FROM study_shares",Integer.class)).isZero();
+        assertThat(app.queryForObject("""
+                SELECT count(*) FROM study_timers t JOIN study_intervals i ON i.timer_id=t.id
+                WHERE t.account_id=? AND i.ends_at=t.deadline
+                """,Integer.class,sender)).isOne();
     }
 
     @Test

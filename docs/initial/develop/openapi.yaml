@@ -442,6 +442,115 @@ paths:
                       account: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "500": { $ref: "#/components/responses/ServerError" }
+  /api/study/me:
+    get:
+      tags: ["오늘"]
+      operationId: getStudyTimer
+      summary: "오늘과 같이 공부에서 쓰는 내 집중 타이머와 7일 기록"
+      parameters:
+        - $ref: "#/components/parameters/StudyViewer"
+      responses:
+        "200":
+          description: "현재 계정의 집중 상태"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StudyMe" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /api/study/timer:
+    post:
+      tags: ["오늘"]
+      operationId: changeStudyTimer
+      summary: "집중 시작·일시정지·재개·종료"
+      description: "계정마다 하나의 타이머를 사용한다. 예정 종료 시각을 지나면 창을 닫아 두어도 시간이 더 쌓이지 않는다. 응답 유실 후 같은 키로 재시도하면 현재 상태를 반환한다."
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/StudyViewer"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action, minutes]
+                  properties:
+                    action: { type: string, const: START }
+                    minutes: { type: integer, minimum: 1, maximum: 180 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, sessionId]
+                  properties:
+                    action: { type: string, enum: [PAUSE, RESUME, STOP] }
+                    sessionId: { type: string, format: uuid }
+      responses:
+        "200":
+          description: "요청 적용 후 현재 상태"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StudyMe" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/study/friends:
+    get:
+      tags: ["오늘"]
+      operationId: listStudyFriends
+      summary: "같이 공부 목록과 친구별로 공개한 정보 조회"
+      description: "수락한 친구만 포함한다. 채팅을 열거나 읽음 표시를 바꾸지 않는다."
+      parameters:
+        - $ref: "#/components/parameters/StudyViewer"
+      responses:
+        "200":
+          description: "내 타이머와 공개 설정, 친구별 공부 개요"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StudyBoard" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /api/study/sharing:
+    put:
+      tags: ["오늘"]
+      operationId: replaceStudySharing
+      summary: "내 집중 정보의 공개 범위와 대상 전체 교체"
+      description: "기본은 비공개다. 시간 공유를 켠 시점 이후만 보여 준다. 시간 공개를 유지한 대상은 기존 시작점을 보존한다. 철회하거나 친구 관계를 해제하면 다시 동의할 때까지 공개하지 않는다."
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: "#/components/parameters/StudyViewer"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode, friendIds, expected]
+              properties:
+                mode: { type: string, enum: [PRIVATE, STATUS, TIME, BOTH] }
+                friendIds: { type: array, uniqueItems: true, items: { type: string, format: uuid } }
+                expected:
+                  description: "설정 화면에서 처음 확인한 전체 대상과 범위. 다른 기기에서 바꾸면 409를 반환한다."
+                  $ref: "#/components/schemas/StudySharing"
+              if: { properties: { mode: { const: PRIVATE } } }
+              then: { properties: { friendIds: { maxItems: 0 } } }
+              else: { properties: { friendIds: { minItems: 1 } } }
+      responses:
+        "200":
+          description: "현재 설정을 반영한 목록"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StudyBoard" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/friends:
     get:
       tags: ["발표와 채팅"]
@@ -8032,6 +8141,12 @@ components:
       name: Stripe-Signature
       description: "Stripe의 t와 v1 값으로 원문 HMAC-SHA256 및 5분 유효 시간을 검증한다."
   parameters:
+    StudyViewer:
+      name: X-Expected-Account
+      in: header
+      required: true
+      description: "현재 세션의 계정 ID와 같은 값 하나를 보낸다. 누락·중복·불일치 시 401로 거절한다."
+      schema: { type: string, format: uuid }
     FriendshipId:
       name: id
       in: path
@@ -8571,6 +8686,67 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
   schemas:
+    StudyMe:
+      type: object
+      required: [date, now, week, session, focusSeconds]
+      properties:
+        date: { type: string, format: date, description: "서울 기준 오늘" }
+        now: { type: string, format: date-time, description: "집계 기준 서버 시각" }
+        focusSeconds: { type: integer, format: int64, minimum: 0, description: "본인 전용 전체 누적 집중 초. 진행 중인 구간은 서버 시각까지만 반영하며, 휴식은 제외한다. 친구 항목에는 없다." }
+        week:
+          type: array
+          description: "6일 전부터 오늘까지 날짜별 집중 초. 진행 중인 시간은 포함하고 휴식은 제외한다."
+          minItems: 7
+          maxItems: 7
+          items: { type: integer, minimum: 0 }
+        session:
+          type: [object, "null"]
+          required: [id, minutes, remainingSeconds, paused]
+          properties:
+            id: { type: string, format: uuid }
+            minutes: { type: integer, minimum: 1, maximum: 180 }
+            remainingSeconds: { type: integer, minimum: 1, maximum: 10800 }
+            paused: { type: boolean }
+    StudySharing:
+      type: object
+      required: [mode, friendIds]
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: [PRIVATE, STATUS, TIME, BOTH] }
+        friendIds:
+          type: array
+          uniqueItems: true
+          description: "수락한 친구의 관계 ID"
+          items: { type: string, format: uuid }
+      if: { properties: { mode: { const: PRIVATE } } }
+      then: { properties: { friendIds: { maxItems: 0 } } }
+      else: { properties: { friendIds: { minItems: 1 } } }
+    StudyBoard:
+      allOf:
+        - $ref: "#/components/schemas/StudyMe"
+        - type: object
+          required: [sharing, friends]
+          properties:
+            sharing: { $ref: "#/components/schemas/StudySharing" }
+            friends:
+              type: array
+              items:
+                type: object
+                required: [id, displayName, note, mode, status, elapsedSeconds, week]
+                additionalProperties: false
+                properties:
+                  id: { type: string, format: uuid, description: "친구 관계 ID" }
+                  displayName: { type: string }
+                  note: { type: [string, "null"], description: "조회자 본인이 남긴 친구 메모" }
+                  mode: { type: string, enum: [PRIVATE, STATUS, TIME, BOTH], description: "이 친구가 나에게 공개한 범위" }
+                  status: { type: [string, "null"], enum: [FOCUS, BREAK, IDLE, null], description: "STATUS 또는 BOTH만 제공" }
+                  elapsedSeconds: { type: [integer, "null"], minimum: 0, multipleOf: 60, description: "BOTH로 집중 중일 때 공개된 이번 집중 시간" }
+                  week:
+                    type: [array, "null"]
+                    minItems: 7
+                    maxItems: 7
+                    description: "서울 기준 날짜별 집중 초를 분 단위로 내림. TIME은 완료한 기록, BOTH는 진행 중까지 포함한다. 시간 미공개 시 배열 자체가 null이고 권한 이전 날짜는 개별 값이 null이다."
+                    items: { type: [integer, "null"], minimum: 0, multipleOf: 60 }
     TeamCheer:
       type: object
       additionalProperties: false

@@ -1,5 +1,5 @@
 import { QRCodeSVG } from 'qrcode.react';
-import { clearFriendInvite, friendFragment, friendInvite } from '../../teamEntry';
+import { clearFriendInvite, friendFragment, friendInvite, navigateTo, studyPath } from '../../teamEntry';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { TeamApiError, teamErrorMessage, write } from '../../shared/api/http';
@@ -140,6 +140,7 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
   function closeInvite() { clearFriendInvite(); add(false); }
   const link = friendFragment.exec(location.hash.toLowerCase());
   const [selected, select] = useState(link?.[1] === 'chat' ? link[2] : '');
+  const [hasDraft, setHasDraft] = useState(false);
   const requested = link?.[1] === 'request' ? link[2] : '';
   const linkedRequest = useRef<HTMLDivElement>(null);
   const opened = useRef('');
@@ -228,6 +229,7 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
   if (query.result.kind === 'loading' && !preview && !adding) return <FriendsLoading />;
   const close = () => select('');
   const room = active && <Room space="친구 채팅" title={active.displayName}
+    onDraftChange={setHasDraft}
     audience={active.note ? '내 메모 · ' + active.note : '두 사람만 볼 수 있어요'}
     onRead={messageId => {
       // A receipt can arrive after another message, a room switch or a list refresh.
@@ -245,6 +247,15 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
   return <>
     <div className="team-page-heading chat-heading">
       <PageHeading>친구</PageHeading>
+      <button type="button" className="friend-study-entry" onClick={() => {
+        if (hasDraft && !window.confirm('이동하면 보내지 않은 메시지나 첨부가 사라져요. 같이 공부로 이동할까요?')) return;
+        navigateTo(studyPath);
+      }}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"
+          strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 7C9 5 6 4 2 5v14q5-1 10 2 5-3 10-2V5q-5-1-10 2v14" />
+        </svg>같이 공부
+      </button>
       <button className="chat-launch" type="button" onClick={() => {
         if (preview) { select(''); cheer(''); }
         add(true);

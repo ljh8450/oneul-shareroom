@@ -18,8 +18,8 @@ PROFILE = ('[fixture]\nhost=db.aaaaaaaaaaaaaaaaaaaa.supabase.co\nport=5432\ndbna
            'user=sr_archive\nsslmode=verify-full\nsslrootcert=system\n')
 
 
-def full_listing():
-    for kind, names in archive.expected_records(False).items():
+def full_listing(version=48):
+    for kind, names in archive.expected_records(False, schema=version).items():
         schema = b'-' if kind == b'SCHEMA' else b'shareroom_pilot'
         for name in sorted(names):
             yield b'42; 1259 1000 ' + b' '.join([kind, schema, name, b'synthetic\n'])
@@ -64,14 +64,28 @@ if tool == failure:
 
 class ArchiveTest(unittest.TestCase):
     def test_reader_inventory_matches_backup(self):
-        inventory = archive.expected_records(False)
         sections = ((b'TABLE', b'TABLE DATA', b'r'), (b'SEQUENCE', b'SEQUENCE SET', b'S'))
-        rows = sorted((name, kind, b'p' if name in inventory[saved] else b'u')
-                      for section, saved, kind in sections for name in inventory[section])
-        self.assertEqual(len(rows), 134)
-        fingerprint = hashlib.sha256(b'\n'.join(b':'.join(row) for row in rows)).hexdigest()
-        reader = Path(__file__).with_name('backup-reader.sql').read_text(encoding='utf8')
-        self.assertIn(f"inventory IS DISTINCT FROM '{fingerprint}'", reader)
+        for version in (48, 49, 50):
+            inventory = archive.expected_records(False, schema=version)
+            rows = sorted((name, kind, b'p' if name in inventory[saved] else b'u')
+                          for section, saved, kind in sections for name in inventory[section])
+            self.assertEqual(len(rows), 137 if version == 50 else 134)
+            fingerprint = hashlib.sha256(b'\n'.join(b':'.join(row) for row in rows)).hexdigest()
+            for script in ('backup-reader.sql', 'cloud-reader.sql', 'cloud-reader-grant.sql'):
+                reader = Path(__file__).with_name(script).read_text(encoding='utf8')
+                pin = 'THEN' if version == 50 else 'ELSE'
+                self.assertIn(f"{pin} '{fingerprint}'", reader)
+
+    def test_study_archive_requires_exact_inventory(self):
+        valid = b''.join(full_listing(50))
+        archive.check_list(io.BytesIO(valid), False, schema=50)
+        with self.assertRaisesRegex(archive.Refused, 'table-list'):
+            archive.check_list(io.BytesIO(valid), False, schema=49)
+        for row in full_listing(50):
+            if b'study_' in row:
+                for invalid in (valid.replace(row, b''), valid + row):
+                    with self.assertRaisesRegex(archive.Refused, 'table-list'):
+                        archive.check_list(io.BytesIO(invalid), False, schema=50)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

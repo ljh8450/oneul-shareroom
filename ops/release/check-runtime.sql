@@ -22,7 +22,10 @@ WITH required(since, relation_name, permissions) AS (
     (46,'api_traffic_totals','SELECT INSERT UPDATE'),
     (46,'service_active_totals','SELECT INSERT UPDATE'),
     (46,'service_retention_totals','SELECT INSERT UPDATE'),
-    (47,'team_cheer_reactions','SELECT INSERT DELETE')
+    (47,'team_cheer_reactions','SELECT INSERT DELETE'),
+    (50,'study_timers','SELECT INSERT UPDATE DELETE'),
+    (50,'study_intervals','SELECT INSERT UPDATE DELETE'),
+    (50,'study_shares','SELECT INSERT UPDATE DELETE')
 ), triggers(since, relation_name, trigger_name, function_name) AS (
     VALUES
     (46,'push_subscriptions','active_push_owner','enforce_active_data_owner'),
@@ -33,7 +36,11 @@ WITH required(since, relation_name, permissions) AS (
     (46,'friend_chat_messages','notify_friend_chat','notify_interaction'),
     (46,'team_chat_messages','notify_team_chat','notify_interaction'),
     (46,'meeting_chat_messages','notify_meeting_chat','notify_interaction'),
-    (48,'friendships','notify_friendship','notify_friendship_change')
+    (48,'friendships','notify_friendship','notify_friendship_change'),
+    (50,'friendships','friendship_study_revoke','revoke_study_shares'),
+    (50,'accounts','account_study_records','clear_study_records'),
+    -- Account erasure also depends on deleting friendships to cascade both grant directions.
+    (50,'accounts','account_private_chats','clear_private_chats')
 ), checks AS (
     SELECT since, relation_name || '.' || permission AS name,
            coalesce(has_table_privilege(c.oid,permission),false)
@@ -64,6 +71,7 @@ WITH required(since, relation_name, permissions) AS (
 SELECT current_schema() AS schema_name,
        bool_and(ok IS TRUE) FILTER (WHERE since<=46) AS base_46,
        bool_and(ok IS TRUE) FILTER (WHERE since<=47) AS reactions_47,
-       bool_and(ok IS TRUE) AS notifications_48,
+       bool_and(ok IS TRUE) FILTER (WHERE since<=48) AS notifications_48,
+       bool_and(ok IS TRUE) AS study_50,
        coalesce(string_agg(name,', ' ORDER BY name) FILTER (WHERE ok IS NOT TRUE),'') AS missing
 FROM checks;

@@ -53,11 +53,11 @@ def writes(db, day):
         """.replace('%100','%%100'), (day,))
 
 
-def create_lab(connect, folder, vault, recipient):
+def create_lab(connect, folder, vault, recipient, *, version=49):
     with connect() as postgres:
         postgres.execute("CREATE DATABASE cloud_a")
     admin = connect('cloud_a')
-    cloud_lab._source(connect, admin)
+    cloud_lab._source(connect, admin, version)
     admin.execute("""
         GRANT SELECT ON ALL TABLES IN SCHEMA shareroom_pilot TO sr_archive;
         GRANT SELECT ON ALL SEQUENCES IN SCHEMA shareroom_pilot TO sr_archive;

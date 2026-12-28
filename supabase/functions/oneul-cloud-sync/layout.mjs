@@ -118,6 +118,12 @@ export const tables = [
   "template_versions",
   "write_requests",
 ];
+export const studyTables = [
+  ...tables,
+  "study_intervals",
+  "study_shares",
+  "study_timers",
+].sort();
 export const sequences = [
   "data_request_events_id_seq",
   "delivery_status_events_id_seq",

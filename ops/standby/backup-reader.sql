@@ -11,6 +11,7 @@ DECLARE
     sequences_sql text;
     inventory text;
     objects oid[];
+    expected integer := coalesce(current_setting('sr.archive_schema',true)::integer,48);
 BEGIN
     IF current_setting('server_version_num')::int / 10000 <> 17
        OR NOT EXISTS (SELECT FROM pg_roles WHERE rolname='sr_archive' AND NOT
@@ -33,8 +34,11 @@ BEGIN
            string_agg(format('shareroom_pilot.%I',relname),', ' ORDER BY relname) FILTER (WHERE relkind='S')
       INTO inventory, objects, tables_sql, sequences_sql
       FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace AND relkind IN ('r','S','p','f');
-    IF inventory IS DISTINCT FROM '7d71b05c5fad5745489bc1197b4e3f3d1f45192f8a1605c3ab4e906f2b062800'
-       OR cardinality(objects)<>134
+    IF expected NOT IN (48,49,50)
+       OR inventory IS DISTINCT FROM (CASE WHEN expected=50
+               THEN '659ad113ff5b54ba2a51568aec9c2f660cebe306eb714f4f303e87b02782434d'
+               ELSE '7d71b05c5fad5745489bc1197b4e3f3d1f45192f8a1605c3ab4e906f2b062800' END)
+       OR cardinality(objects)<>(CASE WHEN expected=50 THEN 137 ELSE 134 END)
        OR EXISTS (SELECT FROM pg_class WHERE relnamespace='shareroom_pilot'::regnamespace
            AND relkind IN ('r','S') AND (relowner<>current_user::regrole OR relname::text !~ '^[a-z_0-9]+$'
            -- Keep sequence-specific functions inside CASE, even if the planner reorders filters.

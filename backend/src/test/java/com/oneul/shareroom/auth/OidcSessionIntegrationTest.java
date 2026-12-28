@@ -1232,6 +1232,249 @@ class OidcSessionIntegrationTest {
         assertError(other.todayEntry(), 401, "AUTH_REQUIRED");
     }
 
+    private final class StudyClient {
+        final Browser browser;
+        final UUID id;
+        final String csrf;
+
+        StudyClient(String subject) throws Exception {
+            browser = signIn(subject, subject);
+            id = accountId(browser);
+            csrf = csrfToken(browser);
+        }
+
+        HttpRequest command(String key, String name, Object data) {
+            var method = name.equals("timer") ? "POST" : "PUT";
+            return browser.writeRequest("/api/study/" + name, method, csrf, json.writeValueAsString(data))
+                    .header("Idempotency-Key", key).header("X-Expected-Account", id.toString()).build();
+        }
+
+        HttpResponse<String> send(HttpRequest request) throws Exception {
+            return browser.client.send(request, HttpResponse.BodyHandlers.ofString());
+        }
+
+        JsonNode ok(HttpRequest request) throws Exception {
+            var response = send(request);
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+            assertPrivateNoStore(response);
+            return json.readTree(response.body());
+        }
+
+        JsonNode get(String name) throws Exception {
+            return ok(HttpRequest.newBuilder(app("/api/study/" + name)).header("X-Expected-Account", id.toString()).build());
+        }
+
+        JsonNode timer(String action, String session) throws Exception {
+            return ok(command(UUID.randomUUID().toString(), "timer", Map.of("action", action, "sessionId", session)));
+        }
+
+        JsonNode share(String mode, String... ids) throws Exception {
+            return ok(command(UUID.randomUUID().toString(), "sharing",
+                    Map.of("mode", mode, "friendIds", ids, "expected", get("friends").path("sharing"))));
+        }
+    }
+
+    @Test
+    void studyTimerRequiresTheCurrentViewerAndRejectsInvalidOrConcurrentStarts() throws Exception {
+        var owner = new StudyClient("study-actor");
+        var other = new StudyClient("study-other");
+        var timer = "/api/study/timer";
+        String key = UUID.randomUUID().toString();
+        var command = owner.command(key, "timer", Map.of("action", "START", "minutes", 25));
+        assertError(new Browser().get("/api/study/me"), 401, "AUTH_REQUIRED");
+        assertError(owner.browser.get("/api/study/friends"), 401, "AUTH_REQUIRED");
+        assertError(other.send(HttpRequest.newBuilder(app("/api/study/me"))
+                .header("X-Expected-Account", owner.id.toString()).build()), 401, "AUTH_REQUIRED");
+        assertError(owner.browser.postWithKey(timer, key, null, "{}"), 403, "CSRF_INVALID");
+        assertError(owner.browser.postWithKey(timer, key, owner.csrf, "{}"), 401, "AUTH_REQUIRED");
+        for (Object invalid : List.of(-1, 0, 181, 1.1, 12345678900L, "5", true)) {
+            assertError(owner.send(owner.command(key, "timer", Map.of("action", "START", "minutes", invalid))),
+                    400, "VALIDATION_FAILED");
+        }
+        assertError(owner.send(owner.command(key, "timer", Map.of("action", "START", "minutes", 1, "owner", other.id))),
+                400, "VALIDATION_FAILED");
+        var left = owner.browser.client.sendAsync(command, HttpResponse.BodyHandlers.ofString());
+        var right = owner.browser.client.sendAsync(command, HttpResponse.BodyHandlers.ofString());
+        assertThat(left.join().statusCode()).as(left.join().body()).isEqualTo(200);
+        assertThat(right.join().statusCode()).isEqualTo(200);
+        var started = json.readTree(left.join().body()).path("session");
+        assertThat(started.path("id")).isEqualTo(json.readTree(right.join().body()).path("session").path("id"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM study_intervals WHERE account_id = ?", Integer.class, owner.id)).isOne();
+        assertError(owner.send(owner.command(key, "timer", Map.of("action", "START", "minutes", 15))),
+                409, "IDEMPOTENCY_KEY_REUSED");
+        assertError(owner.send(owner.command(UUID.randomUUID().toString(), "timer", Map.of("action", "START", "minutes", 25))),
+                409, "VERSION_CONFLICT");
+        assertError(other.send(other.command(key, "timer", Map.of("action", "STOP", "sessionId", started.get("id").asString()))),
+                409, "VERSION_CONFLICT");
+        assertThat(other.get("me").get("session").isNull()).isTrue();
+        assertThat(owner.get("me").get("session").get("id")).isEqualTo(started.get("id"));
+    }
+
+    @Test
+    void studyTimerSplitsAtSeoulMidnightAndCreditsOnlyRunningTimeThroughDeadline() throws Exception {
+        var owner = new StudyClient("study-midnight");
+        Instant start = Instant.parse("2026-12-28T14:55:00Z");
+        when(clock.instant()).thenReturn(start);
+        var command = owner.command(UUID.randomUUID().toString(), "timer", Map.of("action", "START", "minutes", 25));
+        var initial = owner.ok(command);
+        assertThat(initial.get("date").asString()).isEqualTo("2026-12-28");
+        assertThat(initial.get("focusSeconds").asLong()).isZero();
+        var id = initial.get("session").get("id").asString();
+        when(clock.instant()).thenReturn(start.minusMillis(1));
+        assertThat(owner.get("me").get("session").get("remainingSeconds").asInt()).isEqualTo(25 * 60);
+        when(clock.instant()).thenReturn(start.plusSeconds(420));
+        var paused = owner.timer("PAUSE", id);
+        assertThat(paused.get("session").get("remainingSeconds").asInt()).isEqualTo(18 * 60);
+        assertThat(paused.get("date").asString()).isEqualTo("2026-12-29");
+        assertThat(paused.get("week").toString()).isEqualTo("[0,0,0,0,0,300,120]");
+        assertThat(paused.get("focusSeconds").asLong()).isEqualTo(420);
+        when(clock.instant()).thenReturn(start.plusSeconds(600));
+        var replay = owner.ok(command);
+        assertThat(replay.get("week")).isEqualTo(paused.get("week"));
+        assertThat(replay.get("focusSeconds").asLong()).isEqualTo(420);
+        assertThat(replay.get("session").get("paused").asBoolean()).isTrue();
+        owner.timer("RESUME", id);
+        when(clock.instant()).thenReturn(start.plusSeconds(780));
+        var stop = owner.command(UUID.randomUUID().toString(), "timer", Map.of("action", "STOP", "sessionId", id));
+        assertThat(owner.ok(stop).get("week").toString()).isEqualTo("[0,0,0,0,0,300,300]");
+        assertThat(owner.ok(stop).get("session").isNull()).isTrue();
+        var other = owner.ok(owner.command(UUID.randomUUID().toString(), "timer", Map.of("action", "START", "minutes", 1)));
+        assertThat(owner.ok(stop).get("session")).isEqualTo(other.get("session"));
+        when(clock.instant()).thenReturn(start.plusSeconds(3600));
+        var expired = owner.get("me");
+        assertThat(expired.get("week").toString()).isEqualTo("[0,0,0,0,0,300,360]");
+        assertThat(expired.get("focusSeconds").asLong()).isEqualTo(660);
+        assertThat(expired.get("session").isNull()).isTrue();
+        when(clock.instant()).thenReturn(start.plus(Duration.ofDays(8)));
+        assertThat(owner.get("me").get("week").toString()).isEqualTo("[0,0,0,0,0,0,0]");
+        assertThat(owner.get("friends").get("focusSeconds").asLong()).isEqualTo(660);
+    }
+
+    @Test
+    void studySharingRequiresAcceptedFriendshipAndNeverBackfillsOrResurrectsGrants() throws Exception {
+        var owner = new StudyClient("study-sender");
+        var peer = new StudyClient("study-recipient");
+        var outside = new StudyClient("study-outsider");
+        var path = "/api/friends";
+        var body = json.writeValueAsString(Map.of("accountId", peer.id));
+        assertThat(owner.browser.write(path, "POST", owner.csrf, body).statusCode()).isEqualTo(204);
+        var friend = friendEntryItems(peer.browser).get(0).path("id").asString();
+        var key = UUID.randomUUID().toString();
+        var off = Map.of("mode", "PRIVATE", "friendIds", List.of());
+        var data = Map.of("mode", "BOTH", "friendIds", List.of(friend), "expected", off);
+        var grant = owner.command(key, "sharing", data);
+        assertError(owner.send(grant), 404, "NOT_FOUND");
+        assertThat(peer.get("friends").path("friends")).isEmpty();
+        assertThat(peer.browser.write(path + "/" + friend + "/accept", "POST", peer.csrf, null).statusCode()).isEqualTo(204);
+        assertThat(owner.browser.write(path + "/" + friend, "PATCH", owner.csrf, "{\"note\":\"나만 보는 메모\"}").statusCode()).isEqualTo(204);
+        assertError(outside.send(outside.command(key, "sharing", data)), 404, "NOT_FOUND");
+        assertThat(outside.get("friends").path("friends")).isEmpty();
+        for (var invalid : List.of(Map.of("mode","BOTH","friendIds",List.of(friend)),
+                Map.of("mode","BOTH","friendIds",List.of(), "expected", off),
+                Map.of("mode","PRIVATE","friendIds",List.of(friend), "expected", off),
+                Map.of("mode","TIME","friendIds",List.of(friend,friend), "expected", off))) {
+            assertError(owner.send(owner.command(key, "sharing", invalid)), 400, "VALIDATION_FAILED");
+        }
+        var start = Instant.parse("2026-12-28T10:00:00Z");
+        when(clock.instant()).thenReturn(start);
+        var session = owner.ok(owner.command(key, "timer", Map.of("action","START", "minutes", 25))).get("session");
+        var id = session.get("id").asString();
+        var hidden = peer.get("friends").get("friends").get(0);
+        assertThat(hidden.get("mode").asString()).isEqualTo("PRIVATE");
+        assertThat(hidden.get("week").isNull() && hidden.get("status").isNull()).isTrue();
+        assertThat(hidden.toString()).doesNotContain("나만 보는 메모", id, owner.id.toString());
+        var previous = owner.share("STATUS", friend).get("sharing");
+        when(clock.instant()).thenReturn(start.plusSeconds(420));
+        var status = peer.get("friends").get("friends").get(0);
+        assertThat(status.get("status").asString()).isEqualTo("FOCUS");
+        assertThat(status.get("week").isNull() && status.get("elapsedSeconds").isNull()).isTrue();
+        assertError(owner.send(grant), 409, "VERSION_CONFLICT");
+        var acceptedGrant = owner.command(key, "sharing", Map.of("mode", "BOTH", "friendIds", List.of(friend), "expected", previous));
+        var shared = owner.ok(acceptedGrant);
+        assertThat(shared.get("friends").get(0).get("note").asString()).isEqualTo("나만 보는 메모");
+        assertThat(shared.get("sharing").get("friendIds").get(0).asString()).isEqualTo(friend);
+        when(clock.instant()).thenReturn(start.plusSeconds(420).minusMillis(1));
+        var simultaneousRead = peer.get("friends").get("friends").get(0);
+        assertThat(simultaneousRead.get("week").get(6).asInt()).isZero();
+        assertThat(simultaneousRead.get("elapsedSeconds").asInt()).isZero();
+        when(clock.instant()).thenReturn(start.plusSeconds(570));
+        var exposed = peer.get("friends").get("friends").get(0);
+        assertThat(exposed.get("week").toString()).isEqualTo("[null,null,null,null,null,null,120]");
+        assertThat(exposed.get("elapsedSeconds").asInt()).isEqualTo(120);
+        assertThat(exposed.toString()).doesNotContain("나만 보는 메모", id, owner.id.toString(), "focusSeconds");
+        assertThat(peer.get("friends").get("focusSeconds").asLong()).isZero();
+        assertThat(owner.get("me").get("focusSeconds").asLong()).isEqualTo(570);
+        owner.timer("PAUSE", id);
+        assertThat(peer.get("friends").get("friends").get(0).get("status").asString()).isEqualTo("BREAK");
+        owner.share("TIME", friend);
+        var timeOnly = peer.get("friends").get("friends").get(0);
+        assertThat(timeOnly.get("week").get(6).asInt()).isZero();
+        assertThat(timeOnly.get("status").isNull() && timeOnly.get("elapsedSeconds").isNull()).isTrue();
+        owner.timer("STOP", id);
+        assertThat(peer.get("friends").get("friends").get(0).get("week").get(6).asInt()).isEqualTo(120);
+        owner.share("PRIVATE");
+        assertThat(owner.ok(acceptedGrant).get("sharing").get("mode").asString()).isEqualTo("PRIVATE");
+        assertError(owner.send(owner.command(UUID.randomUUID().toString(), "sharing", Map.of(
+                "mode", "BOTH", "friendIds", List.of(friend), "expected", previous))), 409, "VERSION_CONFLICT");
+        assertThat(peer.get("friends").get("friends").get(0).get("week").isNull()).isTrue();
+        owner.share("BOTH", friend);
+        assertThat(peer.get("friends").get("friends").get(0).get("week").get(6).asInt()).isZero();
+        assertThat(peer.browser.write(path + "/" + friend + "?accepted=true", "DELETE", peer.csrf, null).statusCode()).isEqualTo(204);
+        assertThat(owner.get("friends").get("friends")).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM study_shares WHERE account_id = ?", Integer.class, owner.id)).isZero();
+        assertThat(owner.browser.write(path, "POST", owner.csrf, body).statusCode()).isEqualTo(204);
+        var again = friendEntryItems(peer.browser).get(0).path("id").asString();
+        assertThat(peer.browser.write(path + "/" + again + "/accept", "POST", peer.csrf, null).statusCode()).isEqualTo(204);
+        assertThat(peer.get("friends").get("friends").get(0).get("mode").asString()).isEqualTo("PRIVATE");
+        assertError(owner.send(owner.command(UUID.randomUUID().toString(), "sharing", data)), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void studySharesKeepSeparateStartTimesAndDirectionsAcrossDaysAndAccountDeletion() throws Exception {
+        var owner = new StudyClient("study-owner");
+        var early = new StudyClient("study-early");
+        var late = new StudyClient("study-late");
+        var ids = new java.util.ArrayList<String>();
+        for (var peer : List.of(early, late)) {
+            var body = json.writeValueAsString(Map.of("accountId", peer.id));
+            assertThat(owner.browser.write("/api/friends", "POST", owner.csrf, body).statusCode()).isEqualTo(204);
+            var id = friendEntryItems(peer.browser).get(0).get("id").asString();
+            ids.add(id);
+            assertThat(peer.browser.write("/api/friends/" + id + "/accept", "POST", peer.csrf, null).statusCode()).isEqualTo(204);
+        }
+        var start = Instant.parse("2026-12-28T14:50:00Z");
+        when(clock.instant()).thenReturn(start);
+        var first = owner.command(UUID.randomUUID().toString(), "timer", Map.of("action", "START", "minutes", 25));
+        var second = owner.command(UUID.randomUUID().toString(), "timer", Map.of("action", "START", "minutes", 25));
+        var left = owner.browser.client.sendAsync(first, HttpResponse.BodyHandlers.ofString());
+        var right = owner.browser.client.sendAsync(second, HttpResponse.BodyHandlers.ofString());
+        assertThat(List.of(left.join().statusCode(), right.join().statusCode())).containsExactlyInAnyOrder(200, 409);
+        when(clock.instant()).thenReturn(start.plusSeconds(60));
+        owner.share("TIME", ids.getFirst());
+        early.share("STATUS", ids.getFirst());
+        when(clock.instant()).thenReturn(start.plusSeconds(480));
+        owner.share("TIME", ids.getLast(), ids.getFirst());
+        assertThat(early.get("friends").get("friends").get(0).get("week").get(6).asInt()).isZero();
+        when(clock.instant()).thenReturn(start.plusSeconds(1510));
+        var a = early.get("friends");
+        var b = late.get("friends");
+        assertThat(a.get("friends").get(0).get("week").toString()).isEqualTo("[null,null,null,null,null,540,900]");
+        assertThat(b.get("friends").get(0).get("week").toString()).isEqualTo("[null,null,null,null,null,120,900]");
+        assertThat(a.get("sharing").get("mode").asString()).isEqualTo("STATUS");
+        assertThat(b.get("sharing").get("mode").asString()).isEqualTo("PRIVATE");
+        owner.share("BOTH", ids.getLast());
+        assertThat(early.get("friends").get("friends").get(0).get("week").isNull()).isTrue();
+        var retained = late.get("friends").get("friends").get(0);
+        assertThat(retained.get("status").asString()).isEqualTo("IDLE");
+        assertThat(retained.get("week").get(5).asInt()).isEqualTo(120);
+        jdbc.update("UPDATE accounts SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", owner.id);
+        assertThat(early.get("friends").get("friends")).isEmpty();
+        assertThat(late.get("friends").get("friends")).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM study_intervals WHERE account_id = ?", Integer.class, owner.id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM study_timers WHERE account_id = ?", Integer.class, owner.id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM study_shares WHERE account_id IN (?, ?)", Integer.class, owner.id, early.id)).isZero();
+    }
+
     @Test
     void friendEntryMatchesTheCurrentSessionAndListWithoutReadingMessagesOrCheers() throws Exception {
         var sender = signIn("friend-entry-sender", "민지");

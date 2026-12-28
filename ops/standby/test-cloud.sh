@@ -46,6 +46,7 @@ docker run --rm --network none --user postgres --entrypoint bash \
     python3 -B ops/standby/test_cloud.py /usr/lib/postgresql/17/bin /usr/local/bin/deno "$@"
     python3 -B ops/standby/test_cloud_segments.py /usr/lib/postgresql/17/bin /usr/local/bin/deno "$@"
     python3 -B ops/standby/test_cloud_files.py /usr/lib/postgresql/17/bin /usr/local/bin/deno
+    python3 -B ops/standby/test_cloud_study.py /usr/lib/postgresql/17/bin /usr/local/bin/deno
     if [[ $LAB_MONTH == 1 ]]; then
       python3 -B ops/standby/test_segment_month.py /usr/lib/postgresql/17/bin /usr/local/bin/deno "$@"
     fi
