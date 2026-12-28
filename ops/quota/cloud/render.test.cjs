@@ -168,3 +168,28 @@ test('Render preserves HTTP statuses but never includes untrusted transport erro
       error => error.message === expected);
   }
 });
+
+test('Render retains measured traffic when two matching responses contain no points',()=>{
+  const multi={...cfg,RENDER_IDS:'srv-alpha,srv-beta,srv-gamma'};
+  const sparse = api((row, data, id)=>{ if(id!=='srv-alpha') row.values=[]; });
+  const first=read(multi,begin+4*H,sparse);
+  assert.deepEqual([first.bytes,first.reporting,first.count,first.gaps],[3750000,1,3,6]);
+  const next=read(multi,begin+4.25*H,sparse,first.cursor);
+  assert.equal(next.gaps,6);
+  const filled=read(multi,begin+5*H,api(),next.cursor);
+  assert.equal(filled.gaps,0);
+  assert.equal(filled.bytes,9000000);
+  assert.throws(()=>read(multi,begin+12*H,sparse,filled.cursor),/RENDER_GAP/);
+  assert.throws(()=>read(multi,begin+4*H,api(row=>row.values=[])),/RENDER_GAP/);
+});
+
+test('Render keeps gaps outside the correction window visible without accumulating duplicates',()=>{
+  const multi={...cfg,RENDER_IDS:'srv-alpha,srv-beta'};
+  const sparse=api((row,data,id)=>{if(id==='srv-beta')row.values=[];});
+  const before=read(multi,begin+30*H,sparse);
+  const after=read(multi,begin+31*H,sparse,before.cursor);
+  assert.equal(after.gaps,30);
+  const filled=read(multi,begin+31*H,api(),after.cursor);
+  assert.equal(filled.gaps,6);
+  assert.equal(filled.bytes,30*1250000+24*500000);
+});

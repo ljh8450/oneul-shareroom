@@ -88,23 +88,49 @@ function readRender(cfg, now, get, prev) {
     return points;
   }
   const series = ids.map(hours);
-  // Allow one late trailing point, never extrapolate or skip an interior hour.
-  const at = series.every(s => s.has(cutoff)) ? cutoff : cutoff - hour;
+  // A successful response with matching labels may contain no points for
+  // an idle service. Prefer a complete hour, then use an explicit partial sum.
+  const complete = t => series.every(s => s.has(t));
+  const at = complete(cutoff) || (!complete(cutoff - hour) && series.some(s => s.has(cutoff)))
+    ? cutoff : cutoff - hour;
   if (at === start) throw new Error('RENDER_PENDING');
-  if (at <= from || (resume && at < prev.at)) throw new Error('RENDER_GAP');
+  if (at <= from || (resume && at < prev.at) || !series.some(s => s.has(at))) {
+    throw new Error('RENDER_GAP');
+  }
   let bytes = prior;
-  const cursor = { start, scope, from, prior, at };
+  const overlap = resume && from === prev.from;
+  let gaps = resume ? (overlap ? prev.frozenGaps : prev.gaps) || 0 : 0;
+  const cursor = { start, scope, from, prior, at, frozenGaps:gaps };
+  const recent = ids.map(() => 0);
   for (let t = from + hour; t <= at; t += hour) {
-    for (const points of series) {
-      if (!points.has(t)) throw new Error('RENDER_GAP');
-      bytes += points.get(t);
+    for (const [i,points] of series.entries()) {
+      if (!points.has(t)) {
+        if (series.length === 1) throw new Error('RENDER_GAP');
+        gaps++;
+        continue;
+      }
+      const amount = points.get(t);
+      bytes += amount;
+      if (t > at - 24 * hour) recent[i] += amount;
     }
     if (t === at - 24 * hour) {
       cursor.from = t;
       cursor.prior = bytes;
+      cursor.frozenGaps = gaps;
     }
+  }
+  // A new hour from a busy service must not mask a previously counted
+  // service dropping out of the overlapping window.
+  if (overlap && prev.recent) {
+    series.forEach((points,i) => {
+      let seen = 0;
+      for (const [time,n] of points) if (time <= prev.at) seen += n;
+      if (seen < prev.recent[i]) throw new Error('RENDER_GAP');
+    });
   }
   if (!amount(bytes) || (resume && bytes < prev.bytes)) throw new Error('RENDER_DATA');
   cursor.bytes = bytes;
-  return { start, end, at, bytes, cursor };
+  cursor.gaps = gaps;
+  if (series.length > 1) cursor.recent = recent;
+  return { start, end, at, bytes, cursor, gaps, reporting:series.filter(s => s.has(at)).length, count:ids.length };
 }

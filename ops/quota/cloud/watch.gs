@@ -208,6 +208,17 @@ function quotaRead_(cfg, store, now) {
         ? code : 'NO_DATA';
     }
     const result = evaluateQuota(prev, sample, now);
+    if (provider === 'render') {
+      if (result.valid) {
+        const partial = sample.gaps > 0;
+        result.state.coverage = {partial,reporting:sample.reporting,count:sample.count,gaps:sample.gaps};
+        const previous = prev && prev.coverage;
+        if (!result.notify && partial !== !!(previous && previous.partial)) {
+          result.notify = partial ? 'partial' : 'filled';
+        }
+      }
+      result.coverage = result.state.coverage;
+    }
     changes[key] = JSON.stringify(result.state);
     if (result.valid && provider === 'render') changes.cursor = JSON.stringify(sample.cursor);
     return Object.assign({provider, now, problem}, result);
@@ -223,7 +234,8 @@ function quotaLine_(row) {
   const name = row.provider === 'render' ? 'Render (지정 서비스 추정)' : 'Supabase (조직 일반 송신)';
   if (row.pending) return name + ' · 첫 시간 집계 대기';
   const level = {normal:'정상',watch:'주의',warning:'경고',urgent:'긴급',danger:'위험',exhausted:'소진'};
-  const event = {'check-data':'조회 실패','data-restored':'조회 재개','new-cycle':'주기 갱신',
+  const event = {'partial':'일부 지표 미확인','filled':'집계 누락 해소',
+    'check-data':'조회 실패','data-restored':'조회 재개','new-cycle':'주기 갱신',
     recovery:'위험 완화',escalation:'위험 상승'};
   const reason = {'rate-over-145MB':'하루 환산 145 MB 초과','forecast-limit':'주기 내 소진 예상',
     'within-48h':'48시간 내 소진 예상','observation-gap':'장기 수집 공백','near-term-limit':'단기 급증'};
@@ -231,6 +243,11 @@ function quotaLine_(row) {
   const lines = [name + ' · ' + (event[row.notify] || '점검') + ' · ' + quotaTime_(row.now)];
   if (!row.valid) lines.push('최신 수치 미확인 (' + (row.problem || row.fault) + '), 키와 공급자 상태를 확인하세요.');
   if (row.usedBytes != null) {
+    if (row.coverage && row.coverage.partial) {
+      const c = row.coverage;
+      lines.push('부분 합계 · 최근 시간 ' + c.reporting + '/' + c.count + '개 서비스 관측, ' +
+        '누적 미확인 ' + c.gaps + '개 서비스·시간. 실제 사용량이 더 클 수 있어 Billing 대조가 필요합니다.');
+    }
     if (row.provider === 'supabase' && row.start % 3600000 !== 0) {
       lines.push('첫 1시간에 이전 주기 일부가 포함될 수 있는 상한 추정치입니다.');
     }

@@ -31,7 +31,9 @@ function fake() {
         at <= Date.parse(endpoint.searchParams.get('endTime')); at += hr) {
         values.push({ timestamp: iso(at), value: 0.5 });
       }
-      return [{ labels: [{ field:'service', value: 'srv-sample' }], values, unit:'mb' }];
+      const id=endpoint.searchParams.get('resource');
+      if (a.empty && id!=='srv-sample') values.length=0;
+      return [{ labels: [{ field:'service', value:id }], values, unit:'mb' }];
     }
     if (endpoint.pathname.endsWith('/subscription')) {
       return {data:{type:'billing_subscription', id:'sample-org', attributes:{
@@ -193,4 +195,16 @@ test('report warns on an overlapping hour, including on the last known result du
   for (const row of [current,missing]) {
     assert.match(ctx.quotaLine_({...row,provider:'supabase',now:at+hr}),/상한 추정치/);
   }
+});
+
+test('partial coverage and restoration are visible once per transition',()=>{
+  const {ctx,s,a,tick,activate}=fake();
+  s.data.RENDER_IDS='srv-sample,srv-second,srv-third';a.empty=true;
+  activate();tick();tick();
+  assert.equal(a.mails.length,1);
+  assert.match(a.mails[0].msg,/부분 합계 · 최근 시간 1\/3개 서비스 관측/);
+  a.empty=false; tick();tick();ctx.quotaStatus();
+  assert.equal(a.mails.length,2);
+  assert.match(a.mails[1].msg,/집계 누락 해소/);
+  assert.doesNotMatch(a.logs.at(-1),/부분 합계/);
 });
