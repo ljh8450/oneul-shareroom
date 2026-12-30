@@ -59,7 +59,10 @@ for (const [engine,type] of Object.entries({ chrome: chromium, webkit })) {
       });
       try {
         await page.goto(origin + path);
-        if (guide) await page.locator('#analytics [value=no]').click();
+        if (guide) {
+          assert.ok(await page.locator('#analytics').isHidden());
+          assert.equal(await page.locator('#analytics-settings span').innerText(),'꺼짐');
+        }
         await page.evaluate(() => document.fonts.ready);
         assert.equal(await page.locator('[data-start]').getAttribute('href'),app+'/?utm_source=guide');
         for (const [label,target] of [['서비스 소개','about'],['하루 계획','daily'],['스터디','study'],['쿠키 및 개인정보 안내','cookies']]) {
