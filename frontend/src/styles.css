@@ -209,6 +209,24 @@ button, a {
   background: #f4f8ff;
 }
 
+.demo-entry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  min-height: 2.75rem;
+  padding: .65rem 1rem;
+  color: #095b45;
+  font-weight: 700;
+  text-decoration: none;
+  border-radius: 2rem;
+  background: #def3e6;
+}
+
+.demo-entry:hover { background: #c9ebd8; }
+.demo-entry .mobile-icon { display: block; width: 1.2rem; height: 1.2rem; margin: 0; }
+.session-loading .demo-entry { margin-top: 1rem; background: #fff; }
+
 .secondary-button {
   min-height: 2.75rem;
   padding: 0.56rem 1rem;

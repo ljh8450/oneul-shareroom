@@ -8,6 +8,9 @@ const springProxy = {
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rolldownOptions: { input: ['index.html', 'demo.html'] },
+  },
   server: {
     host: 'localhost',
     port: 5173,

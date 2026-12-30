@@ -129,6 +129,22 @@ try{
   windows=[{url:origin+'/',navigate:async()=>({focus:async()=>{throw Error('discarded');}})}];
   await click('/inbox');assert.equal(opened.length,5);
   report.push('PASS worker handler fixtures for invalid payloads, clicks, reusing and restoring windows');
+  opened.length=0;
+  const demo = {url:origin+'/demo.html', navigate:()=>assert.fail('notification replaced the demo tab')};
+  windows=[demo];
+  await click('/inbox');
+  assert.deepEqual(opened,[origin+'/inbox']);
+  const workspaceActions=[];
+  windows=[{...demo,url:demo.url+'?preview=1#today'},{
+    url:origin+'/today', navigate:async target=>{
+      workspaceActions.push(target);
+      return {focus:async()=>workspaceActions.push('focus')};
+    },
+  }];
+  await click('/inbox');
+  assert.deepEqual(workspaceActions,[origin+'/inbox','focus']);
+  assert.equal(opened.length,1);
+  report.push('PASS notification clicks leave the demo untouched and open or reuse a workspace tab');
   console.log(report);
   writeFileSync(resolve(out,'worker.json'),JSON.stringify(report,null,2));
 }finally{
