@@ -87,7 +87,7 @@ export function DataSettings({ accountId, active, checkSession, accountDeleted }
         {item.status === 'BLOCKED' && <>
           <p>팀장을 위임한 뒤 이 화면에서 상태를 새로 확인하세요.</p>
           <ul>{item.blockingTeams.map(team => <li key={team.teamId}>
-            <a className="team-text-link" href={teamPath(team.teamId)}>{team.name} 설정 열기</a>
+            <a className="team-text-link" href={teamPath(team.teamId) + '#team-settings'}>{team.name} 설정 열기</a>
           </li>)}</ul>
         </>}
         {item.status === 'PENDING' && <button className="team-danger" type="button" disabled={!canWrite}

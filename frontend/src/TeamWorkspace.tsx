@@ -6,7 +6,7 @@ import { FriendsLoading, FriendsPage, type useRecentFriends } from './features/c
 import type { FriendList } from './features/chat/friendEntry';
 import type { TakeToday } from './features/today/entry';
 import { friendsPath } from './teamEntry';
-import { lazy, Suspense, useContext, useEffect, useState, type MouseEvent } from 'react';
+import { lazy, Suspense, useContext, useEffect, useRef, useState, type MouseEvent } from 'react';
 import type { Account } from './shared/api/session';
 import { DeviceState, useDevicePush } from './features/push/devicePush';
 import { TeamHome, TeamUnavailable } from './features/team/TeamHome';
@@ -117,6 +117,8 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
   const { navigating } = useContext(WorkspaceRefresh);
   // The workspace is keyed by account. Keep this one return link out of URLs and browser storage.
   const [reminderReturn, setReminderReturn] = useState<string>();
+  // Survives a trip to a team, but never a new account or a reload.
+  const directory = useRef({ search: '', page: 0 });
   useEffect(() => {
     if (entry.kind !== 'notifications') setReminderReturn(undefined);
   }, [entry.kind]);
@@ -129,6 +131,12 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
     const url = new URL(link.href);
     if (!workspaceLink(url)) return;
     event.preventDefault();
+    // Tapping the active directory again returns to its controls without resetting a search or a draft.
+    if (link.closest('.workspace-nav') && url.href === location.href &&
+        (entry.kind === 'list' || entry.kind === 'friends' || entry.kind === 'inbox')) {
+      window.scrollTo({ top: 0 });
+      return;
+    }
     if (url.pathname === notificationsPath && entry.kind !== 'notifications') {
       setReminderReturn(personalReminderPath(link.dataset.reminderId));
     }
@@ -219,7 +227,8 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
               checkSession={checkSession} permitted={account.operator === true} incidentAccess={!!account.incidentOperator} master={!!account.master} aiUsage={!!account.aiUsage} /></Suspense>}
             {entry.kind === 'profile' && <ProfileSettings account={account} active={active} checkSession={checkSession}
               accountDeleted={accountDeleted} />}
-            {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession} />}
+            {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession}
+              memory={directory.current} />}
             {entry.kind === 'today' && <Suspense fallback={<p role="status">오늘 목록을 불러오고 있어요.</p>}><TodayPage accountId={account.id} accountToday={account.today} active={active} checkSession={checkSession}
               taskId={entry.taskId} date={entry.date} takeToday={takeToday} /></Suspense>}
             {entry.kind === 'not-found' && <TeamUnavailable />}

@@ -1,0 +1,35 @@
+/* Keep forms mounted while switching sections. Only scope the team home's own panels.
+   Related meetings, and members with invitations, can still share a row on wide screens. */
+.team-hub .team-section-mode { display: none; }
+/* A collapsed row may have an open file editor. Keep it mounted. */
+.team-hub .meeting-hero-preparations[data-preview] .meeting-preparations > li:nth-child(n+5) { display: none; }
+.team-hub .meeting-section-heading .team-text-button { padding-inline: .3rem; min-height: 44px; }
+@media (min-width: 641px) {
+  .team-hub[data-grouped] > [data-mobile-hidden],
+  .team-hub[data-grouped] > .meeting-overview > [data-mobile-hidden] { display: none; }
+  .team-hub > .mobile-views[data-shortcuts] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: .6rem;
+  }
+  .team-hub .mobile-views .view-choices { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .team-hub .mobile-views .view-sections { grid-column: 1 / -1; }
+  .team-hub .mobile-views .team-section-mode {
+    display: inline-flex; gap: .4rem; align-items: center; justify-content: center;
+    border: 1px solid var(--team-line); background: #fff; color: var(--team-primary);
+    font-size: .86rem; padding: .45rem .8rem; min-height: 44px;
+  }
+  .team-hub .team-section-mode:hover { border-color: var(--team-primary); }
+  .team-hub .team-section-mode svg { flex-shrink: 0; }
+  @container (max-width: 41rem) {
+    .team-hub .mobile-views .team-section-mode { padding-inline: .35rem; font-size: .8rem; }
+    .team-hub .team-section-mode svg { display: none; }
+    .team-hub .mobile-views .view-choices button { font-size: .83rem; }
+  }
+  @container (max-width: 31rem) {
+    .team-hub .mobile-views .view-choices { grid-column: 1 / -1; }
+    .team-hub .mobile-views .view-choices button { overflow-wrap: anywhere; }
+    .team-hub .mobile-views .view-sections { grid-area: 2 / 1; }
+    .team-hub .mobile-views .team-section-mode { grid-area: 2 / 2; }
+  }
+}

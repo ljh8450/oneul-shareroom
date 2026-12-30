@@ -25,6 +25,8 @@ export function MeetingOverview({ views, data, accountId, active, checkSession, 
   const { result, checking, update, reload } = useTeamQuery(read, active, checkSession);
   const action = useTeamAction(checkSession);
   const [creating, setCreating] = useState(false);
+  const [allPreparationsFor, setAllPreparationsFor] = useState<string>();
+  const [showHistory, setShowHistory] = useState(false);
   const [draft, setDraft] = useState(emptyMeeting);
   const createTrigger = useRef<HTMLButtonElement>(null);
   const inaccessible = result.kind === 'error' && hasErrorStatus(result.error, 404);
@@ -33,15 +35,16 @@ export function MeetingOverview({ views, data, accountId, active, checkSession, 
   }, [inaccessible, reloadTeam]);
 
   if (inaccessible) return null;
-  if (result.kind === 'loading') return <section className="team-card meeting-overview">
+  if (result.kind === 'loading') return <section className="team-card meeting-overview" {...views.panel('회차', '지난 회차', '자료')}>
     <h2>회차와 자료</h2><p role="status">회차와 자료를 불러오고 있어요.</p>
   </section>;
-  if (result.kind === 'error') return <section className="team-card meeting-overview">
+  if (result.kind === 'error') return <section className="team-card meeting-overview" {...views.panel('회차', '지난 회차', '자료')}>
     <h2>회차와 자료</h2><RequestError error={result.error} />
     <button className="team-secondary" type="button" onClick={reload}>회차 다시 불러오기</button>
   </section>;
 
   const { current, recent, catalog } = result.data;
+  const showPreparations = current?.meeting.id === allPreparationsFor;
   const createLabel = recent.length ? '새 회차 만들기' : '첫 회차 만들기';
   function close() {
     setCreating(false);
@@ -63,7 +66,14 @@ export function MeetingOverview({ views, data, accountId, active, checkSession, 
           <div className="team-actions">
             <a className="team-primary" href={meetingPath(teamId, current.meeting.id)}>회차 상세</a>
           </div>
-          <div className="meeting-hero-preparations"><h3>이번 회차 준비</h3>
+          <div className="meeting-hero-preparations" data-preview={!showPreparations || undefined}>
+            <div className="meeting-section-heading">
+              <h3>이번 회차 준비</h3>
+              {current.preparations.length > 4 && <button className="team-text-button" type="button"
+                aria-expanded={showPreparations} onClick={() => setAllPreparationsFor(showPreparations ? undefined : current.meeting.id)}>
+                {showPreparations ? '접기' : '전체 ' + current.preparations.length + '개 보기'}
+              </button>}
+            </div>
             <PreparationList items={current.preparations} members={data.members} accountId={accountId}
               renderAction={item => <TaskFiles key={item.version} title={item.title} teamId={teamId}
                 target={{ meetingId: current.meeting.id, preparationId: item.id }} accountId={accountId}
@@ -71,8 +81,12 @@ export function MeetingOverview({ views, data, accountId, active, checkSession, 
           </div>
         </> : <>
           <p>열린 회차가 없어요.</p>
-          {leader && !creating && <button className="team-primary" type="button" ref={createTrigger}
-            onClick={() => setCreating(true)}>{createLabel}</button>}
+          {leader && !creating && <div className="team-actions">
+            <button className="team-primary" type="button" ref={createTrigger}
+              onClick={() => setCreating(true)}>{createLabel}</button>
+            {data.members.length === 1 && <button className="team-secondary" type="button"
+              onClick={() => views.goTo('초대')}>멤버 초대</button>}
+          </div>}
         </>}
         {leader && creating && !current && <form className="meeting-editor" aria-label={createLabel} onSubmit={event => {
           event.preventDefault();
@@ -104,9 +118,15 @@ export function MeetingOverview({ views, data, accountId, active, checkSession, 
         </form>}
       </section>
       <section className="team-card" {...views.panel('지난 회차')} aria-labelledby="recent-meetings">
-        <h2 id="recent-meetings">지난 회차</h2>
+        <div className="meeting-section-heading">
+          <h2 id="recent-meetings">지난 회차</h2>
+          {recent.length > 4 && <button className="team-text-button" type="button"
+            aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>
+            {showHistory ? '접기' : '전체 ' + recent.length + '개 보기'}
+          </button>}
+        </div>
         {recent.length ? <ul className="team-rows">
-          {recent.map(meeting => <li key={meeting.id}>
+          {(showHistory ? recent : recent.slice(0, 4)).map(meeting => <li key={meeting.id}>
             <a className="team-row team-row-link" href={meetingPath(teamId, meeting.id)}>
               <strong>{meeting.title}
                 {meeting.startsAt ? <small><SeoulDate value={meeting.startsAt} /></small>

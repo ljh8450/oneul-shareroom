@@ -2,6 +2,7 @@ import { InstantCall } from '../meeting/live/InstantCall';
 import { CommunityEntry } from '../community/CommunityEntry';
 import { QRCodeCanvas } from 'qrcode.react';
 import { TeamBoard } from './TeamBoard';
+import { TeamDirectory } from './TeamDirectory';
 import { FriendPicker } from './FriendInvites';
 import { ChatButton, ChatDock, Room } from '../chat/Chat';
 import { OnFirstView, useMobileViews } from '../../shared/ui/useMobileViews';
@@ -22,6 +23,7 @@ import { getEntitlement } from '../entitlement/entitlementApi';
 import { EntitlementSummary, TeamAudit } from '../entitlement/TeamEntitlement';
 import { TeamBillingPanel } from '../billing/TeamBillingPanel';
 import { RequestError } from '../../shared/ui/RequestError';
+import './teamSections.css';
 
 type Confirmation =
   | { kind: 'replace'; replacing: string }
@@ -184,6 +186,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
           setTargetId('');
           setNameDraft(null);
           setStatus('팀장 위임을 완료했어요.');
+          setTransferred(true);
           requestAnimationFrame(() => membersHeading.current?.focus());
         } else {
           await revokeMember(accountId, teamId, confirmation.member.membershipId, signal);
@@ -229,8 +232,14 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   const leaderView = result.kind === 'ready' && result.data.team.role === 'LEADER';
   const [editingPosition, setEditingPosition] = useState('');
   const [position, setPosition] = useState('');
+  const [transferred, setTransferred] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const initialView = location.hash === '#team-reminders' ? '알림 설정'
-    : cheersFragment.test(location.hash) ? '업무·응원' : leaderView && location.hash === '#team-notices' ? '공지' : '회차';
+    : cheersFragment.test(location.hash) ? '업무·응원'
+    : leaderView && location.hash === '#team-notices' ? '공지'
+    : leaderView && location.hash === '#team-invites' ? '초대'
+    : leaderView && location.hash === '#team-settings' ? '팀 설정'
+    : !leaderView && transferred ? '멤버' : '회차';
   const views = useMobileViews(initialView, location.hash + leaderView);
   if (result.kind === 'loading') return <p role="status">팀을 불러오고 있어요.</p>;
   if (result.kind === 'error') {
@@ -250,16 +259,18 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
 
   const content = (
     <>
-      <a className="team-text-link team-back" href="/teams">‹ 내 팀</a>
-      <div className="team-page-heading chat-heading">
+      <div className="team-page-heading chat-heading team-hub-top">
+        <a className="team-text-link team-back" href="/teams">‹ 내 팀</a>
         <div className="chat-heading-title">
           <h1>{team.name}</h1>
           <span className="team-role">{team.role === 'LEADER' ? '팀장' : '멤버'}</span>
         </div>
-        {self && <ChatButton label="팀 채팅" open={() => setChatOpen(true)}/>}
+        {self && <div className="team-hub-actions">
+          <ChatButton label="팀 채팅" open={() => setChatOpen(true)}/>
+          <InstantCall title="팀 바로 통화" room={'/api/teams/' + teamId} {...{accountId,checkSession}}
+            peerName={id => members.find(member => member.membershipId === id)?.displayName ?? '팀 멤버'} />
+        </div>}
       </div>
-      {self && <InstantCall title="팀 바로 통화" room={'/api/teams/' + teamId} {...{accountId,checkSession}}
-        peerName={id => members.find(member => member.membershipId === id)?.displayName ?? '팀 멤버'} />}
       {self && chatOpen && teamVisible && <ChatDock label="팀 채팅" close={() => setChatOpen(false)}>
         <Room space="팀 채팅" title={team.name} audience={'팀원 ' + members.length + '명 · 모든 회차에 공통인 대화'}
           path={'/api/teams/' + teamId + '/chat'} {...{accountId,checkSession}} close={() => setChatOpen(false)} />
@@ -270,7 +281,20 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
         ['자료', ['자료', '팀 파일', '양식', ...(entitlement?.searchEnabled ? ['자료 검색'] : [])]],
         ['멤버', ['멤버', ...(leaderView ? ['초대', '검토'] : [])]],
         ['설정', ['알림 설정', ...(leaderView ? ['팀 설정', '이용 범위', '결제', ...(entitlement?.auditHistoryEnabled ? ['이력'] : [])] : [])]],
-      ], { shortcuts: true, onChange: () => setStatus('') })}
+      ], {
+        shortcuts: true, onChange: () => setStatus(''),
+        layoutControl: <button type="button" className="team-section-mode" aria-expanded={expanded}
+          onClick={() => {
+            setExpanded(!expanded);
+            if (expanded) views.goTo(views.current);
+          }}>
+          <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6">
+            <rect x="2" y="3" width="16" height={expanded ? 14 : 5} rx="1.5" />
+            {!expanded && <rect x="2" y="12" width="16" height="5" rx="1.5" />}
+          </svg>
+          {expanded ? '선택만 보기' : '전체 펼쳐 보기'}
+        </button>,
+      })}
       {status && <p className="team-message" role="status">{status}</p>}
       {action.error != null && !confirmation && <p className="team-message team-error" role="alert">{teamErrorMessage(action.error)}</p>}
       <MeetingOverview views={views} key={team.role} data={result.data} accountId={accountId} active={teamVisible}
@@ -326,9 +350,11 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
       </div>
       <div className="team-detail-grid" {...views.panel('멤버', '초대')}>
         <section className="team-card" {...views.panel('멤버')} aria-labelledby="team-members">
-          <h2 id="team-members" ref={membersHeading} tabIndex={-1}>팀 멤버</h2>
-          <ul className="team-rows">
-            {members.map(member => (
+          <h2 id="team-members" ref={membersHeading} tabIndex={-1}>팀 멤버
+            <span className="directory-count">{members.length}</span>
+          </h2>
+          <TeamDirectory label="멤버" items={members} name={memberLabel}>
+            {member => (
               <li className="team-row member-row" key={member.membershipId}>
                 <strong>{memberLabel(member)}{member.accountId === accountId && <small>나</small>}</strong>
                 <span className="team-role">{member.role === 'LEADER' ? '팀장' : '멤버'}</span>
@@ -362,8 +388,8 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
                     </div>
                   </form>}
               </li>
-            ))}
-          </ul>
+            )}
+          </TeamDirectory>
           {team.role === 'MEMBER' && self && (
             <button className="team-text-button team-danger-text team-leave" type="button" disabled={action.busy}
               onClick={() => ask({ kind: 'leave', member: self })}>팀 탈퇴</button>
@@ -487,6 +513,6 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
   return <>
     {loading ? <p role="status">팀을 불러오고 있어요.</p>
       : !checking && result.refreshFailure && <TeamLoadError error={result.refreshFailure.error} retry={reload} />}
-    <div hidden={!teamVisible}>{content}</div>
+    <div className="team-hub" data-grouped={!expanded || undefined} hidden={!teamVisible}>{content}</div>
   </>;
 }
