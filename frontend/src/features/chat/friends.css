@@ -1,0 +1,57 @@
+/* Match the loading and verified headers so a quick second visit stays still. */
+.friends-grid .friend-list header { min-height: 48px; margin-bottom: 8px; padding: 0 4px 4px; }
+.friend-list header .chat-link, .friend-result .chat-link { min-height: 44px; min-width: 44px; }
+.friend-list header .chat-link .mobile-icon { display: block; width: 19px; height: 19px; margin: 0; }
+.team-main .friend-list button.community-entry { min-height: 44px; gap: 8px; padding: 6px 10px; margin-bottom: 8px; }
+.friend-list .community-entry svg:first-child { width: 24px; height: 24px; }
+.friend-list .community-entry small { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.friend-filter, .friend-result, .friend-requests-toggle, .friend-more {
+  display: flex; gap: 8px; align-items: center; min-height: 44px;
+}
+.friend-filter { margin-bottom: 8px; }
+.friend-filter label { position: relative; min-width: 0; flex: 1; }
+.friend-filter svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--team-muted); }
+.friend-list .friend-filter input {
+  width: 100%; min-width: 0; height: 44px; font: inherit; font-size: 16px; letter-spacing: -.04em;
+  color: var(--team-ink); background: white; border: 1px solid #b9cec5; border-radius: 12px; padding: 0 5px 0 33px;
+}
+.friend-filter input::placeholder { color: var(--team-muted); font-size: 14px; }
+.friend-filter button, .friend-requests-toggle, .friend-more {
+  min-height: 44px; font: inherit; font-size: .875rem; font-weight: 650; color: var(--team-primary);
+  background: transparent; border: none; cursor: pointer; border-radius: 12px;
+}
+.friend-filter button { border: 1px solid #b9cec5; padding-inline: .6rem; }
+.friend-filter button[aria-pressed=true] { color: white; background: var(--team-primary); border-color: var(--team-primary); }
+.friend-result { justify-content: space-between; color: var(--team-muted); font-size: .85rem; }
+.friend-list .friend-requests { padding: 0; border-radius: 12px; background: #f2f6f4; margin-bottom: 4px; }
+.friend-requests-toggle { width: 100%; padding-inline: 12px; text-align: left; word-break: keep-all; }
+.friend-requests-toggle .mobile-icon { display: block; flex: none; width: 19px; height: 19px; margin: 0; }
+.friend-requests-toggle strong { flex: none; }
+.friend-requests-toggle span { font-variant-numeric: tabular-nums; font-size: .8125rem; color: var(--team-muted); }
+.friend-requests-toggle .mobile-icon:last-child { margin-left: auto; transform: rotate(90deg); }
+.friend-requests-toggle[aria-expanded=true] .mobile-icon:last-child { transform: rotate(-90deg); }
+.friend-list .friend-requests > div { padding: 0 10px 6px; }
+.friend-requests [role=group] { padding: 10px 0; border-top: 1px solid var(--team-line); scroll-margin-block: 5rem; }
+.friend-requests [data-linked] { padding-inline: 8px; border-radius: 10px; background: #def1e6; }
+.friend-requests .friend-actions { margin-top: 6px; }
+.friend-more { width: 100%; justify-content: center; background: #eff7f3; margin-top: 6px; }
+.friend-empty { text-align: center; padding: 22px 8px; word-break: keep-all; }
+.friend-empty .mobile-icon { display: block; width: 30px; height: 30px; margin: 0 auto; color: var(--team-primary); }
+.friend-list .friend-empty p { max-width: 18em; margin: .6rem auto; }
+.friend-list .friend-row .friend-contact { padding-block: 7px; min-height: 50px; }
+@container (max-width: 16rem) {
+  .friend-filter { flex-wrap: wrap; }
+  .friend-filter label { flex: 1 1 8.5rem; }
+  .friend-filter button { padding-inline: .4rem; font-size: .81rem; }
+  .friend-requests-toggle { gap: 4px; padding-inline: 6px; letter-spacing: -.03em; }
+  .friend-requests-toggle .mobile-icon { width: 16px; height: 16px; }
+}
+@media (min-width: 768px) {
+  .team-main .friends-grid { grid-template-columns: minmax(244px, 36%) minmax(0,1fr); }
+  .friend-list .friend-filter { position: sticky; top: -12px; background: white; padding-block: 5px; z-index: 1; }
+  .friend-list .friend-contact { scroll-margin-top: 60px; }
+}
+@media (hover:hover) {
+  .friend-filter button[aria-pressed=false]:hover, .friend-requests-toggle:hover, .friend-more:hover,
+  .friend-list header .chat-link:hover { background: #e1f1ea; }
+}

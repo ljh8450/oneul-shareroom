@@ -183,12 +183,14 @@ export async function exercisePush({ page, signIn, expire, address, oidc, output
   await button(leader, '팀 생성').click();
   await heading(leader, teamName).waitFor();
   const team = leader.url();
+  await button(leader, '멤버 초대').click();
   await button(leader, '초대 링크 발급 · QR 보기').click();
   const invitation = new URL(await leader.getByRole('textbox', { name: '공유할 초대 링크' }).inputValue());
   await member.goto(address + invitation.pathname + invitation.hash);
   await signIn(member, 'push-b');
   await button(member, '초대 수락').click();
   await heading(member, teamName).waitFor();
+  await leader.locator('.view-choices button[data-view="회차"]').click();
   await button(leader, '첫 회차 만들기').click();
   await leader.getByRole('textbox', { name: '회차 제목', exact: true }).fill(meetingTitle);
   await button(leader, '회차 생성').click();

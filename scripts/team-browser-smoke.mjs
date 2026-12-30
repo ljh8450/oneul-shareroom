@@ -256,13 +256,15 @@ try {
   console.log('PASS returning to a visible tab preserves the loaded team during slow session and team checks');
   console.log('PASS desktop create, keyboard focus, empty input, lost response and idempotent retry');
 
+  await leader.getByRole('button', { name: '멤버 초대', exact: true }).click();
   await leader.getByRole('button', { name: '초대 링크 발급' }).click();
   const link = leader.getByRole('textbox', { name: '공유할 초대 링크' });
   const invite = await link.inputValue();
   await leader.getByRole('button', { name: '링크 복사' }).click();
   await leader.getByText(/직접 복사해 주세요/).waitFor();
   assert.equal(await link.evaluate(input => input.selectionStart === 0 && input.selectionEnd === input.value.length), true);
-  await leader.screenshot({ path: resolve(output, '02-leader-invite.png'), mask: [link], maskColor: '#d5ddd4' });
+  await leader.screenshot({ path: resolve(output, '02-leader-invite.png'),
+    mask: [link, leader.getByRole('img', { name: '팀 초대 QR 코드' })], maskColor: '#d5ddd4' });
   await leader.evaluate(() => Reflect.deleteProperty(navigator, 'clipboard'));
   await leader.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: address });
   await leader.getByRole('button', { name: '링크 복사' }).click();
@@ -318,6 +320,7 @@ try {
   assert.equal(await outsider.evaluate(() => Object.keys(sessionStorage).includes('shareroom:pending-invite')), false);
 
   await leader.reload();
+  await leader.getByRole('button', { name: '멤버 바로가기', exact: true }).click();
   const remove = leader.getByRole('button', { name: '김가을 멤버 제외' });
   await remove.click();
   await leader.getByRole('dialog').waitFor();
@@ -358,6 +361,7 @@ try {
   await member.getByRole('alert').filter({ hasText: '만료됐거나 취소됐어요' }).waitFor();
   assert.equal(invitePosts.at(-1), 410);
   await leader.reload();
+  await leader.getByRole('button', { name: '멤버 바로가기', exact: true }).click();
   console.log('PASS outsider 404, used, revoked and expired links, role controls, keyboard dismissal and revocation');
 
   await leader.getByRole('button', { name: '초대 링크 발급' }).click();
@@ -372,6 +376,7 @@ try {
   if (today) await today.checkRemoved(member);
 
   await leader.reload();
+  await leader.getByRole('button', { name: '멤버 바로가기', exact: true }).click();
   const issueUrl = address + detailApi + '/invitations';
   await leader.route(issueUrl, route => {
     const headers = route.request().headers();
@@ -398,6 +403,7 @@ try {
   await loser.getByRole('alert').filter({ hasText: '이미 사용한 초대' }).waitFor();
   if (winner === outsider) {
     await leader.reload();
+    await leader.getByRole('button', { name: '멤버 바로가기', exact: true }).click();
     await leader.getByRole('button', { name: '정겨울 멤버 제외' }).click();
     await leader.getByRole('dialog').getByRole('button', { name: '멤버 제외' }).click();
     await leader.getByRole('status').filter({ hasText: '멤버를 제외했어요' }).waitFor();

@@ -125,6 +125,39 @@ try {
     assert.equal(await badge.getAttribute('aria-label'),'안 읽은 메시지 129건');
     assert.ok(await fits(),'overflow with 99+ at '+width);
     await page.screenshot({path:resolve(out,'long-'+width+'.png')});
+    // Search the complete snapshot, including rows outside the first page, without marking messages read.
+    if(width===390 || width===768){
+      const beforeWrites=writes.length;
+      for(let i=0;i<194;i++)contacts.push({id:id(1000+i),displayName:'친구 '+i,status:'FRIEND',
+        note:i===193?'BookClub':null,unreadMessages:i===193?1:0,unreadThrough:i===193?id(2000):null});
+      for(let i=0;i<24;i++)contacts.push({id:id(3000+i),displayName:'신청 '+i,status:i%2?'SENT':'RECEIVED',note:null});
+      await reload.click();
+      const search=page.getByRole('searchbox',{name:'친구 이름·내 메모 검색'});
+      const requests=page.getByRole('button',{name:/친구 요청.*받은 12.*보낸 12/});
+      await requests.waitFor();
+      const beforeLists=lists;
+      assert.equal(await requests.getAttribute('aria-expanded'),'false');
+      const rows=page.locator('.friend-contact');
+      assert.equal(await rows.count(),12);
+      await page.getByRole('button',{name:/친구 더 보기/}).click();
+      await page.locator('.friend-contact:focus').waitFor();
+      assert.equal(await rows.count(),24);
+      await search.fill('bookclub');
+      assert.equal(await rows.count(),1);
+      assert.match(await first.innerText(),/친구 193/);
+      const unreadOnly=page.getByRole('button',{name:'안 읽음',exact:true});
+      await unreadOnly.click();
+      assert.equal(await unreadOnly.getAttribute('aria-pressed'),'true');
+      await search.fill('준호');
+      await page.getByText('검색 결과가 없어요.').waitFor();
+      await page.getByRole('button',{name:'전체 보기',exact:true}).click();
+      assert.equal(await rows.count(),12);
+      await search.fill('신청 22');
+      await page.getByRole('group',{name:'신청 22 친구 요청'}).getByRole('button',{name:'수락'}).waitFor();
+      assert.equal(await rows.count(),0);
+      assert.equal(lists,beforeLists);
+      assert.equal(writes.length,beforeWrites);
+    }
     assert.deepEqual(errors,[]);
     await page.close();
     console.log('PASS',width,'unread badges, distinct inbox, long names, receipts',writes.length);

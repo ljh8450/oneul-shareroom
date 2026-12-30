@@ -51,8 +51,11 @@ export async function exerciseSettings({ page, signIn, address, output }) {
   await leader.tab.goto(address + meetingPath);
   await leader.tab.getByText('작성자 · 새 표시 이름', { exact: true }).waitFor();
   await leader.tab.goto(address + teamPath);
+  await button(leader.tab, '멤버 바로가기').click();
   const members = leader.tab.getByRole('region', { name: '팀 멤버' });
   await members.getByText('새 표시 이름', { exact: true }).waitFor();
+  await button(leader.tab, '설정 바로가기').click();
+  await button(leader.tab, '팀 설정 바로가기').click();
   await leader.tab.getByLabel('팀 이름', { exact: true }).fill('이름이 바뀐 검증 팀');
   await button(leader.tab, '팀 이름 저장').click();
   await heading(leader.tab, '이름이 바뀐 검증 팀').waitFor();
@@ -100,9 +103,15 @@ export async function exerciseSettings({ page, signIn, address, output }) {
 
   await member.tab.goto(address + teamPath);
   await heading(member.tab, '이름이 바뀐 검증 팀').waitFor();
+  await button(member.tab, '설정').click();
+  await button(member.tab, '팀 설정').click();
   await heading(member.tab, '팀 설정').waitFor();
-  await button(member.tab, '초대 링크 발급').click();
+  await button(member.tab, '멤버').click();
+  await button(member.tab, '초대').click();
+  await button(member.tab, '초대 링크 발급 · QR 보기').click();
   await member.tab.getByLabel('공유할 초대 링크', { exact: true }).waitFor();
+  await button(member.tab, '설정').click();
+  await button(member.tab, '팀 설정').click();
   await heading(member.tab, '팀 설정').scrollIntoViewIfNeeded();
   await member.tab.screenshot({ path: resolve(output, '41-new-leader-mobile.png') });
   console.log('PASS AT-15 profile, material attribution, team rename, stale selection and transfer recovery in desktop/mobile Chrome');

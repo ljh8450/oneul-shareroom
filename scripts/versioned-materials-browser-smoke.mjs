@@ -38,6 +38,7 @@ export async function exerciseVersionedMaterials({ page, signIn, address, output
   const oldUrl = address + meetingApi.slice('/api'.length);
 
   await leader.goto(teamUrl);
+  await button(leader, '전체 펼쳐 보기').click();
   const templates = region(leader, '팀 양식');
   await button(templates, '양식 만들기').click();
   await field(templates, '양식 제목').fill('자료 검토 회고');
@@ -76,6 +77,7 @@ export async function exerciseVersionedMaterials({ page, signIn, address, output
   const newUrl = teamUrl + '/meetings/' + done.nextMeeting.id;
 
   await leader.goto(teamUrl);
+  await button(leader, '전체 펼쳐 보기').click();
   await button(templates, '자료 검토 회고 버전 보기').click();
   await button(templates, '새 버전 편집').click();
   await field(templates, '양식 본문').fill('새 회차 원문 회고');
@@ -109,6 +111,7 @@ export async function exerciseVersionedMaterials({ page, signIn, address, output
   await member.screenshot({ path: resolve(output, '46-old-version-mobile.png'), fullPage: true });
 
   await leader.goto(teamUrl);
+  await button(leader, '전체 펼쳐 보기').click();
   const search = region(leader, '팀 자료 검색');
   await field(search, '검색어').fill('자료 검토 회고');
   await field(search, '자료 분류').selectOption('TEMPLATE');

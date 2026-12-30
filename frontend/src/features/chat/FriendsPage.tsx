@@ -14,10 +14,13 @@ import { FriendCheer } from './FriendCheer';
 import { CheerIcon } from '../../shared/ui/CheerChoices';
 import type { Friend, FriendList } from './friendEntry';
 import { CommunityEntry } from '../community/CommunityEntry';
+import './friends.css';
 
 type Props = { accountId: string; checkSession: () => void };
 const phone = matchMedia('(max-width:767px)');
 const previewMs = 12_000;
+const contactPage = 12;
+const requestPage = 5;
 type Contact = Pick<Friend, 'id' | 'displayName'>;
 
 function unread(friend: Friend) {
@@ -140,10 +143,20 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
   const [confirm, setConfirm] = useState(false);
   function closeInvite() { clearFriendInvite(); add(false); }
   const link = friendFragment.exec(location.hash.toLowerCase());
-  const [selected, select] = useState(link?.[1] === 'chat' ? link[2] : '');
+  const chat = link?.[1] === 'chat' ? link[2] : '';
+  const [selected, select] = useState(chat);
+  const previousChat = useRef(chat);
+  const [accepted, setAccepted] = useState('');
   const [hasDraft, setHasDraft] = useState(false);
   const [communityOpen, setCommunityOpen] = useState(false);
   const requested = link?.[1] === 'request' ? link[2] : '';
+  const [search, setSearch] = useState('');
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [requestsOpen, setRequestsOpen] = useState<boolean>();
+  const [contactLimit, setContactLimit] = useState(contactPage);
+  const [requestLimit, setRequestLimit] = useState(requestPage);
+  const listRef = useRef<HTMLElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const linkedRequest = useRef<HTMLDivElement>(null);
   const opened = useRef('');
   const [removing, remove] = useState('');
@@ -168,6 +181,34 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
   const requests = people.filter(p => p.status !== 'FRIEND');
   // A tap on a preview only records intent. Only live contacts can mount a room or dialog.
   const displayed = preview?.map<Friend>(p => ({ ...p, status: 'FRIEND', note: null })) ?? contacts;
+  // Filter the verified snapshot locally. The short-lived preview contains names only.
+  const term = loaded ? search.trim().toLowerCase() : '';
+  const filtering = !!loaded && (unreadOnly || !!term);
+  const matches = filtering ? displayed.filter(p => (!unreadOnly || unread(p) > 0) &&
+    (p.displayName.toLowerCase().includes(term) || p.note?.toLowerCase().includes(term))) : displayed;
+  // Keep a new friend or the linked conversation reachable without paging through the directory.
+  const first = matches.find(p => p.id === (accepted || chat));
+  const visible = first ? [first, ...matches.filter(p => p !== first)] : matches;
+  const pending = unreadOnly ? [] : requests.filter(p => p.displayName.toLowerCase().includes(term));
+  const received = pending.filter(p => p.status === 'RECEIVED').length;
+  // Keep a linked request in the first group even when it arrived much earlier.
+  const linked = pending.find(p => p.id === requested && p.status === 'RECEIVED');
+  const ordered = linked ? [linked, ...pending.filter(p => p !== linked)] : pending;
+  const expanded = requestsOpen ?? (!!linked || !contacts.length || !!term);
+  function applyFilter(value: string, onlyUnread: boolean) {
+    setSearch(value);
+    setUnreadOnly(onlyUnread);
+    setContactLimit(contactPage);
+    setRequestLimit(requestPage);
+    setRequestsOpen(undefined);
+  }
+  function showMore(kind: 'requests' | 'contacts') {
+    const index = kind === 'requests' ? requestLimit : contactLimit;
+    if (kind === 'requests') setRequestLimit(index + requestPage);
+    else setContactLimit(index + contactPage);
+    requestAnimationFrame(() => listRef.current?.querySelectorAll<HTMLElement>(
+      kind === 'requests' ? '.friend-requests [role=group]' : '.friend-contact')[index]?.focus());
+  }
   const active = contacts.find(p => p.id === selected);
   const recipient = contacts.find(p => p.id === cheering);
   useEffect(() => {
@@ -193,6 +234,17 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
   useQuietPoll('friends', verified && !action.busy, query, refresh, adding || requests.length > 0);
   useChangeRefresh('friends-changed', verified, query.checking || action.busy, refresh);
   useEffect(() => {
+    // Moving between two notification links can change only the hash, without a remount.
+    if (previousChat.current === chat) return;
+    previousChat.current = chat;
+    if (!chat || chat === selected) return;
+    if (hasDraft && !window.confirm('보내지 않은 메시지나 첨부가 사라져요. 다른 대화로 이동할까요?')) return;
+    applyFilter('', false);
+    setAccepted('');
+    select(chat);
+    notify('');
+  }, [chat, selected, hasDraft]);
+  useEffect(() => {
     if (query.result.kind === 'error') { select(''); cheer(''); }
   }, [query.result.kind]);
   useEffect(() => {
@@ -202,7 +254,13 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
     if (cheering && !recipient && query.result.kind === 'ready') { cheer(''); notify('친구 목록이 변경됐어요.'); }
   }, [cheering, recipient, query.result.kind]);
   useEffect(() => {
-    if (!requested || opened.current === requested || query.result.kind !== 'ready' || query.checking || failure) return;
+    if (!requested) { opened.current = ''; return; }
+    if (opened.current === requested || query.result.kind !== 'ready' || query.checking || failure) return;
+    if (filtering || !expanded) {
+      applyFilter('', false);
+      setRequestsOpen(true);
+      return;
+    }
     opened.current = requested;
     if (linkedRequest.current) {
       linkedRequest.current.focus({ preventScroll: true });
@@ -210,7 +268,7 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
     } else {
       notify('이미 처리됐거나 취소된 친구 요청이에요.');
     }
-  }, [requested, query.result.kind, query.checking, failure]);
+  }, [requested, query.result.kind, query.checking, failure, filtering, expanded]);
 
   function change(person: Friend, accept: boolean) {
     const endpoint = '/api/friends/' + person.id + (accept ? '/accept' : '?accepted=' + (person.status === 'FRIEND'));
@@ -220,6 +278,10 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
         if (signal.aborted) return;
         refreshInbox();
         remove('');
+        if (accept) {
+          setAccepted(person.id);
+          setRequestsOpen(false);
+        }
         if (person.id === selected) select('');
         notify(accept ? '친구가 됐어요. 이름을 눌러 대화하세요.' :
           person.status === 'FRIEND' ? '친구 관계를 해제했어요.' : '요청을 정리했어요.');
@@ -267,33 +329,61 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
     {notice && <p role="status" className="team-message">{notice}</p>}
     <RequestError error={action.error ?? failure}/>
     <div className="friends-grid">
-      <section className="friend-list" aria-label="친구 목록">
+      <section className="friend-list" aria-label="친구 목록" ref={listRef}>
         <header><h2>내 친구 <span>{preview?.length ?? (loaded ? contacts.length : '')}</span>
           {totalUnread > 0 && <small>안 읽은 메시지 <b>{totalUnread}</b></small>}
         </h2>
           {preview ? <span role="status">{selected || cheering ? '친구 확인 중…' : '업데이트 중…'}</span>
-            : <button type="button" className="chat-link" onClick={query.reload} disabled={query.checking}>새로고침</button>}</header>
+            : <button type="button" className="chat-link" aria-label="새로고침" title="새로고침"
+                onClick={query.reload} disabled={query.checking}><MobileIcon name="refresh" /></button>}</header>
         {loaded && <CommunityEntry from="friends" {...{ accountId, checkSession, hasDraft }}
           onOpenChange={setCommunityOpen}
           refresh={() => refresh(value => value + 1)} />}
-        {requests.length > 0 && <div className="friend-requests">
-          <h3>친구 요청</h3>
-          {requests.map(p => <div key={p.id} role="group" aria-label={p.displayName + ' 친구 요청'}
-            ref={requested === p.id && p.status === 'RECEIVED' ? linkedRequest : undefined}
-            tabIndex={requested === p.id && p.status === 'RECEIVED' ? -1 : undefined}>
-            <strong>{p.displayName}</strong>
-            <div className="friend-actions">
-              {p.status === 'RECEIVED' ? <>
-                <button className="team-primary" disabled={action.busy} onClick={() => change(p,true)}>수락</button>
-                <button className="team-secondary" disabled={action.busy} onClick={() => change(p,false)}>거절</button>
-              </> : <><span>응답 대기 중</span>
-                <button className="team-secondary" disabled={action.busy} onClick={() => change(p,false)}>요청 취소</button></>}
-            </div>
-          </div>)}
+        {loaded && (people.length > 2 || totalUnread > 0 || filtering || search) && <div className="friend-filter">
+          <label>
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+            </svg>
+            <input type="search" ref={searchRef} aria-label="친구 이름·내 메모 검색" placeholder="이름·메모 검색"
+              autoComplete="off" value={search} onChange={e => applyFilter(e.target.value, unreadOnly)} />
+          </label>
+          {(totalUnread > 0 || unreadOnly) && <button type="button" aria-pressed={unreadOnly}
+            onClick={() => applyFilter(search, !unreadOnly)}>안 읽음</button>}
         </div>}
-        {!people.length && query.result.kind === 'ready' &&
-          <p>친구 추가에서 링크나 QR 코드로 친구를 초대하세요.</p>}
-        {displayed.map(p => <div className="friend-row" key={p.id}>
+        {pending.length > 0 && <div className="friend-requests">
+          <button type="button" className="friend-requests-toggle" aria-expanded={expanded}
+            onClick={() => setRequestsOpen(!expanded)}>
+            <MobileIcon name="addFriend" /><strong>친구 요청</strong>
+            <span>{received > 0 && '받은 ' + received}
+              {received > 0 && pending.length > received && ' · '}
+              {pending.length > received && '보낸 ' + (pending.length - received)}</span>
+            <MobileIcon name="right" />
+          </button>
+          <div hidden={!expanded}>
+            {ordered.slice(0, requestLimit).map(p => <div key={p.id} role="group" aria-label={p.displayName + ' 친구 요청'}
+              ref={p === linked ? linkedRequest : undefined} data-linked={p === linked || undefined} tabIndex={-1}>
+              <strong>{p.displayName}</strong>
+              <div className="friend-actions">
+                {p.status === 'RECEIVED' ? <>
+                  <button className="team-primary" disabled={action.busy} onClick={() => change(p,true)}>수락</button>
+                  <button className="team-secondary" disabled={action.busy} onClick={() => change(p,false)}>거절</button>
+                </> : <><span>응답 대기 중</span>
+                  <button className="team-secondary" disabled={action.busy} onClick={() => change(p,false)}>요청 취소</button></>}
+              </div>
+            </div>)}
+            {pending.length > requestLimit && <button className="friend-more" type="button" onClick={() => showMore('requests')}>
+              요청 더 보기 · {pending.length - requestLimit}건 남음</button>}
+          </div>
+        </div>}
+        {loaded && filtering && <div className="friend-result">
+          <span role="status">{matches.length || pending.length ? '친구 ' + matches.length + '명' + (pending.length ? ' · 요청 ' + pending.length + '건' : '') :
+            unreadOnly && !term ? '안 읽은 메시지가 없어요.' : '검색 결과가 없어요.'}</span>
+          <button type="button" className="chat-link" onClick={() => { applyFilter('', false); searchRef.current?.focus(); }}>전체 보기</button>
+        </div>}
+        {!people.length && !filtering && query.result.kind === 'ready' &&
+          <div className="friend-empty"><MobileIcon name="addFriend" />
+            <p>친구 추가에서 링크나 QR 코드로 친구를 초대하세요.</p></div>}
+        {visible.slice(0, contactLimit).map(p => <div className="friend-row" key={p.id}>
           <button type="button" className="friend-contact" aria-pressed={selected === p.id}
             aria-label={p.displayName + ' 님과 채팅' + (p.note ? ' · 내 메모 ' + p.note : '')}
             aria-describedby={unread(p) ? 'unread-' + p.id : undefined}
@@ -341,6 +431,8 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
             </form>}
           </div>}
         </div>)}
+        {matches.length > contactLimit && !preview && <button className="friend-more" type="button" onClick={() => showMore('contacts')}>
+          친구 더 보기 · {matches.length - contactLimit}명 남음</button>}
       </section>
       {room ? <ChatDock label="친구 채팅" close={close} inline={!mobile}>{room}</ChatDock>
         : !mobile && <div className="friend-conversation"><div className="friend-placeholder">
@@ -352,6 +444,6 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
       close={() => cheer('')} sent={() => { cheer(''); setSentTo(recipient.id); notify(recipient.displayName + ' 님에게 응원을 보냈어요.'); }}
       unavailable={() => { remember(); cheer(''); notify('더 이상 이 친구에게 응원을 보낼 수 없어요.'); query.reload(); }} />}
     {adding && <AddFriend key={token ?? 'create'} {...{accountId,checkSession,token}} close={closeInvite}
-      sent={() => { closeInvite(); notify('친구 요청을 보냈어요.'); query.reload(); }}/>}
+      sent={() => { closeInvite(); applyFilter('', false); setRequestsOpen(true); notify('친구 요청을 보냈어요.'); query.reload(); }}/>}
   </>;
 }

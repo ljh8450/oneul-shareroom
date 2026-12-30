@@ -41,7 +41,8 @@ const teamReturn = (path: string) => {
   return path === '/teams' || path === invitePath || path === notificationsPath || path === profilePath || path === inboxPath
     || path === supportPath || path === operationsPath || path === studyPath || (pathname === friendsPath && (!hash || friendFragment.test('#' + hash)))
     || personalRoute.test(path) || todayReturn(path) || (teamRoute.test(pathname)
-      && (!hash || hash === 'team-notices' || hash === 'team-reminders' || hash === 'team-chat' || cheersFragment.test('#' + hash)))
+      && (!hash || ['team-notices', 'team-reminders', 'team-chat', 'team-invites', 'team-settings'].includes(hash)
+        || cheersFragment.test('#' + hash)))
     || (meetingRoute.test(pathname) && (!hash || minutesFragment.test('#' + hash)
       || ((hash === 'live-stage' || hash === 'meeting-chat') && !pathname.endsWith('/finalize'))));
 };

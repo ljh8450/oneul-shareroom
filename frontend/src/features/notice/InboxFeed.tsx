@@ -18,19 +18,37 @@ type Entry = { at: string; unread: boolean; key: string } & (
   { interaction: Interaction } | { notice: InboxNotice }
 );
 
-export function inboxDays(notices: InboxNotice[], interactions: Interaction[], filter: string) {
+export const noticeTypes = ['팀 공지', '회차', '회의록'];
+export const allTypes = '모든 종류';
+export const inboxTypes = [allTypes, ...noticeTypes, '친구·초대', '채팅', '응원'];
+export const pageSize = 8;
+
+function category(entry: Entry) {
+  if ('notice' in entry) return entry.notice.publicationId ? '회의록' : entry.notice.meetingId ? '회차' : '팀 공지';
+  const item = entry.interaction;
+  if (item.kind === 'CHEER' || (item.kind === 'FRIEND' && item.cheer)) return '응원';
+  if (item.kind === 'FRIEND_REQUEST' || item.kind === 'FRIEND_ACCEPTED' ||
+      (item.kind === 'FRIEND' && item.teamInvitation)) return '친구·초대';
+  return '채팅';
+}
+
+export function inboxPage(notices: InboxNotice[], interactions: Interaction[],
+    filter: string, type: string, requestedPage: number) {
   const entries: Entry[] = [
     ...interactions.map(item => ({ interaction: item, at: item.happenedAt, unread: item.unread, key: 'activity-' + item.id })),
     ...notices.map(item => ({ notice: item, at: item.createdAt, unread: !item.readAt, key: 'notice-team-' + item.id })),
   ];
+  const matches = entries.filter(entry => (filter === '전체' || filter === (entry.unread ? '안 읽음' : '읽음'))
+    && (type === allTypes || category(entry) === type)).sort((a,b) => Date.parse(b.at) - Date.parse(a.at));
+  const pages = Math.max(1, Math.ceil(matches.length / pageSize));
+  const page = Math.min(requestedPage, pages - 1);
   const days = new Map<string, Entry[]>();
-  for (const entry of entries.sort((a,b) => Date.parse(b.at) - Date.parse(a.at))) {
-    if (filter !== '전체' && filter !== (entry.unread ? '안 읽음' : '읽음')) continue;
+  for (const entry of matches.slice(page * pageSize, (page + 1) * pageSize)) {
     const date = toInputTime(entry.at).slice(0, 10);
     if (!days.has(date)) days.set(date, []);
     days.get(date)!.push(entry);
   }
-  return days;
+  return { days, page, pages, total: matches.length };
 }
 
 export function dayLabel(date: string, today: string) {
@@ -40,26 +58,27 @@ export function dayLabel(date: string, today: string) {
   return (today.startsWith(year) ? '' : year + '년 ') + Number(month) + '월 ' + Number(day) + '일';
 }
 
-function NoticeBody({ id, body }: { id: string; body: string }) {
+function NoticePreview({ id, title, body }: { id: string; title: string; body: string }) {
+  const heading = useRef<HTMLElement>(null);
   const paragraph = useRef<HTMLParagraphElement>(null);
   const [expandable, setExpandable] = useState(false);
   const [expanded, setExpanded] = useState(false);
   useLayoutEffect(() => {
-    const element = paragraph.current!;
+    const elements = [heading.current!, paragraph.current!];
     // The same notice may fit on desktop and wrap on a phone.
-    const measure = () => {
-      const line = parseFloat(getComputedStyle(element).lineHeight);
-      setExpandable(element.scrollHeight > Math.ceil(3 * line));
-    };
+    // A third body line takes less room than an extra disclosure button.
+    const measure = () => setExpandable(elements.some((element, index) =>
+      element.scrollHeight > Math.ceil((index === 0 ? 2 : 3) * parseFloat(getComputedStyle(element).lineHeight))));
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(element);
+    elements.forEach(element => observer.observe(element));
     return () => observer.disconnect();
-  }, [body]);
+  }, [body, title]);
   return <>
-    <p ref={paragraph} id={id} className={'inbox-body' + (expanded ? '' : ' collapsed')}>{body}</p>
+    <strong ref={heading} id={id + '-title'} className={expandable && !expanded ? 'collapsed' : ''}>{title}</strong>
+    <p ref={paragraph} id={id + '-body'} className={'inbox-body' + (expandable && !expanded ? ' collapsed' : '')}>{body}</p>
     {expandable && <button type="button" className="inbox-expand" aria-expanded={expanded}
-      aria-controls={id} onClick={() => setExpanded(!expanded)}>
+      aria-controls={id + '-title ' + id + '-body'} onClick={() => setExpanded(!expanded)}>
       {expanded ? '접기' : '공지 더 보기'}
     </button>}
   </>;
@@ -85,14 +104,14 @@ export function InboxRow({ entry, teamName, disabled, onOpen }: {
     </span>
     <div className="inbox-content">
       <div className="inbox-source">
-        <span id={entry.key}>{source}</span>
+        <span>{notice && <span className="inbox-type">{category(entry)}</span>}<span id={entry.key}>{source}</span></span>
         <time dateTime={entry.at} title={time} aria-label={time}>
           {notice && <span className="inbox-published">발행 </span>}{seoul.slice(11)}
         </time>
       </div>
       {(!cheer || entry.unread) && <span hidden id={entry.key + '-state'}>{entry.unread ? '읽지 않음' : '읽음'}</span>}
-      <strong id={entry.key + '-title'}>{title}</strong>
-      {notice?.body && <NoticeBody id={entry.key + '-body'} body={notice.body}/>}
+      {notice?.body ? <NoticePreview id={entry.key} title={title} body={notice.body}/>
+        : <strong id={entry.key + '-title'}>{title}</strong>}
     </div>
     {cheer && !entry.unread ? <span className="cheer-seen">읽음</span>
       : <button type="button" className="inbox-open" aria-label={action} title={action}

@@ -74,8 +74,8 @@ export function useMobileViews(initial: string, route = location.hash) {
   }
 
   function navigation(label: string, options: (string | [string, string[]])[], {
-    onChange, shortcuts = false,
-  }: { onChange?: () => void; shortcuts?: boolean } = {}) {
+    onChange, shortcuts = false, layoutControl,
+  }: { onChange?: () => void; shortcuts?: boolean; layoutControl?: ReactNode } = {}) {
     const groups = options.map(item => typeof item === 'string'
       ? { name: item, items: [item] } : { name: item[0], items: item[1] }).filter(group => group.items.length);
     const group = groups.find(entry => entry.items.includes(current));
@@ -92,6 +92,7 @@ export function useMobileViews(initial: string, route = location.hash) {
         {groups.map(entry => <button key={entry.name} data-view={entry.items[0]} type="button"
           aria-pressed={entry === group} onClick={() => change(entry.items[0])}>{entry.name}{shortcuts && <span className="jump-label"> 바로가기</span>}</button>)}
       </div>
+      {layoutControl}
       {group && group.items.length > 1 && <div className="view-sections" role="group" aria-label={group.name + ' 메뉴'}>
         {group.items.map(id => <button type="button" key={id} data-view={id} aria-pressed={current === id}
           onClick={() => change(id)}>{id === group.name ? ({

@@ -6,11 +6,13 @@ import { createTeam, listTeams } from './teamApi';
 import { teamErrorMessage } from '../../shared/api/http';
 import { navigateTo, teamPath } from '../../teamEntry';
 import { usePageQuery, useTeamAction } from '../../shared/api/useTeamRequests';
+import { TeamDirectory } from './TeamDirectory';
 
-export function TeamList({ accountId, active, checkSession }: {
+export function TeamList({ accountId, active, checkSession, memory }: {
   accountId: string;
   active: boolean;
   checkSession: () => void;
+  memory?: { search: string; page: number };
 }) {
   const { result, reload } = usePageQuery(listTeams, active, checkSession);
   const action = useTeamAction(checkSession);
@@ -40,11 +42,9 @@ export function TeamList({ accountId, active, checkSession }: {
 
   return (
     <>
-      <div className="team-page-heading team-list-heading">
-        <div>
-          <h1>내 팀</h1>
-          <p>프로젝트와 스터디 팀을 한곳에서 확인하세요.</p>
-        </div>
+      <div className="team-page-heading directory-heading">
+        <h1>내 팀</h1>
+        {active && <CommunityEntry from="teams" {...{accountId, checkSession}} refresh={reload}/>}
         {!creating && <button className="team-primary" type="button" ref={createButton}
           onClick={() => setCreating(true)}><MobileIcon name="plus" />팀 만들기</button>}
       </div>
@@ -75,9 +75,10 @@ export function TeamList({ accountId, active, checkSession }: {
           </form>
         </section>
       )}
-      {active && <CommunityEntry from="teams" {...{accountId, checkSession}} refresh={reload}/>}
-      <section className="team-card" aria-labelledby="joined-teams">
-        <h2 id="joined-teams">참여 중인 팀</h2>
+      <section className="team-card joined-directory" aria-labelledby="joined-teams">
+        <h2 id="joined-teams">참여 중인 팀
+          {result.kind === 'ready' && <span className="directory-count">{result.data.items.length}</span>}
+        </h2>
         {result.kind === 'loading' && <p role="status">팀 목록을 불러오고 있어요.</p>}
         {result.kind === 'error' && (
           <>
@@ -86,8 +87,8 @@ export function TeamList({ accountId, active, checkSession }: {
           </>
         )}
         {result.kind === 'ready' && (result.data.items.length ? (
-          <ul className="team-rows">
-            {result.data.items.map(team => (
+          <TeamDirectory label="팀" items={result.data.items} name={team => team.name} memory={memory}>
+            {team => (
               <li key={team.id}>
                 <a className="team-row team-row-link" href={teamPath(team.id)}>
                   <span className="team-initial" aria-hidden="true">{team.name.match(/[\p{L}\p{N}]/u)?.[0] ?? <MobileIcon name="team" />}</span><strong>{team.name}</strong>
@@ -95,9 +96,13 @@ export function TeamList({ accountId, active, checkSession }: {
                   <span className="team-row-arrow" aria-hidden="true">›</span>
                 </a>
               </li>
-            ))}
-          </ul>
-        ) : <p>아직 참여 중인 팀이 없어요. 새 팀을 만들거나 받은 초대 링크를 열어 주세요.</p>)}
+            )}
+          </TeamDirectory>
+        ) : <div className="directory-empty">
+          <MobileIcon name="team" />
+          <strong>아직 참여 중인 팀이 없어요.</strong>
+          <p>초대를 받았다면 초대 링크를 열어 참여하세요.</p>
+        </div>)}
       </section>
     </>
   );
