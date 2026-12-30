@@ -4,6 +4,7 @@ frontend/**
 !frontend/package.json
 !frontend/package-lock.json
 !frontend/index.html
+!frontend/demo.html
 !frontend/tsconfig.json
 !frontend/vite.config.ts
 !frontend/compress-assets.mjs

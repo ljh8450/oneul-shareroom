@@ -11,6 +11,7 @@ on:
       - .dockerignore
       - 'frontend/package*.json'
       - frontend/index.html
+      - frontend/demo.html
       - frontend/tsconfig.json
       - frontend/vite.config.ts
       - frontend/compress-assets.mjs
@@ -93,7 +94,7 @@ jobs:
         run: npm run build
       - name: Check AI review, field limits, write recovery, local storage and load gates
         run: |
-          node --test ../scripts/field-value.test.mjs ../scripts/ai-review.test.mjs ../scripts/focus-estimate.test.mjs \
+          node --test ../scripts/mobile-demo.test.mjs ../scripts/field-value.test.mjs ../scripts/ai-review.test.mjs ../scripts/focus-estimate.test.mjs \
             ../scripts/retry-storage.test.mjs ../scripts/reliability/qualify.test.mjs \
             ../scripts/meeting-call.test.mjs ../scripts/chat-history.test.mjs ../scripts/write-binding.test.mjs \
             ../scripts/material-text.test.mjs ../scripts/office-files.test.mjs

@@ -3278,6 +3278,24 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void demoIsAStaticPageAndDoesNotGrantOrReplaceASession() throws Exception {
+        var anonymous = new Browser();
+        var demo = anonymous.get("/demo.html");
+        assertThat(demo.statusCode()).isEqualTo(200);
+        assertThat(demo.headers().firstValue("Content-Type").orElseThrow()).startsWith("text/html");
+        assertThat(demo.headers().allValues("Set-Cookie")).isEmpty();
+        assertThat(demo.body()).isNotEqualTo(anonymous.get("/index.html").body());
+        assertError(anonymous.get("/api/me"), 401, "AUTH_REQUIRED");
+        assertError(anonymous.get("/api/today"), 401, "AUTH_REQUIRED");
+        assertError(anonymous.write("/api/planner/tasks", "POST", null, "{}"), 401, "AUTH_REQUIRED");
+
+        var member = signIn("demo-visitor", "기존 사용자");
+        var before = accountId(member);
+        assertThat(member.get("/demo.html").body()).isEqualTo(demo.body());
+        assertThat(accountId(member)).isEqualTo(before);
+    }
+
+    @Test
     void requiresLoginAndRejectsExpiredSessions() throws Exception {
         var anonymous = new Browser();
         assertError(anonymous.get("/api/me"), 401, "AUTH_REQUIRED");

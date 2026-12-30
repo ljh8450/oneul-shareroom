@@ -82,7 +82,10 @@ self.addEventListener('notificationclick', event => {
 async function openWorkspace(path) {
   const target = new URL(path, self.location.origin).href;
   const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  const appWindows = windows.filter(client => new URL(client.url).origin === self.location.origin);
+  const appWindows = windows.filter(client => {
+    const url = new URL(client.url);
+    return url.origin === self.location.origin && url.pathname !== '/demo.html';
+  });
   const existing = appWindows.find(client => client.url === target) ?? appWindows[0];
   if (existing) {
     // Reload even at the same address so the app verifies the current session and team access.

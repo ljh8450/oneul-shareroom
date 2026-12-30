@@ -2,6 +2,7 @@ import { OpeningPanels } from './features/today/openingPanels';
 import { MobileHelp } from './features/push/MobileHelp';
 import { AnalyticsConsent, AnalyticsSettings } from './features/account/AnalyticsConsent';
 import { BrandLogo } from './BrandLogo';
+import { MobileIcon } from './MobileIcon';
 import { useCallback, useEffect, useState } from 'react';
 import googleLogo from './assets/google-g.png';
 import { clearDeviceAfterLogout, receiptFor } from './features/push/devicePush';
@@ -19,6 +20,12 @@ const signedOutMessages = {
   'login-failed': 'Google 로그인을 완료하지 못했어요. 다시 시도해 주세요.',
   'account-deleted': '계정을 삭제했어요. 모든 기기에서 로그아웃했어요.',
 };
+
+function DemoLink() {
+  return <a className="demo-entry" href="/demo.html" target="_blank" rel="noopener noreferrer">
+    <MobileIcon name="phone" />로그인 없이 체험하기<span aria-hidden="true">↗</span>
+  </a>;
+}
 
 export function App() {
   const { state, refresh, signOut, finishSession, workspaceRevision, checkingSession, takeFriends, prepareFriends, takeToday, panels } = useSession();
@@ -79,6 +86,7 @@ export function App() {
             <span className="spinner" aria-hidden="true" />
             <span>{state.kind === 'checking' ? '화면을 준비하고 있어요.' : '로그아웃하고 있어요.'}</span>
           </p>
+          {state.kind === 'checking' && <DemoLink />}
         </main>
       )}
       {!isBusy && !active && <div className="site">
@@ -119,6 +127,7 @@ export function App() {
                   <img src={googleLogo} alt="" width="18" height="18" />
                   <span>Google로 로그인</span>
                 </a>
+                <DemoLink />
                 <MobileHelp installOnly />
                 <AnalyticsSettings />
                 <p>창을 닫아도 최대 30일 동안 로그인 상태가 유지돼요. 공용 기기에서는 사용 후 오른쪽 위 로그아웃을 눌러 주세요.</p>
@@ -135,6 +144,7 @@ export function App() {
                 <button className="secondary-button" type="button" onClick={() => void refresh()}>
                   다시 시도
                 </button>
+                <DemoLink />
               </div>
             )}
           </section>
