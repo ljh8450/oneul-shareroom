@@ -34,6 +34,11 @@ try {
       await page.goto(site+path);
       assert.equal(await page.getByText('서비스 이용 통계 안내').count(),0);
       assert.equal(await settings.locator('span').innerText(),'꺼짐');
+      if (path === '/') {
+        assert.ok(await panel.isHidden());
+        await page.locator('.try-demo').click({trial:true});
+        await settings.click();
+      }
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       for (const button of await panel.getByRole('button').all()) {
         assert.ok((await button.boundingBox()).height>=44);
@@ -46,7 +51,8 @@ try {
       assert.equal(await panel.count(),0);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.getByText('← 오늘, 공유함 소개').click();
-      await panel.waitFor();
+      await page.locator('.try-demo').waitFor();
+      assert.ok(await panel.isHidden());
     }
   }
   assert.deepEqual(external,[]);
@@ -67,6 +73,7 @@ try {
   }
   await page.evaluate(()=>localStorage.removeItem('guide-analytics-v1'));
   await page.goto(discordLink);
+  await settings.click();
   await choose('no');
   await checkSource('discord');
   assert.deepEqual(await events(),[]);
@@ -85,6 +92,7 @@ try {
   assert.deepEqual(external,[]);
   await page.evaluate(()=>localStorage.removeItem('guide-analytics-v1'));
   await page.goto(site+'/?utm_source=chatgpt&secret=private#sensitive');
+  await settings.click();
   await page.keyboard.press('Escape');
   assert.ok(await panel.isHidden());
   await settings.click();

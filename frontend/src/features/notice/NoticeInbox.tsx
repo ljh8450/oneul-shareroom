@@ -4,7 +4,7 @@ import { refreshInbox, useChangeRefresh } from './InboxBadge';
 import { ChoiceBar } from '../../shared/ui/ChoiceBar';
 import { MobileIcon } from '../../MobileIcon';
 import { teamLabels } from '../team/teamLabels';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toInputTime } from '../../shared/ui/SeoulDate';
 import { RequestError } from '../../shared/ui/RequestError';
 import { getInbox, markNoticeRead } from './noticeApi';
@@ -19,22 +19,30 @@ const initialView = { filter: '전체', type: allTypes, page: 0 };
 let previous: { accountId: string; view: typeof initialView; offset: number; marker: number } | null = null;
 let marker = 0;
 
-async function readPage(cursor: string | null, signal: AbortSignal) {
-  const page = await getInbox(cursor, signal);
-  const labels = page.items.length || cursor ? await teamLabels(signal) : new Map<string, string>();
-  return { ...page, labels };
-}
-
 export function NoticeInbox({ accountId, active, checkSession }: {
   accountId: string; active: boolean; checkSession: () => void;
 }) {
-  const read = useCallback((signal: AbortSignal) => readPage(null, signal), []);
+  const read = useCallback((signal: AbortSignal) => getInbox(null, signal), []);
   const [deliveries, refresh] = useState(0);
   const interactions = useInteractions(accountId, active, checkSession, deliveries);
   const query = usePageQuery(read, active, checkSession, true, deliveries);
   useChangeRefresh('inbox-changed', active, query.checking || interactions.checking, refresh);
   const action = useTeamAction(checkSession);
   const data = query.result.kind === 'ready' && !query.result.refreshFailure ? query.result.data : null;
+  // A slow team directory shouldn't block the notice contents. Never display
+  // labels from a previous result, even on a same-account refresh.
+  const [directory, setDirectory] = useState<{source: NonNullable<typeof data>; names: Map<string, string>}>();
+  useEffect(() => {
+    if (!data?.items.length || !active) {
+      setDirectory(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    void teamLabels(controller.signal).then(names => {
+      if (!controller.signal.aborted) setDirectory({ source: data, names });
+    }).catch(() => { if (!controller.signal.aborted) checkSession(); });
+    return () => controller.abort();
+  }, [data, active, checkSession]);
   const error = query.result.kind === 'error' ? query.result.error
     : query.result.kind === 'ready' ? query.result.refreshFailure?.error : null;
   const panel = useRef<HTMLElement>(null);
@@ -190,7 +198,7 @@ export function NoticeInbox({ accountId, active, checkSession }: {
                 }
               })}/>
           : <InboxRow key={entry.key} entry={entry} disabled={busy || query.checking}
-              teamName={query.checking ? '팀 확인 중' : data?.labels.get(entry.notice.teamId) ?? '팀 이름 확인 불가'}
+              teamName={query.checking || directory?.source !== data ? '팀 확인 중' : directory.names.get(entry.notice.teamId) ?? '팀 이름 확인 불가'}
               onOpen={() => void action.run(signal => open(entry.notice, entry.key, signal))}/>)}
       </ul>
     </section>)}
@@ -205,7 +213,7 @@ export function NoticeInbox({ accountId, active, checkSession }: {
       <button type="button" className="team-secondary" disabled={busy || query.checking}
         onClick={() => void action.run(async signal => {
           const cursor = data.nextCursor;
-          const older = await readPage(cursor, signal).catch(error => {
+          const older = await getInbox(cursor, signal).catch(error => {
             if (!signal.aborted && error instanceof TeamApiError && [403, 404].includes(error.status)) query.reload();
             throw error;
           });

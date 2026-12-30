@@ -25,12 +25,17 @@
   </head>
   <body>
     <div id="root">
-      <main lang="ko">
+      <main class="start-view" aria-label="계정 확인">
+        <img class="brand-logo" src="/icons/wordmark.svg" alt="오늘, 공유함" width="139" height="32" />
+        <div class="start-track" role="status" aria-label="로그인 상태 확인 중"></div>
+        <a class="demo-entry" href="/demo.html" target="_blank" rel="noopener noreferrer">로그인 없이 체험하기 <span aria-hidden="true">↗</span></a>
+      </main>
+      <noscript><style>.start-view { display: none }</style><section lang="ko">
         <h1>오늘, 공유함 · 나의 계획부터 우리의 약속까지 오늘 하루를 함께하는 플래너</h1>
         <p>개인 일정과 할 일을 계획하고 집중 타이머와 회고로 하루를 정리하세요. 팀과 다음 스터디 일정을 정하고 내 준비를 오늘 목록에 담을 수 있어요.</p>
         <a href="https://oneul-shareroom-guide.dev-miniberry.workers.dev/">서비스 소개</a> · <a href="https://oneul-shareroom-guide.dev-miniberry.workers.dev/daily">하루 계획과 이월</a> · <a href="https://oneul-shareroom-guide.dev-miniberry.workers.dev/study">스터디 일정 공유</a>
-        <noscript>로그인하려면 JavaScript를 켜 주세요. 소개와 가이드는 그대로 읽을 수 있어요.</noscript>
-      </main>
+        <p>로그인하려면 JavaScript를 켜 주세요. 소개와 가이드는 그대로 읽을 수 있어요.</p>
+      </section></noscript>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

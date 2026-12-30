@@ -38,25 +38,28 @@ export function clearWriteToken() {
 }
 
 export async function readAccount(signal: AbortSignal,
-    receiveDay?: (account: Account, day: unknown, panels: boolean) => void): Promise<Account | null> {
+    receiveDay?: (account: Account, day: unknown, panels: boolean) => void,
+    receiveTeams?: (account: Account, teams: unknown) => void): Promise<Account | null> {
   const response = await sessionRequest('/api/me', signal,
-    receiveDay ? { headers: { 'X-Include-Today': '1' } } : undefined);
+    receiveDay ? { headers: { 'X-Include-Today': '1' } } :
+    receiveTeams ? { headers: { 'X-Include-Teams': '1' } } : undefined);
   if (response.status === 401) { clearWriteToken(); return null; }
-  // A planner outage must not lock the user out of the rest of the workspace.
+  // An unavailable page must not lock the user out of the rest of the workspace.
   // Retry only the smaller session check, never a denial, invalid response or cancellation.
-  if (receiveDay && response.status >= 500 && !signal.aborted) return readAccount(signal);
+  if ((receiveDay || receiveTeams) && response.status >= 500 && !signal.aborted) return readAccount(signal);
   if (!response.ok) throw new Error('Could not check the session.');
 
   const result = await response.json();
   signal.throwIfAborted();
   // The previous server ignores the opt-in header and returns a plain account.
-  const combined = receiveDay && result && typeof result === 'object'
-    && ('account' in result || 'viewer' in result || 'day' in result);
+  const combined = (receiveDay || receiveTeams) && result && typeof result === 'object'
+    && ('account' in result || 'viewer' in result || 'day' in result || 'items' in result);
   const account = parseAccount(combined ? result.account : result);
   if (binding && account.id !== binding.viewer) clearWriteToken();
   if (combined) {
-    if (!account.id || result.viewer !== account.id) throw new Error('Incorrect account in today entry.');
-    receiveDay!(account, result.day, response.headers.get('X-Today-Panels') === '1');
+    if (!account.id || result.viewer !== account.id) throw new Error('Incorrect account in page entry.');
+    if (receiveDay) receiveDay(account, result.day, response.headers.get('X-Today-Panels') === '1');
+    else receiveTeams?.(account, result.items);
   }
   return account;
 }

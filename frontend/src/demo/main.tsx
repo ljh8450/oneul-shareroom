@@ -4,11 +4,22 @@ import { QRCodeSVG } from 'qrcode.react';
 import { MobileIcon } from '../MobileIcon';
 import wordmark from '/icons/wordmark.svg?raw';
 import { Editor, Review, Sheet } from './Sheets';
-import { ClockIcon, Focus, Inbox, Team, Today, clockText } from './Views';
-import { duration, finish, isTask, key, loadDemo, remaining, sample, seoulDay, shift, takePreparation, type Item } from './planner';
+import { ClockIcon, Focus, Today, clockText } from './Views';
+import { duration, finish, isTask, key, loadDemo, remaining, sample, seoulDay, shift, takePreparation, team, type Item } from './planner';
+import { DemoTeams } from './DemoTeams';
+import { DemoFriends } from './DemoFriends';
+import { DemoInbox } from './DemoInbox';
+import { ExamplesBar, initial, type Controls, type View } from './SocialControls';
+import { example, examples, type Mode, type SocialPage } from './social';
 import './demo.css';
+import './social.css';
 
-type Page = '오늘' | '팀' | '집중' | '알림함';
+type Page = '오늘' | '집중' | SocialPage;
+const links: Record<SocialPage, string> = { '팀': '#teams', '친구': '#friends', '알림함': '#inbox' };
+function destination(): Page {
+  return (Object.keys(links) as SocialPage[]).find(name => links[name] === location.hash) ?? '오늘';
+}
+const startingViews = { '데이터 없음': initial, '보통': initial, '많음': initial };
 type Panel = 'guide' | 'reset' | 'edit' | 'review' | 'stop' | 'qr';
 const offline = location.protocol === 'file:';
 const inApp = !offline && location.pathname === '/demo.html';
@@ -16,12 +27,19 @@ const canScan = !offline && !['localhost', '127.0.0.1', '[::1]'].includes(locati
 const logo = <img className="brand" src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(wordmark)} alt="오늘, 공유함" />;
 
 function DemoApp() {
-  const [data, setData] = useState(loadDemo);
+  const [data, setData] = useState(() => {
+    const stored = loadDemo();
+    return { ...stored, examples: stored.examples ?? examples() };
+  });
   const [now, setNow] = useState(Date.now);
   const today = seoulDay(now);
   const [selected, setSelected] = useState<string>();
   const day = selected ?? today;
-  const [page, setPage] = useState<Page>('오늘');
+  const [page, setPage] = useState<Page>(destination);
+  const [mode, setMode] = useState<Mode>('보통');
+  const [views, setViews] = useState<Record<Mode, View>>(startingViews);
+  const social = page !== '오늘' && page !== '집중';
+  const unread = data.examples[mode].notices.filter(n => n.unread).length;
   const [panel, setPanel] = useState<Panel>();
   const [edited, setEdited] = useState<Item>();
   const [recent, setRecent] = useState<string>();
@@ -78,6 +96,17 @@ function DemoApp() {
     }
   }, [data.timer, left]);
 
+  useEffect(() => {
+    function sync() {
+      setPage(destination());
+      setPanel(undefined);
+      setToast('');
+      screen.current?.scrollTo(0, 0);
+    }
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
+
   function close() { setPanel(undefined); }
   function go(next: Page, date?: string, reveal?: string) {
     close();
@@ -85,9 +114,31 @@ function DemoApp() {
     setRecent(reveal);
     setPage(next);
     if (next === '오늘') setSelected(date === today ? undefined : date);
-    if (next === '팀' && !data.read) setData(previous => ({ ...previous, read: true }));
+    const hash = next === '오늘' || next === '집중' ? '' : links[next];
+    if (location.hash !== hash) {
+      try { history.pushState(null, '', hash || location.href.split('#')[0]); }
+      catch { /* Some file viewers disallow history changes. In-page navigation still works. */ }
+    }
     screen.current?.scrollTo(0, 0);
   }
+  function openStudy() {
+    const source = mode === '데이터 없음' ? '보통' : mode;
+    setMode(source);
+    setViews({ ...views, [source]: { ...views[source], team, tab: '회차' } });
+    go('팀');
+  }
+  const controls: Controls = {
+    data: data.examples[mode], view: views[mode],
+    save(next, feedback) {
+      setData(previous => ({ ...previous, examples: { ...previous.examples, [mode]: next } }));
+      if (feedback) notify(feedback);
+    },
+    show(changes, next) {
+      setViews(previous => ({ ...previous, [mode]: { ...previous[mode], ...changes } }));
+      if (next && next !== page) go(next);
+      else if (next || changes.chat !== undefined) screen.current?.scrollTo(0, 0);
+    },
+  };
   function edit(item?: Item) {
     setEdited(item);
     setPanel('edit');
@@ -111,7 +162,7 @@ function DemoApp() {
     { title: '할 일이나 약속 추가하기', detail: '화면 아래 + 버튼으로 하루를 계획해요.', icon: <MobileIcon name="today" />,
       done: data.added, run: () => { go('오늘'); edit(); } },
     { title: '팀 준비를 오늘에 담기', detail: '스터디에서 맡은 일을 내 목록으로 가져와요.', icon: <MobileIcon name="team" />,
-      done: !!taken, run: () => go('팀') },
+      done: !!taken, run: openStudy },
     { title: '25분 집중해 보기', detail: '타이머를 시작하고 25분 뒤로 건너뛰어요.', icon: <ClockIcon />,
       done: !!data.lastSession, run: () => openFocus(taken?.date === today ? taken.id : undefined) },
   ];
@@ -135,12 +186,17 @@ function DemoApp() {
   const privacy = memoryOnly ? '저장 공간을 쓸 수 없어 새로고침하면 초기화돼요.' : '입력한 내용은 이 탭에만 저장돼요.';
   const intro = <p>테스트 계정 <b>‘하루’</b>로 자유롭게 둘러보세요.<br />{privacy}</p>;
   function nav(name: Page, icon: React.ReactNode) {
-    return <button aria-current={page === name ? 'page' : undefined} onClick={() => go(name)}>
-      {icon}{name === '알림함' && !data.read && <i aria-label="읽지 않은 알림" />}{name}
+    return <button aria-current={page === name ? 'page' : undefined} aria-label={name}
+      aria-describedby={name === '알림함' && unread ? 'demo-unread' : undefined} onClick={() => {
+      if (page === name && name === '팀') controls.show({ team: '' });
+      if (page === name && name === '친구') controls.show({ chat: '' });
+      go(name);
+    }}>
+      {icon}{name === '알림함' && unread > 0 && <i id="demo-unread" aria-label={'읽지 않은 알림 ' + unread + '건'}>{unread}</i>}{name}
     </button>;
   }
 
-  return <main className="showcase">
+  return <main className={'showcase' + (social ? ' inspecting' : '')}>
     <aside>
       <div className="identity">{logo}<span>모바일 체험</span></div>
       <h1>나의 계획부터<br /><em>우리의 약속까지.</em></h1>
@@ -157,19 +213,28 @@ function DemoApp() {
           </button>
         </header>
         {memoryOnly && <small className="warn">{privacy}</small>}
+        {social && <ExamplesBar mode={mode} change={next => {
+          setMode(next);
+          setToast('');
+          screen.current?.scrollTo(0, 0);
+        }} reset={() => {
+          controls.save(example(mode), '이 예시를 초기화했어요.');
+          controls.show(initial, page);
+        }} />}
         <div className="content" ref={screen}>
           {page === '오늘' && <Today data={data} day={day} today={today} recent={recent} edit={edit} select={date => go('오늘', date)}
             toggle={item => setData({ ...data, items: data.items.map(i => i.id === item.id ? { ...i, done: !i.done } : i) })}
-            openTeam={() => go('팀')} review={() => setPanel('review')} focus={() => openFocus()} />}
-          {page === '팀' && <Team meeting={meeting} taken={taken} take={() => {
+            openTeam={openStudy} review={() => setPanel('review')} focus={() => openFocus()} />}
+          {page === '팀' && <DemoTeams key={mode} {...controls} meeting={meeting} taken={taken} take={() => {
             setData(takePreparation(data, today));
             go('오늘', taken?.date, 'prep');
             if (!taken) notify('내 준비를 오늘에 담았어요.');
           }} />}
+          {page === '친구' && <DemoFriends key={mode} {...controls} />}
           {page === '집중' && <Focus data={data} left={left} tasks={tasks} task={task} choose={setChoice}
             today={today} toggle={toggleTimer} stop={() => setPanel('stop')}
             finish={() => { setData(previous => finish(previous, today)); notify('체험 기록에 25분을 더했어요.'); }} />}
-          {page === '알림함' && <Inbox read={data.read} open={() => go('팀')} />}
+          {page === '알림함' && <DemoInbox {...controls} />}
         </div>
         {data.timer && page !== '집중' && <button className="mini" onClick={() => go('집중')}>
           <ClockIcon />{data.timer.end ? '집중 중' : '일시정지'} · {clockText(left)}<MobileIcon name="right" />
@@ -177,6 +242,7 @@ function DemoApp() {
         <nav aria-label="주요 메뉴">
           {nav('오늘', <MobileIcon name="today" />)}
           {nav('팀', <MobileIcon name="team" />)}
+          {nav('친구', <MobileIcon name="chat" />)}
           <button className="add" aria-label="할 일 또는 약속 추가" onClick={() => edit()}><MobileIcon name="plus" /></button>
           {nav('집중', <ClockIcon />)}
           {nav('알림함', <MobileIcon name="bell" />)}
@@ -187,18 +253,20 @@ function DemoApp() {
     {panel === 'guide' && <Sheet title="오늘, 공유함" close={close}>
       {intro}{guide}
       <small className="swipe-hint">오늘 화면에서 날짜 줄을 좌우로 밀면 주가 바뀌어요.</small>
+      <p>팀·친구·알림함에서 예시를 바꿔 보세요. 각 예시에서 만든 내용은 따로 남고, 초대와 대화는 실제로 전송되지 않아요.</p>
       {tools}
     </Sheet>}
     {panel === 'qr' && <Sheet title="휴대폰으로 열기" close={close}>
       <p>카메라로 QR 코드를 스캔하세요. 휴대폰에서는 새 예시 데이터로 시작해요.</p>
-      <QRCodeSVG value={location.origin + location.pathname} size={180} marginSize={3} title="모바일 체험 주소" />
+      <QRCodeSVG value={location.origin + location.pathname + (social ? links[page] : '')} size={180} marginSize={3} title="모바일 체험 주소" />
     </Sheet>}
     {panel === 'reset' && <Sheet title="처음부터 체험할까요?" close={close}>
-      <p>이 탭에서 추가한 일정, 메모와 집중 기록을 지우고 예시 데이터를 다시 불러와요.</p>
+      <p>이 탭의 일정, 메모와 집중 기록, 팀·친구·알림함의 모든 변경을 지우고 처음으로 돌아가요.</p>
       <div className="actions">
         <button className="secondary" onClick={close}>취소</button>
         <button className="primary" onClick={() => {
-          setData(sample(today)); setChoice(undefined); setEdited(undefined); go('오늘'); notify('예시 데이터로 돌아왔어요.');
+          setData({ ...sample(today), examples: examples() }); setViews(startingViews); setMode('보통');
+          setChoice(undefined); setEdited(undefined); go('오늘'); notify('예시 데이터로 돌아왔어요.');
         }}>초기화하기</button>
       </div>
     </Sheet>}

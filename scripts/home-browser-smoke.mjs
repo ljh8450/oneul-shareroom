@@ -42,6 +42,12 @@ try {
     const heading = name => tab.getByRole('heading', { name, exact: true }).waitFor();
     const login = () => tab.locator('.google-sign-in').click();
     await tab.goto(origin);
+    await tab.locator('.google-sign-in').waitFor();
+    assert.equal(await tab.locator('.app-consent[open]').count(), 0);
+    await tab.locator('.google-sign-in').click({trial:true});
+    await tab.getByRole('button', {name:'분석 쿠키 설정'}).click();
+    await tab.getByRole('button', {name:'거절'}).click();
+    assert.ok((await tab.context().cookies()).some(c => c.name === 'sr_analytics_v1' && c.value === 'no'));
     await login();
     await heading('오늘');
     await tab.goto(origin + '/?no_analytics=1');

@@ -198,15 +198,20 @@ paths:
         - name: X-Include-Today
           in: header
           required: false
-          description: "1이면 현재 계정과 서울 기준 오늘의 첫 일정 목록을 함께 반환한다. 생략하면 계정만 반환한다."
+          description: "1이면 현재 계정과 서울 기준 오늘의 첫 일정 목록을 함께 반환한다. 두 헤더를 함께 보내면 오늘이 우선한다."
+          schema: { type: string, enum: ["1"] }
+        - name: X-Include-Teams
+          in: header
+          required: false
+          description: "팀 목록 첫 진입에서 1을 보내면 현재 계정과 이 계정이 참여 중인 팀을 함께 반환한다."
           schema: { type: string, enum: ["1"] }
       responses:
         "200":
-          description: "일반 조회는 Me, X-Include-Today가 1인 조회는 TodayEntry를 반환한다."
+          description: "일반 조회는 Me, 오늘과 팀 목록 진입은 각각 TodayEntry와 TeamsEntry를 반환한다."
           headers:
             Vary:
               required: true
-              description: "X-Include-Today를 포함한다."
+              description: "X-Include-Today와 X-Include-Teams를 포함한다."
               schema: { type: string }
             X-Today-Panels:
               required: false
@@ -218,6 +223,7 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/Me"
                   - $ref: "#/components/schemas/TodayEntry"
+                  - $ref: "#/components/schemas/TeamsEntry"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "500":
@@ -9229,6 +9235,15 @@ components:
         role:
           type: string
           enum: [LEADER, MEMBER]
+    TeamsEntry:
+      type: object
+      required: [account, viewer, items]
+      properties:
+        account: { $ref: "#/components/schemas/Me" }
+        viewer: { type: string, format: uuid, description: "account.id와 동일한 현재 계정" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Team" }
     TeamList:
       type: object
       additionalProperties: false
