@@ -4,6 +4,12 @@
   background: #f3f8f5; border-radius: .8rem; padding: .75rem 1rem .25rem;
 }
 .planner-body .planner-empty p { margin: 0; font-size: .92rem; line-height: 1.5; color: var(--team-muted); }
+.today-tasks .today-source {
+  display: flex; flex-wrap: wrap; gap: .25rem .85rem; margin-bottom: .4rem;
+  font-size: .85rem; color: var(--team-muted); line-height: 1.45; font-variant-numeric: tabular-nums;
+}
+.today-tasks .today-source span { word-break: keep-all; overflow-wrap: anywhere; }
+.planner-body[data-overview] .today-tasks .today-source { margin-inline-start: 2.1rem; }
 .planner-body .today-schedule li[hidden], .item-reminder > button > .mobile-icon { display: none; }
 .planner-body .today-columns :is(.empty-shortcut, .planner-add-event, .planner-add-task) {
   white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: 100%;
