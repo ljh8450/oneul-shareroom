@@ -1,0 +1,42 @@
+.planner-week-strip {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  width: min(100%, 700px);
+  touch-action: pan-y pinch-zoom;
+}
+
+.planner-week-strip button {
+  display: grid;
+  place-content: center;
+  min-width: 0;
+  min-height: 52px;
+  gap: .2rem;
+  padding: .25rem 0;
+  border: 0;
+  border-radius: .85rem;
+  font: inherit;
+  font-size: .82rem;
+  line-height: 1.25;
+  background: transparent;
+  color: var(--team-ink);
+  cursor: pointer;
+}
+
+.planner-week-strip time {
+  font-size: .95rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.planner-week-strip button .mobile-icon { display: block; margin: 0; width: 1rem; height: 1rem; }
+.planner-week-strip button:first-child .mobile-icon { transform: rotate(180deg); }
+.planner-week-strip button:focus-visible { outline-offset: 1px; }
+.planner-week-strip button[aria-pressed=true] { background: var(--team-primary); color: #fff; }
+
+@media (hover: hover) {
+  .planner-week-strip button:enabled:not([aria-pressed=true]):hover { background: var(--team-accent); }
+}
+
+@media (forced-colors: active) {
+  .planner-week-strip button[aria-pressed=true] { border: 2px solid Highlight; }
+}

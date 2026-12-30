@@ -142,7 +142,7 @@
 .week-key span:first-child:before,.week-track i:first-child { background:#14765f; }
 .week-key span:last-child:before,.week-track i:last-child { background:#d89438; }
 @media (max-width:640px) {
-  .planner-top:not([data-view="일정"],[data-view="할 일"],[data-view="내 준비"],[data-view="루틴"]) .planner-focus[data-active=false] { display:none; }
+  .planner-top:not([data-view="모아보기"],[data-view="일정"],[data-view="할 일"],[data-view="내 준비"],[data-view="루틴"]) .planner-focus[data-active=false] { display:none; }
   .team-main .planner-day-sections { margin-top: 0; }
   .planner-day-sections .team-card { margin:0; }
 }
@@ -214,8 +214,8 @@
 .planner-quick-entry #planner-title-error { margin: 0; font-size: .9rem; }
 @media (min-width: 951px) {
   .today-columns { grid-template-rows: min-content 1fr; }
-  .today-tasks { grid-area: 1 / 2 / span 2; }
-  .today-preparations { grid-area: 2 / 1; }
+  .today-tasks { grid-area: 1 / 1 / span 2; }
+  .today-preparations { grid-area: 2 / 2; }
 }
 .task-progress {
   display: block; width: 100%; height: .5rem; margin-top: .75rem; appearance: none;

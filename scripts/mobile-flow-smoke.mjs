@@ -63,12 +63,14 @@ for(const width of [390,320,360,430]){
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width,name);
  }
  await go('/today');
- await btn('시간 설정').waitFor();
+ await btn('집중 설정').waitFor();
  await p.locator('.today-schedule li').waitFor();
  await snap('today');
+ if(await btn('날짜 이동').isVisible()) await btn('날짜 이동').click();
  await btn('월간 캘린더').click();
  await p.locator('.calendar-day[aria-pressed=true]').click();
  await p.locator('.today-schedule').waitFor();
+ await btn('집중 설정').click();
  await btn('시간 설정').click();
  await btn('45분').click();
  await snap('focus');
@@ -99,8 +101,10 @@ for(const width of [390,320,360,430]){
   ]);
  };
  await switchTo(mid);
+ await btn('집중 설정').click();
  assert.equal(await timer.innerText(),'25:00');
  await switchTo(id);
+ await btn('집중 설정').click();
  assert.equal(await timer.innerText(),'37:00');
  if(width===390){
   await p.evaluate(id=>localStorage.setItem('shareroom:focus-end:'+id,String(Date.now()+600000)),id);
@@ -109,6 +113,7 @@ for(const width of [390,320,360,430]){
   assert.match(await timer.innerText(),/^(10:00|09:\d\d)$/);
   await btn('집중 중지').click();
   await btn('타이머 종료').click();
+  await btn('집중 설정').click();
   assert.equal(await timer.innerText(),'37:00');
   assert.equal(await p.evaluate(id=>localStorage.getItem('shareroom:focus-end:'+id),id),null);
   assert.equal(timers.size,0);
@@ -194,10 +199,12 @@ for(const width of [390,320,360,430]){
  await btn('다음 회차').click();
  assert.equal(await title.inputValue(),'다음 모임');
  await go('/today');
+ await btn('집중 설정').click();
  await btn('시간 설정').click();
  await btn('60분').click();
  await btn('적용').click();
  await p.reload();
+ await btn('집중 설정').click();
  assert.equal(await timer.innerText(),'60:00');
  await p.clock.install();
  await btn('시간 설정').click();

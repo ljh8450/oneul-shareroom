@@ -59,8 +59,11 @@ try {
     await add.waitFor();
     assert.equal(await add.count(), 1);
     if (width <= 640) {
+      const toggle = button('날짜 이동');
+      if (await toggle.isVisible()) await toggle.click();
       const controls = await page.locator('.planner-date-nav').boundingBox();
       assert.ok(controls.width >= width - 100 && controls.height <= 55, 'Date controls should stay in one row');
+      if (await toggle.isVisible()) await toggle.click();
     }
     if (live) {
       const stage = page.getByRole('link',{name:/책 3장 독서 토론/});
@@ -75,9 +78,23 @@ try {
     const bottom = width <= 640 ? nav.y : height;
     assert.ok(box.y >= 0 && box.y + box.height < bottom);
     assert.ok(event.y + event.height < bottom);
-    if (width > 768) assert.ok(box.x > event.x && Math.abs(box.y - event.y) < 2);
+    if (width > 768) assert.ok(box.x < event.x && Math.abs(box.y - event.y) < 2);
     if (!live && count && width >= 390) assert.ok((await page.locator('.today-schedule li').first().boundingBox()).y < bottom);
     await page.screenshot({path:resolve(process.argv[3], width+'-'+count+(live?'-live':'')+'.png')});
+    if (!live && count && width >= 390) {
+      const week = page.getByRole('group', {name:'주간 날짜'});
+      const selected = day => week.locator('button[aria-pressed=true] time[datetime="'+day+'"]').waitFor();
+      await selected(date);
+      await button('한 주 뒤로 이동').click();
+      await selected('2026-12-20');
+      await button('한 주 전으로 이동').click();
+      await selected(date);
+      await week.locator('time[datetime="2026-12-12"]').click();
+      await selected('2026-12-12');
+      await button('오늘로').click();
+      await selected(date);
+      await add.waitFor();
+    }
     const choose = async view => {
       await button(width > 640 ? view + ' 바로가기' : view).click();
       await page.waitForFunction(view => {
@@ -89,6 +106,21 @@ try {
           && rect.top < innerHeight;
       }, view);
     };
+    if (width <= 640) {
+      assert.equal(await page.locator('.today-tasks .today-check:visible').count(), 3);
+      assert.equal(await page.locator('.schedule-line time:visible').count(), 3);
+      const task = page.locator('.today-tasks article').first();
+      const disclosure = task.locator('.task-disclosure');
+      await disclosure.click();
+      await task.getByRole('button', {name:'개인 할 일 0 공유', exact:true}).waitFor();
+      await task.getByRole('button', {name:'개인 할 일 0 편집', exact:true}).waitFor();
+      await disclosure.click();
+      await page.locator('.overview-reflection').click();
+      await page.locator('#reflection-heading').waitFor();
+      await button('모아보기').click();
+      await page.locator('.planner-body[data-overview]').waitFor();
+      await page.locator('.today-schedule .overview-link').click();
+    }
     await page.locator('.schedule-line').last().waitFor();
     const time = page.locator('.schedule-line').last().locator('time');
     assert.equal(await time.first().innerText(), '23:30');

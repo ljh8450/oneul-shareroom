@@ -278,6 +278,7 @@ async function exercise(browser,width) {
       const requests=[];
       page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/ai/') || r.method()==='POST')requests.push(r.method()+' '+new URL(r.url()).pathname)});
       await page.goto(base+'/today');
+      await press('집중 설정',today);
       const open=()=>act(today.locator('.book-goal'));
       await byName(/목표 5시간/,today).waitFor();
       await open();
@@ -300,6 +301,7 @@ async function exercise(browser,width) {
       await byName(/목표까지 1시간 20분/,today).waitFor();
       assert.equal(state.sync.daily,160);
       await page.reload();
+      await press('집중 설정',today);
       await byName(/목표 2시간 40분/,today).waitFor();
       result.checks.push('legacy 5h retained, 1…1440 min, cancel, apply, refresh, account isolation');
       await open();
@@ -365,6 +367,7 @@ async function exercise(browser,width) {
       state.titles=['A'.repeat(95),'확률 복습','면접 연습 45분',...Array.from({length:16},(_,n)=>'과제 '+n)];
       state.done=1;
       await page.goto(base+'/today');
+      await press('집중 설정',today);
       await open();
       await press('할 일별 배분',dialog);
       await act(ai);
@@ -612,13 +615,25 @@ async function exercise(browser,width) {
     result.checks.push('unread retained until chat viewed, one receipt for the displayed message');
 
     await act(page.locator('.workspace-nav a[href="/today"]'));
+    const settings=byName('집중 설정',today);
+    if (width===320) await act(settings);
     await target('오늘 할 일 연결',byName('오늘 할 일 연결',today));
     await press('오늘 할 일 연결',today);
     await press(/알고리즘 오답 정리/,dialog);
+    if (width===320) await act(settings);
+    await target('집중 설정',settings);
+    assert.equal(await settings.getAttribute('aria-expanded'),'false');
+    const reads=state.studyReads;
+    await act(settings);
+    await byName('시간 설정',today).waitFor();
+    assert.equal(state.studyReads,reads,'expanding focus controls should reuse the snapshot');
     await press(/목표까지/,today);
     await press('2시간',dialog);
     await press('목표 적용',dialog);
     await byName(/목표까지 40분/,today).waitFor();
+    await act(settings);
+    await today.locator('progress').waitFor();
+    assert.equal(await settings.getAttribute('aria-expanded'),'false');
     await press('집중 시작',today);
     await byName('일시정지',today).waitFor();
     assert.equal(state.session.minutes,25);
@@ -639,8 +654,11 @@ async function exercise(browser,width) {
     await advance(60);
     await act(page.locator('.workspace-nav a[href="/today"]'));
     await expectTimer(today,'17:00');
+    await act(settings);
     assert.match(await today.locator('.book-stack').innerText(),/알고리즘 오답 정리\s*43분/);
     assert.equal(await today.locator('.focus-spine[aria-current="true"]').count(),1);
+    await act(settings);
+    await expectTimer(today,'17:00');
     await capture('today');
     await press('집중 중지',today);
     await press('취소',dialog);
@@ -744,6 +762,7 @@ async function exercise(browser,width) {
       await advance(61);
       await byName('1분 시작',focus).waitFor();
       await act(page.locator('.workspace-nav a[href="/today"]'));
+      await press('집중 설정',today);
       await expectTimer(today,'01:00');
       assert.equal(state.added,540);
       result.checks.push('solo focus, custom time validation, auto finish and Today preference');
@@ -796,6 +815,7 @@ async function accountSync(browser,width) {
   };
   try{
     await phone.goto(base+'/today');
+    await press(phone,'집중 설정');
     await checkGoal(phone,'목표 3시간');
     assert.equal(sync.writes.length,0,'empty devices must not initialize account settings');
     const saved={daily:165,plan:{date,minutes:{[id(201)]:40,[id(202)]:80}}};
@@ -803,6 +823,7 @@ async function accountSync(browser,width) {
       if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(saved));
     },{key,saved});
     await pc.goto(base+'/today');
+    await press(pc,'집중 설정');
     await checkGoal(pc,'목표 2시간');
     await pc.waitForFunction(key=>JSON.parse(localStorage.getItem(key))?.synced,key);
     assert.deepEqual(sync.writes.map(w=>w.body),[{date,daily:165,minutes:saved.plan.minutes,expectedVersion:0}]);
@@ -872,6 +893,7 @@ async function accountSync(browser,width) {
     await focus(pc);
     await checkGoal(pc,'목표 55분');
     await pc.reload();
+    await press(pc,'집중 설정');
     await checkGoal(pc,'목표 55분');
     assert.equal(sync.version,6);
     result.checks.push('divergent device setting preview, cancel preserves both, confirmed recovery syncs default and minutes');
@@ -886,6 +908,7 @@ async function accountSync(browser,width) {
     assert.equal(sync.version,6);
     left.day=right.day='2026-12-29';
     await Promise.all([pc.reload(),phone.reload()]);
+    await press(pc,'집중 설정');
     await checkGoal(pc,'목표 1시간 41분');
     await checkGoal(phone,'오늘 목표 1시간 41분');
     assert.equal(sync.version,6);

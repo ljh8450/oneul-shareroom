@@ -3,10 +3,19 @@ import { maxMinutes, useFocus, validMinutes } from './useFocus';
 import { BookStack, bookTime, TaskChoices, useBookChoice, type Tasks } from './FocusBooks';
 import { useFocusGoal } from './useFocusGoal';
 import { FocusGoal } from './FocusGoal';
+import reader from './reader.svg';
 import './focus.css';
+
+const playIcon = <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24">
+  <path d="M6 4.6q0-1.5 1.5-.7l12 7.4q1.2.7 0 1.4l-12 7.4q-1.5.8-1.5-.7z" fill="currentColor"/>
+</svg>;
+const downIcon = <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
+  <path d="m6 9 6 6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
+</svg>;
 
 type FocusProps = Parameters<typeof useFocus>[0] & {
   today?: Tasks;
+  compact?: boolean;
   artwork?: ReactNode;
   studying?: string;
   sharingControl?: ReactNode;
@@ -20,13 +29,17 @@ export function FocusTimer(props: FocusProps) {
   const timer = useFocus(props);
   const { minutes, seconds, clock, pending, busy, finished } = timer;
   const [draft, setDraft] = useState('');
+  const [expanded, setExpanded] = useState(false);
   const [dialog, setDialog] = useState<'settings' | 'stop' | 'goal' | 'tasks' | null>(null);
   const box = useRef<HTMLDialogElement>(null);
+  const compact = props.compact && !study;
+  const folded = compact && !expanded;
   const active = !!clock;
   const running = !!clock?.end;
   const me = timer.snapshot;
   const goal = useFocusGoal({ accountId: props.accountId, checkSession: props.checkSession,
     snapshot: me, refresh: timer.refresh, acceptGoal: timer.acceptGoal });
+  const total = me && me.week[6] + timer.elapsed;
   function editGoal() {
     if (goal.busy) return;
     setDialog('goal');
@@ -37,7 +50,7 @@ export function FocusTimer(props: FocusProps) {
   const start = () => timer.start(choice.id);
   const link = active
     ? <span className="book-linked">{choice.id ? (choice.title ?? '연결한 할 일') + (running ? ' · 기록 중' : ' · 일시정지') : '자유 집중'}</span>
-    : <button className="book-choice" type="button" disabled={busy || !!pending || !me} aria-haspopup="dialog"
+    : <button className="book-choice" type="button" data-connected={!!choice.id || undefined} disabled={busy || !!pending || !me} aria-haspopup="dialog"
         onClick={() => setDialog('tasks')}>
         <span>{choice.id ? choice.title ?? '연결한 할 일 확인' : '오늘 할 일 연결'}</span>
         <span aria-hidden="true">›</span>
@@ -77,14 +90,10 @@ export function FocusTimer(props: FocusProps) {
       onClick={() => setDialog('stop')}>{study ? '종료' : '집중 중지'}</button>
   </> : study ? <>
     <button type="button" className="team-primary" onClick={start} disabled={disabled}>
-      <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24">
-        <path d="M6 4.6q0-1.5 1.5-.7l12 7.4q1.2.7 0 1.4l-12 7.4q-1.5.8-1.5-.7z" fill="currentColor"/>
-      </svg>{minutes}분 시작
+      {playIcon}{minutes}분 시작
     </button>
     <button type="button" className="team-primary" aria-label="집중 시간 설정" onClick={edit} disabled={disabled}>
-      <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="m6 9 6 6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
-      </svg>
+      {downIcon}
     </button>
   </> : <>
     <button type="button" className="team-text-button" onClick={edit} disabled={disabled}>시간 설정</button>
@@ -92,6 +101,7 @@ export function FocusTimer(props: FocusProps) {
   </>;
 
   return <section ref={timer.section} className={study ? 'study-focus' : 'team-card planner-focus book-focus'}
+    data-compact={compact || undefined} data-folded={folded || undefined}
     aria-label="집중 타이머" aria-busy={busy || (!timer.ready && !timer.readFailed)} data-running={running} data-active={active}>
     {study ? <>
       <div className="study-focus-heading">
@@ -114,17 +124,42 @@ export function FocusTimer(props: FocusProps) {
       </button>}
       {link}
     </> : <>
-      {me && <BookStack key={me.date} me={me} elapsed={timer.elapsed} tasks={choice.tasks}
-        selectedId={choice.id} goal={goal.target} change={editGoal} busy={goal.busy}/>}
-      <footer className="book-timer">
+      {compact && <header className="focus-overview">
+        {folded && <>
+          <div className="focus-overview-total">
+            {total === undefined
+              ? <strong>{timer.readFailed ? '집중 기록 확인 필요' : '집중 기록 확인 중'}</strong>
+              : <>
+                <strong>{props.today && props.today.date !== me?.date && '오늘 '}집중 {bookTime(total)}</strong>
+                <small>목표 {bookTime(goal.target * 60)}{total >= goal.target * 60 && ' 달성 ✦'}</small>
+                <progress aria-label="오늘 집중 목표" max={goal.target * 60} value={Math.min(total, goal.target * 60)} />
+              </>}
+          </div>
+          <img src={reader} alt="" />
+          {active ? <div className="focus-overview-time">
+            {running ? '집중 중' : '일시정지'} {countdown}
+          </div> : <button type="button" className="focus-start" aria-label="집중 시작"
+              aria-description={minutes + '분'} disabled={disabled} onClick={start}>
+            {playIcon}{minutes}분 시작
+          </button>}
+        </>}
         {link}
+        <button type="button" className="focus-expand" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          <span>집중 설정</span> {downIcon}
+        </button>
+        {folded && active && <span className="focus-controls">{controls}</span>}
+      </header>}
+      {!folded && me && <BookStack key={me.date} me={me} elapsed={timer.elapsed} tasks={choice.tasks}
+        selectedId={choice.id} goal={goal.target} change={editGoal} busy={goal.busy}/>}
+      {!folded && <footer className="book-timer">
+        {!compact && link}
         <div>
           <h2>{active && !running ? '잠시 쉬는 중' : selected + '분 집중'}</h2>
           {countdown}
         </div>
         <span className="focus-controls">{controls}</span>
         {timer.focusSeconds !== null && <small>전체 누적 {bookTime(timer.focusSeconds)} · 나만 보기</small>}
-      </footer>
+      </footer>}
     </>}
     {goal.busy && dialog !== 'goal' && <p role="status">계정에 목표를 저장하고 있어요.</p>}
     {me && !goal.busy && (goal.conflict || goal.importError) && <div className="goal-recovery" role="status">
