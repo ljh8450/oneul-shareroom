@@ -2,7 +2,11 @@ import { FieldAssistant } from './features/ai/FieldAssistant';
 import { MobileHelp } from './features/push/MobileHelp';
 import { BrandLogo } from './BrandLogo';
 import { MobileIcon } from './MobileIcon';
-import { FriendsLoading, FriendsPage, type useRecentFriends } from './features/chat/FriendsPage';
+import { FriendsLoading, FriendsPage } from './features/chat/FriendsPage';
+import type { useRecentFriends } from './features/chat/useRecentFriends';
+import type { Team } from './features/team/teamApi';
+import { PageOpening } from './Opening';
+import { today } from './screens';
 import type { FriendList } from './features/chat/friendEntry';
 import type { TakeToday } from './features/today/entry';
 import { friendsPath } from './teamEntry';
@@ -29,6 +33,8 @@ import './features/team/teams.css';
 import './features/meeting/meetings.css';
 import './features/notice/notices.css';
 import './features/support/support.css';
+import './mobile.css';
+import './features/chat/chat.css';
 
 // A tab may still reference an old hash after deployment. Keep navigation available
 // and never reload automatically while the user may have an unsaved draft.
@@ -40,7 +46,6 @@ function PageUnavailable() {
 }
 
 const unavailable = () => ({ default: PageUnavailable });
-const TodayPage = lazy(() => import('./features/today/TodayPage').then(m => ({ default: m.TodayPage })).catch(unavailable));
 const StudyPage = lazy(() => import('./features/study/StudyPage').catch(unavailable));
 const OperationsPage = lazy(() => import('./features/operations/OperationsPage').then(m => ({ default: m.OperationsPage })).catch(unavailable));
 
@@ -99,7 +104,8 @@ function Invite({ token, account, checkSession }: {
 }
 
 export function TeamWorkspace({ account, active, entry, logoutFailed, checkSession, signOut, accountDeleted,
-  friends, loadingFriends, takeFriends, prepareFriends, takeToday }: {
+  friends, loadingFriends, takeFriends, prepareFriends, takeToday, takeTeams }: {
+  takeTeams: (id: string) => {items: Team[]} | undefined;
   account: Account;
   friends: ReturnType<typeof useRecentFriends>;
   loadingFriends: boolean;
@@ -189,9 +195,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
           {(account.operator || account.aiUsage || account.incidentOperator) && <a href={operationsPath} aria-current={entry.kind === 'operations' ? 'page' : undefined}><MobileIcon name="operations" />운영</a>}
         </nav>
         <main className="team-main">
-          {!active && (navigating && entry.kind === 'friends' ? <FriendsLoading /> : <p className="loading" role="status">
-            <span className="spinner" aria-hidden="true" />화면을 준비하고 있어요.
-          </p>)}
+          {!active && (navigating && entry.kind === 'friends' ? <FriendsLoading /> : <PageOpening kind={entry.kind} />)}
           <DeviceState.Provider value={device.state}>
           <PlannerSession.Provider value={{ accountId: account.id, checkSession }}><div hidden={!active}>
             <FirstGuide account={account} active={active} kind={entry.kind} />
@@ -228,9 +232,9 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {entry.kind === 'profile' && <ProfileSettings account={account} active={active} checkSession={checkSession}
               accountDeleted={accountDeleted} />}
             {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession}
-              memory={directory.current} />}
-            {entry.kind === 'today' && <Suspense fallback={<p role="status">오늘 목록을 불러오고 있어요.</p>}><TodayPage accountId={account.id} accountToday={account.today} active={active} checkSession={checkSession}
-              taskId={entry.taskId} date={entry.date} takeToday={takeToday} /></Suspense>}
+              memory={directory.current} takeTeams={takeTeams} />}
+            {entry.kind === 'today' && <today.Screen fallback={<PageOpening kind="today" />} accountId={account.id} accountToday={account.today} active={active} checkSession={checkSession}
+              taskId={entry.taskId} date={entry.date} takeToday={takeToday} />}
             {entry.kind === 'not-found' && <TeamUnavailable />}
           </div></PlannerSession.Provider>
           </DeviceState.Provider>

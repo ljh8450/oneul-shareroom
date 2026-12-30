@@ -14,6 +14,7 @@ await mkdir(resolve(output, 'icons'), {recursive:true});
 for (const asset of [
   'icons/app-icon.svg', 'icons/apple-touch-icon.png', 'icons/wordmark.svg', 'icons/study-share.png',
   'icons/icon-192.png', 'icons/icon-512.png', 'guide.js', 'guide.css',
+  'about.css', 'about.js', 'icons/about-hills.svg',
 ]) {
   await copyFile(resolve(root,asset), resolve(output,asset));
 }
@@ -39,6 +40,8 @@ const pages = { about: '', daily: 'daily', study: 'study' };
 for (const [name,slug] of Object.entries(pages)) {
   let html = await readFile(resolve(root,name+'.html'),'utf8');
   html = html.replaceAll(deployed, origin).replace('href="cookies.html"', 'href="/cookies"');
+  // The standalone guide has no planner bundle. Keep the demo's section fragments.
+  html = html.replaceAll('href="/demo.html', 'href="'+app+'/demo.html');
   if (origin === deployed) {
     html = html.replace('</footer>', settings + '</footer>').replace('</head>', '<script defer src="/analytics.js"></script>\n</head>')
       .replace('</main>',consent + '\n  </main>');

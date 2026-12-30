@@ -1,4 +1,6 @@
 // Only synthetic data lives here. No imports from the session, push or API modules.
+import { team, validExamples, type Examples } from './social.ts';
+export { team };
 export type Item = {
   id: string;
   kind: 'task' | 'event' | 'meeting' | 'prep';
@@ -17,10 +19,10 @@ export type Demo = {
   added: boolean;
   lastSession?: { title: string; day: string };
   read: boolean;
+  examples?: Examples;
 };
 export const key = 'oneul.mobile-demo.v1';
 export const duration = 25 * 60 * 1000;
-export const team = '모바일 디자인 스터디';
 export const preparation = '좋은 앱 화면 2장 고르기';
 export const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -68,12 +70,15 @@ export function loadDemo(): Demo {
         && (!data.lastSession || typeof data.lastSession.title === 'string')
         && (!data.timer || Number.isFinite(data.timer.end) && Number.isFinite(data.timer.remaining)
           && typeof data.timer.title === 'string') && Object.values(data.minutes).every(Number.isFinite)
-        && Object.values(data.reviews).every(note => typeof note === 'string')) return data;
+        && Object.values(data.reviews).every(note => typeof note === 'string')) {
+      if (!validExamples(data.examples)) delete data.examples;
+      return data;
+    }
   } catch { /* Private browsing or an unreadable demo snapshot. */ }
   return sample(seoulDay());
 }
 
-export function takePreparation(data: Demo, today: string): Demo {
+export function takePreparation<T extends Demo>(data: T, today: string): T {
   if (data.items.some(item => item.kind === 'prep')) return data;
   return { ...data, read: true, items: [
     { id: 'prep', title: preparation, date: today, kind: 'prep' }, ...data.items,
@@ -85,7 +90,7 @@ export function remaining(timer: Timer | null, now: number) {
   if (!timer) return duration;
   return timer.end ? Math.max(0, timer.end - now) : timer.remaining;
 }
-export function finish(data: Demo, day: string): Demo {
+export function finish<T extends Demo>(data: T, day: string): T {
   if (!data.timer) return data;
   return { ...data, timer: null, lastSession: { day, title: data.timer.title }, minutes: {
     ...data.minutes, [day]: (data.minutes[day] ?? 0) + duration / 60000,

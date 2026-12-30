@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { endSession } from './session';
 import { readAccount, withTimeout } from '../../shared/api/session';
 import type { Account } from '../../shared/api/session';
@@ -6,8 +7,10 @@ import { friendsPath } from '../../teamEntry';
 import { readFriendEntry, startFriendPress, type FriendList } from '../chat/friendEntry';
 import { isTodayStart, openingDay } from '../today/entry';
 import { createOpeningPanels } from '../today/openingPanels';
+import type { Team } from '../team/teamApi';
 
 type SignedOutReason = 'signed-out' | 'expired' | 'login-failed' | 'account-deleted';
+type OpeningTeams = {viewer: string; items: Team[]; until: number};
 
 type SessionState =
   | { kind: 'checking' | 'unavailable'; account?: Account; logoutFailed?: boolean; navigating?: boolean; loadingFriends?: boolean }
@@ -45,7 +48,7 @@ function notifySessionChange() {
   }
 }
 
-function hadSession() {
+export function hadSession() {
   try {
     return sessionStorage.getItem(signedInMarker) === '1';
   } catch {
@@ -102,6 +105,13 @@ export function useSession() {
   }, []);
 
   const initialDay = useRef<ReturnType<typeof openingDay> | undefined>(undefined);
+  const initialTeams = useRef<OpeningTeams | undefined>(undefined);
+  const takeTeams = useCallback((id: string) => {
+    const data = initialTeams.current;
+    initialTeams.current = undefined;
+    return data?.viewer === id && location.pathname === '/teams' && performance.now() < data.until
+      ? { items: data.items } : undefined;
+  }, []);
   const takeToday = useCallback((id: string) => {
     const data = initialDay.current;
     initialDay.current = undefined;
@@ -122,6 +132,7 @@ export function useSession() {
     initialFriends.current = undefined;
     panels.close();
     initialDay.current = undefined;
+    initialTeams.current = undefined;
     setCheckingSession(background);
     if (!background) {
       setState(previous => ({
@@ -134,6 +145,7 @@ export function useSession() {
     try {
       let friends: FriendList | undefined;
       let day: ReturnType<typeof openingDay> | undefined;
+      let teams: OpeningTeams | undefined;
       let supportsPanels = false;
       const read = () => withTimeout(controller.signal, 20000, async signal => {
         if (combined) {
@@ -153,6 +165,12 @@ export function useSession() {
         return readAccount(signal, opening && isTodayStart() ? (account, value, supported) => {
           day = openingDay(account, value);
           supportsPanels = supported;
+        } : undefined, opening && location.pathname === '/teams' ? (account, items) => {
+          if (!Array.isArray(items) || !items.every(item => typeof item?.id === 'string' && item.id &&
+            typeof item.name === 'string' && ['LEADER', 'MEMBER'].includes(item.role))) {
+            throw new Error('Invalid teams entry.');
+          }
+          teams = { viewer: account.id, items, until: performance.now() + 5000 };
         } : undefined);
       });
       // A suspended request can fail while the device is restoring connectivity.
@@ -181,6 +199,7 @@ export function useSession() {
         signedIn.current = true;
         initialFriends.current = friends;
         initialDay.current = day;
+        initialTeams.current = teams;
         if (supportsPanels && day?.viewer === account.id && account.today === day.day.date)
           panels.open(account.id, account.today, day.until);
         rememberSession(true);
@@ -215,13 +234,16 @@ export function useSession() {
       panels.close();
       cancelPress();
       initialDay.current = undefined;
+      initialTeams.current = undefined;
       if (document.visibilityState === 'visible') void refresh({ background: true });
     }
     function onPageShow(event: PageTransitionEvent) {
       if (event.persisted) void refresh({ background: true });
     }
     function onSessionChange(event: StorageEvent) {
-      if (event.key === sessionChangeMarker) void refresh();
+      // An explicit cross-tab account change must hide the previous view
+      // before the next paint, even if the session request is slow.
+      if (event.key === sessionChangeMarker) flushSync(() => { void refresh(); });
     }
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('pointercancel', cancelPress, true);
@@ -254,6 +276,7 @@ export function useSession() {
     cancelPress();
     initialFriends.current = undefined;
     initialDay.current = undefined;
+    initialTeams.current = undefined;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -282,6 +305,7 @@ export function useSession() {
     cancelPress();
     initialFriends.current = undefined;
     initialDay.current = undefined;
+    initialTeams.current = undefined;
     unconfirmedLogout.current = null;
     request.current?.abort();
     request.current = null;
@@ -292,5 +316,5 @@ export function useSession() {
     notifySessionChange();
   }
 
-  return { state, refresh, signOut, finishSession, workspaceRevision, checkingSession, takeFriends, prepareFriends, takeToday, panels };
+  return { state, refresh, signOut, finishSession, workspaceRevision, checkingSession, takeFriends, prepareFriends, takeToday, takeTeams, panels };
 }

@@ -16,6 +16,8 @@ import com.oneul.shareroom.auth.ApiSecurityErrors;
 import com.oneul.shareroom.chat.ChatService;
 import com.oneul.shareroom.push.application.PushSubscriptions;
 import com.oneul.shareroom.support.OperatorScope;
+import com.oneul.shareroom.team.application.TeamService;
+import com.oneul.shareroom.team.domain.Team;
 import com.oneul.shareroom.today.application.TodayService;
 import com.oneul.shareroom.today.domain.PlannerDay;
 import jakarta.servlet.http.HttpServletRequest;
@@ -43,6 +45,8 @@ import static com.oneul.shareroom.auth.ApiSecurityErrors.PRIVATE_NO_STORE;
 class SessionController {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final String INCLUDE_TODAY = AccountService.VerifiedToday.HEADER;
+    private static final String INCLUDE_TEAMS = "X-Include-Teams";
+    private final TeamService teams;
     private final AccountService accountService;
     private final TodayService today;
     private final ApiSecurityErrors errors;
@@ -51,18 +55,19 @@ class SessionController {
     private final Clock clock;
     private final SecurityContextLogoutHandler logoutHandler = new SecurityContextLogoutHandler();
 
-    SessionController(AccountService accountService, TodayService today, ApiSecurityErrors errors,
+    SessionController(AccountService accountService, TodayService today, TeamService teams, ApiSecurityErrors errors,
             PushSubscriptions pushSubscriptions, OperatorScope operators, Clock clock) {
         this.clock = clock;
         this.accountService = accountService;
         this.today = today;
+        this.teams = teams;
         this.errors = errors;
         this.pushSubscriptions = pushSubscriptions;
         this.operators = operators;
     }
 
     @GetMapping("/me")
-    ResponseEntity<Me> me(@AuthenticationPrincipal AccountOidcUser user, HttpServletRequest request,
+    ResponseEntity<?> me(@AuthenticationPrincipal AccountOidcUser user, HttpServletRequest request,
             HttpServletResponse response)
             throws IOException {
         if (user == null) {
@@ -74,7 +79,11 @@ class SessionController {
             errors.loginRequired(response);
             return null;
         }
-        return sessionData(currentAccount(user, profile.orElseThrow()));
+        var account = currentAccount(user, profile.orElseThrow());
+        if ("1".equals(request.getHeader(INCLUDE_TEAMS))) {
+            return sessionData(new TeamsEntry(account, account.id(), teams.list(account.id())));
+        }
+        return sessionData(account);
     }
 
     @GetMapping(value = "/me", headers = INCLUDE_TODAY + "=1")
@@ -83,7 +92,7 @@ class SessionController {
         var snapshot = request.getAttribute(AccountService.VerifiedToday.class.getName());
         var entry = snapshot instanceof AccountService.VerifiedToday verified && actor.equals(verified.viewer())
                 ? verified : today.entry(actor).orElseThrow(() -> new ApiFailure(ApiFailure.Reason.AUTH_REQUIRED));
-        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).varyBy(INCLUDE_TODAY)
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).varyBy(INCLUDE_TODAY, INCLUDE_TEAMS)
                 .header("X-Today-Panels", "1")
                 .body(new TodayEntry(currentAccount(user, entry.profile(), entry.day().date()), actor, entry.day()));
     }
@@ -97,7 +106,7 @@ class SessionController {
     }
 
     private static <T> ResponseEntity<T> sessionData(T data) {
-        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).varyBy(INCLUDE_TODAY).body(data);
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, PRIVATE_NO_STORE).varyBy(INCLUDE_TODAY, INCLUDE_TEAMS).body(data);
     }
 
     @GetMapping("/friends/entry")
@@ -162,6 +171,7 @@ class SessionController {
 
     private record FriendEntry(Me account, UUID viewer, List<ChatService.Friend> items) {}
     private record TodayEntry(Me account, UUID viewer, PlannerDay day) {}
+    private record TeamsEntry(Me account, UUID viewer, List<Team> items) {}
 
     private record Csrf(String headerName, String token, UUID viewer) {
     }

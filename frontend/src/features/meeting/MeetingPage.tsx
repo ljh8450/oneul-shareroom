@@ -27,7 +27,7 @@ import { getTeam } from '../team/teamApi';
 import type { TeamDetail } from '../team/teamApi';
 import { meetingPath, minutesFragment, navigateTo, teamPath } from '../../teamEntry';
 import { capturePreparation } from '../today/todayApi';
-import { WorkspaceRefresh, useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
+import { WorkspaceRefresh, usePageQuery, useTeamAction, useTeamQuery } from '../../shared/api/useTeamRequests';
 import { getShares, revokeTaskShare } from '../today/taskShareApi';
 import type { SharedTask } from '../today/taskShareApi';
 import { SharedTaskList } from '../today/SharedTaskList';
@@ -77,7 +77,7 @@ export function MeetingPage({ teamId, meetingId, accountId, finalize, device, ac
     const carryForwardMaterials = [...detail.materials, ...items.filter(material => !currentMaterialIds.has(material.id))];
     return { team, detail, carryForwardMaterials, sharedTasks: shares.items };
   }, [teamId, meetingId, finalize]);
-  const { result, checking, loading, update, reload } = useTeamQuery(read, active, checkSession, true);
+  const { result, checking, loading, update, reload } = usePageQuery(read, active, checkSession, true);
   const [unavailable, setUnavailable] = useState(false);
 
   async function refresh(signal: AbortSignal) {

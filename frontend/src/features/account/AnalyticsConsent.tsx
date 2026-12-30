@@ -31,10 +31,13 @@ export function AnalyticsConsent({ signedIn }: { signedIn: boolean }) {
       setError('');
       panel.showModal();
     }
-    if (!protectedMode() && !['yes','no'].includes(readChoice() ?? '')) open();
+    // Keep login, invitation and demo links usable while consent is undecided.
+    // The login screen still exposes settings. Until an opt-in, analytics stay off.
+    if (!signedIn) panel.close();
+    else if (!protectedMode() && !['yes','no'].includes(readChoice() ?? '')) open();
     window.addEventListener(openSettings, open);
     return () => window.removeEventListener(openSettings, open);
-  }, []);
+  }, [signedIn]);
 
   function select(value: 'yes' | 'no') {
     if (value === 'yes' && protectedMode()) return;

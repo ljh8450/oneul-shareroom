@@ -213,7 +213,7 @@ try {
   }, { times: 1 });
   try {
     await leader.getByRole('link', { name: '‹ 내 팀' }).click();
-    await leader.getByRole('status').filter({ hasText: '화면을 준비하고 있어요.' }).waitFor();
+    await leader.getByRole('status', { name: '내 팀 불러오는 중' }).waitFor();
     assert.equal(await leader.getByRole('region', { name: '계정과 로그인' }).count(), 0);
     assert.equal(await leader.getByRole('navigation', { name: '주요 탐색' }).isVisible(), true);
     assert.equal(await leader.evaluate(() => performance.timeOrigin), workspaceDocument);
@@ -244,7 +244,7 @@ try {
     await leader.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await startedSession.promise;
     assert.equal(await heading(leader, '데이터베이스 스터디').isVisible(), true);
-    assert.equal(await leader.getByText('화면을 준비하고 있어요.', { exact: true }).isVisible(), false);
+    assert.equal(await leader.locator('.page-opening').isVisible(), false);
     allowSession.resolve();
     await startedTeam.promise;
     assert.equal(await heading(leader, '데이터베이스 스터디').isVisible(), true);

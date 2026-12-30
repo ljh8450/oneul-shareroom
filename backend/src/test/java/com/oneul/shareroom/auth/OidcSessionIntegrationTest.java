@@ -1200,6 +1200,28 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void teamsEntryOnlyIncludesTheVerifiedViewersTeams() throws Exception {
+        assertError(new Browser().teamsEntry(), 401, "AUTH_REQUIRED");
+        var owner = signIn("teams-entry-owner", "가람");
+        var other = signIn("teams-entry-other", "다온");
+        assertThat(owner.createTeam(UUID.randomUUID().toString(), csrfToken(owner),
+                "{\"name\":\"오프라인 독서회\"}").statusCode()).isEqualTo(201);
+        var plain = owner.get("/api/me");
+        assertThat(json.readTree(plain.body()).has("items")).isFalse();
+        assertThat(plain.headers().allValues("Vary").toString()).contains("X-Include-Teams");
+        var entry = owner.teamsEntry();
+        assertThat(entry.statusCode()).isEqualTo(200);
+        assertThat(entry.headers().allValues("Cache-Control").toString()).contains("private", "no-store");
+        assertThat(entry.headers().allValues("Vary").toString()).contains("X-Include-Teams", "X-Include-Today");
+        var body = json.readTree(entry.body());
+        assertThat(body.path("account")).isEqualTo(json.readTree(plain.body()));
+        assertThat(body.path("viewer").asString()).isEqualTo(accountId(owner).toString());
+        assertThat(body.path("items")).isEqualTo(json.readTree(owner.get("/api/teams").body()).path("items"));
+        assertThat(body.path("items").size()).isEqualTo(1);
+        assertThat(json.readTree(other.teamsEntry().body()).path("items").size()).isZero();
+    }
+
+    @Test
     void todayEntryMatchesThePagedDayAndNeverSharesItBetweenViewers() throws Exception {
         var owner = signIn("today-entry-owner", "가람");
         var other = signIn("today-entry-other", "다온");
@@ -9203,6 +9225,11 @@ class OidcSessionIntegrationTest {
 
         HttpResponse<String> get(String path) throws Exception {
             return client.send(HttpRequest.newBuilder(app(path)).build(), HttpResponse.BodyHandlers.ofString());
+        }
+
+        HttpResponse<String> teamsEntry() throws Exception {
+            return client.send(HttpRequest.newBuilder(app("/api/me")).header("X-Include-Teams", "1").build(),
+                    HttpResponse.BodyHandlers.ofString());
         }
 
         HttpResponse<String> todayEntry() throws Exception {

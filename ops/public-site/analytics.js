@@ -83,5 +83,6 @@
     }
   });
   apply();
-  if (!protectedMode && !choice) panel.showModal();
+  // The interactive introduction is usable immediately. Its footer opens settings.
+  if (location.pathname !== '/' && !protectedMode && !choice) panel.showModal();
 })();

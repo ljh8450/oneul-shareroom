@@ -1,20 +1,22 @@
 import { MobileIcon } from '../../MobileIcon';
 import { CommunityEntry } from '../community/CommunityEntry';
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { createTeam, listTeams } from './teamApi';
+import { createTeam, listTeams, type Team } from './teamApi';
 import { teamErrorMessage } from '../../shared/api/http';
 import { navigateTo, teamPath } from '../../teamEntry';
 import { usePageQuery, useTeamAction } from '../../shared/api/useTeamRequests';
 import { TeamDirectory } from './TeamDirectory';
 
-export function TeamList({ accountId, active, checkSession, memory }: {
+export function TeamList({ accountId, active, checkSession, memory, takeTeams }: {
+  takeTeams: (id: string) => {items: Team[]} | undefined;
   accountId: string;
   active: boolean;
   checkSession: () => void;
   memory?: { search: string; page: number };
 }) {
-  const { result, reload } = usePageQuery(listTeams, active, checkSession);
+  const read = useCallback(async (signal: AbortSignal) => takeTeams(accountId) ?? listTeams(signal), [accountId, takeTeams]);
+  const { result, reload } = usePageQuery(read, active, checkSession);
   const action = useTeamAction(checkSession);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');

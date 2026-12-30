@@ -2,7 +2,7 @@ import { useRef, type Touch } from 'react';
 import { MobileIcon } from '../MobileIcon';
 import reader from '../features/today/reader.svg?inline';
 import { Hills } from './Hills';
-import { duration, isTask, label, preparation, shift, team, weekday, weekdays, type Demo, type Item } from './planner';
+import { duration, isTask, label, shift, weekday, weekdays, type Demo, type Item } from './planner';
 
 export function ClockIcon() {
   return <svg className="mobile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none"
@@ -82,42 +82,6 @@ export function Today({ data, day, today, select, recent, edit, toggle, review, 
     </section>
     <button className="item review" onClick={review}><MobileIcon name="checkList" />하루 회고
       <small>{data.reviews[day] ? '다시 보기' : '남은 일 넘기기'}</small><MobileIcon name="right" /></button>
-  </>;
-}
-
-export function Team({ meeting, taken, take }: { meeting: Item; taken?: Item; take: () => void }) {
-  return <>
-    <h2>팀</h2>
-    <div className="team-head">
-      <small>스터디 · 3명</small>
-      <h3>{team}</h3>
-      <div className="people"><b>하</b><b>지</b><b>윤</b>하루(나) · 지우 · 윤서</div>
-    </div>
-    <section className="block">
-      <small>제7회 모임</small>
-      <h3>한 손으로 쓰기 편한 앱</h3>
-      <p className="when"><MobileIcon name="today" />{label(meeting.date)} · {meeting.time}</p>
-      <p>자주 쓰는 앱에서 엄지로 누르기 편한 버튼을 찾아보고 각자 고른 화면을 소개해요.</p>
-    </section>
-    <section className="block">
-      <h3>내가 맡은 준비</h3>
-      <p><b>{preparation}</b></p>
-      <p>내 오늘에 담으면 개인 메모를 남기고 완료 표시를 할 수 있어요.</p>
-      <button className="primary wide" onClick={take}>{taken ? '담은 준비 보기' : '내 오늘에 담기'}<MobileIcon name="right" /></button>
-    </section>
-  </>;
-}
-
-export function Inbox({ read, open }: { read: boolean; open: () => void }) {
-  return <>
-    <h2>알림함</h2>
-    <p>예시 알림을 눌러 해당 모임으로 이동해 보세요.</p>
-    <button className="item notification" onClick={open}>
-      <MobileIcon name="team" />
-      <span><strong>{team}</strong>{read ? null : <small>새 알림</small>}<br />다음 모임에서 맡은 준비가 있어요.</span>
-      <MobileIcon name="right" />
-    </button>
-    <small>체험 중에는 기기 알림을 보내지 않아요.</small>
   </>;
 }
 

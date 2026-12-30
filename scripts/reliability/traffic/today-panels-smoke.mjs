@@ -21,6 +21,7 @@ async function run(mode) {
   page.setDefaultTimeout(4000);
   await page.context().addCookies([{name:'sr_analytics_v1',value:'no',url:origin}]);
   const errors=[],calls=[];
+  let timerReads=0;
   const gate=Promise.withResolvers();
   let viewer=actor;
   const account=()=>({id:viewer,displayName:'시험',today:date,timeZone:'Asia/Seoul'});
@@ -44,6 +45,14 @@ async function run(mode) {
     }
     const headers=req.headers();
     const json=(body,status=200,headers={})=>route.fulfill({status,json:body,headers});
+    // The visible focus timer has its own account-bound endpoint, outside the panel bundle.
+    if(path==='/api/study/me') {
+      assert.equal(req.method(),'GET');
+      assert.ok([actor,other].includes(headers['x-expected-account']));
+      timerReads++;
+      return json({date,now:date+'T12:00:00+09:00',goal:{daily:60,minutes:{},version:1},
+        week:Array(7).fill(0),focusSeconds:0,taskSeconds:{},session:null});
+    }
     calls.push(path);
     if(path===me) {
       if(headers['x-include-today']==='1')
@@ -155,7 +164,8 @@ async function run(mode) {
       }
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS',mode,JSON.stringify(calls));
+    if(mode==='root') assert.equal(timerReads,1);
+    console.log('PASS',mode,JSON.stringify(calls),{timerReads});
   } catch (error) {
     console.log('FAIL',mode,JSON.stringify(calls),errors);
     throw error;
