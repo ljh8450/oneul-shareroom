@@ -13,6 +13,9 @@ try {
     const date = '2026-12-13';
     const meetings = Array.from({length: count}, (_, i) => ({ id: 'm'+i, teamId: 't'+i, title: '주간 회의', startsAt: date+'T0'+i+':00:00Z' }));
     const tasks = Array.from({length: 4}, (_, i) => ({ id: 'p'+i, title: '개인 할 일 '+i, plannedDate: date, version: 1 }));
+    // A task planned for tomorrow is also included today if its deadline is today.
+    tasks[0].plannedDate = '2026-12-14';
+    tasks[0].dueAt = date+'T21:00:00+09:00';
     const attempts = [];
     const unplanned = { id: 'later', title: '날짜 미정 예시', version: 1 };
     const entries = ['DONE', 'PENDING', 'SKIPPED'].map((status, position) => ({
@@ -58,6 +61,11 @@ try {
     const add = button('할 일 추가');
     await add.waitFor();
     assert.equal(await add.count(), 1);
+    const dates = page.locator('#task-p0 .today-source > span');
+    const [planned, due] = await dates.evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()));
+    assert.ok(due.left - planned.right >= 8 || due.top - planned.bottom >= 2,
+      'Planned date and deadline should have space between them');
+    assert.ok(due.right <= width && planned.right <= width);
     if (width <= 640) {
       const toggle = button('날짜 이동');
       if (await toggle.isVisible()) await toggle.click();
