@@ -1,11 +1,13 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { MobileIcon } from '../../MobileIcon';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { useTeamAction } from '../../shared/api/useTeamRequests';
 import { DayTime } from '../../shared/ui/SeoulDate';
 import { getPersonalTask, updatePersonalTask, type PersonalTask } from './todayApi';
 import { ItemReminder } from './ConnectedPlanner';
 
-export function ManualTask({ task, day, accountId, checkSession, onUpdate, edit, share, reload, undo }: {
+export function ManualTask({ task, day, accountId, checkSession, onUpdate, edit, share, reload, undo, compact }: {
+  compact: boolean;
   task: PersonalTask; day: string; accountId: string; checkSession: () => void;
   onUpdate: (task: PersonalTask, changed?: boolean) => void;
   edit: () => void; share: () => void; reload: () => void; undo: boolean;
@@ -15,6 +17,7 @@ export function ManualTask({ task, day, accountId, checkSession, onUpdate, edit,
   const checkbox = useRef<HTMLInputElement>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     if (action.busy || !restoreFocus.current) return;
@@ -58,20 +61,23 @@ export function ManualTask({ task, day, accountId, checkSession, onUpdate, edit,
 
   return <article className="today-task" id={id} aria-labelledby={id + '-title'} tabIndex={-1}>
     <div className="today-task-heading">
-      <h3 id={id + '-title'}>{task.title}</h3>
+      <h3 id={id + '-title'}>{compact ? <button className="task-disclosure" type="button" aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}><span>{task.title}</span><MobileIcon name="right" /></button> : task.title}</h3>
       <label className="today-check"><input ref={checkbox} type="checkbox" checked={!!task.completedAt} disabled={action.busy}
-        onChange={event => setCompleted(event.target.checked)} />완료</label>
+        aria-describedby={id + '-title'} onChange={event => setCompleted(event.target.checked)} /><span>완료</span></label>
     </div>
     {(task.plannedDate !== day || task.dueAt) && <div className="today-source">
       {task.plannedDate !== day && <span>{task.plannedDate
         ? <>할 날짜 <time dateTime={task.plannedDate}>{task.plannedDate}</time></> : '할 날짜 미정'}</span>}
       {task.dueAt && <span>기한 <DayTime value={task.dueAt} date={day} /></span>}
     </div>}
-    {task.memo && <p className="planner-memo">{task.memo}</p>}
-    <div className="team-actions">
-      <button className="team-text-button" type="button" aria-label={task.title + ' 편집'} onClick={edit}>편집</button>
-      <button className="team-text-button" type="button" aria-label={task.title + ' 공유'} onClick={share}>회차에 공유</button>
-      {task.dueAt && !task.completedAt && <ItemReminder key={task.version} kind="TASK" id={task.id}/>}
+    <div hidden={compact && !expanded}>
+      {task.memo && <p className="planner-memo">{task.memo}</p>}
+      <div className="team-actions">
+        <button className="team-text-button" type="button" aria-label={task.title + ' 편집'} onClick={edit}>편집</button>
+        <button className="team-text-button" type="button" aria-label={task.title + ' 공유'} onClick={share}>회차에 공유</button>
+        {task.dueAt && !task.completedAt && <ItemReminder key={task.version} kind="TASK" id={task.id}/>}
+      </div>
     </div>
     {action.error != null && <p className="team-error" role="alert">{teamErrorMessage(action.error)}</p>}
   </article>;

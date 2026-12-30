@@ -104,7 +104,9 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   assert.equal(await quantity.inputValue(), '14쪽');
   assert.equal(await label(daily, '오늘 진행 메모').inputValue(), updatedMemo);
   const focus = region(phone, '집중 타이머');
+  await button(focus, '집중 설정').click();
   await focus.getByText('25:00', { exact: true }).waitFor();
+  await button(focus, '집중 설정').click();
   await button(focus, '집중 시작').click();
   await phone.waitForFunction(() => document.querySelector('[role="timer"]')?.textContent.startsWith('24:'));
   await phone.reload();
@@ -118,6 +120,8 @@ export async function exerciseRoutines({ page, signIn, address, output }) {
   await phone.screenshot({ path: resolve(output, '43-focus-mobile.png') });
   await button(focus, '집중 중지').click();
   await button(dialog(phone, '집중을 마칠까요?'), '기록하고 종료').click();
+  await button(focus, '집중 시작').waitFor();
+  await button(focus, '집중 설정').click();
   await focus.getByText('25:00', { exact: true }).waitFor();
   await desktop.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await button(peer, '집중 시작').waitFor();

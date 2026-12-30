@@ -25,6 +25,8 @@ import { ItemReminder } from './ConnectedPlanner';
 import { useTodayPage } from './useTodayPage';
 import { TodayTask } from './TodayTask';
 import { MeetingPreview, preparationLabel, preparationTarget } from './MeetingPreview';
+import { WeekStrip } from './WeekStrip';
+import './overview.css';
 
 const mobile = matchMedia('(max-width: 640px)');
 function subscribeLayout(changed: () => void) {
@@ -72,6 +74,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   accountId: string; accountToday: string; active: boolean; checkSession: () => void; taskId: string | null; date: string | null;
 }) {
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [datesExpanded, setDatesExpanded] = useState(false);
   const fileEntry = useFileEntry(accountId);
   const singlePanel = useSyncExternalStore(subscribeLayout, () => mobile.matches);
   const calendarFocus = useRef<{ date: string; headingId: string } | null>(null);
@@ -101,7 +104,9 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   useEffect(() => { if (taskId || eventId || location.hash.includes('-routine-')) setCalendarOpen(false); }, [taskId, eventId, date]);
   const linkedTask = taskId && data && [...data.tasks, ...data.unplannedTasks, ...data.extra].find(task => task.id === taskId);
   const views = useMobileViews(linkedTask ? linkedTask.capturedDate ? '내 준비' : '할 일'
-    : location.hash.includes('-routine-') ? '루틴' : '일정', taskId || eventId || location.hash.includes('-routine-') ? location.hash : '');
+    : location.hash.includes('-routine-') ? '루틴' : eventId || !singlePanel ? '일정' : '모아보기',
+    taskId || eventId || location.hash.includes('-routine-') ? location.hash : '');
+  const overview = singlePanel && views.current === '모아보기';
   const heading = useRef<HTMLHeadingElement>(null);
   const targetEvent = useRef<HTMLButtonElement>(null);
   const lastEvent = useRef<string | null>(null);
@@ -170,6 +175,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   }
 
   function chooseDay(next: string | null) {
+    setDatesExpanded(false);
     if (!calendarFocus.current && matchMedia('(max-width: 640px)').matches) setCalendarOpen(false);
     setNotice(null);
     navigateTo(next ? '/today#date-' + next : '/today');
@@ -201,9 +207,9 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   }, [visible, data?.date]);
 
   function manualRow(task: PersonalTask, hidden = false) {
-    const undo = hidden && taskFilter.undo?.id === task.id && taskFilter.undo.version === task.version;
+    const undo = !overview && hidden && taskFilter.undo?.id === task.id && taskFilter.undo.version === task.version;
     return <div className="today-item" key={task.id} hidden={hidden && !undo}>
-      <ManualTask task={task} day={data?.date ?? accountToday} accountId={accountId} checkSession={checkSession}
+      <ManualTask compact={overview} task={task} day={data?.date ?? accountToday} accountId={accountId} checkSession={checkSession}
         undo={undo} onUpdate={(updated, changed) => {
           replaceTask(updated);
           if (filter === 'all') return;
@@ -222,9 +228,10 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     ...data.meetings.map(meeting => ({ type: 'meeting' as const, item: meeting })),
     ...data.events.map(event => ({ type: 'event' as const, item: event })),
   ].sort((first, second) => Date.parse(first.item.startsAt) - Date.parse(second.item.startsAt)) : [];
-  const addTask = <button type="button" className="team-secondary planner-add-task"
-    onClick={() => setEditor({ kind: 'task', item: null })}><MobileIcon name="plus" />할 일 추가</button>;
-  const addEvent = <button className="team-secondary planner-add-event" type="button" onClick={() => setEditor({ kind: 'event', item: null })}><MobileIcon name="plus" />개인 약속 추가</button>;
+  const addTask = <button type="button" className="team-secondary planner-add-task" aria-label="할 일 추가"
+    onClick={() => setEditor({ kind: 'task', item: null })}><MobileIcon name="plus" />할 일<span>추가</span></button>;
+  const addEvent = <button className="team-secondary planner-add-event" type="button" aria-label="개인 약속 추가"
+    onClick={() => setEditor({ kind: 'event', item: null })}><MobileIcon name="plus" /><span>개인</span>약속<span>추가</span></button>;
   const manualTasks = data?.tasks.filter(task => !task.capturedDate) ?? [];
   const [taskFilter, setTaskFilter] = useState<TaskFilter>({ date, taskId, value: 'all' });
   const filter = taskFilter.value;
@@ -297,8 +304,16 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     }
   }
 
+  const meetingPreview = data && !query.checking && data.meetings.length > 0 && <MeetingPreview
+    meetings={schedule.flatMap(entry => entry.type === 'meeting' ? [entry.item] : [])}
+    first={schedule[0].item} day={data.date} labels={data.labels} preparationsFor={preparationsFor} jump={jumpToTask} />;
+  const navigation = views.navigation('오늘 보기', ['일정', '할 일', '내 준비', '루틴', '회고', '통계', 'AI 초안', '내 파일'], {
+    onChange: () => setCalendarOpen(false), shortcuts: true,
+  });
+
   return <>
-    <div className="planner-top" data-view={views.current} data-selected-day={!!date}>
+    <div className="planner-top day-planner" data-view={views.current} data-selected-day={!!date}
+      data-summary={overview && !date && !calendarOpen || undefined}>
       <div className="team-page-heading">
         <div>
           <h1 ref={heading} tabIndex={-1}>{dayName}</h1>
@@ -306,13 +321,19 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
             {dateFormat.format(new Date(data.date + 'T00:00:00+09:00'))} · 서울 기준
           </time>}
           {visible && data && <span className="planner-weekday">{weekday.format(new Date(data.date))} · 서울</span>}
+          {overview && data && <button type="button" className="short-date" disabled={!visible}
+            aria-label="날짜 이동" aria-expanded={datesExpanded} onClick={() => setDatesExpanded(open => !open)}>
+            {Number(data.date.slice(5, 7))}월 {Number(data.date.slice(8))}일<MobileIcon name="right" />
+          </button>}
         </div>
       </div>
-      {visible && data && <div className="planner-compact-actions" {...views.panel('일정', '할 일', '내 준비')}>{addTask}{addEvent}</div>}
-      {active && <FocusTimer key={accountId} accountId={accountId} checkSession={checkSession}
+      {data && !calendarOpen && (!singlePanel || overview) &&
+        <WeekStrip date={data.date} disabled={!visible} onChange={next => chooseDay(next === accountToday ? null : next)} />}
+      {visible && data && singlePanel && <div className="planner-compact-actions" {...views.panel('일정', '할 일', '내 준비', '모아보기')}>{addTask}{addEvent}</div>}
+      {active && <FocusTimer compact key={accountId} accountId={accountId} checkSession={checkSession}
         today={visible && data ? data : undefined} />}
-      <div className="view-panel" {...views.panel('일정')}>
-        {(!singlePanel || views.current === '일정') && <TodayLiveStages active={active} checkSession={checkSession} />}
+      <div className="view-panel" {...views.panel('일정', '모아보기')}>
+        {(!singlePanel || views.current === '일정' || overview) && <TodayLiveStages active={active} checkSession={checkSession} />}
       </div>
       {data && <div className="planner-date-nav" data-expanded={calendarOpen} aria-label="날짜 이동">
         <button className="team-secondary" type="button" aria-label="이전 날짜" disabled={!visible || data.date === '0001-01-01'}
@@ -324,7 +345,6 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         <button className="team-secondary" type="button" disabled={!date} onClick={() => chooseDay(null)}>오늘로</button>
         <button className="team-secondary" type="button" aria-label="월간 캘린더" aria-expanded={calendarOpen}
           onClick={() => setCalendarOpen(open => !open)}><MobileIcon name="today" /><span>월간 캘린더</span></button>
-        {visible && addTask}
       </div>}
     </div>
     {calendarOpen && visible && data && <PlannerCalendar key={accountId + data.date.slice(0, 7)}
@@ -357,40 +377,100 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     </p>}
     {visible && eventId && data && !data.events.some(item => item.id === eventId) &&
       <p role="status" className="team-message">이 날짜에 해당 약속이 없어요. 현재 목록을 확인해 주세요.</p>}
-    {data && <div hidden={!visible} data-mobile-hidden={calendarOpen && visible || undefined}>
+    {data && <div className="planner-body" data-overview={overview || undefined} hidden={!visible} data-mobile-hidden={calendarOpen && visible || undefined}>
       {taskId && ![...data.tasks, ...data.extra, ...data.unplannedTasks].some(task => task.id === taskId) &&
         <p role="alert" className="team-message">이 할 일이나 준비를 열 수 없어요.</p>}
-      {views.navigation('오늘 보기', ['일정', '할 일', '내 준비', '루틴', '회고', '통계', 'AI 초안', '내 파일'], {
-        onChange: () => setCalendarOpen(false), shortcuts: true,
-      })}
-      <div className="today-columns" {...views.panel('일정', '할 일', '내 준비')}>
-        <section {...views.panel('일정')} className="team-card today-schedule" aria-label={date ? '선택한 날짜 일정' : '오늘 일정'}>
+      {singlePanel && !overview && <button type="button" className="team-text-button overview-back" onClick={() => {
+        setTaskFilter({ date, taskId, value: 'all' });
+        views.select('모아보기');
+        requestAnimationFrame(() => {
+          heading.current?.focus({ preventScroll: true });
+          window.scrollTo({ top: 0 });
+        });
+      }}><MobileIcon name="right" />모아보기</button>}
+      {!overview && navigation}
+      {overview && schedule.length > 3 && meetingPreview}
+      <div className="today-columns" {...views.panel('일정', '할 일', '내 준비', '모아보기')}
+        data-schedule-first={overview && !manualTasks.length || undefined}>
+        <section className="team-card today-tasks" aria-label="할 일" {...views.panel('할 일', '모아보기')} data-view-anchor="할 일">
+          <div className="today-task-heading">
+            <h2><MobileIcon name="checkList" />할 일
+              {overview && manualTasks.length > 0 && <small aria-label={`개인 할 일 ${manualTasks.length}건 중 ${completed}건 완료`}>{completed} / {manualTasks.length}</small>}
+            </h2>
+            {overview && <button className="team-text-button overview-link" type="button" aria-label={`내 준비 ${capturedTasks.length}건 보기`} onClick={() => views.goTo('내 준비')}>
+              내 준비{capturedTasks.length > 0 && ' ' + capturedTasks.length + '건'}<MobileIcon name="right" /></button>}
+            {!overview && hasUnplanned && <button type="button" className="team-text-button jump-unplanned" onClick={() => {
+              setTaskFilter({ date, taskId, value: 'all' });
+              requestAnimationFrame(() => {
+                const heading = document.getElementById('unplanned-heading');
+                heading?.focus({ preventScroll: true });
+                heading?.scrollIntoView({ block: 'start' });
+              });
+            }}>날짜 미정 {unplanned}{data.unplannedNextCursor && '+'}건 ↓</button>}
+            {(!singlePanel || views.current === '할 일') && addTask}
+          </div>
+          {!overview && <>
+            {data.progress.total > 0 && <progress className="task-progress" aria-label="할 일 완료"
+              max={data.progress.total} value={data.progress.done} />}
+            {data.progress.total > 0 && <p className="team-meta">날짜별 진행률 {data.progress.done} / {data.progress.total} 완료
+              {data.progress.total > manualTasks.length && ' · 내 준비 포함'}
+            </p>}
+            {data.progress.total > manualTasks.length && manualTasks.length > 1 && <h3 className="personal-heading">개인 할 일</h3>}
+            {(manualTasks.length > 1 || filter !== 'all') && <ChoiceBar label="이 날짜의 개인 할 일" value={filter}
+              onChoose={value => setTaskFilter({ date, taskId, value })} options={[
+                { id: 'all', label: '전체', count: manualTasks.length },
+                { id: 'open', label: '남은 일', count: remaining.length },
+                { id: 'done', label: '완료', count: completed },
+              ]} />}
+          </>}
+          {manualTasks.map((task, index) => manualRow(task, overview ? index >= 3 : !matches(task)))}
+          {!manualTasks.length ? <div className="planner-empty">
+            <p>{date ? '이 날짜에 할 일이 없어요.' : '오늘 할 일이 없어요.'}</p>
+            <button type="button" className="team-text-button empty-shortcut" onClick={() => setEditor({ kind: 'task', item: null })}>
+              할 일 적기<MobileIcon name="right" /></button>
+          </div> : !overview && !manualTasks.some(matches) && <p role="status">
+            {filter === 'open' ? '남은 개인 할 일이 없어요.' : '완료한 개인 할 일이 없어요.'}
+          </p>}
+          {overview && (manualTasks.length > 3 || hasUnplanned) &&
+            <button type="button" className="team-text-button overview-link task-more" onClick={() => views.goTo('할 일')}>
+              할 일 전체 {manualTasks.length}건{hasUnplanned && <> · 날짜 미정 {unplanned}{data.unplannedNextCursor && '+'}건</>}<MobileIcon name="right" />
+            </button>}
+          {hasUnplanned && <section hidden={overview || filter !== 'all'} aria-label="날짜 미정 할 일" className="planner-subsection">
+            <h2 id="unplanned-heading" tabIndex={-1}>날짜 미정 할 일</h2>
+            {data.unplannedTasks.map(task => manualRow(task))}
+            {data.unplannedNextCursor && <button type="button" className="team-secondary"
+              disabled={!active || more.busy || query.checking} onClick={loadMore}>날짜 미정 할 일 더 보기</button>}
+            {more.error != null && <p role="alert">{teamErrorMessage(more.error)}</p>}
+          </section>}
+          {data.extra.filter(task => !task.capturedDate).map(task => manualRow(task, overview || !matches(task)))}
+        </section>
+        <section {...views.panel('일정', '모아보기')} data-view-anchor="일정" className="team-card today-schedule" aria-label={date ? '선택한 날짜 일정' : '오늘 일정'}>
           <div className="today-task-heading">
             <h2 id="planner-schedule-heading" tabIndex={-1}><MobileIcon name="today" />{date ? '일정' : '오늘 일정'}</h2>
-            {addEvent}
+            {!singlePanel && addEvent}
+            {overview && schedule.length > 0 && <button className="team-text-button overview-link" type="button" onClick={() => views.goTo('일정')}>
+              일정 전체 {schedule.length}건<MobileIcon name="right" /></button>}
           </div>
           {!query.checking && data.meetings.some(item => !data.labels.has(item.teamId)) &&
             <button type="button" className="team-text-button" onClick={query.reload}>팀 이름 다시 확인</button>}
-          {!query.checking && data.meetings.length > 0 && <MeetingPreview
-            meetings={schedule.flatMap(entry => entry.type === 'meeting' ? [entry.item] : [])}
-            first={schedule[0].item} day={data.date} labels={data.labels} preparationsFor={preparationsFor} jump={jumpToTask} />}
+          {!overview && meetingPreview}
           {schedule.length ? <ul>
-            {schedule.map(entry => {
+            {schedule.map((entry, index) => {
               const matching = entry.type === 'meeting' ? preparationsFor(entry.item) : undefined;
-              return <li key={entry.type + entry.item.id} data-kind={entry.type}>
+              return <li key={entry.type + entry.item.id} data-kind={entry.type} hidden={overview && index >= 3}>
                 <div className="schedule-line">
                   <span id={'schedule-time-' + entry.type + entry.item.id}>
                     <DayTime value={entry.item.startsAt} date={data.date} />
-                    {entry.type === 'event' && entry.item.endsAt && <> – <DayTime value={entry.item.endsAt} date={data.date} /></>}
+                    {!overview && entry.type === 'event' && entry.item.endsAt && <> – <DayTime value={entry.item.endsAt} date={data.date} /></>}
                   </span>
                   <span className="team-role" id={'source-' + entry.type + entry.item.id}>
                     {entry.type === 'meeting' ? (query.checking ? '팀 확인 중' : data.labels.get(entry.item.teamId) ?? '팀 이름 확인 불가') : '개인 약속'}
                   </span>
                 </div>
                 <div className="today-schedule-actions">
-                  {entry.type === 'meeting' ? <a className="team-text-link" id={'meeting-title-' + entry.item.id} aria-describedby={'source-meeting' + entry.item.id} href={meetingPath(entry.item.teamId, entry.item.id)}>{entry.item.title}</a>
+                  {entry.type === 'meeting' ? <a className="team-text-link" id={'meeting-title-' + entry.item.id} aria-describedby={'source-meeting' + entry.item.id} href={meetingPath(entry.item.teamId, entry.item.id)}><span>{entry.item.title}</span></a>
                     : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'} ref={eventId === entry.item.id ? targetEvent : null}
-                      onClick={() => setEditor({ kind: 'event', item: entry.item })}>{entry.item.title}</button>}
+                      onClick={() => setEditor({ kind: 'event', item: entry.item })}><span>{entry.item.title}</span></button>}
                   {matching && <button type="button" className="team-text-button preparation-jump" disabled={query.checking}
                     aria-describedby={['source-meeting', 'meeting-title-', 'schedule-time-meeting'].map(prefix => prefix + entry.item.id).join(' ')}
                     onClick={() => jumpToTask(preparationTarget(matching))}>
@@ -403,7 +483,11 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
               </li>;
             })}
           </ul> : <>
-            <p>{date ? '예정된 일정이 없어요.' : '오늘 예정된 일정이 없어요.'}</p>
+            <div className="planner-empty">
+              <p>{date ? '예정된 일정이 없어요.' : '오늘 예정된 일정이 없어요.'}</p>
+              <button type="button" className="team-text-button empty-shortcut" onClick={() => setEditor({ kind: 'event', item: null })}>
+                개인 약속 잡기<MobileIcon name="right" /></button>
+            </div>
             {showPreview
               ? <RemainingDay date={data.date} tasks={openPreparations} routines={routines} labels={query.checking ? undefined : data.labels}
                 openPreparation={jumpToTask} openRoutine={jumpToRoutine} />
@@ -415,45 +499,6 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
                 jumpToTask(remaining[0].id, '할 일');
               }}>남은 개인 할 일 {remaining.length}건 보기<MobileIcon name="right" /></button>}
           </>}
-        </section>
-        <section className="team-card today-tasks" aria-label="할 일" {...views.panel('할 일')}>
-          <div className="today-task-heading">
-            <h2><MobileIcon name="checkList" />할 일</h2>
-            {hasUnplanned && <button type="button" className="team-text-button jump-unplanned" onClick={() => {
-              setTaskFilter({ date, taskId, value: 'all' });
-              requestAnimationFrame(() => {
-                const heading = document.getElementById('unplanned-heading');
-                heading?.focus({ preventScroll: true });
-                heading?.scrollIntoView({ block: 'start' });
-              });
-            }}>날짜 미정 {unplanned}{data.unplannedNextCursor && '+'}건 ↓</button>}
-            {addTask}
-          </div>
-          {data.progress.total > 0 && <progress className="task-progress" aria-label="할 일 완료"
-            max={data.progress.total} value={data.progress.done} />}
-          <p className="team-meta">날짜별 진행률 {data.progress.done} / {data.progress.total} 완료
-            {data.progress.total > manualTasks.length && ' · 내 준비 포함'}
-          </p>
-          {data.progress.total > manualTasks.length && manualTasks.length > 1 && <h3 className="personal-heading">개인 할 일</h3>}
-          {(manualTasks.length > 1 || filter !== 'all') && <ChoiceBar label="이 날짜의 개인 할 일" value={filter}
-            onChoose={value => setTaskFilter({ date, taskId, value })} options={[
-              { id: 'all', label: '전체', count: manualTasks.length },
-              { id: 'open', label: '남은 일', count: remaining.length },
-              { id: 'done', label: '완료', count: completed },
-            ]} />}
-          {manualTasks.map(task => manualRow(task, !matches(task)))}
-          {!manualTasks.some(matches) && <p role="status">
-            {filter === 'open' ? '남은 개인 할 일이 없어요.' : filter === 'done' ? '완료한 개인 할 일이 없어요.'
-              : '이 날짜에 계획했거나 기한이 있는 개인 할 일이 없어요.'}
-          </p>}
-          {hasUnplanned && <section hidden={filter !== 'all'} aria-label="날짜 미정 할 일" className="planner-subsection">
-            <h2 id="unplanned-heading" tabIndex={-1}>날짜 미정 할 일</h2>
-            {data.unplannedTasks.map(task => manualRow(task))}
-            {data.unplannedNextCursor && <button type="button" className="team-secondary"
-              disabled={!active || more.busy || query.checking} onClick={loadMore}>날짜 미정 할 일 더 보기</button>}
-            {more.error != null && <p role="alert">{teamErrorMessage(more.error)}</p>}
-          </section>}
-          {data.extra.filter(task => !task.capturedDate).map(task => manualRow(task, !matches(task)))}
         </section>
         <section className="team-card today-preparations" aria-label="내 준비" {...views.panel('내 준비')}>
           <h2><MobileIcon name="team" />내 준비</h2>
@@ -473,6 +518,13 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
           </div>)}
         </section>
       </div>
+      {overview && <>
+        <button className="overview-reflection team-card" type="button" onClick={() => views.goTo('회고')}>
+          하루 회고<span>{data.date > accountToday ? '기록 보기' : '남은 일 넘기기'}<MobileIcon name="right" /></span>
+        </button>
+        <h2 className="overview-more">더 보기</h2>
+        {navigation}
+      </>}
       <div className="planner-day-sections" key={data.date} {...views.panel('루틴', '회고')}>
         <div className="view-panel" {...views.panel('루틴')}>
           <RoutinePanel date={data.date} editable={!date || data.date === accountToday} accountId={accountId} checkSession={checkSession}

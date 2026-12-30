@@ -48,7 +48,19 @@ try {
             if (r.left < 0 || r.right > innerWidth || nodes[i].scrollWidth > nodes[i].clientWidth+1 ||
               rects.slice(i+1).some(b => b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top)) bad.push(nodes[i].className || nodes[i].tagName);
           }
-          if (document.documentElement.scrollWidth > innerWidth) bad.push('overflow', ...[...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > innerWidth).slice(0,5).map(e => e.innerText.slice(0,15) || e.tagName));
+          if (document.documentElement.scrollWidth > innerWidth) {
+            // SVG elements don't implement HTMLElement.innerText.
+            const overflow = [...document.querySelectorAll('body *')]
+              .map(e => ({ e, right: e.getBoundingClientRect().right }))
+              .filter(item => item.right > innerWidth)
+              .sort((a,b) => b.right - a.right)
+              .slice(0,5);
+            bad.push('overflow', ...overflow.map(({ e, right }) => ({
+              element: e.localName, class: e.getAttribute('class'),
+              label: (e.getAttribute('aria-label') || e.innerText || e.textContent || '').trim().slice(0,15),
+              right: Math.ceil(right),
+            })));
+          }
           return bad;
         });
         if (faults.length) console.log({width, path, scale, faults});

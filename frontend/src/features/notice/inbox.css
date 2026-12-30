@@ -190,7 +190,7 @@
   .inbox-actions a { border-radius: 50%; padding-inline: 0; }
   .inbox-actions span { display: none; }
   .inbox-panel .choice-bar { gap: 0; }
-  .inbox-panel .choice-bar button { flex: 1; }
+  .inbox-panel .choice-bar button { flex: 1; min-width: 44px; white-space: normal; }
   .inbox-panel .inbox-day h2 { padding: 1.125rem 0 .5rem; }
   .inbox-panel .notice-row { padding: .85rem 2.25rem .85rem .625rem; margin-inline: -.35rem; gap: .625rem; }
   .inbox-symbol { width: 2.25rem; height: 2.25rem; }
