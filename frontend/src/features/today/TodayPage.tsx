@@ -339,7 +339,18 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       </div>
       {data && !calendarOpen && (!singlePanel || overview) &&
         <WeekStrip date={data.date} disabled={!visible} onChange={next => chooseDay(next === accountToday ? null : next)} />}
-      {visible && data && singlePanel && <div className="planner-compact-actions" {...views.panel('일정', '할 일', '내 준비', '모아보기')}>{addTask}{addEvent}</div>}
+      {visible && data && singlePanel && <div className="planner-compact-actions" {...views.panel('일정', '할 일', '내 준비', '모아보기')}>
+        {addTask}{addEvent}
+        {!planner && overview && !calendarOpen && <details className="today-tools" onKeyDown={event => {
+          if (event.key === 'Escape' && event.currentTarget.open) {
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector('summary')?.focus();
+          }
+        }}>
+          <summary>오늘 도구<MobileIcon name="right" /></summary>
+          <div className="today-tools-options">{navigation}</div>
+        </details>}
+      </div>}
       {active && <FocusTimer compact key={accountId} accountId={accountId} checkSession={checkSession}
         today={visible && data ? data : undefined} />}
       <div className="view-panel" {...views.panel('일정', '모아보기')}>
@@ -543,10 +554,6 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         <button className="overview-reflection team-card" type="button" onClick={() => views.goTo('회고')}>
           하루 회고<span>{data.date > accountToday ? '기록 보기' : '남은 일 넘기기'}<MobileIcon name="right" /></span>
         </button>
-        <details className="today-tools">
-          <summary>오늘 도구</summary>
-          {navigation}
-        </details>
       </>}
       <div className="planner-day-sections" key={data.date} {...views.panel('루틴', '회고')}>
         <div className="view-panel" {...views.panel('루틴')}>

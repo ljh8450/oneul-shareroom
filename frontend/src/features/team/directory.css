@@ -18,6 +18,28 @@
   display: block; width: 1.1rem; height: 1.1rem; margin-right: .25rem;
 }
 .directory-count { margin-left: .45rem; font-size: .95em; color: var(--team-primary); }
+.directory-roles {
+  display: inline-grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .18rem;
+  max-width: 100%; margin-top: .7rem; padding: .18rem; border-radius: .9rem; background: #edf5f1;
+}
+.directory-roles button {
+  min-width: 0; min-height: 44px; padding: .25rem .8rem; border: 0; border-radius: .75rem;
+  background: transparent; color: #375a50; font: inherit; font-weight: 650; font-size: .92rem;
+  font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: anywhere; cursor: pointer;
+}
+.directory-roles button[aria-pressed=true] { color: white; background: var(--team-primary); }
+.directory-roles button span { margin-left: .35rem; font-weight: 500; }
+.team-main .joined-directory .team-role:not([data-leader]) { color: #465f59; background: #eff3f2; }
+.joined-directory .team-row-link:focus-visible { outline-offset: -3px; }
+@media (max-width: 640px) {
+  .directory-roles { display: grid; }
+  .directory-roles button { padding-inline: .25rem; font-size: .87rem; }
+}
+@media (min-width: 1030px) {
+  .joined-directory:has(.directory-roles) { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 0 1rem; }
+  .joined-directory :is(#joined-teams, .directory-rows, p) { grid-column: 1 / -1; }
+  .joined-directory .directory-tools { justify-content: flex-end; }
+}
 .directory-empty { display: grid; justify-items: center; padding-block: 1.4rem; text-align: center; }
 .directory-empty .mobile-icon {
   display: block; width: 48px; height: 48px; padding: .6rem; margin: 0 0 .75rem;

@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { QRCodeSVG } from 'qrcode.react';
+import { MobileCode } from './MobileCode';
 import { MobileIcon } from '../MobileIcon';
 import wordmark from '/icons/wordmark.svg?raw';
 import { Editor, Review, Sheet } from './Sheets';
 import { ClockIcon, Focus, Today, clockText, svgImage } from './Views';
-import { duration, finish, isTask, key, loadDemo, remaining, sample, seoulDay, shift, takePreparation, team, type Item } from './planner';
+import { duration, finish, isTask, key, loadDemo, planSample, remaining, sample, seoulDay, shift, takePreparation, team, type Item, type Plan } from './planner';
+import { DemoPlanner, type Detail } from './DemoPlanner';
 import { DemoTeams } from './DemoTeams';
 import { DemoFriends } from './DemoFriends';
 import { DemoInbox } from './DemoInbox';
@@ -14,11 +15,13 @@ import { ExamplesBar, initial, type Controls, type View } from './SocialControls
 import { example, examples, type Mode, type SocialPage } from './social';
 import './demo.css';
 import './social.css';
+import './schedule.css';
 
-type Page = '오늘' | '집중' | SocialPage;
-const links: Record<SocialPage, string> = { '팀': '#teams', '친구': '#friends', '알림함': '#inbox' };
+type LinkedPage = '일정' | SocialPage;
+type Page = '오늘' | '집중' | LinkedPage;
+const links: Record<LinkedPage, string> = { '일정': '#planner', '팀': '#teams', '친구': '#friends', '알림함': '#inbox' };
 function destination(): Page {
-  return (Object.keys(links) as SocialPage[]).find(name => links[name] === location.hash) ?? '오늘';
+  return (Object.keys(links) as LinkedPage[]).find(name => links[name] === location.hash) ?? '오늘';
 }
 const startingViews = { '데이터 없음': initial, '보통': initial, '많음': initial };
 type Panel = 'guide' | 'reset' | 'edit' | 'review' | 'stop' | 'qr';
@@ -40,6 +43,13 @@ function DemoApp() {
   const [selected, setSelected] = useState<string>();
   const day = selected ?? today;
   const [page, setPage] = useState<Page>(destination);
+  const planner = page === '일정';
+  const [planMode, setPlanMode] = useState<Mode>('보통');
+  const [detail, setDetail] = useState<Detail>('일정표');
+  const variant = planner && planMode !== '보통' ? planMode : null;
+  const alternative = useMemo(() => variant ? data.plans?.[variant] ?? planSample(variant, today) : null,
+    [data.plans, variant, today]);
+  const plan = alternative ?? data;
   const [mode, setMode] = useState<Mode>('보통');
   const [views, setViews] = useState<Record<Mode, View>>(startingViews);
   const social = page !== '오늘' && page !== '집중';
@@ -48,6 +58,7 @@ function DemoApp() {
   const unread = current.notices.filter(n => n.unread).length;
   const [panel, setPanel] = useState<Panel>();
   const [edited, setEdited] = useState<Item>();
+  const [event, setEvent] = useState(false);
   const [recent, setRecent] = useState<string>();
   const [choice, setChoice] = useState<string>();
   const [memoryOnly, setMemoryOnly] = useState(false);
@@ -123,7 +134,8 @@ function DemoApp() {
     setToast('');
     setRecent(reveal);
     setPage(next);
-    if (next === '오늘') setSelected(date === today ? undefined : date);
+    if (next === '오늘' || next === '일정' && date) setSelected(date === today ? undefined : date);
+    if (next === '일정' && (reveal || !planner)) setDetail('일정표');
     const hash = next === '오늘' || next === '집중' ? '' : links[next];
     if (location.hash !== hash) {
       try { history.pushState(null, '', hash || location.href.split('#')[0]); }
@@ -150,10 +162,20 @@ function DemoApp() {
       else if (next || changes.chat !== undefined) screen.current?.scrollTo(0, 0);
     },
   };
-  function edit(item?: Item) {
+  function edit(item?: Item, asEvent = false) {
     setEdited(item);
+    setEvent(asEvent);
     setPanel('edit');
   }
+  function savePlan(changes: Partial<Plan>, added = false) {
+    setData(previous => variant && alternative
+      ? { ...previous, plans: { ...previous.plans, [variant]: { ...alternative, ...changes } } }
+      : { ...previous, ...changes, added: previous.added || added });
+  }
+  const actions = {
+    day, today, recent, edit, openTeam: openStudy,
+    toggle: (item: Item) => savePlan({ items: plan.items.map(i => i.id === item.id ? { ...i, done: !i.done } : i) }),
+  };
   function openFocus(id?: string) {
     setChoice(id);
     go('집중');
@@ -223,19 +245,33 @@ function DemoApp() {
             <MobileIcon name="checkList" />체험 가이드 {count}/3
           </button>
         </header>
-        {memoryOnly && <small className="warn">{privacy}</small>}
-        {social && <ExamplesBar mode={mode} change={next => {
-          setMode(next);
+        {memoryOnly && <small className="warn" role="alert">{privacy}</small>}
+        {social && <ExamplesBar key={page} planner={planner} mode={planner ? planMode : mode} change={next => {
+          if (planner) setPlanMode(next);
+          else setMode(next);
+          setRecent(undefined);
           setToast('');
           screen.current?.scrollTo(0, 0);
         }} reset={() => {
-          controls.save(example(mode), '이 예시를 초기화했어요.');
-          controls.show(initial, page);
+          if (planner) {
+            if (variant) savePlan(planSample(variant, today));
+            else {
+              setData({ ...sample(today), examples: data.examples, plans: data.plans });
+              setChoice(undefined);
+            }
+            go('일정', today);
+            notify('이 예시를 초기화했어요.');
+          } else {
+            controls.save(example(mode), '이 예시를 초기화했어요.');
+            controls.show(initial, page);
+          }
         }} />}
         <div className="content" ref={screen}>
-          {page === '오늘' && <Today data={data} day={day} today={today} recent={recent} edit={edit} select={date => go('오늘', date)}
-            toggle={item => setData({ ...data, items: data.items.map(i => i.id === item.id ? { ...i, done: !i.done } : i) })}
-            openTeam={openStudy} review={() => setPanel('review')} focus={() => openFocus()} />}
+          {page === '오늘' && <Today {...actions} data={data} select={date => go('오늘', date)}
+            review={() => setPanel('review')} focus={() => openFocus()} />}
+          {planner && <DemoPlanner {...actions} data={plan} detail={detail} show={setDetail}
+            select={date => { setSelected(date === today ? undefined : date); setRecent(undefined); }}
+            review={() => setPanel('review')} />}
           {page === '팀' && <DemoTeams key={mode} {...controls} meeting={meeting} taken={taken} take={() => {
             setData(takePreparation(data, today));
             go('오늘', taken?.date, 'prep');
@@ -252,9 +288,10 @@ function DemoApp() {
         </button>}
         <nav aria-label="주요 메뉴">
           {nav('오늘', <MobileIcon name="today" />)}
+          {nav('일정', <MobileIcon name="checkList" />)}
           {nav('팀', <MobileIcon name="team" />)}
-          {nav('친구', <MobileIcon name="chat" />)}
           <button className="add" aria-label="할 일 또는 약속 추가" onClick={() => edit()}><MobileIcon name="plus" /></button>
+          {nav('친구', <MobileIcon name="chat" />)}
           {nav('집중', <ClockIcon />)}
           {nav('알림함', <MobileIcon name="bell" />)}
         </nav>
@@ -264,19 +301,19 @@ function DemoApp() {
     {panel === 'guide' && <Sheet title="오늘, 공유함" close={close}>
       {intro}{guide}
       <small className="swipe-hint">오늘 화면에서 날짜 줄을 좌우로 밀면 주가 바뀌어요.</small>
-      <p>팀·친구·알림함에서 예시를 바꿔 보세요. 각 예시에서 만든 내용은 따로 남고, 초대와 대화는 실제로 전송되지 않아요.</p>
+      <p>일정의 ‘보통’ 예시는 오늘과 연결돼요. 일정·팀·친구·알림함에서 예시를 바꿔 보세요. 각 예시에서 만든 내용은 따로 남고, 초대와 대화는 실제로 전송되지 않아요.</p>
       {tools}
     </Sheet>}
     {panel === 'qr' && <Sheet title="휴대폰으로 열기" close={close}>
       <p>카메라로 QR 코드를 스캔하세요. 휴대폰에서는 새 예시 데이터로 시작해요.</p>
-      <QRCodeSVG value={location.origin + location.pathname + (social ? links[page] : '')} size={180} marginSize={3} title="모바일 체험 주소" />
+      <MobileCode url={location.origin + location.pathname + (social ? links[page] : '')} />
     </Sheet>}
     {panel === 'reset' && <Sheet title="처음부터 체험할까요?" close={close}>
       <p>이 탭의 일정, 메모와 집중 기록, 팀·친구·알림함의 모든 변경을 지우고 처음으로 돌아가요.</p>
       <div className="actions">
         <button className="secondary" onClick={close}>취소</button>
         <button className="primary" onClick={() => {
-          setData(sample(today)); setViews(startingViews); setMode('보통');
+          setData(sample(today)); setViews(startingViews); setMode('보통'); setPlanMode('보통');
           setChoice(undefined); setEdited(undefined); go('오늘'); notify('예시 데이터로 돌아왔어요.');
         }}>초기화하기</button>
       </div>
@@ -288,25 +325,25 @@ function DemoApp() {
         <button className="primary" onClick={() => { setData({ ...data, timer: null }); close(); }}>집중 종료</button>
       </div>
     </Sheet>}
-    {panel === 'edit' && <Editor original={edited} date={page === '오늘' ? day : today} close={close}
-      focus={edited?.date === today ? item => openFocus(item.id) : undefined}
+    {panel === 'edit' && <Editor original={edited} event={event} date={page === '오늘' || planner ? day : today} close={close}
+      focus={!variant && edited?.date === today ? item => openFocus(item.id) : undefined}
       save={item => {
-        const items = edited ? data.items.map(i => i.id === item.id ? item : i) : [item, ...data.items];
-        setData({ ...data, items, added: data.added || !edited });
-        go('오늘', item.date, item.id);
+        const items = edited ? plan.items.map(i => i.id === item.id ? item : i) : [item, ...plan.items];
+        savePlan({ items }, !edited);
+        go(planner ? '일정' : '오늘', item.date, item.id);
         notify(edited ? '변경 사항을 저장했어요.' : isTask(item) ? '할 일을 추가했어요.' : '약속을 추가했어요.');
       }}
       remove={item => {
-        setData({ ...data, items: data.items.filter(i => i.id !== item.id) });
+        savePlan({ items: plan.items.filter(i => i.id !== item.id) });
         close();
         notify('삭제했어요.');
       }} />}
-    {panel === 'review' && <Review date={day} items={data.items.filter(i => i.date === day && isTask(i))}
-      note={data.reviews[day] ?? ''} close={close} save={(note, moved) => {
+    {panel === 'review' && <Review date={day} items={plan.items.filter(i => i.date === day && isTask(i))}
+      note={plan.reviews[day] ?? ''} close={close} save={(note, moved) => {
         const next = shift(day, 1);
-        setData({ ...data, reviews: { ...data.reviews, [day]: note },
-          items: data.items.map(i => moved.includes(i.id) ? { ...i, date: next } : i) });
-        if (moved.length) go('오늘', next, moved[0]);
+        savePlan({ reviews: { ...plan.reviews, [day]: note },
+          items: plan.items.map(i => moved.includes(i.id) ? { ...i, date: next } : i) });
+        if (moved.length) go(planner ? '일정' : '오늘', next, moved[0]);
         else close();
         notify(moved.length ? '선택한 일을 다음 날로 옮겼어요.' : '회고를 저장했어요.');
       }} />}

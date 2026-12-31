@@ -225,7 +225,14 @@ export function PlannerDashboard({ active, selected, today, accountId, revision,
         <button type="button" aria-label={'다음 ' + unit} onClick={() => next && onDate(next)} disabled={!next}>›</button>
         <button type="button" onClick={() => onDate(null)} disabled={selected === today}>오늘</button>
       </div>
-      {(!compact || expanded) && <DateGrid dates={dates} records={records} selected={selected} today={today} month={month} onPick={pick} />}
+      {(!compact || expanded) && <>
+        <DateGrid dates={dates} records={records} selected={selected} today={today} month={month} onPick={pick} />
+        {records.some(day => day.total || day.reflection) && <div className="schedule-key">
+          {records.some(day => day.total > day.done) && <span>남은 일</span>}
+          {records.some(day => day.total && day.total === day.done) && <span data-complete>모두 완료</span>}
+          {records.some(day => day.reflection) && <span data-note>회고</span>}
+        </div>}
+      </>}
       {query.result.kind === 'error' ? <div role="alert" className="schedule-error">
         {periods[period]} 요약을 불러오지 못했어요. {teamErrorMessage(query.result.error)}
         <button type="button" className="team-text-button" onClick={query.reload}>요약 다시 불러오기</button>

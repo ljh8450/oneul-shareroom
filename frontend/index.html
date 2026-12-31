@@ -80,6 +80,12 @@
           return shown;
         };
         function showGuest() {
+          // A 401 may arrive while the template is only partially parsed.
+          // Never hand an incomplete tree to React or replace a focused link.
+          if (document.readyState === 'loading') {
+            document.addEventListener('readystatechange', showGuest, { once: true });
+            return;
+          }
           if (restore || !window.claimGuestHome ||
               document.hidden || location.pathname !== '/' || location.hash || location.search ||
               performance.now() >= until) return;
@@ -90,11 +96,12 @@
           } catch { return; }
           const root = document.getElementById('root');
           const guest = document.getElementById('guest-home');
-          if (!guest || !root || root.contains(document.activeElement)) return;
+          const content = guest?.content.cloneNode(true);
+          login = content?.querySelector('.google-sign-in');
+          if (!login || !root || root.contains(document.activeElement)) return;
           const opening = Array.from(root.childNodes);
-          root.replaceChildren(guest.content.cloneNode(true));
+          root.replaceChildren(content);
           restore = () => root.replaceChildren(...opening);
-          login = root.querySelector('.google-sign-in');
           login.addEventListener('click', rememberAttempt);
         }
         // Leave the first frame for the usable demo link. The larger sign-in
@@ -106,6 +113,7 @@
         }
         function cancelPreview() {
           previewAllowed = false;
+          document.removeEventListener('readystatechange', showGuest);
           document.removeEventListener('readystatechange', schedulePreview);
         }
         function retract() {
@@ -148,7 +156,7 @@
       <main class="start-view" aria-label="계정 확인">
         <img class="brand-logo" src="/icons/wordmark.svg" alt="오늘, 공유함" width="139" height="32" />
         <div class="start-track" role="status" aria-label="로그인 상태 확인 중"></div>
-        <a class="demo-entry" href="/demo.html" target="_blank" rel="noopener noreferrer">로그인 없이 체험하기 <span aria-hidden="true">↗</span></a>
+        <a class="demo-entry" href="/demo.html" target="_blank" rel="noopener noreferrer" title="새 탭에서 체험 열기">로그인 없이 체험하기</a>
       </main>
       <noscript><style>.start-view { display: none }</style><section lang="ko">
         <h1>오늘, 공유함 · 나의 계획부터 우리의 약속까지 오늘 하루를 함께하는 플래너</h1>

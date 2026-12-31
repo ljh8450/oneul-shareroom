@@ -60,9 +60,14 @@
 .schedule-grid button[aria-current=date] { box-shadow: inset 0 0 0 1.5px #4c9481; }
 .schedule-grid button small { display: none; }
 .schedule-indicators { display: flex; justify-content: center; align-items: center; gap: 2px; min-height: .92rem; }
-.schedule-indicators i { width: .34rem; height: .34rem; border-radius: 50%; background: #bf6821; }
-.schedule-indicators i[data-complete] { background: #25997a; }
-.schedule-indicators i[data-note] { background: #7198cd; }
+.schedule-key {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+  gap: .1rem .9rem; margin-top: .4rem; font-size: .76rem; color: var(--team-muted);
+}
+.schedule-key span { display: inline-flex; gap: .28rem; align-items: center; }
+.schedule-key span::before, .schedule-indicators i { content: ''; width: .36rem; height: .36rem; border-radius: 50%; background: #bf6821; }
+.schedule-key [data-complete]::before, .schedule-indicators i[data-complete] { background: #148366; }
+.schedule-key [data-note]::before, .schedule-indicators i[data-note] { background: #527cbe; }
 .schedule-indicators b { font-size: .68rem; color: #205f90; }
 .schedule-grid [aria-pressed=true] b { color: inherit; }
 .schedule-grid [aria-pressed=true] i { box-shadow: 0 0 0 1px white; }
@@ -107,6 +112,12 @@
   button:enabled:not([aria-pressed=true]):hover { background: #d2ebe1; color: #134f41; }
 }
 @media (max-width: 640px) {
+  .schedule-key + .schedule-total { margin-top: .32rem; }
+  .schedule-grid button { padding-inline: 0; }
+  .schedule-indicators { max-width: 100%; gap: 1px; }
+  .schedule-indicators b { font-size: .66rem; }
+  .schedule-indicators i { width: .3rem; height: .3rem; flex: none; }
+  .schedule-grid[data-month] button:nth-of-type(n+8) { border-top: 1px solid #edf3f0; }
   .schedule-selected .team-secondary span { display: none; }
   .schedule-board .schedule-picker { padding: .55rem .65rem .7rem; }
   .schedule-range strong { font-size: .92rem; }

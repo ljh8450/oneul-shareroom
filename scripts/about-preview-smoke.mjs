@@ -124,7 +124,7 @@ async function exercise(page,metrics,snap) {
   assert.equal(await count.textContent(),'0');
   assert.equal(await page.locator('progress').getAttribute('value'),'0');
   assert.equal(await page.evaluate(() => sessionStorage.length),0);
-  assert.equal(await page.locator('details').count(),4);
+  assert.equal(await page.locator('details').count(),before ? 4 : 5);
   for (const item of await page.locator('details').all()) {
     await item.locator('summary').click();
     assert(await item.locator('p').isVisible());
@@ -143,7 +143,7 @@ async function exercise(page,metrics,snap) {
   });
   assert.equal(metrics.largeTextOverflow,0,'large text overflow');
   metrics.routes = [];
-  for (const [selector,fragment,label] of [['.try-demo','','오늘'],['.team','#teams','팀'],['.friend','#friends','친구'],['.inbox','#inbox','알림함']]) {
+  for (const [selector,fragment,label] of [['.try-demo','','오늘'],['.planner','#planner','일정'],['.team','#teams','팀'],['.friend','#friends','친구'],['.inbox','#inbox','알림함']]) {
     const link = page.locator(selector);
     const route = '/demo.html'+fragment;
     assert.equal(await link.getAttribute('href'),(guide?app:'')+route);
