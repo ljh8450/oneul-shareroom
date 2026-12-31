@@ -63,14 +63,17 @@ try {
             };
           });
           await page.goto(origin, {waitUntil:'commit'});
-          await page.waitForFunction(() => window.accountReceived && document.querySelector('#guest-home'));
+          // WebKit can suspend animation frames until this very response
+          // completes. Never make completing the document depend on a paint.
+          await page.waitForFunction(() => window.accountReceived && document.querySelector('#guest-home'),
+            undefined, { polling: 20 });
           const opening = await page.evaluate(() => document.readyState === 'loading' &&
             !!document.querySelector('#root .start-view a[href="/demo.html"]') && !document.querySelector('.google-sign-in'));
-          // Let any pending paint callbacks run while the parser is still blocked.
-          // A partial template must never replace the original usable demo link.
+          // Cross a task boundary after the 401 while the parser is still
+          // blocked. The same usable link must survive the partial template.
           const partial = await page.evaluate(async () => {
             const link = document.querySelector('#root a.demo-entry');
-            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            await new Promise(resolve => setTimeout(resolve, 0));
             return document.readyState === 'loading' && !!link?.isConnected &&
               link.getAttribute('href') === '/demo.html' && !document.querySelector('#root .google-sign-in');
           });

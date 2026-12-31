@@ -141,8 +141,9 @@ async function check(browser, engine, width, test) {
     const frame = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.readGuestFrame())))));
     await page.goto(origin + (test.path || '/'), { waitUntil:'commit' });
     if (test.partial) {
-      await page.waitForFunction(() => document.getElementById('guest-home'));
-      row.partial = await frame();
+      // Do not wait for a frame to finish the blocked HTTP response.
+      await page.waitForFunction(() => document.getElementById('guest-home'), undefined, { polling: 20 });
+      row.partial = await page.evaluate(() => window.readGuestFrame());
       assert.equal(row.partial.state,'loading');
       assert.equal(row.partial.login,null);
       assert.equal(row.partial.demo,'/demo.html');
