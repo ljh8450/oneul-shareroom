@@ -124,6 +124,15 @@ class BundledAssetsTest {
     }
 
     @Test
+    void reusableEntryArtworkIsShortLivedAndPrivate() throws Exception {
+        var logo = mvc.perform(get("/icons/wordmark.svg")).andExpect(status().isOk())
+                .andReturn().getResponse();
+        assertThat(logo.getContentAsString()).contains("<svg");
+        assertThat(logo.getHeader(HttpHeaders.CACHE_CONTROL)).contains("private", "max-age=900")
+                .doesNotContain("immutable");
+    }
+
+    @Test
     void ordinaryResourcesAndErrorsRetainTheDefaultPolicy() throws Exception {
         for (String path : new String[]{"/index.html", "/assets/unversioned.js", "/assets/missing-12345678.js"}) {
             var response = mvc.perform(get(path).header(HttpHeaders.ACCEPT_ENCODING, "gzip"))

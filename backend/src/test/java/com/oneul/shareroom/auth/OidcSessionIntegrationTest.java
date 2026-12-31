@@ -3300,6 +3300,38 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
+    void onlyAnonymousHomeDocumentsCanReuseThePublicShell() throws Exception {
+        var guest = new Browser();
+        var request = HttpRequest.newBuilder(app("/")).header("Sec-Fetch-Dest", "document")
+                .header("User-Agent", "Chrome").build();
+        for (var cookie : List.of("", "sr_analytics_v1=no")) {
+            var document = cookie.isEmpty() ? request : HttpRequest.newBuilder(request, (k, v) -> true)
+                    .header("Cookie", cookie).build();
+            var result = guest.client.send(document, HttpResponse.BodyHandlers.ofString());
+            assertThat(result.statusCode()).isEqualTo(200);
+            assertThat(result.body()).isEqualTo(guest.get("/index.html").body());
+            assertThat(result.headers().allValues("Set-Cookie")).isEmpty();
+            assertThat(result.headers().firstValue("Cache-Control").orElseThrow())
+                    .contains("private", "max-age=60", "must-revalidate");
+            assertThat(result.headers().allValues("Vary").toString()).contains("Cookie", "Authorization");
+        }
+        for (var path : List.of("/?login=failed", "/?utm_source=other", "/index.html", "/today", "/invite", "/teams")) {
+            var other = HttpRequest.newBuilder(app(path)).header("Sec-Fetch-Dest", "document").build();
+            var result = guest.client.send(other, HttpResponse.BodyHandlers.discarding());
+            assertThat(result.headers().firstValue("Cache-Control").orElseThrow()).as(path).contains("no-store");
+        }
+        var member = signIn("shell-member", "로그인 사용자");
+        var consented = new Browser();
+        consented.allowAnalytics();
+        for (var browser : List.of(member, consented)) {
+            var response = browser.client.send(request, HttpResponse.BodyHandlers.discarding());
+            assertThat(response.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
+        }
+        assertError(guest.get("/api/me"), 401, "AUTH_REQUIRED");
+        assertThat(member.todayEntry().headers().firstValue("Cache-Control").orElseThrow()).contains("private", "no-store");
+    }
+
+    @Test
     void demoIsAStaticPageAndDoesNotGrantOrReplaceASession() throws Exception {
         var anonymous = new Browser();
         var demo = anonymous.get("/demo.html");

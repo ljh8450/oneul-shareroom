@@ -37,12 +37,19 @@ export function clearWriteToken() {
   generation++;
 }
 
+declare global {
+  interface Window {
+    takeOpeningSession?: (header: string, signal: AbortSignal) => Promise<Response> | undefined;
+  }
+}
+
 export async function readAccount(signal: AbortSignal,
     receiveDay?: (account: Account, day: unknown, panels: boolean) => void,
     receiveTeams?: (account: Account, teams: unknown) => void): Promise<Account | null> {
-  const response = await sessionRequest('/api/me', signal,
-    receiveDay ? { headers: { 'X-Include-Today': '1' } } :
-    receiveTeams ? { headers: { 'X-Include-Teams': '1' } } : undefined);
+  const header = receiveDay ? 'X-Include-Today' : receiveTeams ? 'X-Include-Teams' : undefined;
+  const opening = header && window.takeOpeningSession?.(header, signal);
+  const response = await (opening ?? sessionRequest('/api/me', signal,
+    header ? { headers: { [header]: '1' } } : undefined));
   if (response.status === 401) { clearWriteToken(); return null; }
   // An unavailable page must not lock the user out of the rest of the workspace.
   // Retry only the smaller session check, never a denial, invalid response or cancellation.

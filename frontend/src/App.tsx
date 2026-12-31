@@ -6,6 +6,7 @@ import { DemoLink, Opening } from './Opening';
 import { MobileIcon } from './MobileIcon';
 import { useCallback, useEffect, useState } from 'react';
 import googleLogo from './assets/google-g.png';
+import landscape from '../public/icons/about-hills.svg?raw';
 import { clearDeviceAfterLogout, receiptFor } from './features/push/devicePush';
 import { googleLoginPath } from './features/account/session';
 import { clearFriendInvite, captureInvite, clearInvite, clearTeamReturn, readTeamEntry, rememberTeamReturn, teamNavigation } from './teamEntry';
@@ -13,6 +14,8 @@ import { workspace, today } from './screens';
 import { useRecentFriends } from './features/chat/useRecentFriends';
 import { rememberLoginAttempt, useSession } from './features/account/useSession';
 import { WorkspaceRefresh } from './shared/api/useTeamRequests';
+
+const loginLandscape = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(landscape);
 
 const signedOutMessages = {
   'signed-out': '로그아웃했어요.',
@@ -96,7 +99,7 @@ export function App() {
         <main className="auth-layout">
           <section className="intro">
             <h1><span>오늘의 플래너</span>내 할 일과<br />팀 약속을 한눈에</h1>
-            <img src="/icons/about-hills.svg" alt="" width="220" height="96" />
+            <img src={loginLandscape} alt="" width="220" height="96" />
           </section>
           <section className="session-panel" aria-label="계정과 로그인">
             {state.kind === 'signed-out' && (
