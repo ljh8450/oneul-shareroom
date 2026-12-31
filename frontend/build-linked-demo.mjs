@@ -42,6 +42,9 @@ if (output.length !== 1 || chunk.type !== 'chunk' || !chunk.code.includes('homeR
 
 // A stale tab, evicted cache or a deployment can leave the old module
 // unavailable. Return to the independent document, keeping the chosen tab.
+// Start the shared import while the rest of the document arrives. Handle
+// rejection now, even if the parser hasn't reached the application yet.
+const start = `<script>const demoRuntime=import('${runtime}').catch(()=>null)</script>`;
 const code = `
 const direct = '/demo.html' + location.hash;
 let leaving = false;
@@ -52,9 +55,10 @@ function fallback() {
 }
 const timeout = setTimeout(fallback, 3000);
 try {
-  const homeRuntime = await import('${runtime}');
+  const homeRuntime = await demoRuntime;
   clearTimeout(timeout);
-  if (!leaving) {
+  if (!homeRuntime) fallback();
+  else if (!leaving) {
     history.replaceState(null, '', direct);
     ${chunk.code}
   }
@@ -66,7 +70,7 @@ try {
 let html = page;
 for (const [tag] of preloads(page)) html = html.replace(tag, '');
 html = html
-  .replace(script[0], () => '<script type="module">' + code.replace(/<\/script/gi, '<\\/script') + '</script>')
+  .replace(script[0], () => start + '<script type="module">' + code.replace(/<\/script/gi, '<\\/script') + '</script>')
   .replace(style[0], () => '<style>' + read(style[1]).replace(/<\/style/gi, '<\\/style') + '</style>');
 if (/<(?:link|script)\b[^>]*(?:href|src)="\/assets\//.test(html)) throw Error('Unexpected external demo assets');
 writeFileSync('dist/demo-app.html', html);

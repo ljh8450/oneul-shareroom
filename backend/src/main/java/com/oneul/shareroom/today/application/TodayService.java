@@ -1,9 +1,11 @@
 package com.oneul.shareroom.today.application;
 
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -17,6 +19,7 @@ import com.oneul.shareroom.team.application.TeamService;
 import com.oneul.shareroom.today.domain.PlannerChanges;
 import com.oneul.shareroom.today.domain.PlannerDay;
 import com.oneul.shareroom.today.domain.PlannerDay.CalendarDay;
+import com.oneul.shareroom.today.domain.PlannerDay.Dashboard;
 import com.oneul.shareroom.today.domain.PlannerDay.PersonalTask;
 import com.oneul.shareroom.today.domain.PlannerDay.Progress;
 import com.oneul.shareroom.today.domain.PlannerDay.TaskList;
@@ -30,6 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 import static com.oneul.shareroom.api.ApiFailure.Reason.FORBIDDEN;
 import static com.oneul.shareroom.api.ApiFailure.Reason.INVALID_MEETING_STATE;
 import static com.oneul.shareroom.api.ApiFailure.Reason.NOT_FOUND;
+import static com.oneul.shareroom.api.ApiFailure.Reason.VALIDATION_FAILED;
 import static com.oneul.shareroom.api.ApiFailure.Reason.VERSION_CONFLICT;
 
 @Service
@@ -79,6 +83,17 @@ public class TodayService {
     @Transactional(readOnly = true)
     public List<CalendarDay> month(UUID ownerId, LocalDate firstDay) {
         return repository.month(ownerId, firstDay);
+    }
+
+    public Dashboard dashboard(UUID ownerId, String period, LocalDate date) {
+        LocalDate start = switch (period) {
+            case "week" -> date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+            case "month" -> date.withDayOfMonth(1);
+            default -> throw new ApiFailure(VALIDATION_FAILED);
+        };
+        LocalDate end = period.equals("week") ? start.plusDays(6) : start.with(TemporalAdjusters.lastDayOfMonth());
+        if (start.getYear() < 1 || end.getYear() > 9999) throw new ApiFailure(VALIDATION_FAILED);
+        return new Dashboard(ownerId, period, start, end, repository.dashboard(ownerId, start, end, clock.instant()));
     }
 
     private PlannerDay readDay(UUID ownerId, LocalDate date, boolean includeOpenPreparations, boolean pagedUnplanned) {

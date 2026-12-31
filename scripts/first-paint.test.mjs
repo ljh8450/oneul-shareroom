@@ -73,7 +73,10 @@ function start(pathname = '/', options = {}) {
   const location = { pathname, hash: options.hash ?? '', search: options.search ?? '' };
   const storage = new Map(options.storage);
   runInNewContext(script, {
-    window: Object.assign(window, { AbortController }), location, document, performance,
+    window: Object.assign(window, { AbortController }), location, document,
+    performance: { now: () => performance.now(), getEntriesByType: () => [
+      { serverTiming: options.publicHome ? [{name:'guest-home'}] : [] },
+    ] },
     addEventListener: window.addEventListener.bind(window),
     removeEventListener: window.removeEventListener.bind(window),
     AbortController,
@@ -82,12 +85,38 @@ function start(pathname = '/', options = {}) {
       setItem: (key, value) => storage.set(key, value),
     },
     setTimeout: fn => { timeout = fn; }, clearTimeout: () => { timeout = undefined; },
-    fetch: (url, init) => { requests.push({ url, init }); return Promise.resolve(options.response ?? {status:401}); },
+    fetch: (url, init) => { requests.push({ url, init }); return options.pending ?? Promise.resolve(options.response ?? {status:401}); },
   });
   return { window, document, location, requests, root, link, storage, expire: () => timeout?.() };
 }
 
-test('only a confirmed anonymous home can expose native links before the client starts', async () => {
+test('the public document can offer native links during the session check without granting a session', async () => {
+  for (const options of [{}, {publicHome:true, focused:true}, {publicHome:true,search:'?login=failed'},
+    ...['shareroom:has-session','shareroom:login-attempt','shareroom:team-return']
+      .map(key => ({publicHome:true,storage:[[key,'1']]}))]) {
+    const s = start('/', options);
+    s.document.dispatchEvent(new Event('readystatechange'));
+    assert.deepEqual(s.root.childNodes, ['opening']);
+  }
+  for (const reply of [{status:200}, {status:503}, {status:401,redirected:true}, null]) {
+    const {promise,resolve,reject} = Promise.withResolvers();
+    const s = start('/', {publicHome:true, pending:promise});
+    s.document.dispatchEvent(new Event('readystatechange'));
+    assert.deepEqual(s.root.childNodes, ['guest']);
+    if (reply) resolve(reply);
+    else reject(new TypeError('offline'));
+    await Promise.resolve();
+    assert.deepEqual(s.root.childNodes, ['opening']);
+    assert.equal(s.window.claimGuestHome(), false);
+  }
+  const s = start('/', {publicHome:true});
+  s.document.dispatchEvent(new Event('readystatechange'));
+  assert.equal(s.window.claimGuestHome(), true);
+  assert.equal((await s.window.takeOpeningSession('X-Include-Today', new AbortController().signal)).status,401);
+  assert.equal(s.requests.length,1);
+});
+
+test('without the header only a confirmed anonymous home can expose native links before the client starts', async () => {
   const guest = read('index.html').match(/<template id="guest-home">([\s\S]*?)<\/template>/)?.[1];
   assert.match(guest, /class="google-sign-in" href="\/oauth2\/authorization\/google"/);
   assert.doesNotMatch(guest, /<button|<script/);

@@ -82,6 +82,8 @@ try {
   assert.equal(await toggle('a').getAttribute('aria-expanded'), 'true');
   assert.equal(await page.locator('#task-a textarea').inputValue(),'작성 중');
   await page.screenshot({path:resolve(process.argv[3],'focus.png')});
+  const tools = page.locator('.today-tools:not([open]) summary');
+  if (await tools.isVisible()) await tools.click();
   await button('일정').click();
   await button('내 목록에 담은 준비 1건').click();
   await expectFocus('b');
@@ -89,6 +91,7 @@ try {
   tasks[4].source = null;
   tasks[4].memo = '보존한 메모';
   await page.reload();
+  await page.locator('.today-tools summary').click();
   await button('내 준비').click();
   await page.locator('#task-a').waitFor();
   await toggle('a').click();

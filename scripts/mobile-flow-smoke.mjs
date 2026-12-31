@@ -118,6 +118,8 @@ for(const width of [390,320,360,430]){
   assert.equal(await p.evaluate(id=>localStorage.getItem('shareroom:focus-end:'+id),id),null);
   assert.equal(timers.size,0);
  }
+ const tools = p.locator('.today-tools:not([open]) summary');
+ if(await tools.isVisible()) await tools.click();
  await btn('할 일').click();
  await p.locator('.today-tasks').waitFor();
  await snap('tasks');

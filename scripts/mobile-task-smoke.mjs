@@ -104,6 +104,8 @@ try {
       await add.waitFor();
     }
     const choose = async view => {
+      const tools = page.locator('.today-tools:not([open]) summary');
+      if (await tools.isVisible()) await tools.click();
       await button(width > 640 ? view + ' 바로가기' : view).click();
       await page.waitForFunction(view => {
         if (innerWidth <= 640) return document.querySelector('.mobile-views').dataset.current === view;

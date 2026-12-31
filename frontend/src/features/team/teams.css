@@ -381,7 +381,7 @@
     /* Stay above the sticky Today shortcuts, even before the page scrolls. */
     z-index: 4;
     inset: auto 0 0;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: .5rem;
     margin: 0;
     border-top: 1px solid var(--team-line);
@@ -390,6 +390,7 @@
   }
 
   .workspace-nav a { justify-content: center; padding-inline: .25rem; white-space: nowrap; }
+  .workspace-nav .settings-prefix { display: none; }
   .team-main { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
   html { scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
 

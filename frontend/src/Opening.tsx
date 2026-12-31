@@ -3,7 +3,7 @@ import type { readTeamEntry } from './teamEntry';
 import { MobileIcon } from './MobileIcon.tsx';
 
 const names = {
-  today: '오늘', list: '내 팀', friends: '친구', inbox: '알림함', detail: '팀 홈',
+  today: '오늘', planner: '일정', list: '내 팀', friends: '친구', inbox: '알림함', detail: '팀 홈',
   notifications: '알림 설정', meeting: '회차', invite: '팀 초대', study: '같이 공부',
   profile: '프로필 설정', support: '고객센터', operations: '운영', 'personal-reminder': '개인 알림',
   'not-found': '내 팀',

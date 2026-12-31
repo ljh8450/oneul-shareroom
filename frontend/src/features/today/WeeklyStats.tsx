@@ -9,8 +9,8 @@ function offsetWeek(day: string, weeks: number) {
   return next.getUTCFullYear() >= 1 && next.getUTCFullYear() <= 9999 ? next.toISOString().slice(0, 10) : null;
 }
 
-export function WeeklyStats({ date, checkSession, revision }: {
-  date: string; checkSession: () => void; revision: number;
+export function WeeklyStats({ date, checkSession, revision, compact }: {
+  date: string; checkSession: () => void; revision: number; compact?: boolean;
 }) {
   const [week, setWeek] = useState(date);
   const previous = offsetWeek(week, -1);
@@ -29,7 +29,7 @@ export function WeeklyStats({ date, checkSession, revision }: {
     routines: sum.routines + day.routineCompleted,
   }), {planned: 0, done: 0, routines: 0});
   const max = Math.max(1, ...days.map(day => day.completed + day.routineCompleted));
-  return <section className="team-card weekly-stats" aria-label="나의 주간 통계">
+  const stats = <section className="team-card weekly-stats" aria-label="나의 주간 통계">
     <div className="today-task-heading">
       <h2>주간 완료 기록</h2>
       {week !== date && <button className="team-text-button" type="button" onClick={() => setWeek(date)}>선택한 주로</button>}
@@ -62,4 +62,8 @@ export function WeeklyStats({ date, checkSession, revision }: {
           서울 기준으로 계획은 할 날짜, 완료는 실제로 마친 날에 집계해요.</p>
       </>}
   </section>;
+  return compact ? <details className="schedule-week">
+    <summary>완료일 기준 주간 기록</summary>
+    {stats}
+  </details> : stats;
 }

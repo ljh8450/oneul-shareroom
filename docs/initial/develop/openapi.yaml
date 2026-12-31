@@ -2508,6 +2508,45 @@ paths:
       x-priority: "중"
       x-feature-ids: [DATA-01]
       x-design-status: "구현 계약"
+  /api/planner/dashboard/{period}/{date}:
+    get:
+      tags: ["오늘"]
+      summary: "내 주간·월간 일정, 진행 상황과 일일 회고 모아보기"
+      operationId: getPlannerDashboard
+      description: "기준일이 속한 서울 기준 월요일부터 일요일까지 또는 해당 달의 첫날부터 말일까지를 조회한다. 빈 날도 날짜순으로 포함한다. 일일 회고의 작성과 수정, 이월은 기존 /api/planner/reflections/{date}를 사용한다."
+      parameters:
+        - name: period
+          in: path
+          required: true
+          schema: { type: string, enum: [week, month] }
+        - $ref: "#/components/parameters/Date"
+        - name: X-Expected-Account
+          in: header
+          required: true
+          description: "화면을 연 계정의 UUID를 한 번 보낸다. 조회 대상은 인증된 세션에서 결정한다."
+          schema: { type: string, format: uuid }
+      x-access: "본인 또는 현재 세션"
+      responses:
+        "200":
+          description: "현재 계정의 날짜별 요약. private, no-store 응답이다."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlannerDashboard"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+          description: "유효하지 않은 기간 종류 또는 날짜, 조회 범위가 0001년부터 9999년까지를 벗어나는 요청을 거절한다."
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+          description: "세션 누락·만료 또는 X-Expected-Account와 세션 계정의 불일치를 거절한다."
+        "403":
+          $ref: "#/components/responses/Forbidden"
+          description: "인증된 요청에서 X-Expected-Account 헤더가 없거나 중복되면 거절한다."
+        "500":
+          $ref: "#/components/responses/ServerError"
+      x-priority: "중"
+      x-feature-ids: [TODAY-02, TODAY-03, TODAY-04, TODAY-05]
+      x-design-status: "구현 계약"
   /api/planner/months/{month}:
     get:
       tags: ["오늘"]
@@ -10429,6 +10468,54 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PlannedTask"
+    PlannerDashboard:
+      type: object
+      additionalProperties: false
+      required: [viewer, period, start, end, days]
+      properties:
+        viewer: { type: string, format: uuid }
+        period: { type: string, enum: [week, month] }
+        start: { type: string, format: date, description: "조회에 포함되는 첫날" }
+        end: { type: string, format: date, description: "조회에 포함되는 마지막 날" }
+        days:
+          type: array
+          minItems: 7
+          maxItems: 31
+          items:
+            $ref: "#/components/schemas/PlannerDashboardDay"
+    PlannerDashboardDay:
+      type: object
+      additionalProperties: false
+      required: [date, total, done, schedules, firstTitle, routineCompleted, focusSeconds, reflection]
+      properties:
+        date: { type: string, format: date }
+        total:
+          type: integer
+          minimum: 0
+          description: "할 날짜가 이날인 삭제되지 않은 할 일 수. 기한만 이날인 항목은 제외한다."
+        done:
+          type: integer
+          minimum: 0
+          description: "이날 할 일 중 현재 완료한 수. 실제 완료일별 집계는 기존 주간 조회에서 제공한다."
+        schedules:
+          type: integer
+          minimum: 0
+          description: "이날에 걸치는 개인 약속과 현재 참여 중인 팀의 예정 회차 수. 정확히 자정에 끝나는 약속은 다음 날에서 제외한다."
+        firstTitle:
+          type: [string, "null"]
+          description: "시작 시각과 ID 순 첫 일정 제목. 일정이 없으면 null이다."
+        routineCompleted: { type: integer, minimum: 0, description: "이날 선택한 루틴에서 완료한 항목 수" }
+        focusSeconds: { type: integer, minimum: 0, description: "서울 자정과 조회 시각을 경계로 집중 구간을 나눠 합산한 뒤 초 미만은 버린다." }
+        reflection:
+          description: "저장한 일일 회고가 없으면 null이다. 이월만 저장한 경우에는 회고가 있고 메모가 비어 있을 수 있다."
+          oneOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required: [note, updatedAt]
+              properties:
+                note: { type: [string, "null"], maxLength: 1000 }
+                updatedAt: { type: string, format: date-time }
     PlannerDayCount:
       type: object
       additionalProperties: false

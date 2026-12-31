@@ -10,6 +10,13 @@ public record PlannerDay(LocalDate date, String timeZone, List<TodayMeeting> mee
 
     public record CalendarDay(LocalDate date, long count, String firstTitle) {}
 
+    public record Dashboard(UUID viewer, String period, LocalDate start, LocalDate end, List<DayStats> days) {}
+
+    public record DayStats(LocalDate date, long total, long done, long schedules, String firstTitle,
+                           long routineCompleted, long focusSeconds, ReflectionPreview reflection) {}
+
+    public record ReflectionPreview(String note, Instant updatedAt) {}
+
     public record UnplannedPage(List<PersonalTask> items, String nextCursor) {}
 
     public record Progress(int total, long done) {}

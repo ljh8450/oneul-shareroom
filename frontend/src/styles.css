@@ -69,7 +69,7 @@ button, a {
   gap: .35rem;
   font-size: .88rem;
   color: #125441;
-  font-weight: 650;
+  font-weight: 700;
   text-decoration: none;
 }
 .site-header a:hover { text-decoration: underline; }
@@ -101,7 +101,7 @@ button, a {
 }
 .intro h1 span {
   display: block;
-  font-weight: 650;
+  font-weight: 700;
   font-size: 1rem;
   color: #186653;
   letter-spacing: -.02em;
@@ -142,7 +142,7 @@ button, a {
   padding: .45rem .1rem;
   min-height: 46px;
   font-size: .9rem;
-  font-weight: 650;
+  font-weight: 700;
   border: 1px solid #c9ded5;
   border-radius: .8rem;
   text-decoration: none;
@@ -169,7 +169,7 @@ button, a {
   margin: 0;
   color: #172c25;
   font-size: clamp(1.8rem, 3.5vw, 2.65rem);
-  font-weight: 750;
+  font-weight: 700;
   line-height: 1.37;
   letter-spacing: -0.075em;
   overflow-wrap: anywhere;

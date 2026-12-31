@@ -4,6 +4,7 @@ export const inboxPath = '/inbox';
 export const supportPath = '/support';
 export const operationsPath = '/operations';
 export const profilePath = '/profile';
+export const plannerPath = '/planner';
 export const friendsPath = '/friends';
 export const studyPath = '/friends/study';
 const friendKey = 'shareroom:friend-invite';
@@ -34,8 +35,12 @@ export function personalReminderPath(id: string | undefined) {
   return personalRoute.test(path) ? path : undefined;
 }
 
-const todayReturn = (path: string) => path === '/today' || (path.startsWith('/today#')
-  && (todayTask.test(path.slice(6)) || todayDate.test(path.slice(6))));
+const todayReturn = (path: string) => {
+  const index = path.indexOf('#');
+  const page = index < 0 ? path : path.slice(0, index);
+  return (page === '/today' || page === plannerPath)
+    && (index < 0 || todayTask.test(path.slice(index)) || todayDate.test(path.slice(index)));
+};
 const teamReturn = (path: string) => {
   const [pathname, hash] = path.split('#');
   return path === '/teams' || path === invitePath || path === notificationsPath || path === profilePath || path === inboxPath
@@ -155,11 +160,11 @@ export function readTeamEntry() {
   if (path === profilePath) return { kind: 'profile' } as const;
   if (path === friendsPath) return { kind: 'friends' } as const;
   if (path === studyPath) return { kind: 'study' } as const;
-  if (path === '/' || path === '/today') {
+  if (path === '/' || path === '/today' || path === plannerPath) {
     const hash = window.location.hash;
     const day = todayDate.exec(hash);
     const taskId = day?.[2]?.toLowerCase() === 'task' ? day[3] : todayTask.exec(hash)?.[1];
-    return { kind: 'today', taskId: taskId?.toLowerCase() ?? null, date: day?.[1] ?? null } as const;
+    return { kind: path === plannerPath ? 'planner' : 'today', taskId: taskId?.toLowerCase() ?? null, date: day?.[1] ?? null } as const;
   }
   if (path === invitePath) {
     const saved = pageInvite ?? readTab(inviteKey);

@@ -1,8 +1,14 @@
 import { useRef, type Touch } from 'react';
 import { MobileIcon } from '../MobileIcon';
-import reader from '../features/today/reader.svg?inline';
-import { Hills } from './Hills';
+import reader from '../features/today/reader.svg?raw';
+import hills from './hills.svg?raw';
 import { duration, isTask, label, shift, weekday, weekdays, type Demo, type Item } from './planner';
+
+// These local illustrations are assigned directly to img.src. Escape the
+// fragment delimiter so references in their SVGs stay within the image.
+export function svgImage(source: string) {
+  return 'data:image/svg+xml;charset=utf-8,' + source.replaceAll('#', '%23');
+}
 
 export function ClockIcon() {
   return <svg className="mobile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none"
@@ -52,7 +58,7 @@ export function Today({ data, day, today, select, recent, edit, toggle, review, 
       <button aria-label="다음 주" onClick={() => select(shift(day, 7))}><MobileIcon name="right" /></button>
     </div>
     <div className="summary">
-      <Hills />
+      <img className="hills" src={svgImage(hills)} width="240" height="104" alt="" />
       <strong>할 일 <em>{done}</em> / {tasks.length} 완료</strong>
       <progress aria-label="할 일 완료" value={done} max={tasks.length || 1} />
       {day === today ? <button onClick={focus}><ClockIcon />{data.timer ? '타이머 보기' : '집중 ' + (data.minutes[day] ?? 0) + '분'}<MobileIcon name="right" /></button>
@@ -110,7 +116,7 @@ export function Focus({ data, left, task, tasks, today, choose, toggle, finish, 
           <circle cx="50" cy="50" r="47" />
           <circle cx="50" cy="50" r="47" pathLength="100" strokeDasharray="100" strokeDashoffset={100 * (1 - left / duration)} />
         </svg>
-        <img src={reader} alt="" />
+        <img src={svgImage(reader)} alt="" />
         <b role="timer">{clockText(left)}</b>
         <small>{!timer ? '집중할 시간' : timer.end ? '집중 중' : '일시정지'}</small>
       </div>

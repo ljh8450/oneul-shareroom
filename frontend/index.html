@@ -36,6 +36,7 @@
         }
         function release() {
           login?.removeEventListener('click', rememberAttempt);
+          document.removeEventListener('readystatechange', showGuest);
           delete window.takeOpeningSession;
           delete window.claimGuestHome;
           clearTimeout(timer);
@@ -77,8 +78,8 @@
           restore = undefined;
           return shown;
         };
-        response.then(result => {
-          if (result.status !== 401 || result.redirected || !window.claimGuestHome ||
+        function showGuest() {
+          if (restore || !window.claimGuestHome ||
               document.hidden || location.pathname !== '/' || location.hash || location.search ||
               performance.now() >= until) return;
           try {
@@ -94,7 +95,26 @@
           restore = () => root.replaceChildren(...opening);
           login = root.querySelector('.google-sign-in');
           login.addEventListener('click', rememberAttempt);
-        }, () => {});
+        }
+        // Only the credential-free home document can carry this hint. Show
+        // public anchors as soon as parsing finishes. The original /api/me
+        // request still decides the session and all private rendering.
+        function retract() {
+          document.removeEventListener('readystatechange', showGuest);
+          if (restore) {
+            login.removeEventListener('click', rememberAttempt);
+            restore();
+            restore = undefined;
+          }
+        }
+        response.then(result => {
+          if (result.status === 401 && !result.redirected) showGuest();
+          else retract();
+        }, retract);
+        const navigation = performance.getEntriesByType?.('navigation')[0];
+        if (navigation?.serverTiming?.some(metric => metric.name === 'guest-home')) {
+          document.addEventListener('readystatechange', showGuest, { once: true });
+        }
       })();
     </script>
     <!-- Vite resolves these imports into the document. Keep route styles with their lazy chunks. -->

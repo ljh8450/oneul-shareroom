@@ -942,6 +942,119 @@ class OidcSessionIntegrationTest {
         assertThat(json.readTree(actor.get("/api/ai/jobs").body()).isEmpty()).isTrue();
     }
 
+    private HttpResponse<String> dashboardResponse(Browser actor, UUID expected, String range) throws Exception {
+        return actor.client.send(HttpRequest.newBuilder(app("/api/planner/dashboard/" + range))
+                .header("X-Expected-Account", expected.toString()).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode dashboard(Browser actor, UUID expected, String range) throws Exception {
+        var response = dashboardResponse(actor, expected, range);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        assertPrivateNoStore(response);
+        var value = json.readTree(response.body());
+        assertThat(value.path("viewer").asString()).isEqualTo(expected.toString());
+        return value;
+    }
+
+    @Test
+    void dashboardBoundsCalendarRangesAndRejectsMissingOrSwitchedAccounts() throws Exception {
+        var owner = signIn("dashboard-range", "달력");
+        var other = signIn("dashboard-foreign", "다른 계정");
+        UUID id = accountId(owner), peer = accountId(other);
+        String range = "week/2028-03-05", path = "/api/planner/dashboard/" + range;
+        assertError(dashboardResponse(new Browser(), id, range), 401, "AUTH_REQUIRED");
+        assertError(owner.get(path), 403, "FORBIDDEN");
+        assertError(dashboardResponse(owner, peer, range), 401, "AUTH_REQUIRED");
+        var duplicate = HttpRequest.newBuilder(app(path)).headers("X-Expected-Account", id.toString(),
+                "X-Expected-Account", id.toString()).build();
+        assertError(owner.client.send(duplicate, HttpResponse.BodyHandlers.ofString()), 403, "FORBIDDEN");
+        for (String invalid : List.of("year/2028-03-05", "MONTH/2028-02-29", "week/2027-02-29",
+                "week/2028-3-05", "month/2028-13-01", "month/0000-01-01", "week/9999-12-31")) {
+            assertError(dashboardResponse(owner, id, invalid), 400, "VALIDATION_FAILED");
+        }
+        var week = dashboard(owner, id, range);
+        assertThat(week.path("period").asString()).isEqualTo("week");
+        assertThat(week.path("start").asString()).isEqualTo("2028-02-28");
+        assertThat(week.path("end").asString()).isEqualTo("2028-03-05");
+        assertThat(week.path("days")).hasSize(7);
+        assertThat(week).isEqualTo(dashboard(owner, id, "week/2028-02-28"));
+        assertThat(week.at("/days/1")).isEqualTo(json.readTree("""
+                {"date":"2028-02-29","total":0,"done":0,"schedules":0,"firstTitle":null,
+                 "routineCompleted":0,"focusSeconds":0,"reflection":null}
+                """));
+        assertThat(dashboard(owner, id, "month/2027-02-12").path("days")).hasSize(28);
+        assertThat(dashboard(owner, id, "month/9999-12-31").path("days")).hasSize(31);
+        assertThat(dashboard(owner, id, "week/2027-01-01").path("start").asString()).isEqualTo("2026-12-28");
+        assertThat(owner.postLogout(csrfToken(owner)).statusCode()).isEqualTo(204);
+        assertError(dashboardResponse(owner, id, range), 401, "AUTH_REQUIRED");
+    }
+
+    @Test
+    void dashboardUsesPlannedDatesAndSplitsSchedulesAndFocusAtSeoulMidnight() throws Exception {
+        var owner = signIn("dashboard-days", "주간 회고");
+        var other = signIn("dashboard-isolated", "이웃");
+        UUID id = accountId(owner), peer = accountId(other);
+        String csrf = csrfToken(owner);
+        var now = Instant.parse("2028-02-29T15:05:00Z");
+        when(clock.instant()).thenReturn(now);
+        jdbc.update("""
+                INSERT INTO personal_tasks(id,owner_id,title,planned_date,completed_at,due_at,deleted_at)
+                VALUES (gen_random_uuid(),?,'다음 날 완료','2028-02-29','2028-02-29 15:01Z',NULL,NULL),
+                       (gen_random_uuid(),?,'미완료','2028-02-29',NULL,'2028-03-01 01:00Z',NULL),
+                       (gen_random_uuid(),?,'기한만 지정',NULL,NULL,'2028-02-29 01:00Z',NULL),
+                       (gen_random_uuid(),?,'삭제','2028-02-29',NULL,NULL,now()),
+                       (gen_random_uuid(),?,'다른 계정','2028-02-29',NULL,NULL,NULL)
+                """, id, id, id, id, peer);
+        jdbc.update("""
+                INSERT INTO study_intervals(id,account_id,timer_id,started_at,ends_at)
+                VALUES (gen_random_uuid(),?,gen_random_uuid(),'2028-02-29 14:54:20Z','2028-02-29 14:55Z'),
+                       (gen_random_uuid(),?,gen_random_uuid(),'2028-02-29 14:59:30Z','2028-02-29 15:20Z'),
+                       (gen_random_uuid(),?,gen_random_uuid(),'2028-02-29 14:00Z','2028-02-29 14:01Z')
+                """, id, id, peer);
+        var event = json.createObjectNode().put("title", "월말 약속")
+                .put("startsAt", "2028-02-29T23:30:00+09:00").put("endsAt", "2028-03-02T00:00:00+09:00")
+                .put("memo", "약속 상세에만 표시");
+        postPlanner(owner, csrf, "/api/planner/events", event);
+        postPlanner(owner, csrf, "/api/planner/events", event.deepCopy().put("title", "두 번째 약속")
+                .put("startsAt", "2028-02-29T23:35:00+09:00").putNull("endsAt"));
+        String path = "/api/planner/reflections/2028-02-29";
+        String key = UUID.randomUUID().toString();
+        var edit = json.createObjectNode().put("note", "이번 달 마무리").put("targetDate", "2028-03-01");
+        edit.putArray("moveTasks");
+        var saved = owner.putWithKey(path, key, csrf, edit.toString());
+        assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+        assertThat(owner.putWithKey(path, key, csrf, edit.toString()).body()).isEqualTo(saved.body());
+        assertThat(owner.putWithKey("/api/planner/reflections/2028-02-28", UUID.randomUUID().toString(),
+                csrf, edit.deepCopy().putNull("note").toString()).statusCode()).isEqualTo(200);
+        var month = dashboard(owner, id, "month/2028-02-15");
+        assertThat(month.path("days")).hasSize(29);
+        assertThat(month.path("start").asString()).isEqualTo("2028-02-01");
+        assertThat(month.path("end").asString()).isEqualTo("2028-02-29");
+        assertThat(month.at("/days/27/reflection/note").isNull()).isTrue();
+        assertThat(month.at("/days/27/reflection/updatedAt").asString()).isEqualTo(now.toString());
+        var week = dashboard(owner, id, "week/2028-03-01");
+        assertThat(week.at("/days/1")).isEqualTo(month.at("/days/28")).isEqualTo(json.readTree("""
+                {"date":"2028-02-29","total":2,"done":1,"schedules":2,"firstTitle":"월말 약속",
+                 "routineCompleted":0,"focusSeconds":70,"reflection":{"note":"이번 달 마무리","updatedAt":"2028-02-29T15:05:00Z"}}
+                """));
+        assertThat(week.at("/days/2")).isEqualTo(json.readTree("""
+                {"date":"2028-03-01","total":0,"done":0,"schedules":1,"firstTitle":"월말 약속",
+                 "routineCompleted":0,"focusSeconds":300,"reflection":null}
+                """));
+        assertThat(week.at("/days/3/schedules").asInt()).isZero();
+        assertThat(week.toString()).doesNotContain("약속 상세에만 표시", "다음 날 완료");
+        var neighbor = dashboard(other, peer, "week/2028-03-01");
+        assertThat(neighbor.at("/days/1")).isEqualTo(json.readTree("""
+                {"date":"2028-02-29","total":1,"done":0,"schedules":0,"firstTitle":null,
+                 "routineCompleted":0,"focusSeconds":60,"reflection":null}
+                """));
+        assertThat(neighbor.toString()).doesNotContain("월말 약속", "이번 달 마무리");
+        assertThat(owner.putWithKey(path, UUID.randomUUID().toString(), csrf,
+                edit.put("note", "수정한 회고").toString()).statusCode()).isEqualTo(200);
+        assertThat(dashboard(owner, id, "month/2028-02-29").at("/days/28/reflection/note").asString())
+                .isEqualTo("수정한 회고");
+    }
+
     private HttpResponse<String> panelResponse(Browser actor, UUID expected, String day) throws Exception {
         var request = HttpRequest.newBuilder(app("/api/today/panels?date=" + day))
                 .header("X-Expected-Account", expected.toString()).build();
@@ -1119,6 +1232,12 @@ class OidcSessionIntegrationTest {
         assertThat(panels.at("/week/days/2")).isEqualTo(json.createObjectNode().put("date", day)
                 .put("planned", 2).put("completed", 1).put("routineCompleted", 1));
         assertThat(panels.at("/week/days/3/planned").asInt()).isOne();
+        var summary = dashboard(owner, viewer, "week/" + day);
+        assertThat(summary.at("/days/2/routineCompleted").asInt()).isOne();
+        assertThat(summary.at("/days/2/total").asInt()).isEqualTo(2);
+        assertThat(summary.at("/days/2/done").asInt()).isOne();
+        assertThat(summary.at("/days/3/total").asInt()).isOne();
+        assertThat(summary.at("/days/2/reflection/note")).isEqualTo(save.get("note"));
         assertThat(panels.path("targets")).hasSize(2);
         assertThat(panels.path("targets").toString()).contains(entry, "ROUTINE", "REFLECTION");
 
@@ -3314,10 +3433,13 @@ class OidcSessionIntegrationTest {
             assertThat(result.headers().firstValue("Cache-Control").orElseThrow())
                     .contains("private", "max-age=60", "must-revalidate");
             assertThat(result.headers().allValues("Vary").toString()).contains("Cookie", "Authorization");
+            assertThat(result.headers().allValues("Server-Timing")).contains("guest-home");
         }
-        for (var path : List.of("/?login=failed", "/?utm_source=other", "/index.html", "/today", "/invite", "/teams")) {
+        for (var path : List.of("/?login=failed", "/?utm_source=other", "/index.html", "/today", "/planner", "/invite", "/teams")) {
             var other = HttpRequest.newBuilder(app(path)).header("Sec-Fetch-Dest", "document").build();
             var result = guest.client.send(other, HttpResponse.BodyHandlers.discarding());
+            assertThat(result.statusCode()).as(path).isEqualTo(200);
+            assertThat(result.headers().allValues("Server-Timing")).as(path).doesNotContain("guest-home");
             assertThat(result.headers().firstValue("Cache-Control").orElseThrow()).as(path).contains("no-store");
         }
         var member = signIn("shell-member", "로그인 사용자");
@@ -3325,6 +3447,7 @@ class OidcSessionIntegrationTest {
         consented.allowAnalytics();
         for (var browser : List.of(member, consented)) {
             var response = browser.client.send(request, HttpResponse.BodyHandlers.discarding());
+            assertThat(response.headers().allValues("Server-Timing")).doesNotContain("guest-home");
             assertThat(response.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
         }
         assertError(guest.get("/api/me"), 401, "AUTH_REQUIRED");
@@ -5999,6 +6122,14 @@ class OidcSessionIntegrationTest {
         assertThat(memberMonth.get(0).get("firstTitle")).isEqualTo(scheduled.get("title"));
         var outsider = signIn("planner-month-outsider", "다른 팀");
         assertThat(json.readTree(outsider.get(month).body())).isEmpty();
+        var summary = dashboard(owner, accountId(owner), "month/2030-06-01");
+        assertThat(summary.at("/days/11/schedules").asInt()).isEqualTo(3);
+        assertThat(summary.at("/days/11/firstTitle").asString()).isEqualTo("오전 약속");
+        var memberSummary = dashboard(other, accountId(other), "month/2030-06-12");
+        assertThat(memberSummary.at("/days/11/schedules").asInt()).isOne();
+        assertThat(memberSummary.at("/days/11/firstTitle")).isEqualTo(scheduled.get("title"));
+        assertThat(dashboard(outsider, accountId(outsider), "month/2030-06-12")
+                .at("/days/11/schedules").asInt()).isZero();
         assertError(owner.get("/api/planner/months/2030-13"), 400, "VALIDATION_FAILED");
         var overnight = postPlanner(owner, csrf, events, fields.deepCopy().put("title", "월말 약속")
                 .put("startsAt", "2030-06-30T23:00:00+09:00").put("endsAt", "2030-07-02T00:00:00+09:00"));
