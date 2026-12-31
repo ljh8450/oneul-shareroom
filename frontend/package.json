@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "build": "npm run typecheck && vite build",
+    "build": "npm run typecheck && vite build && node export-demo.mjs dist/demo.html",
     "export:demo": "node export-demo.mjs"
   },
   "dependencies": {

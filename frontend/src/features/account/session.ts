@@ -1,4 +1,4 @@
-import { clearWriteToken, readAccount, readCsrfToken, sessionRequest } from '../../shared/api/session';
+import { clearWriteToken, readAccount, readCsrfToken, sessionRequest } from '../../shared/api/session.ts';
 
 export const googleLoginPath = '/oauth2/authorization/google';
 

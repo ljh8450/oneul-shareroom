@@ -3336,6 +3336,9 @@ class OidcSessionIntegrationTest {
         var anonymous = new Browser();
         var demo = anonymous.get("/demo.html");
         assertThat(demo.statusCode()).isEqualTo(200);
+        assertThat(demo.headers().firstValue("Cache-Control").orElseThrow())
+                .contains("private", "max-age=60", "must-revalidate").doesNotContain("immutable");
+        assertThat(demo.headers().allValues("Vary").toString()).contains("Accept-Encoding");
         assertThat(demo.headers().firstValue("Content-Type").orElseThrow()).startsWith("text/html");
         assertThat(demo.headers().allValues("Set-Cookie")).isEmpty();
         assertThat(demo.body()).isNotEqualTo(anonymous.get("/index.html").body());

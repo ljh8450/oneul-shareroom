@@ -35,6 +35,10 @@ class BundledAssets implements WebMvcConfigurer {
         registry.addResourceHandler("/icons/{file:(?:wordmark|app-icon)\\.svg}")
                 .addResourceLocations("classpath:/static/icons/")
                 .setCacheControl(CacheControl.maxAge(Duration.ofMinutes(15)).cachePrivate());
+        // The demo has no API or per-user HTML. Its inline bundle changes with a deploy.
+        registry.addResourceHandler("/{file:demo\\.html}")
+                .addResourceLocations("classpath:/static/")
+                .resourceChain(false).addResolver(new BundleResolver());
         // Only Vite's content-addressed scripts and styles receive immutable caching.
         registry.addResourceHandler("/assets/{file:[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8}\\.(?:js|css)}")
                 .addResourceLocations("classpath:/static/assets/")
@@ -123,7 +127,9 @@ class BundledAssets implements WebMvcConfigurer {
         @Override
         public HttpHeaders getResponseHeaders() {
             var headers = new HttpHeaders();
-            headers.setCacheControl(CacheControl.maxAge(Duration.ofDays(365)).cachePrivate().immutable());
+            headers.setCacheControl("demo.html".equals(getFilename())
+                    ? CacheControl.maxAge(Duration.ofMinutes(1)).cachePrivate().mustRevalidate()
+                    : CacheControl.maxAge(Duration.ofDays(365)).cachePrivate().immutable());
             headers.setVary(List.of(HttpHeaders.ACCEPT_ENCODING));
             if (encoding != null) headers.set(HttpHeaders.CONTENT_ENCODING, encoding);
             return headers;

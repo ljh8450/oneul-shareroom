@@ -29,19 +29,34 @@
         });
         response.catch(() => {}); // The application handles rejection when it takes the promise.
         const timer = setTimeout(discard, 5000);
+        let restore;
+        let login;
+        function rememberAttempt() {
+          try { sessionStorage.setItem('shareroom:login-attempt', '1'); } catch {}
+        }
         function release() {
+          login?.removeEventListener('click', rememberAttempt);
           delete window.takeOpeningSession;
+          delete window.claimGuestHome;
           clearTimeout(timer);
           removeEventListener('storage', changed);
           removeEventListener('pagehide', discard);
+          removeEventListener('hashchange', discard);
+          removeEventListener('popstate', discard);
           document.removeEventListener('visibilitychange', discard);
         }
-        function discard() { release(); controller.abort(); }
+        function discard() {
+          release();
+          controller.abort();
+          restore?.();
+        }
         function changed(event) {
           if (!event.key || event.key === 'shareroom:session-changed') discard();
         }
         addEventListener('storage', changed);
         addEventListener('pagehide', discard);
+        addEventListener('hashchange', discard);
+        addEventListener('popstate', discard);
         document.addEventListener('visibilitychange', discard);
         window.takeOpeningSession = (expected, signal) => {
           if (expected !== header || location.pathname !== path || location.hash ||
@@ -53,6 +68,33 @@
           signal.addEventListener('abort', () => controller.abort(), { once: true });
           return response;
         };
+        // A real anonymous response can precede the client bundle. Keep the
+        // same anchors on screen through hydration, including keyboard focus.
+        if (path !== '/' || location.search) return;
+        window.claimGuestHome = () => {
+          delete window.claimGuestHome;
+          const shown = !!restore;
+          restore = undefined;
+          return shown;
+        };
+        response.then(result => {
+          if (result.status !== 401 || result.redirected || !window.claimGuestHome ||
+              document.hidden || location.pathname !== '/' || location.hash || location.search ||
+              performance.now() >= until) return;
+          try {
+            if (sessionStorage.getItem('shareroom:has-session') ||
+                sessionStorage.getItem('shareroom:login-attempt') ||
+                sessionStorage.getItem('shareroom:team-return')) return;
+          } catch { return; }
+          const root = document.getElementById('root');
+          const guest = document.getElementById('guest-home');
+          if (!guest || !root || root.contains(document.activeElement)) return;
+          const opening = Array.from(root.childNodes);
+          root.replaceChildren(guest.content.cloneNode(true));
+          restore = () => root.replaceChildren(...opening);
+          login = root.querySelector('.google-sign-in');
+          login.addEventListener('click', rememberAttempt);
+        }, () => {});
       })();
     </script>
     <!-- Vite resolves these imports into the document. Keep route styles with their lazy chunks. -->

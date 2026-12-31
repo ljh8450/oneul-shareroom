@@ -120,6 +120,7 @@ button, a {
   border-top: 1px solid #dce7e0;
 }
 .session-content .install-entry { margin: 0; }
+.session-options { min-height: 44px; }
 .session-content .google-sign-in, .session-content .demo-entry {
   width: 100%;
   min-height: 48px;

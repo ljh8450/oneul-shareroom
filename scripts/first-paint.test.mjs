@@ -20,10 +20,12 @@ test('the opening screen and sign-in controls have styles without a second reque
   assert.match(html, /<noscript>[\s\S]*?JavaScript[\s\S]*?<\/noscript>/);
 });
 
-test('the standalone demo retains its separate stylesheet', () => {
+test('the hosted demo has its own complete script and styles in the first response', () => {
   const demo = read('demo.html');
   assert.doesNotMatch(demo, /id="entry-styles"/);
-  assert.match(demo, /<link\b[^>]*\brel="stylesheet"[^>]*\bhref="\/assets\/demo-[^"]+\.css"/);
+  assert.doesNotMatch(demo, /<link\b[^>]*rel="(?:stylesheet|modulepreload)"|<script\b[^>]*src=/i);
+  assert.match(demo, /<style>[^<]*\.task\b/);
+  assert.match(demo, /<script type="module">[\s\S]*체험 초기화/);
 });
 
 function start(pathname = '/', options = {}) {
@@ -32,21 +34,71 @@ function start(pathname = '/', options = {}) {
   assert.ok(script, 'The entry request must be part of the initial document');
   const window = new EventTarget();
   const document = new EventTarget();
+  const link = new EventTarget();
+  const root = {
+    childNodes: ['opening'], contains: () => !!options.focused,
+    replaceChildren(...nodes) { this.childNodes = nodes; },
+    querySelector: () => link,
+  };
+  document.getElementById = id => id === 'root' ? root : {content:{cloneNode: () => 'guest'}};
   const requests = [];
   let timeout;
   document.hidden = options.hidden;
-  const location = { pathname, hash: options.hash ?? '' };
+  const location = { pathname, hash: options.hash ?? '', search: options.search ?? '' };
+  const storage = new Map(options.storage);
   runInNewContext(script, {
     window: Object.assign(window, { AbortController }), location, document, performance,
     addEventListener: window.addEventListener.bind(window),
     removeEventListener: window.removeEventListener.bind(window),
     AbortController,
-    sessionStorage: { getItem: key => key === 'shareroom:team-return' && options.returnTo },
+    sessionStorage: {
+      getItem: key => storage.get(key) || (key === 'shareroom:team-return' && options.returnTo),
+      setItem: (key, value) => storage.set(key, value),
+    },
     setTimeout: fn => { timeout = fn; }, clearTimeout: () => { timeout = undefined; },
-    fetch: (url, init) => { requests.push({ url, init }); return Promise.resolve({status:401}); },
+    fetch: (url, init) => { requests.push({ url, init }); return Promise.resolve(options.response ?? {status:401}); },
   });
-  return { window, document, location, requests, expire: () => timeout?.() };
+  return { window, document, location, requests, root, link, storage, expire: () => timeout?.() };
 }
+
+test('only a confirmed anonymous home can expose native links before the client starts', async () => {
+  const guest = read('index.html').match(/<template id="guest-home">([\s\S]*?)<\/template>/)?.[1];
+  assert.match(guest, /class="google-sign-in" href="\/oauth2\/authorization\/google"/);
+  assert.doesNotMatch(guest, /<button|<script/);
+  for (const options of [
+    {response:{status:200}}, {response:{status:500}}, {response:{status:401,redirected:true}},
+    {search:'?login=failed'}, {focused:true}, {storage:[['shareroom:has-session','1']]},
+    {storage:[['shareroom:login-attempt','1']]},
+  ]) {
+    const s = start('/', options);
+    await Promise.resolve();
+    assert.deepEqual(s.root.childNodes, ['opening']);
+  }
+  const state = start();
+  await Promise.resolve();
+  assert.deepEqual(state.root.childNodes, ['guest']);
+  state.link.dispatchEvent(new Event('click'));
+  assert.equal(state.storage.get('shareroom:login-attempt'), '1');
+  assert.equal(state.window.claimGuestHome(), true);
+  assert.equal(state.window.claimGuestHome, undefined);
+});
+
+test('late replies never replace the client and stale guest links are discarded', async () => {
+  const claimed = start();
+  assert.equal(claimed.window.claimGuestHome(), false);
+  await Promise.resolve();
+  assert.deepEqual(claimed.root.childNodes, ['opening']);
+  for (const event of ['storage','pagehide','hashchange','popstate','timeout']) {
+    const s = start();
+    await Promise.resolve();
+    assert.deepEqual(s.root.childNodes, ['guest']);
+    if (event === 'timeout') s.expire();
+    else s.window.dispatchEvent(new Event(event));
+    assert.deepEqual(s.root.childNodes, ['opening']);
+    assert.equal(s.window.claimGuestHome, undefined);
+    assert.equal(s.window.takeOpeningSession, undefined);
+  }
+});
 
 test('the opening GET is private, abortable and single use', async () => {
   for (const path of ['/', '/today', '/teams']) {

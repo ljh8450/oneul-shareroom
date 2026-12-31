@@ -73,9 +73,9 @@ function consumeLoginError() {
   return true;
 }
 
-export function useSession() {
+export function useSession(initialGuest = false) {
   const [panels] = useState(createOpeningPanels);
-  const [state, setState] = useState<SessionState>({ kind: 'checking' });
+  const [state, setState] = useState<SessionState>({ kind: initialGuest ? 'signed-out' : 'checking' });
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [checkingSession, setCheckingSession] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -118,8 +118,11 @@ export function useSession() {
     return data?.viewer === id && isTodayStart() && performance.now() < data.until ? data.day : undefined;
   }, []);
 
-  const refresh = useCallback(async ({ background = false, navigation = false, hasPreview = false, opening = false } = {}) => {
-    if (endingSession.current || (background && request.current)) return;
+  const refresh = useCallback(async ({ background = false, navigation = false, hasPreview = false,
+      opening = false, fromWorkspace = false } = {}) => {
+    // All panels can see the same denial. Let the first recheck finish. Explicit
+    // account switches and navigations still supersede the pending request.
+    if (endingSession.current || (request.current && (background || (fromWorkspace && panels.needsConfirmation())))) return;
     let combined = !background && !hasPreview && location.pathname === friendsPath;
     const pending = press.current;
     const usePress = pending?.clicked && combined && navigation && !location.hash && performance.now() < pending.expires;
@@ -194,6 +197,7 @@ export function useSession() {
       const loginFailed = consumeLoginError();
       const loginAttempt = consumeLoginAttempt();
       if (account) {
+        const interrupted = panels.confirmAccount();
         if (unconfirmedLogout.current !== account.id || loginAttempt) unconfirmedLogout.current = null;
         const logoutFailed = unconfirmedLogout.current === account.id;
         signedIn.current = true;
@@ -204,7 +208,7 @@ export function useSession() {
           panels.open(account.id, account.today, day.until);
         rememberSession(true);
         setState({ kind: 'signed-in', account, logoutFailed });
-        if (background) setWorkspaceRevision(value => value + 1);
+        if (background || interrupted) setWorkspaceRevision(value => value + 1);
         if (loginAttempt) notifySessionChange();
       } else {
         unconfirmedLogout.current = null;
@@ -229,7 +233,7 @@ export function useSession() {
   }, [cancelPress, panels]);
 
   useEffect(() => {
-    void refresh({ opening: true });
+    void refresh({ opening: true, background: initialGuest });
     function onVisibilityChange() {
       panels.close();
       cancelPress();
@@ -260,7 +264,7 @@ export function useSession() {
       window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('storage', onSessionChange);
     };
-  }, [refresh, cancelPress, panels]);
+  }, [refresh, cancelPress, panels, initialGuest]);
 
   useEffect(() => {
     if (state.kind !== 'unavailable') return;

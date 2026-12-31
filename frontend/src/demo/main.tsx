@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QRCodeSVG } from 'qrcode.react';
 import { MobileIcon } from '../MobileIcon';
@@ -27,10 +27,7 @@ const canScan = !offline && !['localhost', '127.0.0.1', '[::1]'].includes(locati
 const logo = <img className="brand" src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(wordmark)} alt="오늘, 공유함" />;
 
 function DemoApp() {
-  const [data, setData] = useState(() => {
-    const stored = loadDemo();
-    return { ...stored, examples: stored.examples ?? examples() };
-  });
+  const [data, setData] = useState(loadDemo);
   const [now, setNow] = useState(Date.now);
   const today = seoulDay(now);
   const [selected, setSelected] = useState<string>();
@@ -39,7 +36,9 @@ function DemoApp() {
   const [mode, setMode] = useState<Mode>('보통');
   const [views, setViews] = useState<Record<Mode, View>>(startingViews);
   const social = page !== '오늘' && page !== '집중';
-  const unread = data.examples[mode].notices.filter(n => n.unread).length;
+  // Untouched examples are deterministic. Only the selected one is needed for the unread badge.
+  const current = useMemo(() => data.examples?.[mode] ?? example(mode), [data.examples, mode]);
+  const unread = current.notices.filter(n => n.unread).length;
   const [panel, setPanel] = useState<Panel>();
   const [edited, setEdited] = useState<Item>();
   const [recent, setRecent] = useState<string>();
@@ -76,8 +75,12 @@ function DemoApp() {
   }
 
   useEffect(() => {
-    function update() { setNow(Date.now()); }
-    const id = window.setInterval(update, data.timer?.end ? 500 : 15000);
+    const deadline = data.timer?.end;
+    function update() {
+      const at = Date.now();
+      if (deadline || seoulDay(at) !== today) setNow(at);
+    }
+    const id = window.setInterval(update, deadline ? 500 : 15000);
     document.addEventListener('visibilitychange', update);
     window.addEventListener('pageshow', update);
     return () => {
@@ -85,7 +88,7 @@ function DemoApp() {
       document.removeEventListener('visibilitychange', update);
       window.removeEventListener('pageshow', update);
     };
-  }, [data.timer?.end]);
+  }, [data.timer?.end, today]);
 
   useEffect(() => {
     if (data.timer?.end && left === 0) {
@@ -128,9 +131,10 @@ function DemoApp() {
     go('팀');
   }
   const controls: Controls = {
-    data: data.examples[mode], view: views[mode],
+    data: current, view: views[mode],
     save(next, feedback) {
-      setData(previous => ({ ...previous, examples: { ...previous.examples, [mode]: next } }));
+      // Keep the existing three-mode snapshot format from the first social edit onward.
+      setData(previous => ({ ...previous, examples: { ...(previous.examples ?? examples()), [mode]: next } }));
       if (feedback) notify(feedback);
     },
     show(changes, next) {
@@ -265,7 +269,7 @@ function DemoApp() {
       <div className="actions">
         <button className="secondary" onClick={close}>취소</button>
         <button className="primary" onClick={() => {
-          setData({ ...sample(today), examples: examples() }); setViews(startingViews); setMode('보통');
+          setData(sample(today)); setViews(startingViews); setMode('보통');
           setChoice(undefined); setEdited(undefined); go('오늘'); notify('예시 데이터로 돌아왔어요.');
         }}>초기화하기</button>
       </div>

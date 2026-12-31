@@ -53,8 +53,12 @@ for (const [engine,type] of Object.entries({ chrome: chromium, webkit })) {
         const root = demo ? dist : dir;
         const target = resolve(root,asset);
         assert(target.startsWith(root+sep));
+        // Only the self-contained demo embeds code. The public guide keeps its external-only policy.
+        const doc = demo && asset === 'demo.html' ? await readFile(target, 'utf8') : '';
+        const inline = tag => [...doc.matchAll(new RegExp('<'+tag+'[^>]*>([\\s\\S]*?)</'+tag+'>','g'))]
+          .map(([,body]) => " 'sha256-"+createHash('sha256').update(body.replaceAll('\r\n','\n')).digest('base64')+"'").join('');
         await route.fulfill({path:target,headers:{
-          'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'sha256-"+syncStyle+"'; img-src 'self' data:; connect-src 'none'; object-src 'none'",
+          'Content-Security-Policy':"default-src 'self'; script-src 'self'"+inline('script')+"; style-src 'self' 'sha256-"+syncStyle+"'"+inline('style')+"; img-src 'self' data:; connect-src 'none'; object-src 'none'",
         }});
       });
       try {
