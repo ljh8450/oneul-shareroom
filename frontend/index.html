@@ -31,7 +31,7 @@
         const timer = setTimeout(discard, 5000);
         let restore;
         let login;
-        let previewAllowed = true;
+        let preview = false;
         function rememberAttempt() {
           try { sessionStorage.setItem('shareroom:login-attempt', '1'); } catch {}
         }
@@ -104,15 +104,19 @@
           restore = () => root.replaceChildren(...opening);
           login.addEventListener('click', rememberAttempt);
         }
-        // Leave the first frame for the usable demo link. The larger sign-in
-        // panel can follow without waiting for the account round trip.
         function schedulePreview() {
-          requestAnimationFrame(() => setTimeout(() => {
-            if (previewAllowed) showGuest();
-          }, 0));
+          // Let the usable opening link paint first. A fast 401 must not
+          // race the queued preview and replace the same screen twice.
+          requestAnimationFrame(() => {
+            if (!preview) return;
+            const render = () => { if (preview) showGuest(); };
+            if (window.scheduler?.postTask) {
+              window.scheduler.postTask(render, { priority: 'user-blocking' });
+            } else setTimeout(render, 0);
+          });
         }
         function cancelPreview() {
-          previewAllowed = false;
+          preview = false;
           document.removeEventListener('readystatechange', showGuest);
           document.removeEventListener('readystatechange', schedulePreview);
         }
@@ -125,11 +129,12 @@
           }
         }
         response.then(result => {
-          if (result.status === 401 && !result.redirected) showGuest();
-          else retract();
+          if (result.status !== 401 || result.redirected) retract();
+          else if (!preview) showGuest();
         }, retract);
         const navigation = performance.getEntriesByType?.('navigation')[0];
         if (navigation?.serverTiming?.some(metric => metric.name === 'guest-home')) {
+          preview = true;
           document.addEventListener('readystatechange', schedulePreview, { once: true });
         }
       })();

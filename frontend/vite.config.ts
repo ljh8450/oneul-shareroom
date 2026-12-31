@@ -11,6 +11,14 @@ const springProxy = {
   changeOrigin: false,
 };
 
+// These two local illustrations have no whitespace-sensitive text runs.
+// Keep quotes, fragments, markup and non-ASCII text escaped in the HTML.
+function inlineArtwork(file: string) {
+  const svg = readFileSync(file, 'utf8').trim().replace(/>\s+</g, '><');
+  const data = encodeURIComponent(svg).replace(/%(?:20|2C|2F|3A|3D)/g, decodeURIComponent);
+  return 'data:image/svg+xml;charset=utf-8,' + data;
+}
+
 export default defineConfig({
   plugins: [react(), {
     name: 'public-login-template',
@@ -18,8 +26,8 @@ export default defineConfig({
     transformIndexHtml(html, ctx) {
       if (ctx.path !== '/index.html') return html;
       const logo = 'data:image/png;base64,' + readFileSync('src/assets/google-g.png').toString('base64');
-      const landscape = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(readFileSync('public/icons/about-hills.svg', 'utf8'));
-      const brand = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(readFileSync('public/icons/wordmark.svg', 'utf8'));
+      const landscape = inlineArtwork('public/icons/about-hills.svg');
+      const brand = inlineArtwork('public/icons/wordmark.svg');
       // Image hints belong to the live document, never to the inert guest template.
       const guest = renderToString(createElement(GuestHome, { logo, landscape })).replace(/<link\b[^>]*>/g, '');
       // The first paint and the hydrated header use exactly the same image.

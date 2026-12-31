@@ -49,32 +49,33 @@ if (output.length !== 1 || chunk.type !== 'chunk' || !chunk.code.includes('homeR
 // Start the shared import while the rest of the document arrives. Handle
 // rejection now, even if the parser hasn't reached the application yet.
 const start = `<script>const demoRuntime=import('${runtime}').catch(()=>null)</script>`;
+// Parse the stylesheet while the shared runtime is on its way. The bundle is
+// already an IIFE. Running it after #root avoids queueing a second module.
+if (!page.includes('<div id="root"></div>') || !page.includes('</body>') || chunk.code.includes('import.meta'))
+  throw Error('Expected a root and a self-contained classic script');
 const code = `
-const direct = '/demo.html' + location.hash;
-let leaving = false;
+"use strict";
+const direct='/demo.html'+location.hash;
+let timeout=setTimeout(fallback,3000);
 function fallback() {
-  if (leaving) return;
-  leaving = true;
+  if (!timeout) return;
+  clearTimeout(timeout);
+  timeout=0;
   location.replace(direct);
 }
-const timeout = setTimeout(fallback, 3000);
-try {
-  const homeRuntime = await demoRuntime;
+demoRuntime.then(homeRuntime=>{
+  if (!timeout) return;
+  if (!homeRuntime) return fallback();
   clearTimeout(timeout);
-  if (!homeRuntime) fallback();
-  else if (!leaving) {
-    history.replaceState(null, '', direct);
-    ${chunk.code}
-  }
-} catch {
-  clearTimeout(timeout);
-  fallback();
-}
+  history.replaceState(null,'',direct);
+  ${chunk.code}
+}).catch(fallback);
 `;
 let html = page;
 for (const [tag] of preloads(page)) html = html.replace(tag, '');
 html = html
-  .replace(script[0], () => start + '<script type="module">' + code.replace(/<\/script/gi, '<\\/script') + '</script>')
-  .replace(style[0], () => '<style>' + read(style[1]).replace(/<\/style/gi, '<\\/style') + '</style>');
+  .replace(script[0], () => start)
+  .replace(style[0], () => '<style>' + read(style[1]).replace(/<\/style/gi, '<\\/style') + '</style>')
+  .replace('</body>', () => '<script>' + code.replace(/<\/script/gi, '<\\/script') + '</script></body>');
 if (/<(?:link|script)\b[^>]*(?:href|src)="\/assets\//.test(html)) throw Error('Unexpected external demo assets');
 writeFileSync('dist/demo-app.html', html);

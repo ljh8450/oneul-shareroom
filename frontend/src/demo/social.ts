@@ -28,6 +28,10 @@ const notes = ['아침 독서 모임', '', '주말 스터디', '', '러닝 크�
 const invitations = ['서윤', '지수', '지영', '겨울'];
 export const homeNotice = '다음 모임에서 맡은 준비가 있어요';
 
+export function defaultUnread(mode: Mode) {
+  return mode === '보통' ? 4 : mode === '많음' ? 13 : 0;
+}
+
 function message(name: string, text = '', pending = false): Contact {
   return { name, note: '', pending, messages: text ? [{ mine: false, text }] : [] };
 }
@@ -60,6 +64,7 @@ export function example(mode: Mode): Social {
     notice('팀 공지', teams[1].name, '다음 모임 안내', '회차', '각자 읽고 싶은 책을 한 권씩 골라요.'),
   ];
   people[0].messages.push({ mine: false, text: items[4].title });
+  const unread = defaultUnread(mode);
   const notices = Array.from({ length: many ? 42 : items.length }, (_, i) => {
     let item = items[i];
     if (!item) {
@@ -71,7 +76,7 @@ export function example(mode: Mode): Social {
       else if (i % 4 === 2) item = notice('회의록', group.name, '지난 회차 기록을 공유했어요', '지난 회차');
       else item = notice('팀 공지', group.name, '다음 모임 안내', '회차');
     }
-    return { ...item, unread: i < (many ? 13 : 4),
+    return { ...item, unread: i < unread,
       time: i < 4 ? ['11:02','10:17','09:32','08:47'][i] : i < 10 ? '어제' : Math.floor(i / 6) + 1 + '일 전' };
   });
   return { teams, people: [...requests.map(name => message(name, '', true)), ...people], notices };

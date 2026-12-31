@@ -66,12 +66,22 @@ try {
           await page.waitForFunction(() => window.accountReceived && document.querySelector('#guest-home'));
           const opening = await page.evaluate(() => document.readyState === 'loading' &&
             !!document.querySelector('#root .start-view a[href="/demo.html"]') && !document.querySelector('.google-sign-in'));
+          // Let any pending paint callbacks run while the parser is still blocked.
+          // A partial template must never replace the original usable demo link.
+          const partial = await page.evaluate(async () => {
+            const link = document.querySelector('#root a.demo-entry');
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            return document.readyState === 'loading' && !!link?.isConnected &&
+              link.getAttribute('href') === '/demo.html' && !document.querySelector('#root .google-sign-in');
+          });
           gate.resolve();
           await page.getByRole('button', {name:'분석 쿠키 설정'}).waitFor();
           const login = page.locator('.google-sign-in');
           await login.click({trial:true});
           const href = await login.getAttribute('href');
-          checks.push({engine:engine.name(), width, marker, cut, opening, calls, errors, href});
+          const complete = await page.evaluate(() => document.querySelectorAll('#root .google-sign-in').length === 1 &&
+            !!document.querySelector('#root .session-note') && !document.querySelector('#root .start-view'));
+          checks.push({engine:engine.name(), width, marker, cut, opening, partial, complete, calls, errors, href});
         } finally {
           gate.resolve();
           await context.close();
@@ -84,7 +94,8 @@ try {
   server.close();
   writeFileSync(resolve(out, 'stream.json'), JSON.stringify(checks, null, 2));
 }
-const failed = checks.filter(row => !row.opening || row.href !== oauth || row.calls !== 1 || row.errors.length);
+const failed = checks.filter(row => !row.opening || !row.partial || !row.complete ||
+  row.href !== oauth || row.calls !== 1 || row.errors.length);
 console.log({checked:checks.length,failed:failed.length,example:failed[0]});
 assert.equal(checks.length, 24);
 assert.equal(failed.length, 0);
