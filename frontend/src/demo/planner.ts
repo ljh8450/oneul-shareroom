@@ -49,9 +49,9 @@ export function weekStart(day: string) {
 export function weekday(date: string) {
   return new Date(date).getUTCDay();
 }
-export function label(date: string) {
+export function label(date: string, name = weekdays[weekday(date)]) {
   const [, month, day] = date.split('-');
-  return Number(month) + '월 ' + Number(day) + '일 ' + weekdays[weekday(date)] + '요일';
+  return Number(month) + '월 ' + Number(day) + '일 ' + name + '요일';
 }
 export function isTask(item: Item) {
   return item.kind === 'task' || item.kind === 'prep';

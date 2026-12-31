@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { key, loadDemo, sample, takePreparation } from '../frontend/src/demo/planner.ts';
-import { addTeam, connect, example, examples, invite, markChat, modes, send, updateFriend, validExamples } from '../frontend/src/demo/social.ts';
+import { addTeam, connect, defaultUnread, example, examples, invite, markChat, modes, send, updateFriend, validExamples } from '../frontend/src/demo/social.ts';
 
 test('example sizes have unique names and every simulated notice has a matching destination', () => {
   const presets = examples();
   assert(validExamples(presets));
+  assert.deepEqual(modes.map(defaultUnread), [0,4,13]);
   assert.deepEqual(modes.map(m => {
     const data = presets[m];
+    assert.equal(defaultUnread(m), data.notices.filter(n => n.unread).length);
     assert.equal(new Set(data.teams.map(t => t.name)).size,data.teams.length);
     assert.equal(new Set(data.people.map(p => p.name)).size,data.people.length);
     for (const team of data.teams) assert.equal(new Set(team.members).size,team.members.length);

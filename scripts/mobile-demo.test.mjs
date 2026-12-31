@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { duration, finish, loadDemo, remaining, sample, seoulDay, shift, takePreparation } from '../frontend/src/demo/planner.ts';
+import { duration, finish, label, loadDemo, remaining, sample, seoulDay, shift, takePreparation, weekdays, weekStart } from '../frontend/src/demo/planner.ts';
 
 test('demo dates use the Seoul day, including New Year and leap days', () => {
   const midnight = Date.parse('2027-01-01T00:00:00+09:00');
@@ -8,6 +8,16 @@ test('demo dates use the Seoul day, including New Year and leap days', () => {
   assert.equal(seoulDay(midnight), '2027-01-01');
   assert.equal(shift('2028-03-01', -1), '2028-02-29');
   assert.equal(shift('2026-12-31', 1), '2027-01-01');
+});
+
+test('Monday-first buttons retain their accessible dates across year boundaries and leap days', () => {
+  for (const day of ['0001-01-01', '2026-12-31', '2028-02-29', '9999-12-31']) {
+    const monday = weekStart(day);
+    for (let index = 0; index < 7; index++) {
+      const date = shift(monday, index);
+      if (date) assert.equal(label(date, weekdays[(index + 1) % 7]), label(date));
+    }
+  }
 });
 
 test('a preparation can only be captured once even after moving, editing or completing it', () => {

@@ -12,7 +12,7 @@ import { DemoTeams } from './DemoTeams';
 import { DemoFriends } from './DemoFriends';
 import { DemoInbox } from './DemoInbox';
 import { ExamplesBar, initial, type Controls, type View } from './SocialControls';
-import { example, examples, type Mode, type SocialPage } from './social';
+import { defaultUnread, example, examples, type Mode, type SocialPage } from './social';
 import './demo.css';
 import './social.css';
 import './schedule.css';
@@ -53,9 +53,10 @@ function DemoApp() {
   const [mode, setMode] = useState<Mode>('보통');
   const [views, setViews] = useState<Record<Mode, View>>(startingViews);
   const social = page !== '오늘' && page !== '집중';
-  // Untouched examples are deterministic. Only the selected one is needed for the unread badge.
-  const current = useMemo(() => data.examples?.[mode] ?? example(mode), [data.examples, mode]);
-  const unread = current.notices.filter(n => n.unread).length;
+  const contacts = social && !planner;
+  const current = useMemo(() => data.examples?.[mode] ?? (contacts ? example(mode) : undefined),
+    [data.examples, contacts, mode]);
+  const unread = current ? current.notices.filter(n => n.unread).length : defaultUnread(mode);
   const [panel, setPanel] = useState<Panel>();
   const [edited, setEdited] = useState<Item>();
   const [event, setEvent] = useState(false);
@@ -66,9 +67,8 @@ function DemoApp() {
   const timeout = useRef<number | undefined>(undefined);
   const screen = useRef<HTMLDivElement>(null);
   const taken = data.items.find(item => item.kind === 'prep');
-  const meeting = data.items.find(item => item.kind === 'meeting')!;
-  const tasks = data.items.filter(item => isTask(item) && item.date === today);
-  const task = choice === undefined ? tasks.find(item => !item.done) : tasks.find(item => item.id === choice);
+  const tasks = page === '집중' ? data.items.filter(item => isTask(item) && item.date === today) : [];
+  const task = tasks.find(item => choice === undefined ? !item.done : item.id === choice);
   const left = remaining(data.timer, now);
 
   useLayoutEffect(() => {
@@ -150,7 +150,9 @@ function DemoApp() {
     go('팀');
   }
   const controls: Controls = {
-    data: current, view: views[mode],
+    // The three social screens only receive controls while contacts is true.
+    data: current!,
+    view: views[mode],
     save(next, feedback) {
       // Keep the existing three-mode snapshot format from the first social edit onward.
       setData(previous => ({ ...previous, examples: { ...(previous.examples ?? examples()), [mode]: next } }));
@@ -191,33 +193,34 @@ function DemoApp() {
       : { task: task?.id ?? '', title: task?.title ?? '자유 집중', end: at + duration, remaining: duration } });
   }
 
-  const steps = [
-    { title: '할 일이나 약속 추가하기', detail: '화면 아래 + 버튼으로 하루를 계획해요.', icon: <MobileIcon name="today" />,
-      done: data.added, run: () => { go('오늘'); edit(); } },
-    { title: '팀 준비를 오늘에 담기', detail: '스터디에서 맡은 일을 내 목록으로 가져와요.', icon: <MobileIcon name="team" />,
-      done: !!taken, run: openStudy },
-    { title: '25분 집중해 보기', detail: '타이머를 시작하고 25분 뒤로 건너뛰어요.', icon: <ClockIcon />,
-      done: !!data.lastSession, run: () => openFocus(taken?.date === today ? taken.id : undefined) },
-  ];
-  const count = steps.filter(step => step.done).length;
-  const guide = (desktop || panel === 'guide') && <div className="guide">
+  const guiding = desktop || panel === 'guide';
+  const completed = [data.added, !!taken, !!data.lastSession];
+  const count = completed.filter(Boolean).length;
+  function step(done: boolean, icon: React.ReactNode, title: string, detail: string, run: () => void) {
+    return <button className="step" onClick={run}>
+      <span className="symbol">{icon}</span>
+      <span><b>{title}</b><small>{detail}</small></span>
+      {done ? <span className="success" aria-label="체험 완료">✓</span> : <MobileIcon name="right" />}
+    </button>;
+  }
+  const guide = guiding && <div className="guide">
     <div className="row">
-      <strong>{count === steps.length ? '모두 체험했어요!' : '체험 가이드'}</strong>
-      <span>{count} / {steps.length}</span>
+      <strong>{count === completed.length ? '모두 체험했어요!' : '체험 가이드'}</strong>
+      <span>{count} / {completed.length}</span>
     </div>
-    {steps.map(step => <button className="step" key={step.title} onClick={step.run}>
-      <span className="symbol">{step.icon}</span>
-      <span><b>{step.title}</b><small>{step.detail}</small></span>
-      {step.done ? <span className="success" aria-label="체험 완료">✓</span> : <MobileIcon name="right" />}
-    </button>)}
+    {step(completed[0], <MobileIcon name="today" />, '할 일이나 약속 추가하기', '화면 아래 + 버튼으로 하루를 계획해요.',
+      () => { go('오늘'); edit(); })}
+    {step(completed[1], <MobileIcon name="team" />, '팀 준비를 오늘에 담기', '스터디에서 맡은 일을 내 목록으로 가져와요.', openStudy)}
+    {step(completed[2], <ClockIcon />, '25분 집중해 보기', '타이머를 시작하고 25분 뒤로 건너뛰어요.',
+      () => openFocus(taken?.date === today ? taken.id : undefined))}
   </div>;
-  const tools = <div className="tools">
+  const tools = guiding && <div className="tools">
     <button onClick={() => setPanel('reset')}><MobileIcon name="refresh" />체험 초기화</button>
     {canScan && <button className="qr" onClick={() => setPanel('qr')}><MobileIcon name="phone" />휴대폰으로 열기</button>}
     {inApp && <a href="/">로그인 화면 <span aria-hidden="true">↗</span></a>}
   </div>;
   const privacy = memoryOnly ? '저장 공간을 쓸 수 없어 새로고침하면 초기화돼요.' : '입력한 내용은 이 탭에만 저장돼요.';
-  const intro = <p>테스트 계정 <b>‘하루’</b>로 자유롭게 둘러보세요.<br />{privacy}</p>;
+  const intro = guiding && <p>테스트 계정 <b>‘하루’</b>로 자유롭게 둘러보세요.<br />{privacy}</p>;
   function nav(name: Page, icon: React.ReactNode) {
     return <button aria-current={page === name ? 'page' : undefined} aria-label={name}
       aria-describedby={name === '알림함' && unread ? 'demo-unread' : undefined} onClick={() => {
@@ -272,7 +275,7 @@ function DemoApp() {
           {planner && <DemoPlanner {...actions} data={plan} detail={detail} show={setDetail}
             select={date => { setSelected(date === today ? undefined : date); setRecent(undefined); }}
             review={() => setPanel('review')} />}
-          {page === '팀' && <DemoTeams key={mode} {...controls} meeting={meeting} taken={taken} take={() => {
+          {page === '팀' && <DemoTeams key={mode} {...controls} meeting={data.items.find(item => item.kind === 'meeting')!} taken={taken} take={() => {
             setData(takePreparation(data, today));
             go('오늘', taken?.date, 'prep');
             if (!taken) notify('내 준비를 오늘에 담았어요.');
@@ -301,11 +304,11 @@ function DemoApp() {
     {panel === 'guide' && <Sheet title="오늘, 공유함" close={close}>
       {intro}{guide}
       <small className="swipe-hint">오늘 화면에서 날짜 줄을 좌우로 밀면 주가 바뀌어요.</small>
-      <p>일정의 ‘보통’ 예시는 오늘과 연결돼요. 일정·팀·친구·알림함에서 예시를 바꿔 보세요. 각 예시에서 만든 내용은 따로 남고, 초대와 대화는 실제로 전송되지 않아요.</p>
+      <p>‘보통’ 일정은 오늘과 연결돼요. 일정·팀·친구·알림함은 예시별로 저장하고, 초대와 대화는 전송하지 않아요.</p>
       {tools}
     </Sheet>}
     {panel === 'qr' && <Sheet title="휴대폰으로 열기" close={close}>
-      <p>카메라로 QR 코드를 스캔하세요. 휴대폰에서는 새 예시 데이터로 시작해요.</p>
+      <p>QR 코드를 스캔하면 휴대폰에서 새 예시로 시작해요.</p>
       <MobileCode url={location.origin + location.pathname + (social ? links[page] : '')} />
     </Sheet>}
     {panel === 'reset' && <Sheet title="처음부터 체험할까요?" close={close}>

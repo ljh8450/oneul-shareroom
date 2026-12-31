@@ -40,7 +40,9 @@ test('linked demo reuses the home renderer and only requests the QR encoder on d
   assert.doesNotMatch(linked, /<link\b[^>]*rel="(?:stylesheet|modulepreload)"|<script\b[^>]*src=/i);
   assert.match(linked, /<style>[^<]*\.task\b/);
   assert.match(linked, /체험 초기화/);
-  assert.match(linked, /'\/demo\.html' \+ location\.hash/);
+  assert.match(linked, /'\/demo\.html'\s*\+\s*location\.hash/);
+  assert.ok(linked.indexOf('import(') < linked.indexOf('<style>'));
+  assert.ok(linked.indexOf('demoRuntime.then(') > linked.indexOf('<div id="root">'));
   // The offline export has a smaller renderer. Bound both initial responses
   // by their previous production sizes, independent of the other's size.
   for (const [html, budget] of [[linked, 26481], [read('demo.html'), 84838]]) {
@@ -81,11 +83,14 @@ function start(pathname = '/', options = {}) {
   const requests = [];
   let timeout;
   let frame, queued;
+  document.readyState = 'loading';
   document.hidden = options.hidden;
   const location = { pathname, hash: options.hash ?? '', search: options.search ?? '' };
   const storage = new Map(options.storage);
   runInNewContext(script, {
-    window: Object.assign(window, { AbortController }), location, document,
+    window: Object.assign(window, { AbortController, scheduler: options.scheduler && {
+      postTask(fn, {priority}) { assert.equal(priority, 'user-blocking'); queued = fn; },
+    }}), location, document,
     performance: { now: () => performance.now(), getEntriesByType: () => [
       { serverTiming: options.publicHome ? [{name:'guest-home'}] : [] },
     ] },
@@ -101,28 +106,44 @@ function start(pathname = '/', options = {}) {
     clearTimeout: () => { timeout = undefined; },
     fetch: (url, init) => { requests.push({ url, init }); return options.pending ?? Promise.resolve(options.response ?? {status:401}); },
   });
-  return { window, document, location, requests, root, link, storage, expire: () => timeout?.(),
+  const parsed = () => {
+    document.readyState = 'interactive';
+    document.dispatchEvent(new Event('readystatechange'));
+  };
+  if (!options.streaming) parsed();
+  return { window, document, location, requests, root, link, storage, expire: () => timeout?.(), parsed,
     frame: () => frame?.(), flush: () => queued?.() };
 }
 
 test('a fast anonymous response cannot mount a partially parsed template', async () => {
   for (const missing of [true, false]) {
-    const s = start('/', {missing});
-    s.document.readyState = 'loading';
+    const s = start('/', {missing, streaming:true});
     await Promise.resolve();
     assert.deepEqual(s.root.childNodes, ['opening']);
-    s.document.readyState = 'interactive';
-    s.document.dispatchEvent(new Event('readystatechange'));
+    s.parsed();
     assert.deepEqual(s.root.childNodes, [missing ? 'opening' : 'guest']);
     assert.equal(s.window.claimGuestHome(), !missing);
+  }
+});
+
+test('a fast 401 does not preempt the first frame or replace a queued guest preview', async () => {
+  for (const scheduler of [true, false]) {
+    const s = start('/', {publicHome:true, streaming:true, scheduler});
+    await Promise.resolve();
+    s.parsed();
+    s.frame();
+    assert.deepEqual(s.root.childNodes, ['opening']);
+    s.flush();
+    assert.deepEqual(s.root.childNodes, ['guest']);
+    assert.equal(s.requests.length, 1);
   }
 });
 
 test('a queued login preview cannot replace a session, error or newer page', async () => {
   for (const event of ['pagehide','storage','timeout','claim','error','account']) {
     const {promise,resolve} = Promise.withResolvers();
-    const s = start('/', {publicHome:true, pending:promise});
-    s.document.dispatchEvent(new Event('readystatechange'));
+    const s = start('/', {publicHome:true, pending:promise, streaming:true});
+    s.parsed();
     s.frame();
     assert.deepEqual(s.root.childNodes, ['opening']);
     if (event === 'timeout') s.expire();
@@ -140,17 +161,16 @@ test('the public document can offer native links during the session check withou
     ...['shareroom:has-session','shareroom:login-attempt','shareroom:team-return']
       .map(key => ({publicHome:true,storage:[[key,'1']]}))]) {
     const s = start('/', options);
-    s.document.dispatchEvent(new Event('readystatechange'));
     s.frame();
     s.flush();
     assert.deepEqual(s.root.childNodes, ['opening']);
   }
   for (const reply of [{status:200}, {status:503}, {status:401,redirected:true}, null]) {
     const {promise,resolve,reject} = Promise.withResolvers();
-    const s = start('/', {publicHome:true, pending:promise});
-    s.document.dispatchEvent(new Event('readystatechange'));
-    s.frame();
+    const s = start('/', {publicHome:true, pending:promise, streaming:true});
     assert.deepEqual(s.root.childNodes, ['opening']);
+    s.parsed();
+    s.frame();
     s.flush();
     assert.deepEqual(s.root.childNodes, ['guest']);
     if (reply) resolve(reply);
@@ -160,7 +180,6 @@ test('the public document can offer native links during the session check withou
     assert.equal(s.window.claimGuestHome(), false);
   }
   const s = start('/', {publicHome:true});
-  s.document.dispatchEvent(new Event('readystatechange'));
   s.frame();
   s.flush();
   assert.equal(s.window.claimGuestHome(), true);

@@ -2,7 +2,7 @@ import { useRef, type Touch } from 'react';
 import { MobileIcon } from '../MobileIcon';
 import reader from '../features/today/reader.svg?raw';
 import hills from './hills.svg?raw';
-import { duration, isTask, label, shift, weekday, weekdays, weekStart, type Demo, type Item, type Plan } from './planner';
+import { duration, isTask, label, shift, weekdays, weekStart, type Demo, type Item, type Plan } from './planner';
 
 // These local illustrations are assigned directly to img.src. Escape the
 // fragment delimiter so references in their SVGs stay within the image.
@@ -53,9 +53,10 @@ export function Today(props: TodayProps) {
       {Array.from({ length: 7 }, (_, index) => {
         const date = shift(monday, index);
         if (!date) return <span key={index} />;
-        return <button key={date} aria-label={label(date)} aria-current={day === date ? 'date' : undefined}
+        const name = weekdays[(index + 1) % 7];
+        return <button key={date} aria-label={label(date, name)} aria-current={day === date ? 'date' : undefined}
           onClick={() => select(date)} className={data.items.some(i => i.date === date) ? 'marked' : ''}>
-          <small>{weekdays[weekday(date)]}</small><b>{Number(date.slice(-2))}</b>
+          <small>{name}</small><b>{Number(date.slice(-2))}</b>
         </button>;
       })}
       <button aria-label="다음 주" disabled={!next} onClick={() => select(next)}><MobileIcon name="right" /></button>
