@@ -162,6 +162,13 @@ export function NoticeInbox({ accountId, active, checkSession }: {
     {action.error instanceof TeamApiError && action.error.status === 404
       ? <p role="status">알림이 바뀌었거나 만료됐어요. 최신 목록을 확인해 주세요.</p>
       : <RequestError error={action.error}/>}
+    {filtered && !loading && days.size > 0 && <div className="inbox-result">
+      <span role="status">불러온 알림 중 {total}건</span>
+      <button type="button" className="team-text-button" onClick={() => {
+        show(initialView);
+        panel.current?.querySelector<HTMLButtonElement>('.choice-bar button')?.focus({ preventScroll: true });
+      }}>필터 지우기</button>
+    </div>}
     {!loading && !days.size && data && !interactions.error && <div className="inbox-empty" role="status">
       <MobileIcon name={filter === '안 읽음' ? 'checkList' : 'inbox'}/>
       <strong>{!filtered ? '아직 받은 알림이 없어요' : type !== allTypes ? '불러온 알림 중 조건에 맞는 알림이 없어요' : filter === '안 읽음' && !unread

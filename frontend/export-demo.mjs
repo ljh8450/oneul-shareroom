@@ -12,6 +12,15 @@ if (!target.endsWith('.html') || [resolve('demo.html'), resolve('index.html')].i
 const { output } = await build({
   configFile: false,
   plugins: [react()],
+  // Direct visits and the file:// export need their own renderer. Keep the
+  // full React runtime shared by the site and the linked demo out of this file.
+  resolve: {
+    alias: [
+      { find: /^react-dom\/client$/, replacement: 'preact/compat/client' },
+      { find: /^react(-dom)?$/, replacement: 'preact/compat' },
+      { find: /^react\/jsx-runtime$/, replacement: 'preact/jsx-runtime' },
+    ],
+  },
   build: {
     write: false,
     modulePreload: false,

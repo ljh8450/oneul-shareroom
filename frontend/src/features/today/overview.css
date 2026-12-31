@@ -54,10 +54,29 @@
 }
 .schedule-pass, .schedule-pass > .schedule-content { display: contents; }
 .planner-top.day-planner[hidden], .schedule-board [data-mobile-hidden=true] { display: none !important; }
-.today-tools { margin-block: .45rem; }
+.today-tools { min-width: 0; }
 .today-tools summary {
-  cursor: pointer; min-height: 44px; padding: .7rem .35rem; font-weight: 650; color: var(--team-primary);
+  width: max-content; max-width: 100%; min-height: 44px; margin-left: auto; display: flex; align-items: center;
+  gap: .25rem; padding-inline: .65rem; background: #e1f1eb; color: #075746; border-radius: .8rem;
+  cursor: pointer; font-weight: 650; font-size: .9rem; word-break: keep-all; overflow-wrap: anywhere;
 }
+.today-tools summary::-webkit-details-marker { display: none; }
+.today-tools summary .mobile-icon { margin: 0; width: 1rem; height: 1rem; transform: rotate(90deg); }
+/* The disclosure spans the row. Reserve the last column for its summary so the
+   two add actions stay in place while the shortcuts open underneath them. */
+.team-main .day-planner .planner-compact-actions:has(.today-tools) {
+  --tools-width: min(6.45rem, 35%);
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)) var(--tools-width);
+  align-items: start;
+}
+.day-planner .planner-compact-actions:has(.today-tools) > button { grid-row: 1; z-index: 1; }
+.day-planner .planner-compact-actions:has(.today-tools) > .planner-add-task { grid-column: 1; }
+.day-planner .planner-compact-actions:has(.today-tools) > .planner-add-event { grid-column: 2; }
+.today-tools { grid-area: 1 / 1 / auto / -1; }
+.today-tools summary { width: var(--tools-width); justify-content: center; padding-inline: .3rem; }
+.today-tools[open] summary .mobile-icon { transform: rotate(270deg); }
+.team-main .day-planner .today-tools .mobile-views[data-shortcuts] { position: static; margin: .4rem 0 0; }
+.day-planner:has(.today-tools) .planner-compact-actions > button span { display: none; }
 .planner-body[data-overview] .mobile-views { position: static; }
 .planner-body[data-overview] .today-columns { gap: .7rem; }
 .planner-body[data-overview] .today-columns > .team-card { padding: .35rem 1rem .5rem; }
@@ -160,6 +179,15 @@
   .day-planner[data-summary] :is(.planner-weekday,.planner-compact-actions span) { display: none; }
   .day-planner[data-summary] .planner-compact-actions { grid-area: 1 / 2; gap: .3rem; }
   .day-planner[data-summary] .planner-compact-actions button { font-size: .85rem; padding-inline: .6rem; }
+  .day-planner[data-summary] .today-tools summary { font-size: .8rem; padding-inline: .35rem; }
+  .day-planner[data-summary]:has(.today-tools) { container-type: inline-size; }
+  .day-planner[data-summary]:has(.today-tools) .planner-compact-actions { width: min(64cqw, 14rem); }
+  .day-planner[data-summary]:has(.today-tools[open]) .team-page-heading { align-self: start; }
+  .team-main .day-planner[data-summary] .today-tools .mobile-views[data-shortcuts] {
+    width: 100cqw; margin-inline-start: calc(100% - 100cqw);
+  }
+  .day-planner[data-summary] .planner-compact-actions > button .mobile-icon { width: .88rem; margin: 0; }
+  .day-planner[data-summary] .today-tools summary .mobile-icon { display: none; }
   .day-planner[data-summary] .planner-date-nav { grid-area: 2 / 1 / auto / -1; }
   .day-planner[data-summary]:has(.short-date[aria-expanded=false]) .planner-date-nav { display: none; }
   .day-planner[data-summary] .planner-week-strip button { min-height: 44px; gap: .05rem; padding: .12rem 0; }
@@ -182,4 +210,12 @@
   .planner-body[data-overview] [data-kind=event] .team-role {
     position: absolute; clip-path: inset(50%);
   }
+}
+@media (max-width:359px) and (max-height:720px) {
+  .day-planner[data-summary] .planner-compact-actions > button { padding-inline: .25rem; gap: .08rem; }
+  .day-planner[data-summary] .team-page-heading > div { gap: .12rem; }
+  .day-planner[data-summary] .team-page-heading h1 { font-size: 1.15rem; }
+  .day-planner[data-summary] .short-date { font-size: .76rem; }
+  .day-planner[data-summary] .short-date .mobile-icon { width: .72rem; }
+  .day-planner[data-summary] .planner-compact-actions { max-width: 100%; }
 }

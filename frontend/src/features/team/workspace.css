@@ -1,0 +1,57 @@
+/* Only the signed-in shell uses these controls. */
+.team-site .workspace-skip {
+  position: fixed; left: .75rem; top: .75rem; z-index: 10;
+  background: var(--team-primary); color: white; font-weight: 700;
+  padding: .9rem 1.15rem; border-radius: .85rem;
+}
+.workspace-skip:not(:focus) { clip-path: inset(50%); pointer-events: none; }
+.team-site .team-main:focus { outline: none; }
+.workspace-nav a:focus-visible, .team-account-actions :focus-visible,
+.team-main :is(.directory-tools, .inbox-tools, .schedule-grid, .friend-list) :focus-visible {
+  outline: 3px solid #096653; outline-offset: -3px;
+}
+.workspace-nav a[aria-current]:focus-visible { outline-color: #ffb944; outline-offset: -4px; }
+.team-site .team-account-actions { align-items: center; gap: .4rem; }
+.team-site .team-account-actions > * {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px;
+  border-radius: .65rem; padding-inline: .7rem; font-size: .875rem; font-weight: 600;
+}
+.team-site .team-account-actions a {
+  text-decoration: none; background: #eef6f2; color: #185948;
+}
+.team-account-actions a:is([aria-current],:hover) { box-shadow: inset 0 0 0 1px #75a99a; }
+.team-site .team-account-actions button { color: #50645e; }
+@media (min-width:641px) {
+  .team-site .workspace-nav {
+    padding: .3rem; background: var(--team-surface); border: 1px solid var(--team-line);
+    border-radius: 1.1rem; box-shadow: 0 4px 14px #0c463407; gap: .15rem;
+  }
+  .team-site .workspace-nav a { border-radius: .8rem; padding-inline: .65rem; min-height: 48px; }
+  .team-site .workspace-nav a[href="/inbox"] { gap: .35rem; padding-inline: .5rem; word-break: keep-all; }
+  .team-site .workspace-nav a[aria-current] { box-shadow: 0 3px 6px #1749351a; }
+  .team-main .team-page-heading { row-gap: .55rem; }
+}
+@media (min-width:641px) and (max-width:920px) {
+  .team-site .workspace-layout { grid-template-columns: 8.35rem minmax(0, 1fr); gap: 1rem; }
+  .team-site .workspace-nav a { gap: .45rem; padding-inline: .4rem; }
+}
+@media (max-width:640px) {
+  .team-site .team-account-actions > * {
+    padding-inline: .38rem; font-size: .82rem; background: transparent;
+  }
+  .team-site .team-account-actions { gap: .2rem; }
+  .team-site .team-account-actions a { color: #075b49; }
+  .team-site .workspace-nav { padding-inline: .38rem; gap: .18rem; }
+  .team-site .workspace-nav a { min-height: 49px; padding-inline: 0; gap: .18rem; color: #405c53; }
+  .team-site .workspace-nav a[aria-current] {
+    background: #d9f1e7; color: #075746; box-shadow: inset 0 0 0 1px #bee4d4;
+  }
+  .team-site .workspace-nav a[aria-current]:focus-visible { outline-color: var(--team-primary); }
+  .team-site .workspace-nav:has(a[href='/operations']) {
+    padding-inline: .25rem; gap: 0;
+  }
+}
+@media (max-width:359px) {
+  .team-site .team-account-actions > * { padding-inline: .15rem; }
+  .team-site .workspace-nav a { font-size: .75rem; }
+}

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { brotliCompressSync } from 'node:zlib';
 
 const read = file => readFileSync(new URL('../frontend/dist/' + file, import.meta.url), 'utf8');
 
@@ -28,17 +29,25 @@ test('the hosted demo has its own complete script and styles in the first respon
   assert.match(demo, /<script type="module">[\s\S]*체험 초기화/);
 });
 
-test('the ready home uses a smaller demo with exactly one previously loaded dependency', () => {
+test('linked demo reuses the home renderer and only requests the QR encoder on demand', () => {
   const home = read('index.html');
   const linked = read('demo-app.html');
-  const imports = [...linked.matchAll(/import\(['"](\/assets\/[^'"]+)['"]\)/g)];
-  assert.equal(imports.length, 1);
+  const imports = [...linked.matchAll(/import\([`'"](\/assets\/[\w-]+\.js)[`'"]\)/g)];
+  assert.equal(imports.length, 2);
   assert.ok(home.includes('rel="modulepreload" crossorigin href="' + imports[0][1] + '"'));
+  assert.ok(!home.includes('href="' + imports[1][1] + '"'));
+  assert.ok(read(imports[1][1].slice(1)).includes('QRCodeSVG'));
   assert.doesNotMatch(linked, /<link\b[^>]*rel="(?:stylesheet|modulepreload)"|<script\b[^>]*src=/i);
   assert.match(linked, /<style>[^<]*\.task\b/);
   assert.match(linked, /체험 초기화/);
   assert.match(linked, /'\/demo\.html' \+ location\.hash/);
-  assert.ok(Buffer.byteLength(linked) < Buffer.byteLength(read('demo.html')) / 2);
+  // The offline export has a smaller renderer. Bound both initial responses
+  // by their previous production sizes, independent of the other's size.
+  for (const [html, budget] of [[linked, 26481], [read('demo.html'), 84838]]) {
+    assert.match(html, /#planner/);
+    assert.ok(brotliCompressSync(html).length <= budget);
+  }
+  assert.match(home, /href="\/demo\.html#planner"/);
 });
 
 test('opening and guest images are in HTML without a separate logo request or duplicate entry JS copy', () => {
@@ -63,10 +72,12 @@ function start(pathname = '/', options = {}) {
   const link = new EventTarget();
   const root = {
     childNodes: ['opening'], contains: () => !!options.focused,
-    replaceChildren(...nodes) { this.childNodes = nodes; },
+    replaceChildren(...nodes) { this.childNodes = nodes.map(node => node.querySelector ? 'guest' : node); },
     querySelector: () => link,
   };
-  document.getElementById = id => id === 'root' ? root : {content:{cloneNode: () => 'guest'}};
+  document.getElementById = id => id === 'root' ? root : {content:{cloneNode: () => ({
+    querySelector: () => options.missing ? null : link,
+  })}};
   const requests = [];
   let timeout;
   let frame, queued;
@@ -93,6 +104,19 @@ function start(pathname = '/', options = {}) {
   return { window, document, location, requests, root, link, storage, expire: () => timeout?.(),
     frame: () => frame?.(), flush: () => queued?.() };
 }
+
+test('a fast anonymous response cannot mount a partially parsed template', async () => {
+  for (const missing of [true, false]) {
+    const s = start('/', {missing});
+    s.document.readyState = 'loading';
+    await Promise.resolve();
+    assert.deepEqual(s.root.childNodes, ['opening']);
+    s.document.readyState = 'interactive';
+    s.document.dispatchEvent(new Event('readystatechange'));
+    assert.deepEqual(s.root.childNodes, [missing ? 'opening' : 'guest']);
+    assert.equal(s.window.claimGuestHome(), !missing);
+  }
+});
 
 test('a queued login preview cannot replace a session, error or newer page', async () => {
   for (const event of ['pagehide','storage','timeout','claim','error','account']) {

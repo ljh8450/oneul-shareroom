@@ -24,14 +24,15 @@ export function Sheet({ title, children, close }: { title: string; children: Rea
 
 type EditorProps = {
   original?: Item;
+  event?: boolean;
   date: string;
   save: (item: Item) => void;
   remove: (item: Item) => void;
   focus?: (item: Item) => void;
   close: () => void;
 };
-export function Editor({ original, date, save, remove, focus, close }: EditorProps) {
-  const [item, setItem] = useState<Item>(original ?? { id: '', kind: 'task', title: '', date, time: '14:00' });
+export function Editor({ original, date, save, remove, focus, close, event }: EditorProps) {
+  const [item, setItem] = useState<Item>(original ?? { id: '', kind: event ? 'event' : 'task', title: '', date, time: '14:00' });
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
   const prep = item.kind === 'prep';
@@ -60,7 +61,7 @@ export function Editor({ original, date, save, remove, focus, close }: EditorPro
           onChange={e => { setError(''); setItem({ ...item, title: e.target.value }); }} /></label>}
       {error && <p role="alert">{error}</p>}
       <div className="fields">
-        <label>날짜<input type="date" min="1900-01-01" max="2099-12-31" required value={item.date}
+        <label>날짜<input type="date" min="0001-01-01" max="9999-12-31" required value={item.date}
           onChange={e => setItem({ ...item, date: e.target.value })} /></label>
         {!task && <label>시작 시간<input type="time" required value={item.time}
           onChange={e => setItem({ ...item, time: e.target.value })} /></label>}
@@ -92,7 +93,7 @@ export function Review({ date, items, note, save, close }: ReviewProps) {
     <p>{label(date)} · {items.filter(item => item.done).length}개 완료</p>
     <label>오늘 어땠나요?<textarea maxLength={300} rows={3} placeholder="오늘 잘한 일 한 가지" value={text}
       onChange={e => setText(e.target.value)} /></label>
-    {open.length > 0 && <fieldset>
+    {open.length > 0 && shift(date, 1) && <fieldset>
       <legend>다음 날로 넘길 개인 할 일</legend>
       <small>{label(shift(date, 1))}에 이어서 할 일을 골라 보세요.</small>
       {open.map(item => <label key={item.id} className="choice">

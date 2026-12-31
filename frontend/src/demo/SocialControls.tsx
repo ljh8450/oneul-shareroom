@@ -21,8 +21,8 @@ export type Controls = {
   show: (changes: Partial<View>, page?: SocialPage) => void;
 };
 
-export function ExamplesBar({ mode, change, reset }: {
-  mode: Mode; change: (mode: Mode) => void; reset: () => void;
+export function ExamplesBar({ mode, change, reset, planner }: {
+  mode: Mode; change: (mode: Mode) => void; reset: () => void; planner?: boolean;
 }) {
   const [confirm, setConfirm] = useState(false);
   return <>
@@ -36,7 +36,8 @@ export function ExamplesBar({ mode, change, reset }: {
       </button>
     </div>
     {confirm && <Sheet close={() => setConfirm(false)} title="이 예시를 초기화할까요?">
-      <p>‘{mode}’에서 바꾼 팀, 친구와 알림만 지워요. 내 계획과 다른 예시는 유지돼요.</p>
+      {planner ? <p>‘{mode}’ 일정과 회고를 처음으로 되돌려요. {mode === '보통' && '오늘의 계획, 팀에서 가져온 준비와 집중 기록 및 타이머도 초기화해요. '}다른 예시는 유지돼요.</p>
+        : <p>‘{mode}’에서 바꾼 팀, 친구와 알림만 지워요. 내 계획과 다른 예시는 유지돼요.</p>}
       <div className="actions">
         <button className="secondary" onClick={() => setConfirm(false)}>취소</button>
         <button className="primary" onClick={() => { setConfirm(false); reset(); }}>초기화하기</button>

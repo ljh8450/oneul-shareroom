@@ -35,6 +35,7 @@ import './features/notice/notices.css';
 import './features/support/support.css';
 import './mobile.css';
 import './features/chat/chat.css';
+import './features/team/workspace.css';
 
 // A tab may still reference an old hash after deployment. Keep navigation available
 // and never reload automatically while the user may have an unsaved draft.
@@ -139,7 +140,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
     event.preventDefault();
     // Tapping the active directory again returns to its controls without resetting a search or a draft.
     if (link.closest('.workspace-nav') && url.href === location.href &&
-        (entry.kind === 'list' || entry.kind === 'friends' || entry.kind === 'inbox' || entry.kind === 'planner')) {
+        (entry.kind === 'list' || entry.kind === 'friends' || entry.kind === 'inbox' || entry.kind === 'planner' || entry.kind === 'today')) {
       window.scrollTo({ top: 0 });
       return;
     }
@@ -151,6 +152,11 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
 
   return (
     <div className="team-site" onClick={followWorkspaceLink}>
+      <a className="workspace-skip" href="#workspace-main" onClick={event => {
+        event.preventDefault();
+        document.getElementById('workspace-main')?.focus({ preventScroll: true });
+        window.scrollTo({ top: 0 });
+      }}>본문으로 건너뛰기</a>
       {active && <FieldAssistant key={location.pathname} accountId={account.id} />}
       <header className="team-header" inert={!active}>
         <div className="team-header-inner">
@@ -195,7 +201,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
           <a href={notificationsPath} aria-label="알림 설정" aria-current={entry.kind === 'notifications' ? 'page' : undefined}><MobileIcon name="settings" /><span><span className="settings-prefix">알림 </span>설정</span></a>
           {(account.operator || account.aiUsage || account.incidentOperator) && <a href={operationsPath} aria-current={entry.kind === 'operations' ? 'page' : undefined}><MobileIcon name="operations" />운영</a>}
         </nav>
-        <main className="team-main">
+        <main className="team-main" id="workspace-main" tabIndex={-1}>
           {!active && (navigating && entry.kind === 'friends' ? <FriendsLoading /> : <PageOpening kind={entry.kind} />)}
           <DeviceState.Provider value={device.state}>
           <PlannerSession.Provider value={{ accountId: account.id, checkSession }}><div hidden={!active}>

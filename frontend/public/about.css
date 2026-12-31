@@ -175,6 +175,7 @@ nav a { padding: 0 .25rem; font-size: .9rem; }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.planner svg { color: #275c91; background: #e8f3ff; }
 .friend svg { color: #6554a9; background: #eeebfb; }
 .inbox svg { color: #945710; background: #fff1d7; }
 .routes small { display: block; color: var(--muted); font-size: .8125rem; }
@@ -209,12 +210,15 @@ footer { max-width: none; border-top: 1px solid var(--line); padding-top: 1rem; 
   .invitation p { margin: 1.3rem 0 1.75rem; }
   .invitation small { font-size: .875rem; }
   .preview { padding: 1.25rem; }
-  .routes { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .routes { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .routes a { gap: .625rem; font-size: 1rem; }
   .questions { grid-template-columns: 1fr 2.1fr; padding-top: 2rem; border-top: 1px solid var(--line); }
   .questions h2 { margin-top: .75rem; }
   .questions details:last-child { border-bottom: 0; }
   .privacy { margin-left: auto; }
+}
+@media (min-width: 68rem) {
+  .routes { grid-template-columns: repeat(4,minmax(0,1fr)); }
 }
 @media (min-width: 60rem) {
   .welcome { grid-template-columns: 1.15fr 1fr; border-radius: 32px; }

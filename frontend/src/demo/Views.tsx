@@ -2,7 +2,7 @@ import { useRef, type Touch } from 'react';
 import { MobileIcon } from '../MobileIcon';
 import reader from '../features/today/reader.svg?raw';
 import hills from './hills.svg?raw';
-import { duration, isTask, label, shift, weekday, weekdays, type Demo, type Item } from './planner';
+import { duration, isTask, label, shift, weekday, weekdays, weekStart, type Demo, type Item, type Plan } from './planner';
 
 // These local illustrations are assigned directly to img.src. Escape the
 // fragment delimiter so references in their SVGs stay within the image.
@@ -17,19 +17,20 @@ export function ClockIcon() {
   </svg>;
 }
 
-type TodayProps = {
-  data: Demo; day: string; today: string; select: (date: string) => void; recent?: string;
-  edit: (item?: Item) => void; toggle: (item: Item) => void;
-  review: () => void; focus: () => void; openTeam: () => void;
+export type DayProps = {
+  data: Plan; day: string; today: string; recent?: string;
+  edit: (item?: Item, event?: boolean) => void; toggle: (item: Item) => void; openTeam: () => void;
 };
-export function Today({ data, day, today, select, recent, edit, toggle, review, focus, openTeam }: TodayProps) {
+type TodayProps = DayProps & {
+  data: Demo; select: (date: string) => void; review: () => void; focus: () => void;
+};
+export function Today(props: TodayProps) {
+  const { data, day, today, select, review, focus } = props;
   const swipe = useRef<Touch | null>(null);
-  const monday = shift(day, -((weekday(day) + 6) % 7));
-  const entries = data.items.filter(i => i.date === day);
-  const tasks = entries.filter(isTask).sort((a, b) => Number(!!a.done) - Number(!!b.done));
-  // Time inputs and the sample use HH:mm, so chronological order needs no locale collation.
-  const events = entries.filter(i => !isTask(i)).sort((a, b) => a.time! < b.time! ? -1 : a.time! > b.time! ? 1 : 0);
+  const monday = weekStart(day);
+  const tasks = data.items.filter(i => i.date === day && isTask(i));
   const done = tasks.filter(i => i.done).length;
+  const previous = shift(day, -7), next = shift(day, 7);
   return <>
     <header className="row heading">
       <h2>{day === today ? '오늘' : '하루 계획'}</h2>
@@ -45,17 +46,19 @@ export function Today({ data, day, today, select, recent, edit, toggle, review, 
         if (!start) return;
         const dx = e.changedTouches[0].clientX - start.clientX;
         const dy = e.changedTouches[0].clientY - start.clientY;
-        if (Math.abs(dx) > Math.max(48, 2 * Math.abs(dy))) select(shift(day, dx < 0 ? 7 : -7));
+        const target = dx < 0 ? next : previous;
+        if (target && Math.abs(dx) > Math.max(48, 2 * Math.abs(dy))) select(target);
       }}>
-      <button aria-label="이전 주" className="back" onClick={() => select(shift(day, -7))}><MobileIcon name="right" /></button>
+      <button aria-label="이전 주" disabled={!previous} className="back" onClick={() => select(previous)}><MobileIcon name="right" /></button>
       {Array.from({ length: 7 }, (_, index) => {
         const date = shift(monday, index);
+        if (!date) return <span key={index} />;
         return <button key={date} aria-label={label(date)} aria-current={day === date ? 'date' : undefined}
           onClick={() => select(date)} className={data.items.some(i => i.date === date) ? 'marked' : ''}>
           <small>{weekdays[weekday(date)]}</small><b>{Number(date.slice(-2))}</b>
         </button>;
       })}
-      <button aria-label="다음 주" onClick={() => select(shift(day, 7))}><MobileIcon name="right" /></button>
+      <button aria-label="다음 주" disabled={!next} onClick={() => select(next)}><MobileIcon name="right" /></button>
     </div>
     <div className="summary">
       <img className="hills" src={svgImage(hills)} width="240" height="104" alt="" />
@@ -64,9 +67,20 @@ export function Today({ data, day, today, select, recent, edit, toggle, review, 
       {day === today ? <button onClick={focus}><ClockIcon />{data.timer ? '타이머 보기' : '집중 ' + (data.minutes[day] ?? 0) + '분'}<MobileIcon name="right" /></button>
         : <span className="day-total"><ClockIcon />집중 {data.minutes[day] ?? 0}분</span>}
     </div>
+    <DayItems {...props} />
+    <button className="item review" onClick={review}><MobileIcon name="checkList" />하루 회고
+      <small>{data.reviews[day] != null ? '다시 보기' : '남은 일 넘기기'}</small><MobileIcon name="right" /></button>
+  </>;
+}
+
+export function DayItems({ data, day, today, recent, edit, toggle, openTeam, planner }: DayProps & { planner?: boolean }) {
+  const entries = data.items.filter(i => i.date === day);
+  const tasks = entries.filter(isTask).sort((a, b) => Number(!!a.done) - Number(!!b.done));
+  const events = entries.filter(i => !isTask(i)).sort((a, b) => a.time! < b.time! ? -1 : a.time! > b.time! ? 1 : 0);
+  return <>
     <section className="block">
       <div className="row"><h3>할 일 <span>{tasks.length}</span></h3>
-        <button className="subtle" onClick={() => edit()}><MobileIcon name="plus" />추가</button></div>
+        {!planner && <button className="subtle" onClick={() => edit()}><MobileIcon name="plus" />추가</button>}</div>
       {tasks.map(item => <div className="task" key={item.id} data-recent={item.id === recent || undefined}>
         <button role="checkbox" aria-checked={!!item.done} aria-label={item.title} className="check" onClick={() => toggle(item)}>
           <span>{item.done && '✓'}</span>
@@ -79,16 +93,15 @@ export function Today({ data, day, today, select, recent, edit, toggle, review, 
       {!tasks.length && <button className="empty" onClick={() => edit()}>첫 할 일을 추가해 보세요.</button>}
     </section>
     <section className="block">
-      <h3>{day === today ? '오늘 일정' : '일정'} <span>{events.length}</span></h3>
+      <h3>{planner ? '약속' : day === today ? '오늘 일정' : '일정'} <span>{events.length}</span></h3>
       {events.map(item => <button className="item event" key={item.id} data-recent={item.id === recent || undefined}
         onClick={() => item.kind === 'meeting' ? openTeam() : edit(item)}>
         <time>{item.time}</time><span className={item.kind}>{item.title}</span>
         {item.kind === 'meeting' && <small>팀</small>}<MobileIcon name="right" />
       </button>)}
-      {!events.length && <p className="empty">예정된 약속이 없어요.</p>}
+      {!events.length && (planner ? <button className="empty" onClick={() => edit(undefined, true)}>첫 약속을 추가해 보세요.</button>
+        : <p className="empty">예정된 약속이 없어요.</p>)}
     </section>
-    <button className="item review" onClick={review}><MobileIcon name="checkList" />하루 회고
-      <small>{data.reviews[day] ? '다시 보기' : '남은 일 넘기기'}</small><MobileIcon name="right" /></button>
   </>;
 }
 

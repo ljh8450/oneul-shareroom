@@ -208,6 +208,23 @@
 .inbox-start a { text-decoration: none; }
 .inbox-pages span { font-size: .9rem; font-variant-numeric: tabular-nums; color: var(--team-muted); }
 .inbox-error { margin-block: 1rem; }
+.inbox-result {
+  display: flex; align-items: center; justify-content: space-between; gap: .35rem; flex-wrap: wrap;
+  background: #edf6f2; color: #375b51; border-radius: .8rem; margin-block: .5rem .1rem;
+  padding-inline: .8rem; font-size: .88rem; font-variant-numeric: tabular-nums;
+}
+.inbox-result .team-text-button { min-height: 44px; font-size: .88rem; padding-inline: 0; }
+.inbox-panel .inbox-filters select { border-radius: .7rem; background-color: #eef5f2; }
+.inbox-panel .inbox-filters { padding-bottom: .3rem; }
+.inbox-panel .inbox-day-heading select { text-decoration: underline; text-underline-offset: .22em; }
+.inbox-panel .notice-row:focus-within { outline: 2px solid var(--team-primary); outline-offset: -2px; }
+.inbox-actions > :is(a,button):focus-visible { scroll-margin-top: .5rem; }
+.inbox-panel .notice-row { scroll-margin-block-start: 10rem; }
+.inbox-error { border-left: 3px solid #bc4c45; padding: .4rem .8rem; background: #fff7f5; }
+@media (max-width:359px) {
+  .inbox-panel .inbox-filters .choice-bar { flex-basis: 8.5rem; }
+  .inbox-panel .inbox-filters select { font-size: .82rem; }
+}
 @media (max-width: 640px) {
   .team-main .inbox-panel { padding: 0 .875rem 1rem; }
   .inbox-panel .inbox-title { align-items: flex-start; padding-block: .5rem .25rem; }

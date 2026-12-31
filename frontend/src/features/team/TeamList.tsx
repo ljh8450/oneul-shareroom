@@ -89,12 +89,13 @@ export function TeamList({ accountId, active, checkSession, memory, takeTeams }:
           </>
         )}
         {result.kind === 'ready' && (result.data.items.length ? (
-          <TeamDirectory label="팀" items={result.data.items} name={team => team.name} memory={memory}>
+          <TeamDirectory label="팀" items={result.data.items} name={team => team.name}
+            role={team => team.role === 'LEADER' ? '팀장' : '멤버'} memory={memory}>
             {team => (
               <li key={team.id}>
                 <a className="team-row team-row-link" href={teamPath(team.id)}>
                   <span className="team-initial" aria-hidden="true">{team.name.match(/[\p{L}\p{N}]/u)?.[0] ?? <MobileIcon name="team" />}</span><strong>{team.name}</strong>
-                  <span className="team-role">{team.role === 'LEADER' ? '팀장' : '멤버'}</span>
+                  <span className="team-role" data-leader={team.role === 'LEADER' || undefined}>{team.role === 'LEADER' ? '팀장' : '멤버'}</span>
                   <span className="team-row-arrow" aria-hidden="true">›</span>
                 </a>
               </li>

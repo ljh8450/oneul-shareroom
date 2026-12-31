@@ -9,6 +9,31 @@
   display: flex; gap: 8px; align-items: center; min-height: 44px;
 }
 .friend-filter { margin-bottom: 8px; }
+.friend-row:has(.new-messages) .friend-contact .chat-avatar {
+  background: #d8f2e6; color: #075746; box-shadow: inset 0 0 0 1px #bae2d0;
+}
+.friend-list .friend-manage { min-width: 44px; }
+.friend-list .friend-requests-toggle[aria-expanded=true] { color: #075746; }
+.friend-placeholder:has(.friend-unread-chats) { overflow-y: auto; justify-content: safe center; }
+.friend-unread-chats { display: grid; gap: .5rem; width: min(100%, 23rem); margin-top: 1.25rem; }
+.friend-unread-chats button {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; gap: .65rem;
+  align-items: center; min-height: 56px; padding: .65rem .85rem; border-radius: .9rem;
+  border: 1px solid var(--team-line); background: #f6faf8; color: var(--team-ink);
+  text-align: left; font: inherit; cursor: pointer;
+}
+.friend-unread-chats button:hover { background: var(--team-accent); }
+.friend-unread-chats strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.friend-unread-chats .mobile-icon { display: block; margin: 0; width: 1rem; height: 1rem; color: var(--team-primary); }
+.friend-unread-chats .chat-avatar { width: 36px; height: 36px; }
+.friend-unread-chats .unread-count {
+  background: #ac294f; color: white; border-radius: 99px; padding: .15rem .48rem;
+  font-size: .8rem; font-weight: 700; line-height: 1.4;
+}
+@media (min-width: 768px) and (max-width: 920px) {
+  .friend-placeholder:has(.friend-unread-chats) { padding-inline: .7rem; }
+  .friend-unread-chats button { gap: .3rem; padding-inline: .5rem; }
+}
 .friend-filter label { position: relative; min-width: 0; flex: 1; }
 .friend-filter svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--team-muted); }
 .friend-list .friend-filter input {

@@ -187,6 +187,15 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
       kind === 'requests' ? '.friend-requests [role=group]' : '.friend-contact')[index]?.focus());
   }
   const active = contacts.find(p => p.id === selected);
+  // Never open or mark a room as read until an explicit choice from the verified list.
+  const unreadChats = !mobile && verified && !active && query.result.kind === 'ready' && !query.result.refreshFailure
+    ? matches.filter(person => unread(person) > 0).slice(0, 3) : [];
+  function chooseChat(id: string) {
+    select(id);
+    cheer('');
+    notify('');
+    remove('');
+  }
   const recipient = contacts.find(p => p.id === cheering);
   useEffect(() => {
     if (!sentTo) return;
@@ -365,7 +374,7 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
             aria-label={p.displayName + ' 님과 채팅' + (p.note ? ' · 내 메모 ' + p.note : '')}
             aria-describedby={unread(p) ? 'unread-' + p.id : undefined}
             title={p.displayName + ' 님과 채팅'}
-            onClick={() => {select(p.id);cheer('');notify('');remove('');}}>
+            onClick={() => chooseChat(p.id)}>
             <span className="chat-avatar" aria-hidden="true">{[...p.displayName][0]}</span>
             <span>
               <span className="friend-name">
@@ -413,8 +422,23 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
       </section>
       {room ? <ChatDock label="친구 채팅" close={close} inline={!mobile}>{room}</ChatDock>
         : !mobile && <div className="friend-conversation"><div className="friend-placeholder">
-          <span className="chat-symbol"><MobileIcon name="chat"/></span><h2>둘만의 대화</h2>
-          <p>{displayed.length ? '이름을 누르면 대화가 열려요. 응원은 친구의 알림함에 도착해요.' : '친구 요청이 수락되면 여기서 대화할 수 있어요.'}</p>
+          <span className="chat-symbol"><MobileIcon name="chat"/></span>
+          {unreadChats.length ? <>
+            <h2>안 읽은 대화</h2>
+            <div className="friend-unread-chats">
+              {unreadChats.map(person => <button key={person.id} type="button" disabled={!!removing || action.busy}
+                aria-label={person.displayName + ' 님의 안 읽은 대화 ' + unread(person) + '건 열기'}
+                onClick={() => chooseChat(person.id)}>
+                <span aria-hidden="true" className="chat-avatar">{[...person.displayName][0]}</span>
+                <strong>{person.displayName}</strong>
+                <span className="unread-count">{unread(person) > 99 ? '99+' : unread(person)}</span>
+                <MobileIcon name="right" />
+              </button>)}
+            </div>
+          </> : <>
+            <h2>둘만의 대화</h2>
+            <p>{displayed.length ? '이름을 누르면 대화가 열려요. 응원은 친구의 알림함에 도착해요.' : '친구 요청이 수락되면 여기서 대화할 수 있어요.'}</p>
+          </>}
         </div></div>}
     </div>
     {recipient && <FriendCheer key={recipient.id} friend={recipient} {...{accountId,checkSession}}

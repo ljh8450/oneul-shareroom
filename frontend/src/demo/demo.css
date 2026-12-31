@@ -213,10 +213,10 @@ progress::-webkit-progress-value { background: var(--green); border-radius: 9px;
 .review .mobile-icon:last-child { margin: 0; }
 nav {
   display: grid;
-  grid-template-columns: repeat(6,1fr);
+  grid-template-columns: repeat(3,minmax(0,1fr)) 46px repeat(3,minmax(0,1fr));
   background: white;
   align-items: center;
-  padding: 6px 9px 10px;
+  padding: 6px min(5px,1.5vw) 10px;
   border-top: 1px solid var(--line);
   box-shadow: 0 -3px 16px #15342708;
 }

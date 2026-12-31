@@ -2,7 +2,7 @@
 // entry intact for direct visits and for tabs opened before the app is ready.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
-import { build } from 'vite';
+import { rolldown } from 'rolldown';
 
 const read = path => readFileSync(resolve('dist', '.' + path), 'utf8');
 const page = read('/demo.html');
@@ -15,29 +15,33 @@ if (!script || !style || shared.length !== 1) throw Error('Expected the demo ent
 const runtime = shared[0][1];
 const external = './' + basename(runtime);
 
-// Bundle the remaining dependencies (including QR) and let the bundler map
-// their imports to the exact exports of the already-loaded runtime.
-const { output } = await build({
-  configFile: false,
-  publicDir: false,
-  build: {
-    write: false,
-    modulePreload: false,
-    rolldownOptions: {
-      input: resolve('dist', '.' + script[1]),
-      external: [external],
-      output: {
-        format: 'iife', codeSplitting: false,
-        globals(id) {
-          if (basename(id) !== basename(runtime)) throw Error('Unexpected runtime dependency: ' + id);
-          return 'homeRuntime';
-        },
-      },
+// The QR module stays in its existing hashed file. Resolve that optional
+// import relative to /assets/ even after the caller is inlined at /demo.html.
+const optional = [...read(script[1]).matchAll(/import\([`'"](\.\/[\w-]+\.js)[`'"]\)/g)].map(m => m[1]);
+if (optional.length !== 1) throw Error('Expected a single on-demand QR encoder');
+const qr = '/assets/' + basename(optional[0]);
+const bundle = await rolldown({
+  input: resolve('dist', '.' + script[1]),
+  external: [external],
+  plugins: [{
+    name: 'linked-qr',
+    resolveId(id) {
+      if (id === optional[0]) return { id: qr, external: 'absolute' };
     },
+  }],
+});
+const { output } = await bundle.generate({
+  format: 'iife', codeSplitting: false, minify: true,
+  globals(id) {
+    if (basename(id) !== basename(runtime)) throw Error('Unexpected runtime dependency: ' + id);
+    return 'homeRuntime';
   },
 });
+await bundle.close();
 const [chunk] = output;
-if (output.length !== 1 || chunk.type !== 'chunk' || !chunk.code.includes('homeRuntime') || chunk.dynamicImports.length)
+if (output.length !== 1 || chunk.type !== 'chunk' || !chunk.code.includes('homeRuntime') ||
+    ![...chunk.code.matchAll(/import\([`'"]([^`'"]+)[`'"]\)/g)].some(m => m[1] === qr) ||
+    chunk.dynamicImports.length > 1)
   throw Error('Expected one demo script using the external home runtime');
 
 // A stale tab, evicted cache or a deployment can leave the old module

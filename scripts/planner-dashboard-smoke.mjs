@@ -269,9 +269,15 @@ try {
           assert.equal(await board.locator('.schedule-grid button').count(), 31);
           await page.goBack();
           await board.locator('#schedule-selected').getByText(/29일/).waitFor();
+          // The heading follows the URL immediately. Wait for the selected day's
+          // saved data before reloading so WebKit does not cancel the panel reads.
+          await page.waitForFunction(value => document.querySelector('#reflection-note')?.value === value,
+            '이번 주에는 아침에 공부하기');
           await settle();
           await page.reload();
           await board.locator('#schedule-selected').getByText(/29일/).waitFor();
+          await page.waitForFunction(value => document.querySelector('#reflection-note')?.value === value,
+            '이번 주에는 아침에 공부하기');
           await choose('오늘');
           await board.locator('#schedule-selected').getByText(/30일/).waitFor();
           mock.failNextRead();
