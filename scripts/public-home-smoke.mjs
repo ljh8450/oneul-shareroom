@@ -61,6 +61,7 @@ try {
           !!performance.getEntriesByType('navigation')[0].serverTiming?.some(m => m.name === 'guest-home'));
         const early = supports && mode !== 'return';
         if (!safari) assert.equal(supports, mode !== 'no-header');
+        if (early) await login.waitFor();
         assert.equal(await login.isVisible(), early);
         if (mode === 'login' && early) {
           await login.click();

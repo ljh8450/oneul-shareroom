@@ -31,12 +31,13 @@
         const timer = setTimeout(discard, 5000);
         let restore;
         let login;
+        let previewAllowed = true;
         function rememberAttempt() {
           try { sessionStorage.setItem('shareroom:login-attempt', '1'); } catch {}
         }
         function release() {
           login?.removeEventListener('click', rememberAttempt);
-          document.removeEventListener('readystatechange', showGuest);
+          cancelPreview();
           delete window.takeOpeningSession;
           delete window.claimGuestHome;
           clearTimeout(timer);
@@ -96,11 +97,19 @@
           login = root.querySelector('.google-sign-in');
           login.addEventListener('click', rememberAttempt);
         }
-        // Only the credential-free home document can carry this hint. Show
-        // public anchors as soon as parsing finishes. The original /api/me
-        // request still decides the session and all private rendering.
+        // Leave the first frame for the usable demo link. The larger sign-in
+        // panel can follow without waiting for the account round trip.
+        function schedulePreview() {
+          requestAnimationFrame(() => setTimeout(() => {
+            if (previewAllowed) showGuest();
+          }, 0));
+        }
+        function cancelPreview() {
+          previewAllowed = false;
+          document.removeEventListener('readystatechange', schedulePreview);
+        }
         function retract() {
-          document.removeEventListener('readystatechange', showGuest);
+          cancelPreview();
           if (restore) {
             login.removeEventListener('click', rememberAttempt);
             restore();
@@ -113,7 +122,7 @@
         }, retract);
         const navigation = performance.getEntriesByType?.('navigation')[0];
         if (navigation?.serverTiming?.some(metric => metric.name === 'guest-home')) {
-          document.addEventListener('readystatechange', showGuest, { once: true });
+          document.addEventListener('readystatechange', schedulePreview, { once: true });
         }
       })();
     </script>
