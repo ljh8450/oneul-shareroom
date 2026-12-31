@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import './analyticsConsent.css';
 
 const preference = 'sr_analytics_v1';
 const openSettings = 'app-analytics-settings';
