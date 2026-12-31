@@ -92,6 +92,8 @@ jobs:
         run: npm ci
       - name: Type-check and build React
         run: npm run build
+      - name: Verify initial styles in the production HTML
+        run: node --test ../scripts/first-paint.test.mjs
       - name: Check AI review, field limits, write recovery, local storage and load gates
         run: |
           node --test ../scripts/mobile-demo.test.mjs ../scripts/field-value.test.mjs ../scripts/ai-review.test.mjs ../scripts/focus-estimate.test.mjs \

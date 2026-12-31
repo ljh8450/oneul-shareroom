@@ -6,7 +6,6 @@ import { captureInvite, restoreTeamReturn } from './teamEntry';
 import { canRegisterWorker, registerPushWorker } from './pwa';
 import { hadSession } from './features/account/useSession';
 import { workspace, today } from './screens';
-import './styles.css';
 
 restoreTeamReturn();
 captureInvite();
