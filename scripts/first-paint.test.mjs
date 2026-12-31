@@ -69,6 +69,7 @@ function start(pathname = '/', options = {}) {
   document.getElementById = id => id === 'root' ? root : {content:{cloneNode: () => 'guest'}};
   const requests = [];
   let timeout;
+  let frame, queued;
   document.hidden = options.hidden;
   const location = { pathname, hash: options.hash ?? '', search: options.search ?? '' };
   const storage = new Map(options.storage);
@@ -84,11 +85,31 @@ function start(pathname = '/', options = {}) {
       getItem: key => storage.get(key) || (key === 'shareroom:team-return' && options.returnTo),
       setItem: (key, value) => storage.set(key, value),
     },
-    setTimeout: fn => { timeout = fn; }, clearTimeout: () => { timeout = undefined; },
+    requestAnimationFrame: fn => { frame = fn; },
+    setTimeout: (fn, delay) => { if (delay === 0) queued = fn; else timeout = fn; },
+    clearTimeout: () => { timeout = undefined; },
     fetch: (url, init) => { requests.push({ url, init }); return options.pending ?? Promise.resolve(options.response ?? {status:401}); },
   });
-  return { window, document, location, requests, root, link, storage, expire: () => timeout?.() };
+  return { window, document, location, requests, root, link, storage, expire: () => timeout?.(),
+    frame: () => frame?.(), flush: () => queued?.() };
 }
+
+test('a queued login preview cannot replace a session, error or newer page', async () => {
+  for (const event of ['pagehide','storage','timeout','claim','error','account']) {
+    const {promise,resolve} = Promise.withResolvers();
+    const s = start('/', {publicHome:true, pending:promise});
+    s.document.dispatchEvent(new Event('readystatechange'));
+    s.frame();
+    assert.deepEqual(s.root.childNodes, ['opening']);
+    if (event === 'timeout') s.expire();
+    else if (event === 'claim') assert.equal(s.window.claimGuestHome(), false);
+    else if (event === 'error' || event === 'account') resolve({status:event === 'error' ? 503 : 200});
+    else s.window.dispatchEvent(new Event(event));
+    await Promise.resolve();
+    s.flush();
+    assert.deepEqual(s.root.childNodes, ['opening']);
+  }
+});
 
 test('the public document can offer native links during the session check without granting a session', async () => {
   for (const options of [{}, {publicHome:true, focused:true}, {publicHome:true,search:'?login=failed'},
@@ -96,12 +117,17 @@ test('the public document can offer native links during the session check withou
       .map(key => ({publicHome:true,storage:[[key,'1']]}))]) {
     const s = start('/', options);
     s.document.dispatchEvent(new Event('readystatechange'));
+    s.frame();
+    s.flush();
     assert.deepEqual(s.root.childNodes, ['opening']);
   }
   for (const reply of [{status:200}, {status:503}, {status:401,redirected:true}, null]) {
     const {promise,resolve,reject} = Promise.withResolvers();
     const s = start('/', {publicHome:true, pending:promise});
     s.document.dispatchEvent(new Event('readystatechange'));
+    s.frame();
+    assert.deepEqual(s.root.childNodes, ['opening']);
+    s.flush();
     assert.deepEqual(s.root.childNodes, ['guest']);
     if (reply) resolve(reply);
     else reject(new TypeError('offline'));
@@ -111,6 +137,8 @@ test('the public document can offer native links during the session check withou
   }
   const s = start('/', {publicHome:true});
   s.document.dispatchEvent(new Event('readystatechange'));
+  s.frame();
+  s.flush();
   assert.equal(s.window.claimGuestHome(), true);
   assert.equal((await s.window.takeOpeningSession('X-Include-Today', new AbortController().signal)).status,401);
   assert.equal(s.requests.length,1);
