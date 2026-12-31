@@ -118,8 +118,11 @@ export function useSession(initialGuest = false) {
     return data?.viewer === id && isTodayStart() && performance.now() < data.until ? data.day : undefined;
   }, []);
 
-  const refresh = useCallback(async ({ background = false, navigation = false, hasPreview = false, opening = false } = {}) => {
-    if (endingSession.current || (background && request.current)) return;
+  const refresh = useCallback(async ({ background = false, navigation = false, hasPreview = false,
+      opening = false, fromWorkspace = false } = {}) => {
+    // All panels can see the same denial. Let the first recheck finish. Explicit
+    // account switches and navigations still supersede the pending request.
+    if (endingSession.current || (request.current && (background || (fromWorkspace && panels.needsConfirmation())))) return;
     let combined = !background && !hasPreview && location.pathname === friendsPath;
     const pending = press.current;
     const usePress = pending?.clicked && combined && navigation && !location.hash && performance.now() < pending.expires;
@@ -194,6 +197,7 @@ export function useSession(initialGuest = false) {
       const loginFailed = consumeLoginError();
       const loginAttempt = consumeLoginAttempt();
       if (account) {
+        const interrupted = panels.confirmAccount();
         if (unconfirmedLogout.current !== account.id || loginAttempt) unconfirmedLogout.current = null;
         const logoutFailed = unconfirmedLogout.current === account.id;
         signedIn.current = true;
@@ -204,7 +208,7 @@ export function useSession(initialGuest = false) {
           panels.open(account.id, account.today, day.until);
         rememberSession(true);
         setState({ kind: 'signed-in', account, logoutFailed });
-        if (background) setWorkspaceRevision(value => value + 1);
+        if (background || interrupted) setWorkspaceRevision(value => value + 1);
         if (loginAttempt) notifySessionChange();
       } else {
         unconfirmedLogout.current = null;

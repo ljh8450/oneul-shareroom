@@ -30,6 +30,7 @@ function matches(key: Key, value: unknown, viewer: string, date: string) {
 // read may finish before the lazy Today chunk mounts its other consumers.
 export function createOpeningPanels() {
   let opening: ReturnType<typeof start> | undefined;
+  let awaitingAccount = false;
   function close() {
     opening?.dispose();
     opening = undefined;
@@ -50,6 +51,10 @@ export function createOpeningPanels() {
           throw new TeamApiError(403, 'FORBIDDEN');
         return result;
       } catch (error) {
+        // A badge can receive a 401 before the lazy Today panels even mount.
+        // Disposing the failed batch must not enable individual reads during recheck.
+        if (!controller.signal.aborted && error instanceof TeamApiError && error.status === 401)
+          awaitingAccount = true;
         if (error instanceof TeamApiError && (error.status === 404 || error.status >= 500)) return null;
         throw error;
       }
@@ -86,9 +91,17 @@ export function createOpeningPanels() {
     };
     return { read, dispose: () => { window.clearTimeout(expire); controller.abort(); } };
   }
-  const read: Reader = (key, signal, independent, date, actor) =>
-    opening ? opening.read(key, signal, independent, date, actor) : independent();
-  return { read, close, open(viewer: string, date: string, until: number) {
+  const read: Reader = (key, signal, independent, date, actor) => {
+    if (awaitingAccount) return Promise.reject(new OpeningInterrupted());
+    return opening ? opening.read(key, signal, independent, date, actor) : independent();
+  };
+  function confirmAccount() {
+    const interrupted = awaitingAccount;
+    awaitingAccount = false;
+    return interrupted;
+  }
+  return { read, close, confirmAccount, needsConfirmation: () => awaitingAccount,
+    open(viewer: string, date: string, until: number) {
     close();
     if (isTodayStart() && !document.hidden && matchMedia('(min-width:641px)').matches)
       opening = start(viewer, date, until);

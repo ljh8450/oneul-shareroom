@@ -33,7 +33,7 @@ export function App({ initialGuest = false }: { initialGuest?: boolean }) {
   const navigating = state.kind === 'checking' && !!state.navigating;
   const friends = useRecentFriends(active || navigating ? account?.id : undefined);
   const previewExpires = friends.recent?.expires ?? 0;
-  const checkSession = useCallback(() => { void refresh(); }, [refresh]);
+  const checkSession = useCallback(() => { void refresh({ fromWorkspace: true }); }, [refresh]);
   const [entry, setEntry] = useState(readTeamEntry);
 
   useEffect(() => {

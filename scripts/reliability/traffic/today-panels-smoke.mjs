@@ -17,6 +17,9 @@ const paths={badge:'/api/inbox/unread-count',stages:'/api/today/live-stages',
   week:'/api/planner/weeks/'+date,targets:'/api/ai/planner-targets',jobs:'/api/ai/jobs',files:'/api/files'};
 const week=day=>({days:[{date:day,planned:8,completed:4,routineCompleted:3}]});
 async function run(mode) {
+  const reauthenticated = mode === '401-recover';
+  let denied = false;
+  let confirmed = false;
   const page=await browser.newPage({viewport:{width:mode==='mobile'?390:1280,height:850},serviceWorkers:'block'});
   page.setDefaultTimeout(4000);
   await page.context().addCookies([{name:'sr_analytics_v1',value:'no',url:origin}]);
@@ -54,10 +57,12 @@ async function run(mode) {
         week:Array(7).fill(0),focusSeconds:0,taskSeconds:{},session:null});
     }
     calls.push(path);
+    if (reauthenticated && denied && !confirmed && path !== me) errors.push('Read before session recovery: '+path);
     if(path===me) {
       if(headers['x-include-today']==='1')
         return json({account:account(),viewer,day:day()},200,mode==='old'?{}:{'X-Today-Panels':'1'});
-      if(mode==='401')return json({},401);
+      if(mode==='401' || (reauthenticated && calls.filter(p=>p===me).length === 2))return json({},401);
+      if(reauthenticated && denied) { await wait(120); confirmed=true; }
       return json(account());
     }
     if(path==='/api/today')return json(day());
@@ -67,6 +72,7 @@ async function run(mode) {
       assert.equal(searchParams.toString(),'date='+date);
       const result=fields();
       if(['cancel','switch','midnight','resume'].includes(mode))await gate.promise;
+      if(reauthenticated && !denied) { denied=true; return json({},401); }
       if(['403','404','503','401','429'].includes(mode))return json({},Number(mode));
       if(mode==='wrong-viewer')result.viewer=other;
       if(mode==='wrong-badge')result.badge.viewer=other;
@@ -121,7 +127,7 @@ async function run(mode) {
       assert.deepEqual(calls,[me,bundle]);
     } else if(mode==='401'){
       await page.locator('.auth-layout').waitFor();
-      assert.ok(calls.slice(2).length>0 && calls.slice(2).every(path=>path===me));
+      assert.deepEqual(calls,[me,bundle,me,me]);
     } else {
       await badge(mode==='switch'?9:4);
       await page.getByText('진행 발표',{exact:true}).waitFor({state:'attached'});
@@ -144,6 +150,9 @@ async function run(mode) {
           assert.equal(calls.filter(p=>p===bundle).length,1);
           assert.ok(calls.slice(4).includes(me)&&calls.slice(4).includes('/api/today'));
         }
+      } else if(reauthenticated) {
+        assert.deepEqual(calls.slice(0,4),[me,bundle,me,me]);
+        assert.ok(denied && confirmed && calls.includes(paths.week) && calls.includes(paths.jobs));
       } else if(mode==='cancel') {
         assert.deepEqual(calls,[me,bundle,'/api/planner/weeks/'+previous]);
         assert.equal(await weekly.locator('time[datetime="'+previous+'"]').count(),1);
@@ -173,6 +182,6 @@ async function run(mode) {
 }
 try {
   for(const mode of process.argv.slice(3).length ? process.argv.slice(3) :
-    ['root','new','old','404','503','cancel','switch','resume','default','403','429','401','wrong-viewer','wrong-badge','wrong-date','midnight','mobile'])
+    ['root','new','old','404','503','cancel','switch','resume','default','403','429','401','401-recover','wrong-viewer','wrong-badge','wrong-date','midnight','mobile'])
     await run(mode);
 } finally {await browser.close();}
