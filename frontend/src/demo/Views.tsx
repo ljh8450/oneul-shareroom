@@ -21,7 +21,8 @@ export function Today({ data, day, today, select, recent, edit, toggle, review, 
   const monday = shift(day, -((weekday(day) + 6) % 7));
   const entries = data.items.filter(i => i.date === day);
   const tasks = entries.filter(isTask).sort((a, b) => Number(!!a.done) - Number(!!b.done));
-  const events = entries.filter(i => !isTask(i)).sort((a, b) => a.time!.localeCompare(b.time!));
+  // Time inputs and the sample use HH:mm, so chronological order needs no locale collation.
+  const events = entries.filter(i => !isTask(i)).sort((a, b) => a.time! < b.time! ? -1 : a.time! > b.time! ? 1 : 0);
   const done = tasks.filter(i => i.done).length;
   return <>
     <header className="row heading">

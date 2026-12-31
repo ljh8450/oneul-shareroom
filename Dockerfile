@@ -5,8 +5,8 @@ RUN npm ci
 COPY frontend/index.html frontend/demo.html frontend/tsconfig.json frontend/vite.config.ts ./
 COPY frontend/src/ ./src/
 COPY frontend/public/ ./public/
-COPY frontend/compress-assets.mjs ./
-RUN npm run build && node compress-assets.mjs dist/assets /frontend-br
+COPY frontend/compress-assets.mjs frontend/export-demo.mjs ./
+RUN npm run build && node compress-assets.mjs dist/assets /frontend-br dist/demo.html
 
 FROM eclipse-temurin:25.0.5.1_2-jdk-noble AS build
 WORKDIR /app

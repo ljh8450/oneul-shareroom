@@ -1,6 +1,6 @@
-import { BrandLogo } from './BrandLogo';
+import { BrandLogo } from './BrandLogo.tsx';
 import type { readTeamEntry } from './teamEntry';
-import { MobileIcon } from './MobileIcon';
+import { MobileIcon } from './MobileIcon.tsx';
 
 const names = {
   today: '오늘', list: '내 팀', friends: '친구', inbox: '알림함', detail: '팀 홈',

@@ -8,6 +8,7 @@ frontend/**
 !frontend/tsconfig.json
 !frontend/vite.config.ts
 !frontend/compress-assets.mjs
+!frontend/export-demo.mjs
 !frontend/src/
 !frontend/src/**
 !frontend/public/

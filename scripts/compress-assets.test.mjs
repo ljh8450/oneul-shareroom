@@ -21,10 +21,13 @@ test('only content-hashed scripts and styles get smaller, lossless private varia
     }
     writeFileSync(join(source, 'tiny-12345678.js'), '0');
     const before = readdirSync(source);
+    const demo = join(temp.path, 'demo.html');
+    writeFileSync(demo, '<html>오늘, 공유함</html>'.repeat(120));
     execFileSync(process.execPath, [fileURLToPath(new URL('../frontend/compress-assets.mjs', import.meta.url)),
-      source, output]);
+      source, output, demo]);
     assert.deepEqual(readdirSync(source), before);
-    assert.deepEqual(readdirSync(output).sort(), expected.map(name => name + '.br').sort());
+    assert.deepEqual(readdirSync(output).sort(), [...expected,'demo.html'].map(name => name + '.br').sort());
+    assert.deepEqual(brotliDecompressSync(readFileSync(join(output,'demo.html.br'))), readFileSync(demo));
     for (const name of expected) {
       const encoded = readFileSync(join(output, name + '.br'));
       const raw = readFileSync(join(source, name));

@@ -39,6 +39,7 @@ export function clearWriteToken() {
 
 declare global {
   interface Window {
+    claimGuestHome?: () => boolean;
     takeOpeningSession?: (header: string, signal: AbortSignal) => Promise<Response> | undefined;
   }
 }

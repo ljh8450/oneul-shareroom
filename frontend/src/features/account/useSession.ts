@@ -73,9 +73,9 @@ function consumeLoginError() {
   return true;
 }
 
-export function useSession() {
+export function useSession(initialGuest = false) {
   const [panels] = useState(createOpeningPanels);
-  const [state, setState] = useState<SessionState>({ kind: 'checking' });
+  const [state, setState] = useState<SessionState>({ kind: initialGuest ? 'signed-out' : 'checking' });
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [checkingSession, setCheckingSession] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -229,7 +229,7 @@ export function useSession() {
   }, [cancelPress, panels]);
 
   useEffect(() => {
-    void refresh({ opening: true });
+    void refresh({ opening: true, background: initialGuest });
     function onVisibilityChange() {
       panels.close();
       cancelPress();
@@ -260,7 +260,7 @@ export function useSession() {
       window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('storage', onSessionChange);
     };
-  }, [refresh, cancelPress, panels]);
+  }, [refresh, cancelPress, panels, initialGuest]);
 
   useEffect(() => {
     if (state.kind !== 'unavailable') return;
