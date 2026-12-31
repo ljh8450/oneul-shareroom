@@ -28,6 +28,32 @@ test('the hosted demo has its own complete script and styles in the first respon
   assert.match(demo, /<script type="module">[\s\S]*체험 초기화/);
 });
 
+test('the ready home uses a smaller demo with exactly one previously loaded dependency', () => {
+  const home = read('index.html');
+  const linked = read('demo-app.html');
+  const imports = [...linked.matchAll(/import\(['"](\/assets\/[^'"]+)['"]\)/g)];
+  assert.equal(imports.length, 1);
+  assert.ok(home.includes('rel="modulepreload" crossorigin href="' + imports[0][1] + '"'));
+  assert.doesNotMatch(linked, /<link\b[^>]*rel="(?:stylesheet|modulepreload)"|<script\b[^>]*src=/i);
+  assert.match(linked, /<style>[^<]*\.task\b/);
+  assert.match(linked, /체험 초기화/);
+  assert.match(linked, /'\/demo\.html' \+ location\.hash/);
+  assert.ok(Buffer.byteLength(linked) < Buffer.byteLength(read('demo.html')) / 2);
+});
+
+test('opening and guest images are in HTML without a separate logo request or duplicate entry JS copy', () => {
+  const home = read('index.html');
+  const [opening, guest] = home.split('<template id="guest-home">');
+  const logo = /class="brand-logo" src="(data:image\/svg\+xml;[^"]+)"/;
+  assert.match(opening, logo);
+  assert.equal(guest.match(logo)?.[1], opening.match(logo)[1]);
+  assert.doesNotMatch(home, /src="\/icons\/wordmark\.svg"/);
+  const entry = read(home.match(/src="\/(assets\/index-[\w-]+\.js)"/)[1]);
+  const images = [...guest.matchAll(/src="(data:image\/[^"]+)"/g)];
+  assert.ok(images.length >= 3);
+  for (const [, src] of images) assert.ok(!entry.includes(src));
+});
+
 function start(pathname = '/', options = {}) {
   const script = [...read('index.html').matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)]
     .find(([, code]) => code.includes('window.takeOpeningSession'))?.[1];
@@ -75,6 +101,7 @@ test('only a confirmed anonymous home can expose native links before the client 
     assert.deepEqual(s.root.childNodes, ['opening']);
   }
   const state = start();
+  assert.equal(state.requests[0].init.priority, 'high');
   await Promise.resolve();
   assert.deepEqual(state.root.childNodes, ['guest']);
   state.link.dispatchEvent(new Event('click'));

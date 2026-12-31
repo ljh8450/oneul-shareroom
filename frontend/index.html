@@ -25,7 +25,7 @@
         const controller = new AbortController();
         const until = performance.now() + 5000;
         const response = fetch('/api/me', {
-          headers: { [header]: '1' }, credentials: 'same-origin', cache: 'no-store', signal: controller.signal
+          headers: { [header]: '1' }, credentials: 'same-origin', cache: 'no-store', priority: 'high', signal: controller.signal
         });
         response.catch(() => {}); // The application handles rejection when it takes the promise.
         const timer = setTimeout(discard, 5000);

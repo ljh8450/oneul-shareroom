@@ -1,16 +1,20 @@
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 
 // Write only to the build's private classpath directory, never inside Vite's public assets.
-const [, , source, output, demo] = process.argv;
+const [, , source, output, ...pages] = process.argv;
 if (!source || !output) throw new Error('Expected assets and output directories');
 mkdirSync(output, { recursive: true });
 for (const file of readdirSync(source, { withFileTypes: true })) {
   if (!file.isFile() || !/^[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8}\.(?:js|css)$/.test(file.name)) continue;
   compress(file.name, readFileSync(join(source, file.name)));
 }
-if (demo) compress('demo.html', readFileSync(demo));
+for (const page of pages) {
+  const name = basename(page);
+  if (!['demo.html','demo-app.html','index.html'].includes(name)) throw Error('Unexpected page: ' + name);
+  compress(name, readFileSync(page));
+}
 
 function compress(name, raw) {
   const br = brotliCompressSync(raw, { params: {

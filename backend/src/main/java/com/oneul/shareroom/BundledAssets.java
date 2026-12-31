@@ -35,8 +35,9 @@ class BundledAssets implements WebMvcConfigurer {
         registry.addResourceHandler("/icons/{file:(?:wordmark|app-icon)\\.svg}")
                 .addResourceLocations("classpath:/static/icons/")
                 .setCacheControl(CacheControl.maxAge(Duration.ofMinutes(15)).cachePrivate());
-        // The demo has no API or per-user HTML. Its inline bundle changes with a deploy.
-        registry.addResourceHandler("/{file:demo\\.html}")
+        // These documents are compressed at build time. Only the two static
+        // demos set a cache lifetime here. BrowserRoutes handles anonymous home visits.
+        registry.addResourceHandler("/{file:(?:demo|demo-app|index)\\.html}")
                 .addResourceLocations("classpath:/static/")
                 .resourceChain(false).addResolver(new BundleResolver());
         // Only Vite's content-addressed scripts and styles receive immutable caching.
@@ -127,10 +128,14 @@ class BundledAssets implements WebMvcConfigurer {
         @Override
         public HttpHeaders getResponseHeaders() {
             var headers = new HttpHeaders();
-            headers.setCacheControl("demo.html".equals(getFilename())
-                    ? CacheControl.maxAge(Duration.ofMinutes(1)).cachePrivate().mustRevalidate()
-                    : CacheControl.maxAge(Duration.ofDays(365)).cachePrivate().immutable());
             headers.setVary(List.of(HttpHeaders.ACCEPT_ENCODING));
+            switch (getFilename()) {
+                case "index.html" -> headers.setVary(List.of(
+                        HttpHeaders.ACCEPT_ENCODING, HttpHeaders.COOKIE, HttpHeaders.AUTHORIZATION));
+                case "demo.html", "demo-app.html" -> headers.setCacheControl(
+                        CacheControl.maxAge(Duration.ofMinutes(1)).cachePrivate().mustRevalidate());
+                default -> headers.setCacheControl(CacheControl.maxAge(Duration.ofDays(365)).cachePrivate().immutable());
+            }
             if (encoding != null) headers.set(HttpHeaders.CONTENT_ENCODING, encoding);
             return headers;
         }

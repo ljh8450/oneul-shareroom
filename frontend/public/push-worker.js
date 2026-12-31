@@ -84,7 +84,7 @@ async function openWorkspace(path) {
   const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   const appWindows = windows.filter(client => {
     const url = new URL(client.url);
-    return url.origin === self.location.origin && url.pathname !== '/demo.html';
+    return url.origin === self.location.origin && !['/demo.html', '/demo-app.html'].includes(url.pathname);
   });
   const existing = appWindows.find(client => client.url === target) ?? appWindows[0];
   if (existing) {

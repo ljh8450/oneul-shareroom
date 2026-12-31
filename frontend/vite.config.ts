@@ -18,9 +18,13 @@ export default defineConfig({
       if (ctx.path !== '/index.html') return html;
       const logo = 'data:image/png;base64,' + readFileSync('src/assets/google-g.png').toString('base64');
       const landscape = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(readFileSync('public/icons/about-hills.svg', 'utf8'));
+      const brand = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(readFileSync('public/icons/wordmark.svg', 'utf8'));
       // Image hints belong to the live document, never to the inert guest template.
       const guest = renderToString(createElement(GuestHome, { logo, landscape })).replace(/<link\b[^>]*>/g, '');
-      return html.replace('</body>', () => '<template id="guest-home">' + guest + '</template></body>');
+      // The first paint and the hydrated header use exactly the same image.
+      // Neither should wait for an icon request behind the application modules.
+      return html.replace('</body>', () => '<template id="guest-home">' + guest + '</template></body>')
+        .replaceAll('src="/icons/wordmark.svg"', () => 'src="' + brand + '"');
     },
   }],
   build: {

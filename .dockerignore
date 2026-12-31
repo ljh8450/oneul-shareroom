@@ -9,6 +9,7 @@ frontend/**
 !frontend/vite.config.ts
 !frontend/compress-assets.mjs
 !frontend/export-demo.mjs
+!frontend/build-linked-demo.mjs
 !frontend/src/
 !frontend/src/**
 !frontend/public/

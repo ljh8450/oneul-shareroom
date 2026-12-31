@@ -41,7 +41,7 @@ async function run(browser, engine) {
         return route.fulfill({ status, json: {} });
       }
       if (['/', '/invite'].includes(url.pathname)) return route.fulfill({ path: dist + '/index.html' });
-      if (/^\/(assets\/[\w.-]+|icons\/[\w.-]+|demo\.html|manifest\.webmanifest)$/.test(url.pathname)) {
+      if (/^\/(assets\/[\w.-]+|icons\/[\w.-]+|demo(?:-app)?\.html|manifest\.webmanifest)$/.test(url.pathname)) {
         return route.fulfill({ path: dist + url.pathname });
       }
     }

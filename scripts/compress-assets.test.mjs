@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync } from 'node:zlib';
 
-test('only content-hashed scripts and styles get smaller, lossless private variants', () => {
+test('only hashed assets and explicitly selected HTML get lossless private variants', () => {
   const temp = mkdtempDisposableSync(join(tmpdir(), 'oneul-assets-'));
   try {
     const source = join(temp.path, 'assets');
@@ -21,16 +21,15 @@ test('only content-hashed scripts and styles get smaller, lossless private varia
     }
     writeFileSync(join(source, 'tiny-12345678.js'), '0');
     const before = readdirSync(source);
-    const demo = join(temp.path, 'demo.html');
-    writeFileSync(demo, '<html>오늘, 공유함</html>'.repeat(120));
+    const pages = ['demo.html', 'demo-app.html', 'index.html'];
+    for (const name of pages) writeFileSync(join(temp.path, name), ('<html>오늘, 공유함 ' + name + '</html>').repeat(120));
     execFileSync(process.execPath, [fileURLToPath(new URL('../frontend/compress-assets.mjs', import.meta.url)),
-      source, output, demo]);
+      source, output, ...pages.map(name => join(temp.path, name))]);
     assert.deepEqual(readdirSync(source), before);
-    assert.deepEqual(readdirSync(output).sort(), [...expected,'demo.html'].map(name => name + '.br').sort());
-    assert.deepEqual(brotliDecompressSync(readFileSync(join(output,'demo.html.br'))), readFileSync(demo));
-    for (const name of expected) {
+    assert.deepEqual(readdirSync(output).sort(), [...expected, ...pages].map(name => name + '.br').sort());
+    for (const name of [...expected, ...pages]) {
       const encoded = readFileSync(join(output, name + '.br'));
-      const raw = readFileSync(join(source, name));
+      const raw = readFileSync(join(pages.includes(name) ? temp.path : source, name));
       assert.ok(encoded.length < raw.length);
       assert.deepEqual(brotliDecompressSync(encoded), raw);
     }

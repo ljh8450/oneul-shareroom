@@ -132,9 +132,33 @@ class BundledAssetsTest {
                 .doesNotContain("immutable");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"/index.html", "/demo.html", "/demo-app.html"})
+    void compressesDocumentsWithoutGivingThemImmutableCaching(String path) throws Exception {
+        var zipped = mvc.perform(get(path).header(HttpHeaders.ACCEPT_ENCODING, "gzip"))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        var original = mvc.perform(get(path)).andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(zipped.getHeader(HttpHeaders.CONTENT_ENCODING)).isEqualTo("gzip");
+        assertThat(zipped.getContentType()).startsWith("text/html");
+        var headers = new HttpHeaders();
+        headers.addAll(HttpHeaders.VARY, zipped.getHeaders(HttpHeaders.VARY));
+        var vary = headers.getVary();
+        assertThat(vary).contains(HttpHeaders.ACCEPT_ENCODING);
+        if (path.equals("/index.html")) {
+            assertThat(vary).contains(HttpHeaders.COOKIE, HttpHeaders.AUTHORIZATION);
+            assertThat(zipped.getHeader(HttpHeaders.CACHE_CONTROL)).isNull();
+        } else {
+            assertThat(zipped.getHeader(HttpHeaders.CACHE_CONTROL))
+                    .contains("private", "max-age=60", "must-revalidate").doesNotContain("immutable");
+        }
+        try (var stream = new GZIPInputStream(new ByteArrayInputStream(zipped.getContentAsByteArray()))) {
+            assertThat(stream.readAllBytes()).isEqualTo(original.getContentAsByteArray());
+        }
+    }
+
     @Test
     void ordinaryResourcesAndErrorsRetainTheDefaultPolicy() throws Exception {
-        for (String path : new String[]{"/index.html", "/assets/unversioned.js", "/assets/missing-12345678.js"}) {
+        for (String path : new String[]{"/assets/unversioned.js", "/assets/missing-12345678.js"}) {
             var response = mvc.perform(get(path).header(HttpHeaders.ACCEPT_ENCODING, "gzip"))
                     .andExpect(path.contains("missing") ? status().isNotFound() : status().isOk()).andReturn().getResponse();
             assertThat(response.getHeader(HttpHeaders.CONTENT_ENCODING)).isNull();

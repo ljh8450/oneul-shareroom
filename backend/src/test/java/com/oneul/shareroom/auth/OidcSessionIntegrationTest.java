@@ -3342,6 +3342,13 @@ class OidcSessionIntegrationTest {
         assertThat(demo.headers().firstValue("Content-Type").orElseThrow()).startsWith("text/html");
         assertThat(demo.headers().allValues("Set-Cookie")).isEmpty();
         assertThat(demo.body()).isNotEqualTo(anonymous.get("/index.html").body());
+        var linked = anonymous.get("/demo-app.html");
+        assertThat(linked.statusCode()).isEqualTo(200);
+        assertThat(linked.headers().firstValue("Content-Type").orElseThrow()).startsWith("text/html");
+        assertThat(linked.headers().firstValue("Cache-Control").orElseThrow())
+                .contains("private", "max-age=60", "must-revalidate").doesNotContain("immutable");
+        assertThat(linked.headers().allValues("Set-Cookie")).isEmpty();
+        assertThat(linked.body()).isNotEqualTo(demo.body()).isNotEqualTo(anonymous.get("/index.html").body());
         assertError(anonymous.get("/api/me"), 401, "AUTH_REQUIRED");
         assertError(anonymous.get("/api/today"), 401, "AUTH_REQUIRED");
         assertError(anonymous.write("/api/planner/tasks", "POST", null, "{}"), 401, "AUTH_REQUIRED");

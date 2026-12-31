@@ -16,6 +16,7 @@ on:
       - frontend/vite.config.ts
       - frontend/compress-assets.mjs
       - frontend/export-demo.mjs
+      - frontend/build-linked-demo.mjs
       - 'frontend/public/**'
       - 'frontend/src/**'
       - backend/gradlew
