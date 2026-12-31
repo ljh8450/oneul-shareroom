@@ -108,6 +108,7 @@ try {
   console.log(JSON.stringify({delay, timings, medianMs: median(Object.values(timings).flat()), badgeReads}));
   if (!baseline) {
     assert.equal(badgeReads, 6);
+    await page.locator('.today-tools summary').click();
     await page.locator('[data-view="내 준비"]').click();
     await page.locator('.today-preparations .preparation-toggle[aria-expanded="false"]').click();
     const memo = page.getByRole('textbox', {name: '개인 메모'});

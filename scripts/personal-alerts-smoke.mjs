@@ -143,7 +143,11 @@ try {
       await dialog.waitFor({state:'hidden'});
       assert.ok(writes.at(-1).path.includes('/TASK/'));
       assert.equal(writes.at(-1).remindAt,'2030-06-14T08:50:00.000Z');
-      if (mobile) await page.locator('button[data-view="루틴"]').click();
+      if (mobile) {
+        const tools = page.locator('.today-tools:not([open]) summary');
+        if (await tools.isVisible()) await tools.click();
+        await page.locator('button[data-view="루틴"]').click();
+      }
       await btn('루틴 만들기').click();
       const create = page.getByRole('form',{name:'루틴 만들기'});
       await label('루틴 이름',create).fill('기본 하루');
