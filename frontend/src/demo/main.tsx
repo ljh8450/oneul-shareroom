@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { MobileIcon } from '../MobileIcon';
 import wordmark from '/icons/wordmark.svg?raw';
 import { Editor, Review, Sheet } from './Sheets';
-import { ClockIcon, Focus, Today, clockText } from './Views';
+import { ClockIcon, Focus, Today, clockText, svgImage } from './Views';
 import { duration, finish, isTask, key, loadDemo, remaining, sample, seoulDay, shift, takePreparation, team, type Item } from './planner';
 import { DemoTeams } from './DemoTeams';
 import { DemoFriends } from './DemoFriends';
@@ -24,9 +25,15 @@ type Panel = 'guide' | 'reset' | 'edit' | 'review' | 'stop' | 'qr';
 const offline = location.protocol === 'file:';
 const inApp = !offline && location.pathname === '/demo.html';
 const canScan = !offline && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-const logo = <img className="brand" src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(wordmark)} alt="오늘, 공유함" />;
+const narrow = matchMedia('(max-width: 900px)');
+function watchWidth(changed: () => void) {
+  narrow.addEventListener('change', changed);
+  return () => narrow.removeEventListener('change', changed);
+}
 
 function DemoApp() {
+  const desktop = useSyncExternalStore(watchWidth, () => !narrow.matches);
+  const logo = useMemo(() => desktop && svgImage(wordmark), [desktop]);
   const [data, setData] = useState(loadDemo);
   const [now, setNow] = useState(Date.now);
   const today = seoulDay(now);
@@ -171,7 +178,7 @@ function DemoApp() {
       done: !!data.lastSession, run: () => openFocus(taken?.date === today ? taken.id : undefined) },
   ];
   const count = steps.filter(step => step.done).length;
-  const guide = <div className="guide">
+  const guide = (desktop || panel === 'guide') && <div className="guide">
     <div className="row">
       <strong>{count === steps.length ? '모두 체험했어요!' : '체험 가이드'}</strong>
       <span>{count} / {steps.length}</span>
@@ -201,13 +208,13 @@ function DemoApp() {
   }
 
   return <main className={'showcase' + (social ? ' inspecting' : '')}>
-    <aside>
-      <div className="identity">{logo}<span>모바일 체험</span></div>
+    {logo && <aside>
+      <div className="identity"><img className="brand" src={logo} width="660" height="152" alt="오늘, 공유함" /><span>모바일 체험</span></div>
       <h1>나의 계획부터<br /><em>우리의 약속까지.</em></h1>
       {intro}
       {guide}
       {tools}
-    </aside>
+    </aside>}
     <section className="device" aria-label="모바일 플래너">
       <div className="phone">
         <header className="topbar row">
@@ -306,4 +313,6 @@ function DemoApp() {
   </main>;
 }
 
-createRoot(document.getElementById('root')!).render(<DemoApp />);
+// The document is otherwise empty. Mount the interactive view in the same turn as the entry module.
+const root = createRoot(document.getElementById('root')!);
+flushSync(() => root.render(<DemoApp />));

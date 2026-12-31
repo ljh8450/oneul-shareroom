@@ -1,4 +1,5 @@
 import react from '@vitejs/plugin-react';
+import { minifySync } from 'rolldown/experimental';
 import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
@@ -23,7 +24,12 @@ export default defineConfig({
       const guest = renderToString(createElement(GuestHome, { logo, landscape })).replace(/<link\b[^>]*>/g, '');
       // The first paint and the hydrated header use exactly the same image.
       // Neither should wait for an icon request behind the application modules.
-      return html.replace('</body>', () => '<template id="guest-home">' + guest + '</template></body>')
+      return html.replace(/<script>([\s\S]*?)<\/script>/, (_, code: string) => {
+        if (!code.includes('window.takeOpeningSession')) throw new Error('Missing opening script');
+        const result = minifySync('opening.js', code);
+        if (result.errors.length || !result.code) throw new Error('Could not minify opening script');
+        return '<script>' + result.code.replace(/<\/script/gi, '<\\/script') + '</script>';
+      }).replace('</body>', () => '<template id="guest-home">' + guest + '</template></body>')
         .replaceAll('src="/icons/wordmark.svg"', () => 'src="' + brand + '"');
     },
   }],

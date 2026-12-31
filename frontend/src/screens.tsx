@@ -35,3 +35,4 @@ function screen<P extends object>(load: () => Promise<ComponentType<P>>) {
 
 export const workspace = screen(() => import('./TeamWorkspace').then(module => module.TeamWorkspace));
 export const today = screen(() => import('./features/today/TodayPage').then(module => module.TodayPage));
+export const dashboard = screen(() => import('./features/today/PlannerDashboard').then(module => module.PlannerDashboard));

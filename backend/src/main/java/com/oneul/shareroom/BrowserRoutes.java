@@ -18,6 +18,9 @@ class BrowserRoutes {
                 && anonymousCookies(request) && !response.containsHeader(HttpHeaders.SET_COOKIE)) {
             response.setHeader(HttpHeaders.CACHE_CONTROL, "private, max-age=60, must-revalidate");
             response.addHeader(HttpHeaders.VARY, "Cookie, Authorization");
+            // Reuse the same anonymous admission decision for the public links.
+            // No identity or session data travels with the document.
+            response.addHeader("Server-Timing", "guest-home");
         }
         return openApp();
     }
@@ -28,7 +31,7 @@ class BrowserRoutes {
                 || ("sr_analytics_v1=no".equals(headers.nextElement()) && !headers.hasMoreElements());
     }
 
-    @GetMapping({"/invite", "/today", "/teams", "/friends", "/friends/study", "/notifications", "/inbox", "/profile", "/support", "/operations", "/teams/{teamId}",
+    @GetMapping({"/invite", "/today", "/planner", "/teams", "/friends", "/friends/study", "/notifications", "/inbox", "/profile", "/support", "/operations", "/teams/{teamId}",
             "/personal-reminders/{id}", "/teams/{teamId}/meetings/{meetingId}", "/teams/{teamId}/meetings/{meetingId}/finalize"})
     String openApp() {
         return "forward:/index.html";

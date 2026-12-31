@@ -385,7 +385,10 @@ try {
       }
     }
     await page.goto(origin + '/today');
-    if (mobile) await choose('내 준비');
+    if (mobile) {
+      await page.locator('.today-tools summary').click();
+      await choose('내 준비');
+    }
     const myTask = page.locator('#task-' + captured.id);
     await button(myTask, captured.title).click();
     await openTask(myTask, preparations[0]);

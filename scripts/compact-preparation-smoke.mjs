@@ -91,7 +91,10 @@ try {
     const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
       [...document.querySelectorAll('.today-preparations .today-item')].every(el => el.scrollWidth <= el.clientWidth+1));
     await page.goto(origin+'/today');
-    if (mobile) await page.getByRole('button',{name:'내 준비',exact:true}).click();
+    if (mobile) {
+      if (before < 0) await page.locator('.today-tools summary').click();
+      await page.getByRole('button',{name:'내 준비',exact:true}).click();
+    }
     await row.waitFor();
     await row.getByText(teams[0].name,{exact:true}).waitFor();
     await page.evaluate(async () => {await document.fonts.ready; window.scrollTo({top:0,behavior:'instant'});});

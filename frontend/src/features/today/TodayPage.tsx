@@ -10,9 +10,11 @@ import { useFileEntry } from '../meeting/useFileEntry';
 import { TodayLiveStages } from '../meeting/live/LiveMeeting';
 import { PlannerEditor } from './PlannerEditor';
 import { PlannerCalendar } from './PlannerCalendar';
+import { dashboard } from '../../screens';
+import type { Period } from './PlannerDashboard';
 import { FocusTimer } from './FocusTimer';
 import { WeeklyStats } from './WeeklyStats';
-import { ReflectionPanel } from './ReflectionPanel';
+import { ReflectionPanel, type ReflectionDraft } from './ReflectionPanel';
 import { RoutinePanel, type RoutinePreview } from './RoutinePanel';
 import { RemainingDay } from './RemainingDay';
 import type { TakeToday } from './entry';
@@ -69,11 +71,14 @@ function focusRow(id: string) {
   target?.scrollIntoView({ block: 'center' });
 }
 
-export function TodayPage({ accountId, accountToday, active, checkSession, taskId, date, takeToday }: {
+export function TodayPage({ accountId, accountToday, active, checkSession, taskId, date, takeToday, planner = false }: {
+  planner?: boolean;
   takeToday: TakeToday;
   accountId: string; accountToday: string; active: boolean; checkSession: () => void; taskId: string | null; date: string | null;
 }) {
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [period, setPeriod] = useState<Period>('week');
+  const [drafts] = useState(() => new Map<string, ReflectionDraft>());
   const [datesExpanded, setDatesExpanded] = useState(false);
   const fileEntry = useFileEntry(accountId);
   const singlePanel = useSyncExternalStore(subscribeLayout, () => mobile.matches);
@@ -85,7 +90,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     date, taskId, active, checkSession, aiRevision + taskRevision, accountId, takeToday);
   const countedVisit = useRef(false);
   useEffect(() => {
-    if (!visible || taskId || date || countedVisit.current) return;
+    if (planner || !visible || taskId || date || countedVisit.current) return;
     countedVisit.current = true;
     const key = 'shareroom.today-visited.' + accountId;
     try {
@@ -94,7 +99,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     } catch {
       // Visits still work when this browser blocks local storage.
     }
-  }, [accountId, date, taskId, visible]);
+  }, [accountId, date, taskId, visible, planner]);
   const [editor, setEditor] = useState<{ kind: PlannerKind; item: PlannerItem | null } | null>(null);
   const [notice, setNotice] = useState<SavedNotice | null>(null);
   const eventId = date && location.hash.startsWith('#date-' + date + '-event-')
@@ -103,10 +108,14 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   const [reflectionRevision, setReflectionRevision] = useState(0);
   useEffect(() => { if (taskId || eventId || location.hash.includes('-routine-')) setCalendarOpen(false); }, [taskId, eventId, date]);
   const linkedTask = taskId && data && [...data.tasks, ...data.unplannedTasks, ...data.extra].find(task => task.id === taskId);
-  const views = useMobileViews(linkedTask ? linkedTask.capturedDate ? '내 준비' : '할 일'
-    : location.hash.includes('-routine-') ? '루틴' : eventId || !singlePanel ? '일정' : '모아보기',
-    taskId || eventId || location.hash.includes('-routine-') ? location.hash : '');
-  const overview = singlePanel && views.current === '모아보기';
+  const linkedView = linkedTask ? linkedTask.capturedDate ? '내 준비' : '할 일'
+    : location.hash.includes('-routine-') ? '루틴' : eventId ? '일정' : null;
+  const link = taskId || eventId || location.hash.includes('-routine-') ? location.hash : '';
+  const todayViews = useMobileViews(linkedView ?? (singlePanel ? '모아보기' : '일정'), planner ? '' : link);
+  const plannerViews = useMobileViews(linkedView ?? '모아보기', planner ? link : '');
+  const views = planner ? plannerViews : todayViews;
+  const overview = (planner || singlePanel) && views.current === '모아보기';
+  const page = planner ? '/planner' : '/today';
   const heading = useRef<HTMLHeadingElement>(null);
   const targetEvent = useRef<HTMLButtonElement>(null);
   const lastEvent = useRef<string | null>(null);
@@ -126,11 +135,12 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       if (linkedTask) focusRow('task-' + taskId);
       else heading.current?.focus();
     } else if (restoreFocus.current) {
-      heading.current?.focus();
+      if (planner) document.getElementById('schedule-selected')?.focus();
+      else heading.current?.focus();
     }
     focused.current = taskId ? location.hash : null;
     restoreFocus.current = false;
-  }, [taskId, linkedTask, visible, eventId, data?.events, notice]);
+  }, [taskId, linkedTask, visible, eventId, data?.events, notice, planner]);
 
   function refreshReflection() {
     setReflectionRevision(current => current + 1);
@@ -178,7 +188,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
     setDatesExpanded(false);
     if (!calendarFocus.current && matchMedia('(max-width: 640px)').matches) setCalendarOpen(false);
     setNotice(null);
-    navigateTo(next ? '/today#date-' + next : '/today');
+    navigateTo(next ? page + '#date-' + next : page);
   }
 
   function navigateCalendar(next: string, headingId: string) {
@@ -300,7 +310,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         [...data.tasks, ...data.unplannedTasks, ...data.extra].some(task => task.id === target.id)) {
       jumpToTask(target.id, '할 일');
     } else {
-      navigateTo('/today#' + (target.date ? 'date-' + target.date + '-' : '') + 'task-' + target.id);
+      navigateTo(page + '#' + (target.date ? 'date-' + target.date + '-' : '') + 'task-' + target.id);
     }
   }
 
@@ -312,7 +322,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   });
 
   return <>
-    <div className="planner-top day-planner" data-view={views.current} data-selected-day={!!date}
+    <div className="planner-top day-planner" hidden={planner} data-view={views.current} data-selected-day={!!date}
       data-summary={overview && !date && !calendarOpen || undefined}>
       <div className="team-page-heading">
         <div>
@@ -347,17 +357,23 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
           onClick={() => setCalendarOpen(open => !open)}><MobileIcon name="today" /><span>월간 캘린더</span></button>
       </div>}
     </div>
-    {calendarOpen && visible && data && <PlannerCalendar key={accountId + data.date.slice(0, 7)}
+    {!planner && calendarOpen && visible && data && <PlannerCalendar key={accountId + data.date.slice(0, 7)}
       selected={data.date} today={accountToday} revision={aiRevision}
       chooseDay={next => navigateCalendar(next, 'planner-schedule-heading')}
       browseMonth={next => navigateCalendar(next, 'planner-calendar-month')} checkSession={checkSession}/>}
-    {(query.loading || (!error && !visible)) && <p role="status">오늘 목록을 불러오고 있어요.</p>}
+    <div className={planner ? 'schedule-board' : 'schedule-pass'}>
+    {planner && <dashboard.Screen fallback={<p role="status">일정표를 불러오고 있어요.</p>}
+      active={active} selected={date ?? accountToday} today={accountToday} period={period} setPeriod={setPeriod}
+      accountId={accountId} revision={reflectionRevision + taskStatsRevision} checkSession={checkSession}
+      view={views.current} onView={views.select} onDate={chooseDay} actions={visible && <>{addTask}{addEvent}</>} />}
+    <div className="schedule-content">
+    {(query.loading || (!error && !visible)) && <p role="status">{planner ? '이 날짜의' : '오늘'} 목록을 불러오고 있어요.</p>}
     {!!error && !query.checking && <section className="team-card">
-      <p role="alert">오늘 목록을 불러오지 못했어요. {teamErrorMessage(error)}</p>
+      <p role="alert">{planner ? '이 날짜의' : '오늘'} 목록을 불러오지 못했어요. {teamErrorMessage(error)}</p>
       <button className="team-secondary" type="button" onClick={() => {
         restoreFocus.current = true;
         query.reload();
-      }}>오늘 다시 불러오기</button>
+      }}>{planner ? '목록' : '오늘'} 다시 불러오기</button>
       {date && <button className="team-secondary" type="button" onClick={() => chooseDay(null)}>오늘 보기</button>}
     </section>}
     {active && notice && <p className="team-message planner-notice" role="status">
@@ -371,16 +387,16 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
           const target = notice.event;
           if (!target) return;
           setNotice(null);
-          navigateTo('/today#date-' + target.date + '-event-' + target.id);
+          navigateTo(page + '#date-' + target.date + '-event-' + target.id);
         }}>저장한 약속 보기</button>
       </>}
     </p>}
     {visible && eventId && data && !data.events.some(item => item.id === eventId) &&
       <p role="status" className="team-message">이 날짜에 해당 약속이 없어요. 현재 목록을 확인해 주세요.</p>}
-    {data && <div className="planner-body" data-overview={overview || undefined} hidden={!visible} data-mobile-hidden={calendarOpen && visible || undefined}>
+    {data && <div className="planner-body" data-overview={overview || undefined} hidden={!visible} data-mobile-hidden={!planner && calendarOpen && visible || undefined}>
       {taskId && ![...data.tasks, ...data.extra, ...data.unplannedTasks].some(task => task.id === taskId) &&
         <p role="alert" className="team-message">이 할 일이나 준비를 열 수 없어요.</p>}
-      {singlePanel && !overview && <button type="button" className="team-text-button overview-back" onClick={() => {
+      {!planner && singlePanel && !overview && <button type="button" className="team-text-button overview-back" onClick={() => {
         setTaskFilter({ date, taskId, value: 'all' });
         views.select('모아보기');
         requestAnimationFrame(() => {
@@ -388,8 +404,8 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
           window.scrollTo({ top: 0 });
         });
       }}><MobileIcon name="right" />모아보기</button>}
-      {!overview && navigation}
-      {overview && schedule.length > 3 && meetingPreview}
+      {!planner && !overview && navigation}
+      {!planner && overview && schedule.length > 3 && meetingPreview}
       <div className="today-columns" {...views.panel('일정', '할 일', '내 준비', '모아보기')}
         data-schedule-first={overview && !manualTasks.length || undefined}>
         <section className="team-card today-tasks" aria-label="할 일" {...views.panel('할 일', '모아보기')} data-view-anchor="할 일">
@@ -407,7 +423,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
                 heading?.scrollIntoView({ block: 'start' });
               });
             }}>날짜 미정 {unplanned}{data.unplannedNextCursor && '+'}건 ↓</button>}
-            {(!singlePanel || views.current === '할 일') && addTask}
+            {!planner && (!singlePanel || views.current === '할 일') && addTask}
           </div>
           {!overview && <>
             {data.progress.total > 0 && <progress className="task-progress" aria-label="할 일 완료"
@@ -446,8 +462,9 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
         </section>
         <section {...views.panel('일정', '모아보기')} data-view-anchor="일정" className="team-card today-schedule" aria-label={date ? '선택한 날짜 일정' : '오늘 일정'}>
           <div className="today-task-heading">
-            <h2 id="planner-schedule-heading" tabIndex={-1}><MobileIcon name="today" />{date ? '일정' : '오늘 일정'}</h2>
-            {!singlePanel && addEvent}
+            <h2 id="planner-schedule-heading" tabIndex={-1}><MobileIcon name="today" />{data.date === accountToday
+              ? '오늘 일정' : Number(data.date.slice(8)) + '일 일정'}</h2>
+            {!planner && !singlePanel && addEvent}
             {overview && schedule.length > 0 && <button className="team-text-button overview-link" type="button" onClick={() => views.goTo('일정')}>
               일정 전체 {schedule.length}건<MobileIcon name="right" /></button>}
           </div>
@@ -457,6 +474,9 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
           {schedule.length ? <ul>
             {schedule.map((entry, index) => {
               const matching = entry.type === 'meeting' ? preparationsFor(entry.item) : undefined;
+              const remaining = matching?.filter(task => !task.completedAt).length;
+              const preparation = matching && (remaining === matching.length
+                ? '내 목록에 담은 준비 ' + matching.length + '건' : preparationLabel(matching));
               return <li key={entry.type + entry.item.id} data-kind={entry.type} hidden={overview && index >= 3}>
                 <div className="schedule-line">
                   <span id={'schedule-time-' + entry.type + entry.item.id}>
@@ -472,9 +492,10 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
                     : <button className="team-text-button planner-event-title" type="button" aria-label={entry.item.title + ' 편집'} ref={eventId === entry.item.id ? targetEvent : null}
                       onClick={() => setEditor({ kind: 'event', item: entry.item })}><span>{entry.item.title}</span></button>}
                   {matching && <button type="button" className="team-text-button preparation-jump" disabled={query.checking}
+                    aria-label={preparation}
                     aria-describedby={['source-meeting', 'meeting-title-', 'schedule-time-meeting'].map(prefix => prefix + entry.item.id).join(' ')}
                     onClick={() => jumpToTask(preparationTarget(matching))}>
-                    {matching.some(task => task.completedAt) ? preparationLabel(matching) : '내 목록에 담은 준비 ' + matching.length + '건'}
+                    {overview ? (remaining ? '준비 ' + remaining + '건' : '준비 완료') : preparation}
                     <MobileIcon name="right" />
                   </button>}
                   {entry.type === 'event' && <ItemReminder key={entry.item.version} kind="PERSONAL_EVENT" id={entry.item.id} />}
@@ -518,12 +539,14 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
           </div>)}
         </section>
       </div>
-      {overview && <>
+      {!planner && overview && <>
         <button className="overview-reflection team-card" type="button" onClick={() => views.goTo('회고')}>
           하루 회고<span>{data.date > accountToday ? '기록 보기' : '남은 일 넘기기'}<MobileIcon name="right" /></span>
         </button>
-        <h2 className="overview-more">더 보기</h2>
-        {navigation}
+        <details className="today-tools">
+          <summary>오늘 도구</summary>
+          {navigation}
+        </details>
       </>}
       <div className="planner-day-sections" key={data.date} {...views.panel('루틴', '회고')}>
         <div className="view-panel" {...views.panel('루틴')}>
@@ -531,17 +554,17 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
             onChange={refreshReflection} dataRevision={aiRevision} onPreview={showPreview ? setPreview : undefined} />
         </div>
         <div className="view-panel" {...views.panel('회고')}>
-          <ReflectionPanel schedule={schedule.map(({ item, type }) => ({
+          <ReflectionPanel drafts={drafts} schedule={schedule.map(({ item, type }) => ({
             id: item.id, title: item.title, startsAt: item.startsAt, origin: type === 'meeting' ? data.labels.get(item.teamId) ?? '팀 회차' : '개인 약속',
           }))} date={data.date} editable={(!date || data.date <= accountToday) && data.date !== '9999-12-31'}
             accountId={accountId} checkSession={checkSession} reloadToday={() => { query.reload(); refreshReflection(); }} dataRevision={reflectionRevision + taskStatsRevision} />
         </div>
       </div>
       <div className="view-panel" {...views.panel('통계')}>
-        <WeeklyStats key={data.date} date={data.date} checkSession={checkSession} revision={reflectionRevision + taskStatsRevision} />
+        <WeeklyStats key={data.date} date={data.date} compact={planner} checkSession={checkSession} revision={reflectionRevision + taskStatsRevision} />
       </div>
       <div className="view-panel" {...views.panel('AI 초안')}>
-        {visible && <AiPanel fileEntry={fileEntry.read} selectedView={views.current === 'AI 초안' && !calendarOpen} key={accountId} accountId={accountId} date={data.date} dataRevision={reflectionRevision} targets={[
+        {visible && <AiPanel fileEntry={fileEntry.read} selectedView={views.current === 'AI 초안' && (planner || !calendarOpen)} key={accountId} accountId={accountId} date={data.date} dataRevision={reflectionRevision} targets={[
           ...[...data.tasks,...data.unplannedTasks].filter((t,i,a)=>!t.source && a.findIndex(x=>x.id===t.id)===i).map(t=>({...t,resource:'TASK' as const})),
           ...data.events.map(e=>({...e,resource:'EVENT' as const}))]} onApplied={()=>{setAiRevision(v=>v+1);refreshReflection();}}/>}
       </div>
@@ -550,6 +573,8 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
           pageChecking={query.checking} checkSession={checkSession} />
       </div>
     </div>}
+    </div>
+    </div>
     {editor && active && data && <PlannerEditor kind={editor.kind} item={editor.item} date={data.date} today={accountToday} accountId={accountId}
       checkSession={checkSession} close={() => setEditor(null)} onSaved={(message, saved, created) => {
         if (saved) views.select(editor.kind === 'task' ? '할 일' : '일정');
@@ -563,7 +588,7 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
           event: saved && day && day !== data.date ? { date: day, id: saved.id } : undefined });
         restoreFocus.current = true;
         if (editor.kind === 'task') savedTask(task, !!created);
-        else query.reload();
+        else { query.reload(); refreshReflection(); }
       }} />}
     {sharingTaskId && active && <TaskShareDialog taskId={sharingTaskId} accountId={accountId} checkSession={checkSession}
       onClose={() => setSharingTaskId(null)} />}

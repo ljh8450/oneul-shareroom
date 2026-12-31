@@ -2,10 +2,10 @@ import './features/meeting/live/androidScreen';
 import { StrictMode } from 'react';
 import { createRoot, hydrateRoot } from 'react-dom/client';
 import { App } from './App';
-import { captureInvite, restoreTeamReturn } from './teamEntry';
+import { captureInvite, plannerPath, restoreTeamReturn } from './teamEntry';
 import { canRegisterWorker, registerPushWorker } from './pwa';
 import { hadSession } from './features/account/useSession';
-import { workspace, today } from './screens';
+import { workspace, today, dashboard } from './screens';
 
 restoreTeamReturn();
 captureInvite();
@@ -13,7 +13,8 @@ captureInvite();
 // is only a download hint and cannot grant access to any account.
 if (location.pathname !== '/' || hadSession()) {
   void workspace.warm();
-  if (location.pathname === '/' || location.pathname === '/today') void today.warm();
+  if (location.pathname === '/' || location.pathname === '/today' || location.pathname === plannerPath) void today.warm();
+  if (location.pathname === plannerPath) void dashboard.warm();
 }
 if (canRegisterWorker()) void registerPushWorker().catch(() => {});
 

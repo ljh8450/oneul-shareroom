@@ -52,7 +52,12 @@
 .team-main .overview-link, .overview-reflection span {
   font-weight: 600; font-size: .85rem; color: var(--team-primary); padding-inline: 0;
 }
-.planner-body .overview-more { margin: 1.15rem .25rem .55rem; font-size: 1rem; }
+.schedule-pass, .schedule-pass > .schedule-content { display: contents; }
+.planner-top.day-planner[hidden], .schedule-board [data-mobile-hidden=true] { display: none !important; }
+.today-tools { margin-block: .45rem; }
+.today-tools summary {
+  cursor: pointer; min-height: 44px; padding: .7rem .35rem; font-weight: 650; color: var(--team-primary);
+}
 .planner-body[data-overview] .mobile-views { position: static; }
 .planner-body[data-overview] .today-columns { gap: .7rem; }
 .planner-body[data-overview] .today-columns > .team-card { padding: .35rem 1rem .5rem; }
@@ -96,12 +101,15 @@
   grid-area: 1 / 2; font-size: .98rem; color: var(--team-ink); font-weight: 600;
   line-height: 1.35; overflow-wrap: anywhere; text-decoration: none;
 }
-.planner-body[data-overview] .today-schedule-actions a:first-child { grid-column-end: -1; }
+.planner-body[data-overview] .today-schedule-actions a:only-child { grid-column-end: -1; }
 .planner-body[data-overview] .schedule-line .team-role {
   grid-area: 2 / 2 / auto / -1; background: none; color: var(--team-muted);
   font-size: .8rem; font-weight: 500; padding: 0; margin: -.18rem 0 .25rem;
 }
-.planner-body[data-overview] .preparation-jump { grid-column: 2 / -1; justify-self: start; padding-inline: 0; }
+.planner-body[data-overview] .preparation-jump {
+  grid-area: 1 / 3 / 3; justify-self: end; min-height: 44px; padding-inline: 0; white-space: nowrap;
+}
+.planner-body[data-overview] [data-kind=meeting]:has(.preparation-jump) .team-role { grid-column-end: 3; }
 .planner-body[data-overview] .today-schedule .item-reminder:not(:has([aria-expanded=true])) { grid-area: 1 / 3; }
 .planner-body[data-overview] .today-schedule .item-reminder > button[aria-expanded=false] { width: 44px; }
 .planner-body[data-overview] .today-schedule .item-reminder > button[aria-expanded=false] span { display: none; }

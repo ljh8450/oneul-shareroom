@@ -1,5 +1,5 @@
 import { useOpeningPanels } from './openingPanels';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DayTime } from '../../shared/ui/SeoulDate';
 import { getReflection, saveReflection } from './routineApi';
 import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
@@ -11,19 +11,31 @@ function jumpTo(id: string) {
   section?.scrollIntoView({ block: 'start' });
 }
 
-export function ReflectionPanel({ schedule, date, editable, accountId, checkSession, reloadToday, dataRevision }: {
+export type ReflectionDraft = {
+  note: string | null; target: string | null; focus: string[] | null; selected: Map<string, number>;
+};
+
+export function ReflectionPanel({ schedule, date, editable, accountId, checkSession, reloadToday, dataRevision, drafts }: {
+  drafts: Map<string, ReflectionDraft>;
   schedule: {id: string; title: string; startsAt: string; origin: string}[];
   date: string; editable: boolean; accountId: string; checkSession: () => void; reloadToday: () => void; dataRevision: number;
 }) {
   const panel = useOpeningPanels();
   const read = useCallback((signal: AbortSignal) => panel('reflection', signal, () => getReflection(date, signal), date, accountId),
     [date, accountId, panel]);
-  const [focus, setFocus] = useState<string[] | null>(null);
+  // The day panel remounts on date changes. Keep edits only in this account's mounted workspace.
+  const key = accountId + '/' + date;
+  const [focus, setFocus] = useState<string[] | null>(() => drafts.get(key)?.focus ?? null);
   const query = useTeamQuery(read, true, checkSession, true, dataRevision);
   const action = useTeamAction(checkSession);
-  const [draft, setDraft] = useState<string | null>(null);
-  const [target, setTarget] = useState<string | null>(null);
-  const [selected, setSelected] = useState<Map<string, number>>(new Map());
+  const [draft, setDraft] = useState<string | null>(() => drafts.get(key)?.note ?? null);
+  const [target, setTarget] = useState<string | null>(() => drafts.get(key)?.target ?? null);
+  const [selected, setSelected] = useState<Map<string, number>>(() => drafts.get(key)?.selected ?? new Map());
+  useEffect(() => {
+    if (draft !== null || target !== null || focus || selected.size) {
+      drafts.set(key, { note: draft, target, focus, selected });
+    } else drafts.delete(key);
+  }, [drafts, key, draft, target, focus, selected]);
   const [notice, setNotice] = useState('');
   const pending = useRef<{ body: string; key: string } | null>(null);
   const data = query.result.kind === 'ready' ? query.result.data : null;

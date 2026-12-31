@@ -20,8 +20,10 @@ import com.oneul.shareroom.today.domain.PlannerChanges.TaskPatch;
 import com.oneul.shareroom.today.domain.PlannerChanges.TaskPlan;
 import com.oneul.shareroom.today.domain.PlannerChanges.TaskUpdate;
 import com.oneul.shareroom.today.domain.PlannerDay.CalendarDay;
+import com.oneul.shareroom.today.domain.PlannerDay.DayStats;
 import com.oneul.shareroom.today.domain.PlannerDay.Event;
 import com.oneul.shareroom.today.domain.PlannerDay.PersonalTask;
+import com.oneul.shareroom.today.domain.PlannerDay.ReflectionPreview;
 import com.oneul.shareroom.today.domain.PlannerDay.TaskList;
 import com.oneul.shareroom.today.domain.PlannerDay.TaskSource;
 import com.oneul.shareroom.today.domain.PlannerDay.TaskState;
@@ -62,11 +64,14 @@ public class PlannerRepository {
         this.queries = JdbcClient.create(jdbc);
     }
 
-    public List<CalendarDay> month(UUID ownerId, LocalDate firstDay) {
+    // Both calendars use the same half-open Seoul days and active memberships.
+    private JdbcClient.StatementSpec calendar(UUID ownerId, LocalDate firstDay, LocalDate lastDay, String projection) {
         return queries.sql("""
                 WITH dates AS (
-                    SELECT CAST(:firstDay AS date) + offset_day AS day
-                    FROM generate_series(0, :lastOffset) AS offset_day
+                    SELECT day, day::timestamp AT TIME ZONE 'Asia/Seoul' AS lo,
+                           (day + 1)::timestamp AT TIME ZONE 'Asia/Seoul' AS hi
+                    FROM (SELECT CAST(:firstDay AS date) + n AS day
+                          FROM generate_series(0, CAST(:lastDay AS date) - CAST(:firstDay AS date)) AS n) days
                 ), entries AS (
                     SELECT id, title, starts_at, ends_at FROM personal_events
                     WHERE owner_id = :owner AND starts_at < :end AND (starts_at >= :start OR ends_at > :start)
@@ -75,17 +80,61 @@ public class PlannerRepository {
                     JOIN memberships member ON member.team_id = m.team_id
                     WHERE member.account_id = :owner AND member.revoked_at IS NULL AND m.status = 'SCHEDULED'
                         AND m.starts_at >= :start AND m.starts_at < :end
+                ), schedules AS (
+                    SELECT d.day, COUNT(*) AS entry_count, (array_agg(e.title ORDER BY e.starts_at, e.id))[1] AS first_title
+                    FROM dates d JOIN entries e ON e.starts_at < d.hi AND (e.starts_at >= d.lo OR e.ends_at > d.lo)
+                    GROUP BY d.day
                 )
-                SELECT d.day, COUNT(*) AS entry_count, (array_agg(e.title ORDER BY e.starts_at, e.id))[1] AS first_title
-                FROM dates d JOIN entries e ON e.starts_at < ((d.day + 1)::timestamp AT TIME ZONE 'Asia/Seoul')
-                    AND (e.starts_at >= (d.day::timestamp AT TIME ZONE 'Asia/Seoul')
-                        OR e.ends_at > (d.day::timestamp AT TIME ZONE 'Asia/Seoul'))
-                GROUP BY d.day ORDER BY d.day
-                """).param("owner", ownerId).param("firstDay", firstDay).param("lastOffset", firstDay.lengthOfMonth() - 1)
+                """ + projection).param("owner", ownerId).param("firstDay", firstDay).param("lastDay", lastDay)
                 .param("start", Timestamp.from(firstDay.atStartOfDay(SEOUL).toInstant()))
-                .param("end", Timestamp.from(firstDay.plusMonths(1).atStartOfDay(SEOUL).toInstant()))
+                .param("end", Timestamp.from(lastDay.plusDays(1).atStartOfDay(SEOUL).toInstant()));
+    }
+
+    public List<CalendarDay> month(UUID ownerId, LocalDate firstDay) {
+        return calendar(ownerId, firstDay, firstDay.withDayOfMonth(firstDay.lengthOfMonth()),
+                "SELECT * FROM schedules ORDER BY day")
                 .query((row, index) -> new CalendarDay(row.getObject("day", LocalDate.class),
                         row.getLong("entry_count"), row.getString("first_title"))).list();
+    }
+
+    // Aggregate each source before joining: a meeting or timer must never multiply
+    // a day's task count. A single snapshot includes empty days and note-only days.
+    public List<DayStats> dashboard(UUID owner, LocalDate firstDay, LocalDate lastDay, Instant now) {
+        return calendar(owner, firstDay, lastDay, """
+                , tasks AS (
+                    SELECT planned_date AS day, count(*) AS total, count(completed_at) AS done
+                    FROM personal_tasks
+                    WHERE owner_id = :owner AND deleted_at IS NULL AND planned_date BETWEEN :firstDay AND :lastDay
+                    GROUP BY planned_date
+                ), routines AS (
+                    SELECT e.routine_date AS day, count(*) AS completed
+                    FROM routine_entries e JOIN routine_days d USING (owner_id, routine_date, template_id)
+                    WHERE e.owner_id = :owner AND e.status = 'DONE' AND e.routine_date BETWEEN :firstDay AND :lastDay
+                    GROUP BY e.routine_date
+                ), focus AS (
+                    SELECT d.day, floor(sum(extract(epoch FROM
+                           least(i.ends_at, d.hi, :asOf) - greatest(i.started_at, d.lo))))::bigint AS seconds
+                    FROM dates d JOIN study_intervals i ON i.account_id = :owner AND i.ends_at > d.lo
+                        AND i.started_at < least(d.hi, :asOf)
+                    WHERE d.lo < :asOf
+                    GROUP BY d.day
+                )
+                SELECT d.day, t.total, t.done, s.entry_count, s.first_title, r.completed, f.seconds,
+                       note.note, note.updated_at
+                FROM dates d
+                LEFT JOIN tasks t ON t.day = d.day
+                LEFT JOIN schedules s ON s.day = d.day
+                LEFT JOIN routines r ON r.day = d.day
+                LEFT JOIN focus f ON f.day = d.day
+                LEFT JOIN reflections note ON note.owner_id = :owner AND note.reflection_date = d.day
+                ORDER BY d.day
+                """).param("asOf", Timestamp.from(now)).query((row, index) -> {
+            var updated = readTime(row, "updated_at");
+            var reflection = updated == null ? null : new ReflectionPreview(row.getString("note"), updated);
+            return new DayStats(row.getObject("day", LocalDate.class), row.getLong("total"), row.getLong("done"),
+                    row.getLong("entry_count"), row.getString("first_title"), row.getLong("completed"),
+                    row.getLong("seconds"), reflection);
+        }).list();
     }
 
     private static final String UNPLANNED = SELECT_PERSONAL_TASK + """

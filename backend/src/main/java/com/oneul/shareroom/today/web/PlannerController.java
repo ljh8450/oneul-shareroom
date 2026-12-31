@@ -1,5 +1,8 @@
 package com.oneul.shareroom.today.web;
 
+import java.util.Collections;
+import java.util.List;
+
 import com.oneul.shareroom.api.ApiFailure;
 import com.oneul.shareroom.auth.AccountOidcUser;
 import com.oneul.shareroom.today.application.PersonalEvents;
@@ -7,10 +10,12 @@ import com.oneul.shareroom.today.application.TodayService;
 import com.oneul.shareroom.today.domain.PlannerChanges;
 import com.oneul.shareroom.today.domain.PlannerDay;
 import com.oneul.shareroom.today.domain.PlannerDay.CalendarDay;
+import com.oneul.shareroom.today.domain.PlannerDay.Dashboard;
 import com.oneul.shareroom.today.domain.PlannerDay.Event;
 import com.oneul.shareroom.today.domain.PlannerDay.PersonalTask;
 import com.oneul.shareroom.today.domain.PlannerDay.TaskList;
 import com.oneul.shareroom.today.domain.PlannerDay.TaskState;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -53,6 +58,16 @@ class PlannerController {
     ResponseEntity<java.util.List<CalendarDay>> month(
             @AuthenticationPrincipal AccountOidcUser user, @PathVariable String month) {
         return response(HttpStatus.OK).body(tasks.month(accountId(user), PlannerChanges.date(month + "-01")));
+    }
+
+    @GetMapping("/dashboard/{period}/{date}")
+    ResponseEntity<Dashboard> dashboard(@AuthenticationPrincipal AccountOidcUser user, HttpServletRequest request,
+            @PathVariable String period, @PathVariable String date) {
+        var viewer = accountId(user);
+        if (!Collections.list(request.getHeaders("X-Expected-Account")).equals(List.of(viewer.toString()))) {
+            throw new ApiFailure(ApiFailure.Reason.FORBIDDEN);
+        }
+        return response(HttpStatus.OK).body(tasks.dashboard(viewer, period, PlannerChanges.date(date)));
     }
 
     @GetMapping("/tasks")

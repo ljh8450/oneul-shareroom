@@ -8,7 +8,7 @@ import devLogo from './assets/google-g.png';
 import landscape from '../public/icons/about-hills.svg?raw';
 import { clearDeviceAfterLogout, receiptFor } from './features/push/devicePush';
 import { clearFriendInvite, captureInvite, clearInvite, clearTeamReturn, readTeamEntry, rememberTeamReturn, teamNavigation } from './teamEntry';
-import { workspace, today } from './screens';
+import { workspace, today, dashboard } from './screens';
 import { useRecentFriends } from './features/chat/useRecentFriends';
 import { rememberLoginAttempt, useSession } from './features/account/useSession';
 import { WorkspaceRefresh } from './shared/api/useTeamRequests';
@@ -45,7 +45,8 @@ export function App({ initialGuest = false }: { initialGuest?: boolean }) {
   const [entry, setEntry] = useState(readTeamEntry);
 
   useEffect(() => {
-    if (account && entry.kind === 'today') void today.warm();
+    if (account && (entry.kind === 'today' || entry.kind === 'planner')) void today.warm();
+    if (account && entry.kind === 'planner') void dashboard.warm();
   }, [account, entry.kind]);
 
   useEffect(() => {
@@ -56,8 +57,13 @@ export function App({ initialGuest = false }: { initialGuest?: boolean }) {
       captureInvite();
       setEntry(readTeamEntry());
       if (path !== window.location.pathname) {
+        const isDayView = (value: string) => value === '/' || value === '/today' || value === '/planner';
+        const switchingView = isDayView(path) && isDayView(window.location.pathname);
         path = window.location.pathname;
-        void refresh({ navigation: true, hasPreview: previewExpires > Date.now() && !location.hash });
+        // Today and Planner share one day editor and timer. Keep them mounted
+        // during revalidation, just like returning to a visible tab.
+        void refresh(switchingView ? { background: true }
+          : { navigation: true, hasPreview: previewExpires > Date.now() && !location.hash });
       }
     }
     window.addEventListener('hashchange', updateEntry);

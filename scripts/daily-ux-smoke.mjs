@@ -68,7 +68,11 @@ try {
     const first = prep.getByRole('article').first();
     await page.locator('.today-schedule').waitFor();
     await shot('schedule');
-    if (mobile) await btn('내 준비').click();
+    if (mobile) {
+      const tools = page.locator('.today-tools:not([open]) summary');
+      if (await tools.isVisible()) await tools.click();
+      await btn('내 준비').click();
+    }
     await first.waitFor();
     await shot('prep');
     console.log(width, 'team reads', reads, 'memo buttons', await btn('메모 저장',prep).count());
@@ -140,7 +144,10 @@ try {
     await page.keyboard.press('Escape');
     fail = true;
     await page.reload();
-    if (mobile) await btn('내 준비').click();
+    if (mobile) {
+      if (before < 0) await page.locator('.today-tools summary').click();
+      await btn('내 준비').click();
+    }
     await btn('소속 팀 다시 확인',prep).waitFor();
     assert.equal(await prep.getByText(teams[0].name).count(),0);
     fail = false;

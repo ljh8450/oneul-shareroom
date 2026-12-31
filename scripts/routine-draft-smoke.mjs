@@ -55,6 +55,7 @@ try {
     });
 
     await page.goto(origin + '/today');
+    if (mobile && !before) await page.locator('.today-tools summary').click();
     if (mobile) await page.locator('button[data-view="루틴"]').click();
     const panel = page.getByRole('region', { name: '반복 루틴' });
     const button = name => panel.getByRole('button', { name, exact: true });
