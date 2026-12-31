@@ -30,7 +30,8 @@ export function LoginPage({ kind, landscape, children }: {
 
 // Shared with the build-time guest template. Only native links are enabled
 // before the application attaches the interactive settings.
-export function SignIn({ kind, logo, onLogin, notice, children }: {
+export function SignIn({ kind, logo, demo = '/demo.html', onLogin, notice, children }: {
+  demo?: '/demo.html' | '/demo-app.html';
   kind: Kind; logo: string; onLogin?: () => void; notice?: ReactNode; children?: ReactNode;
 }) {
   return <div className="session-content">
@@ -46,12 +47,12 @@ export function SignIn({ kind, logo, onLogin, notice, children }: {
       <img src={logo} alt="" width="18" height="18" />
       <span>Google로 로그인</span>
     </a>
-    <DemoLink />
+    <DemoLink href={demo} />
     {kind !== 'invite' && kind !== 'meeting' &&
       <nav className="try-sections" aria-label="기능별 체험">
-        <a href="/demo.html#teams" target="_blank" rel="noopener noreferrer"><MobileIcon name="team" />팀</a>
-        <a href="/demo.html#friends" target="_blank" rel="noopener noreferrer"><MobileIcon name="chat" />친구</a>
-        <a href="/demo.html#inbox" target="_blank" rel="noopener noreferrer"><MobileIcon name="bell" />알림함</a>
+        <a href={demo + '#teams'} target="_blank" rel="noopener noreferrer"><MobileIcon name="team" />팀</a>
+        <a href={demo + '#friends'} target="_blank" rel="noopener noreferrer"><MobileIcon name="chat" />친구</a>
+        <a href={demo + '#inbox'} target="_blank" rel="noopener noreferrer"><MobileIcon name="bell" />알림함</a>
       </nav>}
     <p className="session-note">로그인은 최대 30일간 유지돼요. 공용 기기에서는 사용 후 로그아웃해 주세요.</p>
     <div className="session-options">

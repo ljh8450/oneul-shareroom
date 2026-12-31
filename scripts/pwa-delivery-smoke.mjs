@@ -131,7 +131,7 @@ try{
   report.push('PASS worker handler fixtures for invalid payloads, clicks, reusing and restoring windows');
   opened.length=0;
   const demo = {url:origin+'/demo.html', navigate:()=>assert.fail('notification replaced the demo tab')};
-  windows=[demo];
+  windows=[demo,{...demo,url:origin+'/demo-app.html#teams'}];
   await click('/inbox');
   assert.deepEqual(opened,[origin+'/inbox']);
   const workspaceActions=[];

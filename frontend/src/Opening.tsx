@@ -9,8 +9,8 @@ const names = {
   'not-found': '내 팀',
 };
 
-export function DemoLink() {
-  return <a className="demo-entry" href="/demo.html" target="_blank" rel="noopener noreferrer">
+export function DemoLink({ href = '/demo.html' }: { href?: '/demo.html' | '/demo-app.html' }) {
+  return <a className="demo-entry" href={href} target="_blank" rel="noopener noreferrer">
     <MobileIcon name="phone" />로그인 없이 체험하기<span aria-hidden="true">↗</span>
   </a>;
 }

@@ -4,7 +4,7 @@ import { AnalyticsConsent, AnalyticsSettings } from './features/account/Analytic
 import { LoginPage, SignIn } from './LoginPage';
 import { DemoLink, Opening } from './Opening';
 import { useCallback, useEffect, useState } from 'react';
-import googleLogo from './assets/google-g.png';
+import devLogo from './assets/google-g.png';
 import landscape from '../public/icons/about-hills.svg?raw';
 import { clearDeviceAfterLogout, receiptFor } from './features/push/devicePush';
 import { clearFriendInvite, captureInvite, clearInvite, clearTeamReturn, readTeamEntry, rememberTeamReturn, teamNavigation } from './teamEntry';
@@ -13,7 +13,15 @@ import { useRecentFriends } from './features/chat/useRecentFriends';
 import { rememberLoginAttempt, useSession } from './features/account/useSession';
 import { WorkspaceRefresh } from './shared/api/useTeamRequests';
 
-const loginLandscape = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(landscape);
+// The production template is part of the document even when its guest view
+// isn't shown. Reuse the same sources without shipping them again in JS.
+const guestImages = document.querySelector<HTMLTemplateElement>('#guest-home')?.content;
+const loginLandscape = import.meta.env.PROD
+  ? guestImages?.querySelector<HTMLImageElement>('.intro img')?.src ?? '/icons/about-hills.svg'
+  : 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(landscape);
+const googleLogo = import.meta.env.PROD
+  ? guestImages?.querySelector<HTMLImageElement>('.google-sign-in img')?.src ?? ''
+  : devLogo;
 
 const signedOutMessages = {
   'signed-out': '로그아웃했어요.',
@@ -92,6 +100,7 @@ export function App({ initialGuest = false }: { initialGuest?: boolean }) {
       )}
       {!isBusy && !active && <LoginPage kind={entry.kind} landscape={loginLandscape}>
         {state.kind === 'signed-out' && <SignIn kind={entry.kind} logo={googleLogo}
+          demo={interactive && import.meta.env.PROD && location.pathname === '/' ? '/demo-app.html' : '/demo.html'}
           onLogin={() => {
             rememberTeamReturn();
             rememberLoginAttempt();
