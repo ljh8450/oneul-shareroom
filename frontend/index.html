@@ -11,6 +11,50 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/icons/app-icon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+    <script>
+      // Start the existing first read alongside the app download. Only the initial
+      // session check can take it, never a refresh or a write.
+      (() => {
+        const path = location.pathname;
+        if (!['/', '/today', '/teams'].includes(path) || location.hash ||
+            document.hidden || document.prerendering || !window.AbortController) return;
+        try {
+          if (path === '/' && sessionStorage.getItem('shareroom:team-return')) return;
+        } catch { return; }
+        const header = path === '/teams' ? 'X-Include-Teams' : 'X-Include-Today';
+        const controller = new AbortController();
+        const until = performance.now() + 5000;
+        const response = fetch('/api/me', {
+          headers: { [header]: '1' }, credentials: 'same-origin', cache: 'no-store', signal: controller.signal
+        });
+        response.catch(() => {}); // The application handles rejection when it takes the promise.
+        const timer = setTimeout(discard, 5000);
+        function release() {
+          delete window.takeOpeningSession;
+          clearTimeout(timer);
+          removeEventListener('storage', changed);
+          removeEventListener('pagehide', discard);
+          document.removeEventListener('visibilitychange', discard);
+        }
+        function discard() { release(); controller.abort(); }
+        function changed(event) {
+          if (!event.key || event.key === 'shareroom:session-changed') discard();
+        }
+        addEventListener('storage', changed);
+        addEventListener('pagehide', discard);
+        document.addEventListener('visibilitychange', discard);
+        window.takeOpeningSession = (expected, signal) => {
+          if (expected !== header || location.pathname !== path || location.hash ||
+              signal.aborted || document.hidden || performance.now() >= until) {
+            discard();
+            return;
+          }
+          release();
+          signal.addEventListener('abort', () => controller.abort(), { once: true });
+          return response;
+        };
+      })();
+    </script>
     <!-- Vite resolves these imports into the document. Keep route styles with their lazy chunks. -->
     <style id="entry-styles">
       @import "/src/features/account/analyticsConsent.css";

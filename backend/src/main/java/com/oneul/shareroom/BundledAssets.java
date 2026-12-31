@@ -31,7 +31,11 @@ import org.springframework.web.servlet.resource.ResourceResolverChain;
 class BundledAssets implements WebMvcConfigurer {
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
-        // Only Vite's content-addressed scripts and styles. Keep HTML, workers and private APIs unchanged.
+        // These public images have stable names, so keep the browser lifetime short.
+        registry.addResourceHandler("/icons/{file:(?:wordmark|app-icon)\\.svg}")
+                .addResourceLocations("classpath:/static/icons/")
+                .setCacheControl(CacheControl.maxAge(Duration.ofMinutes(15)).cachePrivate());
+        // Only Vite's content-addressed scripts and styles receive immutable caching.
         registry.addResourceHandler("/assets/{file:[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8}\\.(?:js|css)}")
                 .addResourceLocations("classpath:/static/assets/")
                 .resourceChain(false).addResolver(new BundleResolver());
