@@ -1,4 +1,5 @@
 import { measureVisits } from './visitTiming';
+import { Recent, RecentSummary, useRecentTabs } from './recentSummary';
 import { dashboard as scheduleModule } from './screens';
 import { FieldAssistant } from './features/ai/FieldAssistant';
 import { MobileHelp } from './features/push/MobileHelp';
@@ -125,6 +126,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
   useEffect(() => measureVisits(account.id), [account.id]);
   const device = useDevicePush(account.id, active, checkSession);
   const { navigating } = useContext(WorkspaceRefresh);
+  const recent = useRecentTabs(active || navigating);
   // The workspace is keyed by account. Keep this one return link out of URLs and browser storage.
   const [reminderReturn, setReminderReturn] = useState<string>();
   // Survives a trip to a team, but never a new account or a reload.
@@ -205,6 +207,9 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
           {(account.operator || account.aiUsage || account.incidentOperator) && <a href={operationsPath} aria-current={entry.kind === 'operations' ? 'page' : undefined}><MobileIcon name="operations" />운영</a>}
         </nav>
         <main className="team-main" id="workspace-main" tabIndex={-1}>
+          <Recent.Provider value={recent}>
+          {navigating && !location.hash && (entry.kind === 'list' || entry.kind === 'friends' || entry.kind === 'inbox') &&
+            <RecentSummary key={entry.kind} tab={entry.kind} />}
           {!active && (navigating && entry.kind === 'friends' ? <FriendsLoading /> : <PageOpening kind={entry.kind} />)}
           <DeviceState.Provider value={device.state}>
           <PlannerSession.Provider value={{ accountId: account.id, checkSession }}><div hidden={!active}>
@@ -248,6 +253,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {entry.kind === 'not-found' && <TeamUnavailable />}
           </div></PlannerSession.Provider>
           </DeviceState.Provider>
+          </Recent.Provider>
         </main>
       </div>
     </div>

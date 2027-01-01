@@ -3448,6 +3448,7 @@ class OidcSessionIntegrationTest {
         for (var browser : List.of(member, consented)) {
             var response = browser.client.send(request, HttpResponse.BodyHandlers.discarding());
             assertThat(response.headers().allValues("Server-Timing")).doesNotContain("guest-home");
+            assertThat(response.headers().allValues("Server-Timing").contains("app")).isEqualTo(browser == member);
             assertThat(response.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
         }
         assertError(guest.get("/api/me"), 401, "AUTH_REQUIRED");
