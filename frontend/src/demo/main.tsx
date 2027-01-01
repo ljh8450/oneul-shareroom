@@ -316,6 +316,8 @@ function DemoApp() {
       <div className="actions">
         <button className="secondary" onClick={close}>취소</button>
         <button className="primary" onClick={() => {
+          // Invalidate the old session before a reload can race the storage effect.
+          try { sessionStorage.removeItem(key); } catch { /* memory-only tab */ }
           setData(sample(today)); setViews(startingViews); setMode('보통'); setPlanMode('보통');
           setChoice(undefined); setEdited(undefined); go('오늘'); notify('예시 데이터로 돌아왔어요.');
         }}>초기화하기</button>
