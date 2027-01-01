@@ -132,6 +132,32 @@ class BundledAssetsTest {
                 .doesNotContain("immutable");
     }
 
+    @Test
+    @org.springframework.test.annotation.DirtiesContext
+    void memberAndGuestDocumentsCannotShareCompressedBytes(@TempDir Path root) throws Exception {
+        var dir = Files.createDirectory(root.resolve("oneul-br"));
+        Files.writeString(dir.resolve("index.html.br"), "guest");
+        Files.writeString(dir.resolve("member.html.br"), "member");
+        var thread = Thread.currentThread();
+        var previous = thread.getContextClassLoader();
+        try (var resources = new URLClassLoader(new URL[]{root.toUri().toURL()}, previous)) {
+            thread.setContextClassLoader(resources);
+            for (boolean member : new boolean[]{true, false, true, false}) {
+                var request = get("/index.html").header(HttpHeaders.ACCEPT_ENCODING, "br");
+                if (member) request.requestAttr(BrowserRoutes.MEMBER_HOME, true);
+                else request.header(BrowserRoutes.MEMBER_HOME, "true");
+                var result = mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse();
+                assertThat(result.getContentAsString()).isEqualTo(member ? "member" : "guest");
+                assertThat(result.getHeader(HttpHeaders.CONTENT_ENCODING)).isEqualTo("br");
+                var headers = new HttpHeaders();
+                headers.addAll(HttpHeaders.VARY, result.getHeaders(HttpHeaders.VARY));
+                assertThat(headers.getVary()).contains(HttpHeaders.COOKIE, HttpHeaders.AUTHORIZATION);
+            }
+        } finally {
+            thread.setContextClassLoader(previous);
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"/index.html", "/demo.html", "/demo-app.html"})
     void compressesDocumentsWithoutGivingThemImmutableCaching(String path) throws Exception {
