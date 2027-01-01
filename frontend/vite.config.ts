@@ -14,7 +14,9 @@ const springProxy = {
 // These two local illustrations have no whitespace-sensitive text runs.
 // Keep quotes, fragments, markup and non-ASCII text escaped in the HTML.
 function inlineArtwork(file: string) {
-  const svg = readFileSync(file, 'utf8').trim().replace(/>\s+</g, '><');
+  // The surrounding HTML images already provide their accessible names.
+  const svg = readFileSync(file, 'utf8').trim().replace(/>\s+</g, '><')
+    .replace(/<title>[^<]*<\/title>/g, '').replace(/ (?:role|aria-label)="[^"]*"/g, '');
   const data = encodeURIComponent(svg).replace(/%(?:20|2C|2F|3A|3D)/g, decodeURIComponent);
   return 'data:image/svg+xml;charset=utf-8,' + data;
 }

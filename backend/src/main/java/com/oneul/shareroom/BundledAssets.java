@@ -138,8 +138,11 @@ class BundledAssets implements WebMvcConfigurer {
             var headers = new HttpHeaders();
             headers.setVary(List.of(HttpHeaders.ACCEPT_ENCODING));
             switch (getFilename()) {
+                // The forwarded resource writes the final Vary header, including
+                // the navigation and privacy inputs checked by BrowserRoutes.
                 case "index.html" -> headers.setVary(List.of(
-                        HttpHeaders.ACCEPT_ENCODING, HttpHeaders.COOKIE, HttpHeaders.AUTHORIZATION));
+                        HttpHeaders.ACCEPT_ENCODING, HttpHeaders.COOKIE, HttpHeaders.AUTHORIZATION,
+                        "DNT", "Sec-GPC", "Sec-Fetch-Mode", "Sec-Fetch-Dest"));
                 case "demo.html", "demo-app.html" -> headers.setCacheControl(
                         CacheControl.maxAge(Duration.ofMinutes(1)).cachePrivate().mustRevalidate());
                 default -> headers.setCacheControl(CacheControl.maxAge(Duration.ofDays(365)).cachePrivate().immutable());

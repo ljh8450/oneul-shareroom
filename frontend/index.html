@@ -105,8 +105,7 @@
           login.addEventListener('click', rememberAttempt);
         }
         function schedulePreview() {
-          // Let the usable opening link paint first. A fast 401 must not
-          // race the queued preview and replace the same screen twice.
+          // Let the opening paint before laying out the full guest panel.
           requestAnimationFrame(() => {
             if (!preview) return;
             const render = () => { if (preview) showGuest(); };

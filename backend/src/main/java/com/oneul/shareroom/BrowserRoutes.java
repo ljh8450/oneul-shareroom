@@ -1,5 +1,6 @@
 package com.oneul.shareroom;
 
+import com.oneul.shareroom.support.ServicePerformance;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
@@ -11,8 +12,7 @@ class BrowserRoutes {
     static final String MEMBER_HOME = BrowserRoutes.class.getName() + ".memberHome";
     @GetMapping("/")
     String home(HttpServletRequest request, HttpServletResponse response) {
-        // Only the static shell is reusable. Visits with attribution, consent,
-        // credentials or a session must still reach the server every time.
+        // The document never contains a profile, a token or the day's data.
         if ("GET".equals(request.getMethod()) && "document".equals(request.getHeader("Sec-Fetch-Dest"))
                 && request.getQueryString() == null && request.getHeader(HttpHeaders.AUTHORIZATION) == null
                 && request.getUserPrincipal() == null && request.getSession(false) == null
@@ -27,6 +27,16 @@ class BrowserRoutes {
             // A new tab has no sessionStorage hint. Start only the code downloads.
             response.addHeader("Server-Timing", "app");
             request.setAttribute(MEMBER_HOME, true);
+            // Reuse only the static document. /api/me must verify each visit.
+            // Keep tracking, attribution, cookie cleanup and OAuth returns on the server.
+            if (request.getQueryString() == null && request.getHeader(HttpHeaders.AUTHORIZATION) == null
+                    && !response.containsHeader(HttpHeaders.SET_COOKIE)
+                    && Boolean.TRUE.equals(request.getAttribute(ServicePerformance.REUSABLE_HOME))
+                    && "navigate".equals(request.getHeader("Sec-Fetch-Mode"))
+                    && request.getRequestedSessionId() != null && request.isRequestedSessionIdValid()) {
+                response.setHeader(HttpHeaders.CACHE_CONTROL, "private, max-age=30, must-revalidate");
+                response.addHeader(HttpHeaders.VARY, "Cookie, Authorization, DNT, Sec-GPC, Sec-Fetch-Mode, Sec-Fetch-Dest");
+            }
         }
         return openApp();
     }

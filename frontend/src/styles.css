@@ -52,7 +52,7 @@ button, a {
   border: 1px solid #d4e1d8;
   border-radius: 1.75rem;
   background: #fff;
-  box-shadow: 0 1.25rem 3.75rem #1a382818;
+  box-shadow: 0 .5rem 1rem #1a382812;
 }
 
 .site-header, .session-options {
@@ -241,7 +241,7 @@ button, a {
   width: 40%;
   border-radius: inherit;
   background: #14735a;
-  animation: opening-slide 1.2s ease-in-out infinite alternate;
+  animation: opening-slide 1.2s ease-in-out .25s infinite alternate;
 }
 @keyframes opening-slide { to { transform: translateX(150%); } }
 .page-opening strong { display: block; font-size: 1.7rem; line-height: 44px; margin: 0 0 1rem; }
