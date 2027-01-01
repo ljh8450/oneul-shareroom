@@ -21,6 +21,10 @@ class BrowserRoutes {
             // Reuse the same anonymous admission decision for the public links.
             // No identity or session data travels with the document.
             response.addHeader("Server-Timing", "guest-home");
+        } else if ("GET".equals(request.getMethod()) && request.getUserPrincipal() != null
+                && "document".equals(request.getHeader("Sec-Fetch-Dest"))) {
+            // A new tab has no sessionStorage hint. Start only the code downloads.
+            response.addHeader("Server-Timing", "app");
         }
         return openApp();
     }

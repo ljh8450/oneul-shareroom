@@ -7,6 +7,7 @@ import { teamErrorMessage } from '../../shared/api/http';
 import { navigateTo, teamPath } from '../../teamEntry';
 import { usePageQuery, useTeamAction } from '../../shared/api/useTeamRequests';
 import { TeamDirectory } from './TeamDirectory';
+import { useRemember } from '../../recentSummary';
 
 export function TeamList({ accountId, active, checkSession, memory, takeTeams }: {
   takeTeams: (id: string) => {items: Team[]} | undefined;
@@ -18,6 +19,9 @@ export function TeamList({ accountId, active, checkSession, memory, takeTeams }:
   const read = useCallback(async (signal: AbortSignal) => takeTeams(accountId) ?? listTeams(signal), [accountId, takeTeams]);
   const { result, reload } = usePageQuery(read, active, checkSession);
   const action = useTeamAction(checkSession);
+  const items = result.kind === 'ready' ? result.data.items : undefined;
+  useRemember('list', items, action.busy || action.error || result.kind === 'error' ? null : active ? items?.length : undefined,
+    items?.filter(team => team.role === 'LEADER').length);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [validation, setValidation] = useState('');

@@ -172,7 +172,7 @@ async function run(name, scenario, {direct = false, clock = false, writes = [], 
   async function blocked(path) {
     const release = hold();
     await enter(path);
-    await page.locator(path ? '.session-loading, .friends-loading' : '.friends-loading').first().waitFor();
+    await page.locator(path ? '.start-view, .session-loading, .friends-loading' : '.friends-loading').first().waitFor();
     await check('waiting for entry', [entry], [entry]);
     assert.equal(await page.locator('.friend-contact, .friend-requests, dialog.chat-dock, .friend-cheer-dialog').count(), 0);
     assert.equal(seen.some(r => r.method !== 'GET' || r.path.endsWith('/chat')), false);

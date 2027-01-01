@@ -13,6 +13,7 @@ import { friendsPath, meetingPath, navigateTo, notificationsPath, supportPath, t
 import { TeamApiError } from '../../shared/api/http';
 import { usePageQuery, useTeamAction } from '../../shared/api/useTeamRequests';
 import './inbox.css';
+import { useRemember } from '../../recentSummary';
 
 // Only an opaque marker goes in history. Keep no notice content, item ids or cursors for Back.
 const initialView = { filter: '전체', type: allTypes, page: 0 };
@@ -57,6 +58,8 @@ export function NoticeInbox({ accountId, active, checkSession }: {
   const busy = !active || action.busy;
   const loading = (!data && query.checking) || interactions.loading;
   const unread = data && !interactions.error && !loading ? data.unreadCount + interactions.unread : null;
+  useRemember('inbox', data, action.busy || action.error || error || interactions.error ? null
+    : active && !query.checking && !interactions.checking ? unread : undefined);
   const today = toInputTime(new Date().toISOString()).slice(0, 10);
 
   useLayoutEffect(() => {

@@ -1,6 +1,6 @@
 import { InstantCall } from '../meeting/live/InstantCall';
 import { CommunityEntry } from '../community/CommunityEntry';
-import { QRCodeCanvas } from 'qrcode.react';
+import { InviteCode } from '../../shared/ui/InviteCode';
 import { TeamBoard } from './TeamBoard';
 import { TeamDirectory } from './TeamDirectory';
 import { FriendPicker } from './FriendInvites';
@@ -408,7 +408,7 @@ export function TeamHome({ teamId, accountId, active, checkSession }: {
             <p>QR 코드를 스캔하거나 링크를 열면 24시간 안에 한 명이 참여할 수 있어요.</p>
             {invite ? (
               <div className="team-invite-field">
-                <QRCodeCanvas value={invite.inviteUrl} size={256} marginSize={4} level="M"
+                <InviteCode canvas value={invite.inviteUrl} size={256} marginSize={4} level="M"
                   role="img" aria-label="팀 초대 QR 코드" style={{ maxWidth:'100%', height:'auto', margin:'0 auto', display:'block' }} />
                 <p className="team-meta">초대할 분에게만 코드를 보여 주세요. 휴대폰 카메라로 스캔하면 돼요.</p>
                 <label htmlFor="team-invite-link">공유할 초대 링크</label>

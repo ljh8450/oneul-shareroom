@@ -11,7 +11,9 @@ restoreTeamReturn();
 captureInvite();
 // Load page code during the first authentication round trip. The session hint
 // is only a download hint and cannot grant access to any account.
-if (location.pathname !== '/' || hadSession()) {
+if (location.pathname !== '/' || hadSession() ||
+    (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)
+      ?.serverTiming?.some(metric => metric.name === 'app')) {
   void workspace.warm();
   if (location.pathname === '/' || location.pathname === '/today' || location.pathname === plannerPath) void today.warm();
   if (location.pathname === plannerPath) void dashboard.warm();

@@ -41,7 +41,10 @@ export default defineConfig({
       const guest = renderToString(createElement(GuestHome, { logo, landscape })).replace(/<link\b[^>]*>/g, '');
       // The first paint and the hydrated header use exactly the same image.
       // Neither should wait for an icon request behind the application modules.
-      return html.replace(/<script>([\s\S]*?)<\/script>/, (_, code: string) => {
+      // Compact only the static head. Do not change React's text boundaries.
+      return html.replace(/<head>[\s\S]*?<\/head>/, head =>
+        head.replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><'))
+        .replace(/<script>([\s\S]*?)<\/script>/, (_, code: string) => {
         if (!code.includes('window.takeOpeningSession')) throw new Error('Missing opening script');
         const result = minifySync('opening.js', code);
         if (result.errors.length || !result.code) throw new Error('Could not minify opening script');

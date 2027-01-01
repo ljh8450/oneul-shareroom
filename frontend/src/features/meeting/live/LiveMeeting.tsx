@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { ChatDock, ChatThread } from '../../chat/Chat';
 import { roomHistory } from '../../chat/roomHistory';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
+import { InviteCode } from '../../../shared/ui/InviteCode';
 import { CatalogMore, CatalogStatus } from '../AttachmentPanel';
 import { useCatalog } from '../../../shared/api/useCatalog';
 import type { CatalogPage } from '../../../shared/api/useCatalog';
@@ -212,7 +212,7 @@ export function LiveMeeting({ chatOpen, setChatOpen, openFiles, mobileView, meet
         {state && (meeting.status === 'UNSCHEDULED' || meeting.status === 'SCHEDULED') && <details className="meeting-summary-block">
           <summary>현장 참여 QR</summary>
           <p className="team-meta">휴대폰으로 스캔하고 팀 계정으로 로그인하면 이 회차의 발표와 대화를 열 수 있어요.</p>
-          <QRCodeSVG value={joinUrl} size={224} level="M" marginSize={4} role="img" title="회차 참여 QR 코드" style={{ maxWidth: '100%', height: 'auto' }} />
+          <InviteCode value={joinUrl} size={224} level="M" marginSize={4} role="img" title="회차 참여 QR 코드" style={{ maxWidth: '100%', height: 'auto' }} />
           <p><a className="team-text-link" href={joinUrl}>같은 회차 링크 열기</a></p>
         </details>}
       </div>

@@ -1,4 +1,5 @@
-import { QRCodeSVG } from 'qrcode.react';
+import { useRemember } from '../../recentSummary';
+import { InviteCode } from '../../shared/ui/InviteCode';
 import { clearFriendInvite, friendFragment, friendInvite, navigateTo, studyPath } from '../../teamEntry';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MobileIcon } from '../../MobileIcon';
@@ -83,7 +84,7 @@ function AddFriend({ accountId, checkSession, close, sent, token }: Props & {
           if (!signal.aborted) setLink(location.origin + '/friends#invite=' + invite.token);
         })}>초대 링크와 QR 만들기</button>
       </> : <>
-        <QRCodeSVG value={link} size={192} marginSize={4} title="친구 초대 QR 코드"/>
+        <InviteCode value={link} size={192} marginSize={4} title="친구 초대 QR 코드"/>
         <p className="team-meta">발급 후 24시간 · 한 명만 사용 가능</p>
         <div className="friend-actions">
           <button className="team-primary" type="button" onClick={async () => {
@@ -156,6 +157,9 @@ export function FriendsPage({ accountId, checkSession, verified, friends, takeFr
   const contacts = people.filter(p => p.status === 'FRIEND');
   const totalUnread = contacts.reduce((total, person) => total + unread(person), 0);
   const requests = people.filter(p => p.status !== 'FRIEND');
+  useRemember('friends', loaded, action.busy || action.error || query.result.kind === 'error' ||
+    (query.result.kind === 'ready' && query.result.refreshFailure) ? null
+    : verified && loaded ? contacts.length : undefined, requests.filter(p => p.status === 'RECEIVED').length);
   // A tap on a preview only records intent. Only live contacts can mount a room or dialog.
   const displayed = preview?.map<Friend>(p => ({ ...p, status: 'FRIEND', note: null })) ?? contacts;
   // Filter the verified snapshot locally. The short-lived preview contains names only.
