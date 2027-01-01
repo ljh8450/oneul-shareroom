@@ -16,6 +16,7 @@ export function MeetingCallPanel(props: {
   const title = props.instant ? props.title : '회차 통화';
   const session = useRef<MeetingCall | null>(null);
   const [view, setView] = useState(emptyCall);
+  const [effect, setEffect] = useState<File | 'blur'>();
   const [joining, setJoining] = useState(false);
   const [notice, setNotice] = useState('');
   useEffect(() => () => {
@@ -52,7 +53,7 @@ export function MeetingCallPanel(props: {
     : presenters.length >= 3 ? '3명이 화면을 공유 중이에요. 한 명이 중지하면 새로 공유할 수 있어요.' : '';
   const button = (source: Source, off: string, on: string) => <button type="button" className="team-secondary"
     disabled={view.busy.includes(source) || (source === 'screen' && !view.local.screen && !!screenLimit)}
-    aria-pressed={!!view.local[source]} onClick={() => void session.current?.toggle(source)}>{view.local[source] ? on : off}</button>;
+    aria-pressed={!!view.local[source]} onClick={() => void session.current?.toggle(source, source === 'camera' ? effect : undefined)}>{view.local[source] ? on : off}</button>;
 
   const panel = useRef<HTMLElement>(null);
   return <section ref={panel} className="meeting-summary-block meeting-call" data-call-active={view.joined || joining || undefined} aria-label={title}>
@@ -73,6 +74,19 @@ export function MeetingCallPanel(props: {
       <p className="team-meta">{captureAvailable ? '입장 후 마이크, 카메라, 화면 공유를 각각 켤 수 있어요.' : '입장 후 마이크와 카메라를 각각 켤 수 있어요.'}</p>
       <button type="button" className="team-primary" disabled={joining || !verified} onClick={enter}>{joining ? '입장 중…' : props.instant ? title + ' 참여' : '통화 입장'}</button>
     </> : <>
+      <details className="call-effects">
+        <summary>카메라 배경 · {effect === 'blur' ? '흐리게' : effect ? '사진' : '원본'}</summary>
+        <p>카메라를 끄고 배경을 고른 뒤 다시 켜세요. 첫 사용 시 약 6MB를 받습니다. 기기에서 처리하며 윤곽에 배경이 보일 수 있어요.</p>
+        <fieldset disabled={!!view.local.camera || view.busy.includes('camera')}>
+          <button type="button" aria-pressed={!effect} onClick={()=>setEffect(undefined)}>원본</button>
+          <button type="button" aria-pressed={effect==='blur'} onClick={()=>setEffect('blur')}>흐리게</button>
+          <label>사진 선택 · 최대 8MB<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{
+            const file = e.target.files?.[0];
+            if (file) setEffect(file);
+            e.target.value='';
+          }}/></label>
+        </fieldset>
+      </details>
       <div className="team-actions call-controls">
         {button('microphone', '마이크 켜기', '마이크 끄기')}
         {button('camera', '카메라 켜기', '카메라 끄기')}

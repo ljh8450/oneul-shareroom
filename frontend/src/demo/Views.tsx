@@ -10,6 +10,8 @@ export function svgImage(source: string) {
   return 'data:image/svg+xml;charset=utf-8,' + source.replaceAll('#', '%23');
 }
 
+const landscape = svgImage(hills);
+
 export function ClockIcon() {
   return <svg className="mobile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none"
     stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -28,8 +30,15 @@ export function Today(props: TodayProps) {
   const { data, day, today, select, review, focus } = props;
   const swipe = useRef<Touch | null>(null);
   const monday = weekStart(day);
-  const tasks = data.items.filter(i => i.date === day && isTask(i));
-  const done = tasks.filter(i => i.done).length;
+  let total = 0, done = 0;
+  const marked = new Set<string>();
+  for (const item of data.items) {
+    marked.add(item.date);
+    if (item.date === day && isTask(item)) {
+      total++;
+      if (item.done) done++;
+    }
+  }
   const previous = shift(day, -7), next = shift(day, 7);
   return <>
     <header className="row heading">
@@ -55,16 +64,16 @@ export function Today(props: TodayProps) {
         if (!date) return <span key={index} />;
         const name = weekdays[(index + 1) % 7];
         return <button key={date} aria-label={label(date, name)} aria-current={day === date ? 'date' : undefined}
-          onClick={() => select(date)} className={data.items.some(i => i.date === date) ? 'marked' : ''}>
+          onClick={() => select(date)} className={marked.has(date) ? 'marked' : ''}>
           <small>{name}</small><b>{Number(date.slice(-2))}</b>
         </button>;
       })}
       <button aria-label="다음 주" disabled={!next} onClick={() => select(next)}><MobileIcon name="right" /></button>
     </div>
     <div className="summary">
-      <img className="hills" src={svgImage(hills)} width="240" height="104" alt="" />
-      <strong>할 일 <em>{done}</em> / {tasks.length} 완료</strong>
-      <progress aria-label="할 일 완료" value={done} max={tasks.length || 1} />
+      <img className="hills" src={landscape} decoding="async" width="240" height="104" alt="" />
+      <strong>할 일 <em>{done}</em> / {total} 완료</strong>
+      <progress aria-label="할 일 완료" value={done} max={total || 1} />
       {day === today ? <button onClick={focus}><ClockIcon />{data.timer ? '타이머 보기' : '집중 ' + (data.minutes[day] ?? 0) + '분'}<MobileIcon name="right" /></button>
         : <span className="day-total"><ClockIcon />집중 {data.minutes[day] ?? 0}분</span>}
     </div>

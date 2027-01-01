@@ -62,7 +62,7 @@ export function AnalyticsConsent({ signedIn }: { signedIn: boolean }) {
     <button type="button" className="consent-close" aria-label="닫기" onClick={() => dialog.current?.close()}>×</button>
     <strong>앱 이용 통계 · 선택 사항</strong>
     <h2 id="analytics-heading">분석 쿠키를 허용할까요?</h2>
-    <p>방문부터 가입, 재방문까지 살펴보고 플래너를 개선하는 데 써요. 일정과 메모 내용은 수집하지 않아요.</p>
+    <p>방문부터 가입, 재방문까지 살펴보고 플래너를 개선하는 데 써요. 화면 표시·전환 시간과 화면 폭 구간도 집계해요. 일정과 메모 내용은 수집하지 않아요.</p>
     <ul>
       <li>방문자 쿠키와 해시, 유입 경로는 최대 30일</li>
       <li>활동 날짜와 계정 번호는 최대 30일</li>

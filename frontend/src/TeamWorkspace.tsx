@@ -1,3 +1,5 @@
+import { measureVisits } from './visitTiming';
+import { dashboard as scheduleModule } from './screens';
 import { FieldAssistant } from './features/ai/FieldAssistant';
 import { MobileHelp } from './features/push/MobileHelp';
 import { BrandLogo } from './BrandLogo';
@@ -120,6 +122,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
   signOut: () => void;
   accountDeleted: () => void;
 }) {
+  useEffect(() => measureVisits(account.id), [account.id]);
   const device = useDevicePush(account.id, active, checkSession);
   const { navigating } = useContext(WorkspaceRefresh);
   // The workspace is keyed by account. Keep this one return link out of URLs and browser storage.
@@ -184,7 +187,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
       <div className="workspace-layout">
         <nav className="workspace-nav" aria-label="주요 탐색">
           <a href="/today" aria-current={entry.kind === 'today' ? 'page' : entry.kind === 'personal-reminder' ? 'location' : undefined}><MobileIcon name="today" />오늘</a>
-          <a href={plannerPath} aria-current={entry.kind === 'planner' ? 'page' : undefined}><MobileIcon name="checkList" />일정</a>
+          <a onPointerDown={() => void scheduleModule.warm()} onFocus={()=>void scheduleModule.warm()} href={plannerPath} aria-current={entry.kind === 'planner' ? 'page' : undefined}><MobileIcon name="checkList" />일정</a>
           <a href="/teams" aria-current={entry.kind === 'list' ? 'page'
             : ['today', 'planner', 'personal-reminder', 'inbox', 'notifications', 'profile', 'friends', 'study', 'support', 'operations'].includes(entry.kind) ? undefined : 'location'}><MobileIcon name="team" />팀</a>
           <a href={friendsPath} aria-label="친구 채팅" aria-current={entry.kind === 'friends' ? 'page' : entry.kind === 'study' ? 'location' : undefined}

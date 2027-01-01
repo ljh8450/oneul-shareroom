@@ -1,6 +1,6 @@
 import react from '@vitejs/plugin-react';
 import { minifySync } from 'rolldown/experimental';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { defineConfig } from 'vite';
@@ -21,6 +21,15 @@ function inlineArtwork(file: string) {
 
 export default defineConfig({
   plugins: [react(), {
+    name: 'camera-model',
+    apply: 'build',
+    generateBundle() {
+      const dir = 'node_modules/@mediapipe/selfie_segmentation/';
+      for (const name of readdirSync(dir).filter(n => n.startsWith('selfie_segmentation'))) {
+        this.emitFile({ type: 'asset', fileName: 'camera-v1/' + name, source: readFileSync(dir + name) });
+      }
+    },
+  }, {
     name: 'public-login-template',
     apply: 'build',
     transformIndexHtml(html, ctx) {
