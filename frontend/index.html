@@ -105,10 +105,13 @@
           login.addEventListener('click', rememberAttempt);
         }
         function schedulePreview() {
-          // The template is complete. Commit the links in this frame, before
-          // paint, without a second task behind script evaluation.
+          // Let the opening paint before laying out the full guest panel.
           requestAnimationFrame(() => {
-            if (preview) showGuest();
+            if (!preview) return;
+            const render = () => { if (preview) showGuest(); };
+            if (window.scheduler?.postTask) {
+              window.scheduler.postTask(render, { priority: 'user-blocking' });
+            } else setTimeout(render, 0);
           });
         }
         function cancelPreview() {

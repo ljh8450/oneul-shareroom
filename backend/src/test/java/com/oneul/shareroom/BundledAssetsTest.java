@@ -151,7 +151,8 @@ class BundledAssetsTest {
                 assertThat(result.getHeader(HttpHeaders.CONTENT_ENCODING)).isEqualTo("br");
                 var headers = new HttpHeaders();
                 headers.addAll(HttpHeaders.VARY, result.getHeaders(HttpHeaders.VARY));
-                assertThat(headers.getVary()).contains(HttpHeaders.COOKIE, HttpHeaders.AUTHORIZATION);
+                assertThat(headers.getVary()).contains(HttpHeaders.COOKIE, HttpHeaders.AUTHORIZATION,
+                        "DNT", "Sec-GPC", "Sec-Fetch-Mode", "Sec-Fetch-Dest");
             }
         } finally {
             thread.setContextClassLoader(previous);
