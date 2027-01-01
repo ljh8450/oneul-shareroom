@@ -62,7 +62,7 @@ export function App({ initialGuest = false }: { initialGuest?: boolean }) {
         path = window.location.pathname;
         // Today and Planner share one day editor and timer. Keep them mounted
         // during revalidation, just like returning to a visible tab.
-        void refresh(switchingView ? { background: true }
+        void refresh(switchingView ? { background: true, daySwitch: true }
           : { navigation: true, hasPreview: previewExpires > Date.now() && !location.hash });
       }
     }

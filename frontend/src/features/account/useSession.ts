@@ -118,8 +118,11 @@ export function useSession(initialGuest = false) {
     return data?.viewer === id && isTodayStart() && performance.now() < data.until ? data.day : undefined;
   }, []);
 
+  // A new day subview fetches its own data. Do not restart every mounted
+  // panel on rapid switches. Identity, visibility and denial checks still run.
+  const validatedAt = useRef(0);
   const refresh = useCallback(async ({ background = false, navigation = false, hasPreview = false,
-      opening = false, fromWorkspace = false } = {}) => {
+      opening = false, fromWorkspace = false, daySwitch = false } = {}) => {
     // All panels can see the same denial. Let the first recheck finish. Explicit
     // account switches and navigations still supersede the pending request.
     if (endingSession.current || (request.current && (background || (fromWorkspace && panels.needsConfirmation())))) return;
@@ -208,7 +211,11 @@ export function useSession(initialGuest = false) {
           panels.open(account.id, account.today, day.until);
         rememberSession(true);
         setState({ kind: 'signed-in', account, logoutFailed });
-        if (background || interrupted) setWorkspaceRevision(value => value + 1);
+        const now = performance.now();
+        if (!daySwitch || interrupted || !validatedAt.current || now - validatedAt.current >= 15000) {
+          validatedAt.current = now;
+          if (background || interrupted) setWorkspaceRevision(value => value + 1);
+        }
         if (loginAttempt) notifySessionChange();
       } else {
         unconfirmedLogout.current = null;
