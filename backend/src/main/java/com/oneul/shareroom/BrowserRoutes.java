@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 
 @Controller
 class BrowserRoutes {
+    static final String MEMBER_HOME = BrowserRoutes.class.getName() + ".memberHome";
     @GetMapping("/")
     String home(HttpServletRequest request, HttpServletResponse response) {
         // Only the static shell is reusable. Visits with attribution, consent,
@@ -25,6 +26,7 @@ class BrowserRoutes {
                 && "document".equals(request.getHeader("Sec-Fetch-Dest"))) {
             // A new tab has no sessionStorage hint. Start only the code downloads.
             response.addHeader("Server-Timing", "app");
+            request.setAttribute(MEMBER_HOME, true);
         }
         return openApp();
     }

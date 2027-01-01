@@ -69,8 +69,13 @@ class BundledAssets implements WebMvcConfigurer {
                 double br = q.getOrDefault("br", any);
                 double gz = q.getOrDefault("gzip", any);
                 if (br > 0 && br >= gz && br >= plain) {
-                    var encoded = brotli.computeIfAbsent(name, key -> {
+                    // Keep the two compressed representations separate even on
+                    // concurrent guest and signed-in requests to the same URL.
+                    boolean member = "index.html".equals(name)
+                            && Boolean.TRUE.equals(request.getAttribute(BrowserRoutes.MEMBER_HOME));
+                    var encoded = brotli.computeIfAbsent(member ? "member.html" : name, key -> {
                         var privateFile = new ClassPathResource("oneul-br/" + key + ".br");
+                        if (member && !privateFile.exists()) privateFile = new ClassPathResource("oneul-br/index.html.br");
                         return privateFile.exists() ? new Asset(file, privateFile, "br") : null;
                     });
                     if (encoded != null) return encoded;
