@@ -105,14 +105,10 @@
           login.addEventListener('click', rememberAttempt);
         }
         function schedulePreview() {
-          // Let the usable opening link paint first. A fast 401 must not
-          // race the queued preview and replace the same screen twice.
+          // The template is complete. Commit the links in this frame, before
+          // paint, without a second task behind script evaluation.
           requestAnimationFrame(() => {
-            if (!preview) return;
-            const render = () => { if (preview) showGuest(); };
-            if (window.scheduler?.postTask) {
-              window.scheduler.postTask(render, { priority: 'user-blocking' });
-            } else setTimeout(render, 0);
+            if (preview) showGuest();
           });
         }
         function cancelPreview() {

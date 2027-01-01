@@ -3419,7 +3419,7 @@ class OidcSessionIntegrationTest {
     }
 
     @Test
-    void onlyAnonymousHomeDocumentsCanReuseThePublicShell() throws Exception {
+    void onlyPlainUntrackedNavigationsCanReuseStaticHomeDocuments() throws Exception {
         var guest = new Browser();
         var request = HttpRequest.newBuilder(app("/")).header("Sec-Fetch-Dest", "document")
                 .header("User-Agent", "Chrome").build();
@@ -3453,6 +3453,18 @@ class OidcSessionIntegrationTest {
         }
         assertError(guest.get("/api/me"), 401, "AUTH_REQUIRED");
         assertThat(member.todayEntry().headers().firstValue("Cache-Control").orElseThrow()).contains("private", "no-store");
+        var navigation = HttpRequest.newBuilder(request, (k, v) -> true).header("Sec-Fetch-Mode", "navigate").build();
+        var shell = member.client.send(navigation, HttpResponse.BodyHandlers.ofString());
+        assertThat(shell.body()).isEqualTo(guest.get("/index.html").body());
+        assertThat(shell.headers().firstValue("Cache-Control").orElseThrow()).contains("private", "max-age=30", "must-revalidate");
+        assertThat(shell.headers().allValues("Vary").toString()).contains("Cookie", "Authorization", "DNT", "Sec-GPC");
+        assertThat(shell.headers().allValues("Set-Cookie")).isEmpty();
+        var tagged = HttpRequest.newBuilder(navigation, (k, v) -> true).uri(app("/?utm_source=test")).build();
+        assertThat(member.client.send(tagged, HttpResponse.BodyHandlers.discarding())
+                .headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
+        member.allowAnalytics();
+        assertThat(member.client.send(navigation, HttpResponse.BodyHandlers.discarding())
+                .headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
     }
 
     @Test

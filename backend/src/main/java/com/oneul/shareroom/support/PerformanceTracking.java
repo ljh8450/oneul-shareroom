@@ -73,6 +73,9 @@ class PerformanceTracking extends OncePerRequestFilter {
                 ? req.getSession() : null;
         var existing = entry ? req.getSession(false) : null;
         boolean returning = entry && path.equals("/") && existing != null && existing.getAttribute("skipLoginReturn") != null;
+        if (entry && path.equals("/") && !returning && !consent && existing != null) {
+            req.setAttribute(ServicePerformance.REUSABLE_HOME, true);
+        }
         // Consume this before a streamed page commits the session. Only the bare OAuth return is skipped.
         if (returning) existing.removeAttribute("skipLoginReturn");
         if (returning && req.getQueryString() == null && req.getParameter("utm_source") == null) eligible = false;

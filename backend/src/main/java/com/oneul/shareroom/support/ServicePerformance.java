@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ServicePerformance {
+    public static final String REUSABLE_HOME = ServicePerformance.class.getName() + ".reusableHome";
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private final JdbcTemplate db;
     private final Clock clock;
