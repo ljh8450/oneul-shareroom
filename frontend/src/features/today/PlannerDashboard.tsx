@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { useEffect, useCallback, useState, type ReactNode } from 'react';
 import { MobileIcon } from '../../MobileIcon';
 import { readTeamJson, teamErrorMessage } from '../../shared/api/http';
 import { useTeamQuery } from '../../shared/api/useTeamRequests';
@@ -133,9 +133,10 @@ function PeriodDetails({ days, period, review, selected, today, onOpen }: {
   </section>;
 }
 
-export function PlannerDashboard({ active, selected, today, accountId, revision, checkSession, view,
+export type SummaryCache = { key: string; until: number; data: Dashboard };
+export function PlannerDashboard({ cache, active, selected, today, accountId, revision, checkSession, view,
   onView, onDate, actions, period, setPeriod }: {
-  active: boolean; selected: string; today: string; accountId: string; revision: number;
+  cache: {current: SummaryCache | null}; active: boolean; selected: string; today: string; accountId: string; revision: number;
   checkSession: () => void; view: string; onView: (view: string) => void; onDate: (date: string | null) => void;
   actions: ReactNode; period: Period; setPeriod: (value: Period) => void;
 }) {
@@ -161,7 +162,26 @@ export function PlannerDashboard({ active, selected, today, accountId, revision,
     return result;
   }, [span, start, end, accountId]);
   const query = useTeamQuery(read, active, checkSession, false, revision);
-  const data = query.result.kind === 'ready' ? query.result.data : null;
+  // Scoped to the mounted day editor. Never cache notes, names or credentials.
+  const key = JSON.stringify([accountId,span,start,revision,today]);
+  const [cached] = useState(() => cache.current);
+  const [expired, expire] = useState(false);
+  useEffect(() => {
+    if (!cached) return;
+    const timer = window.setTimeout(() => expire(true), Math.max(0, cached.until - performance.now()));
+    return () => clearTimeout(timer);
+  }, [cached]);
+  const fresh = query.result.kind === 'ready' ? query.result.data : null;
+  useEffect(() => {
+    if (!active || query.result.kind === 'error') cache.current = null;
+    else if (fresh && fresh.viewer === accountId && fresh.start === start && fresh.period === span && !document.hidden) {
+      const days = fresh.days.map(row => ({...row,firstTitle:null,reflection:null}));
+      cache.current = {key,until:performance.now()+15000,data:{...fresh, days}};
+    }
+  }, [cache, fresh, active, query.result.kind, key, accountId, start, span]);
+  const preview = !fresh && !expired && active && query.result.kind !== 'error' &&
+    cached?.key === key && cached === cache.current && cached.until > performance.now();
+  const data = fresh ?? (preview ? cached.data : null);
   const records = data && data.viewer === accountId && data.start === start && data.period === span ? data.days : [];
   const days = period === 'day' ? records.filter(row => row.date === selected) : records;
   const sum = summarize(days);
@@ -233,6 +253,7 @@ export function PlannerDashboard({ active, selected, today, accountId, revision,
           {records.some(day => day.reflection) && <span data-note>회고</span>}
         </div>}
       </>}
+      {preview && <small role="status">최근 요약 · 최신 내용 확인 중</small>}
       {query.result.kind === 'error' ? <div role="alert" className="schedule-error">
         {periods[period]} 요약을 불러오지 못했어요. {teamErrorMessage(query.result.error)}
         <button type="button" className="team-text-button" onClick={query.reload}>요약 다시 불러오기</button>
@@ -260,7 +281,7 @@ export function PlannerDashboard({ active, selected, today, accountId, revision,
           {(view === '모아보기' || view === '할 일' || view === '일정') ? actions :
             <button className="team-text-button" type="button" onClick={() => onView('모아보기')}>일정표로</button>}
         </div>}
-        {detail && !!days.length && <PeriodDetails days={days} period={period} review={review}
+        {!preview && detail && !!days.length && <PeriodDetails days={days} period={period} review={review}
           selected={selected} today={today} onOpen={open} />}
     </div>
   </>;

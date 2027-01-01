@@ -332,7 +332,8 @@ export class MeetingCall {
     }
   }
 
-  async toggle(source: Source) {
+  private effect?: {stream: MediaStream; close(): void};
+  async toggle(source: Source, background?: 'blur' | File) {
     if (!this.joined || this.busy.has(source) || this.abort.signal.aborted) return;
     this.activity();
     if (source === 'microphone' && this.local.microphone) {
@@ -361,6 +362,27 @@ export class MeetingCall {
         acquired = await capture(source);
         if (this.abort.signal.aborted) return;
         this.pending.add(acquired);
+        if (source === 'camera' && background) {
+          const raw = acquired;
+          const controller = new AbortController();
+          const cancel = () => controller.abort();
+          this.abort.signal.addEventListener('abort', cancel, {once:true});
+          const timer = window.setTimeout(cancel, 20000);
+          try {
+            const {disguise} = await import('./cameraEffect');
+            this.effect = await Promise.race([disguise(raw, background, controller.signal),
+              new Promise<never>((_,reject) => controller.signal.addEventListener('abort', () => reject(Error()), {once:true}))]);
+            acquired = this.effect.stream;
+            this.pending.add(acquired);
+          } catch {
+            this.message = '배경 효과를 시작하지 못해 카메라를 껐어요. 연결과 기기 지원을 확인해 주세요.';
+            return;
+          } finally {
+            this.pending.delete(raw);
+            window.clearTimeout(timer);
+            this.abort.signal.removeEventListener('abort', cancel);
+          }
+        }
         const track = acquired.getTracks()[0];
         if (source !== 'microphone') await this.session.publish(this.id, source, true);
         if (this.abort.signal.aborted) return;
@@ -376,6 +398,7 @@ export class MeetingCall {
       else if (this.local[source] || (acquired && !(error instanceof TeamApiError))) this.fail(error);
       else this.message = captureError(source, error);
     } finally {
+      if (source === 'camera' && !this.local.camera) this.effect?.close();
       if (acquired && acquired !== this.local[source]) { this.pending.delete(acquired); stop(acquired); }
       this.busy.delete(source);
       this.show();
@@ -395,6 +418,7 @@ export class MeetingCall {
     this.activity();
     const stream = this.local[source];
     delete this.local[source];
+    if (source === 'camera') this.effect?.close();
     if (stream) for (const track of stream.getTracks()) { track.onended = null; track.stop(); }
     this.show();
     if (source === 'microphone') { void this.syncMicrophone(); return; }
@@ -421,6 +445,7 @@ export class MeetingCall {
     this.android?.close();
     this.android = undefined;
     this.abort.abort();
+    this.effect?.close();
     window.clearTimeout(this.timer);
     window.removeEventListener('offline', this.disconnected);
     window.removeEventListener('pagehide', this.disconnected);

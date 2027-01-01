@@ -82,6 +82,12 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
   const [datesExpanded, setDatesExpanded] = useState(false);
   const fileEntry = useFileEntry(accountId);
   const singlePanel = useSyncExternalStore(subscribeLayout, () => mobile.matches);
+  const summary = useRef<import('./PlannerDashboard').SummaryCache | null>(null);
+  useEffect(() => {
+    const clear = () => { summary.current = null; };
+    document.addEventListener('visibilitychange', clear);
+    return () => document.removeEventListener('visibilitychange', clear);
+  }, [accountId]);
   const calendarFocus = useRef<{ date: string; headingId: string } | null>(null);
   const [aiRevision, setAiRevision] = useState(0);
   const [taskRevision, setTaskRevision] = useState(0);
@@ -373,9 +379,9 @@ export function TodayPage({ accountId, accountToday, active, checkSession, taskI
       chooseDay={next => navigateCalendar(next, 'planner-schedule-heading')}
       browseMonth={next => navigateCalendar(next, 'planner-calendar-month')} checkSession={checkSession}/>}
     <div className={planner ? 'schedule-board' : 'schedule-pass'}>
-    {planner && <dashboard.Screen fallback={<p role="status">일정표를 불러오고 있어요.</p>}
+    {planner && <dashboard.Screen cache={summary} fallback={<p role="status">일정표를 불러오고 있어요.</p>}
       active={active} selected={date ?? accountToday} today={accountToday} period={period} setPeriod={setPeriod}
-      accountId={accountId} revision={reflectionRevision + taskStatsRevision} checkSession={checkSession}
+      accountId={accountId} revision={reflectionRevision + taskStatsRevision + aiRevision} checkSession={checkSession}
       view={views.current} onView={views.select} onDate={chooseDay} actions={visible && <>{addTask}{addEvent}</>} />}
     <div className="schedule-content">
     {(query.loading || (!error && !visible)) && <p role="status">{planner ? '이 날짜의' : '오늘'} 목록을 불러오고 있어요.</p>}

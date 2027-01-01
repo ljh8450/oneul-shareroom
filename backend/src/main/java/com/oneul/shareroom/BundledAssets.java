@@ -31,6 +31,9 @@ import org.springframework.web.servlet.resource.ResourceResolverChain;
 class BundledAssets implements WebMvcConfigurer {
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
+        registry.addResourceHandler("/camera-v1/*")
+                .addResourceLocations("classpath:/static/camera-v1/")
+                .setCacheControl(CacheControl.maxAge(Duration.ofDays(30)).cachePrivate());
         // These public images have stable names, so keep the browser lifetime short.
         registry.addResourceHandler("/icons/{file:(?:wordmark|app-icon)\\.svg}")
                 .addResourceLocations("classpath:/static/icons/")

@@ -63,28 +63,64 @@ export function CallGallery({ view, names, stopSharing }: {
   const expandButton = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [choice, setChoice] = useState<string | null>(null);
-  const [zoomedKey, setZoomedKey] = useState<string | null>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  const [fill, setFill] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  const [hint, setHint] = useState('');
+  useEffect(() => {
+    const node = stage.current;
+    const changed = () => {
+      if (document.fullscreenElement !== node && !gallery.current?.matches(':modal')) setExpanded(false);
+    };
+    document.addEventListener('fullscreenchange', changed);
+    return () => document.removeEventListener('fullscreenchange', changed);
+  }, [!!tiles.length]);
+  useEffect(() => {
+    if (!expanded) { setHidden(false); setFill(false); setWide(false); setHint(''); return; }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') setHidden(false);
+    };
+    window.addEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('keydown', key);
+      try { screen.orientation?.unlock?.(); } catch { /* unavailable */ }
+    };
+  }, [expanded]);
+  async function rotate() {
+    try {
+      if (wide) screen.orientation.unlock();
+      else await (screen.orientation as ScreenOrientation & {lock(mode:string):Promise<void>}).lock('landscape');
+      if (!stage.current || document.fullscreenElement !== stage.current) screen.orientation.unlock();
+      setWide(!wide);
+    } catch { setHint('기기의 자동 회전을 켜고 옆으로 돌려 주세요.'); }
+  }
   const selected = tiles.find(tile => tile.key === choice);
   // Automatically spotlight a single presenter. Explicit choices survive roster updates.
   const featured = choice === 'gallery' ? undefined : selected ?? (screens.length === 1 ? screens[0] : undefined);
   const target = tiles.length === 1 ? tiles[0] : featured;
-  const zoomed = expanded && target && target.key === zoomedKey;
   useEffect(() => {
     if (!tiles.length) { setExpanded(false); setChoice(null); }
     else if (choice && choice !== 'gallery' && !selected) setChoice(null);
-    if (!expanded || zoomedKey !== target?.key) setZoomedKey(null);
-  }, [tiles.length, choice, selected?.key, expanded, zoomedKey, target?.key]);
+    setHidden(false);
+    setFill(false);
+  }, [tiles.length, choice, selected?.key, expanded, target?.key]);
 
-  function toggleSize() {
-    const dialog = gallery.current;
-    if (!dialog) return;
-    // Switch the existing dialog between inline and modal. Moving a video into a
-    // separate preview would create an extra player and restart playback.
-    dialog.close();
-    if (expanded) dialog.show();
-    else dialog.showModal();
+  async function toggleSize() {
+    const dialog = gallery.current, node = stage.current;
+    if (!dialog || !node) return;
+    if (expanded) {
+      if (document.fullscreenElement === node) await document.exitFullscreen().catch(() => {});
+      if (dialog.matches(':modal')) { dialog.close(); dialog.show(); }
+    } else {
+      try { await node.requestFullscreen({navigationUI:'hide'}); }
+      catch {
+        if (!dialog.isConnected) return;
+        dialog.close(); dialog.showModal();
+      }
+    }
     setExpanded(!expanded);
-    expandButton.current?.focus({ preventScroll: true });
+    expandButton.current?.focus({preventScroll:true});
     dialog.scrollTop = 0;
   }
 
@@ -105,8 +141,9 @@ export function CallGallery({ view, names, stopSharing }: {
       {remote && <a className="team-text-link" href="#meeting-shared-screen"
         onClick={() => setChoice(remote.key)}>공유 화면 보기</a>}
     </div>}
-    {!!tiles.length && <div id={remote ? 'meeting-shared-screen' : undefined} tabIndex={-1}>
-      <dialog className="call-gallery" open ref={gallery} aria-label="통화 영상" data-expanded={expanded || undefined}
+    {!!tiles.length && <div ref={stage} id={remote ? 'meeting-shared-screen' : undefined} tabIndex={-1}>
+      <dialog className="call-gallery" open ref={gallery} data-fill={fill || undefined} data-hidden={hidden || undefined}
+        onPointerMove={e=>{if(e.pointerType==='mouse' && hidden) setHidden(false)}} aria-label="통화 영상" data-expanded={expanded || undefined}
         onClose={event => event.stopPropagation()}
         onCancel={event => { event.stopPropagation(); event.preventDefault(); if (expanded) toggleSize(); }}>
         <div className="call-toolbar">
@@ -115,8 +152,10 @@ export function CallGallery({ view, names, stopSharing }: {
           <div>
             {tiles.length > 1 && <button type="button" aria-pressed={!featured}
               onClick={() => focusTile('gallery')}><Icon name="gallery" />갤러리</button>}
-            {expanded && target && <button type="button" aria-pressed={!!zoomed}
-              onClick={() => setZoomedKey(zoomed ? null : target.key)}>{zoomed ? '원래 크기' : '2배 확대'}</button>}
+            {expanded && target && <button type="button" aria-pressed={fill} onClick={()=>setFill(!fill)}>{fill?'원본 비율':'꽉 채우기'}</button>}
+            {expanded && <button type="button" className="call-wide" aria-pressed={wide} onClick={rotate}>{wide?'회전 해제':'가로 보기'}</button>}
+            {expanded && target && <button type="button" onClick={()=>setHidden(true)}>메뉴 숨기기</button>}
+            {hint && <span role="status">{hint}</span>}
             <button type="button" ref={expandButton} onClick={toggleSize}>
               <Icon name={expanded ? 'close' : 'expand'} />{expanded ? '축소' : '전체 화면'}
             </button>
@@ -131,11 +170,11 @@ export function CallGallery({ view, names, stopSharing }: {
               : tile.source === 'screen' ? screens.length : Math.min(4, cameras.length);
             const action = single ? (expanded ? '축소' : '전체 화면') : active ? '갤러리로 돌아가기' : '크게 보기';
             return <div className="call-feed" key={tile.key} data-source={tile.source} data-featured={active || undefined}
-              data-zoomed={(zoomed && tile === target) || undefined}
+              hidden={expanded && !!target && target !== tile}
               style={{ '--span': columns === 5 ? 3 : 12 / Math.max(1, columns) } as CSSProperties}>
               <div className="call-viewport"><Playback label={tile.label} stream={tile.stream} /></div>
-              <button type="button" title={tile.label + ' ' + action} aria-label={tile.label + ' ' + action}
-                onClick={() => single ? toggleSize() : focusTile(active ? 'gallery' : tile.key)}>
+              <button type="button" title={tile.label + ' ' + action} aria-label={hidden ? '메뉴 표시' : tile.label + ' ' + action}
+                onClick={() => hidden ? setHidden(false) : single ? toggleSize() : focusTile(active ? 'gallery' : tile.key)}>
                 <Icon name={tile.source} /><span>{tile.name}</span>
                 {tile.source === 'screen' && <small>화면</small>}
                 <Icon name={single && expanded ? 'close' : active && !single ? 'gallery' : 'expand'} />

@@ -3,22 +3,17 @@
     <g id="pine">
       <path fill="#274f41" d="M-1 0h2v-22h-2z"/>
       <path fill="currentColor" d="M0-35l-7 15h3l-6 12q9 3 20 0L4-20h3z"/>
-      <path fill="#103f38" opacity=".2" d="M0-35v28l10-1-6-12h3z"/>
     </g>
-    <linearGradient id="meadow" x2=".7" y2="1">
-      <stop stop-color="#d7ed98"/><stop offset="1" stop-color="#9dd47a"/>
-    </linearGradient>
   </defs>
   <circle fill="#fff1bb" cx="144" cy="32" r="24"/>
   <circle fill="#ffce65" cx="144" cy="32" r="18"/>
   <path fill="#fff" opacity=".85" d="M34 31q0-5 8-5a10 10 0 0 1 19-1q9-2 10 6zm136-10q1-6 8-5a8 8 0 0 1 15 0q7 0 8 5z"/>
-  <path stroke="#477260" stroke-width="1.5" fill="none" stroke-linecap="round" d="M82 25q4 0 6 4 1-4 5-4m5-9q3 0 5 3 1-3 4-3"/>
   <path fill="#a1d6be" d="M16 90Q66 39 91 44t32 7Q175 23 220 37v59H16Z"/>
   <path fill="#62ad8a" d="M18 96Q63 44 127 58t93-19v57Z"/>
   <path fill="#368c70" d="M95 83q70-1 125-41v54H95Z"/>
   <use href="#pine" transform="translate(165 69) scale(.74)" color="#347057"/>
   <use href="#pine" transform="translate(174 70) scale(.96)" color="#367e63"/>
-  <path fill="url(#meadow)" d="M0 96Q52 86 84 73t62-10l74 29v4Z"/>
+  <path fill="#b9dd87" d="M0 96Q52 86 84 73t62-10l74 29v4Z"/>
   <g transform="translate(116 39)">
     <path fill="#fff6cf" d="M0 12 10 1l10 11v15H0z"/>
     <path fill="#e4bd7f" d="M20 12h18v15H20z"/>
@@ -34,5 +29,4 @@
   <use href="#pine" transform="translate(96 80) scale(1.1)" color="#3d9361"/>
   <use href="#pine" transform="translate(191 88) scale(1.14)" color="#24775c"/>
   <use href="#pine" transform="translate(208 92) scale(1.65)" color="#165843"/>
-  <path stroke="#ffefa0" stroke-width="3" stroke-linecap="round" d="M165 84h0m4-3h0m3 4h0m-107 7h0m6-2h0m-3 5h0"/>
 </svg>

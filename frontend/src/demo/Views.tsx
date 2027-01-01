@@ -10,6 +10,8 @@ export function svgImage(source: string) {
   return 'data:image/svg+xml;charset=utf-8,' + source.replaceAll('#', '%23');
 }
 
+const landscape = svgImage(hills);
+
 export function ClockIcon() {
   return <svg className="mobile-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none"
     stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -62,7 +64,7 @@ export function Today(props: TodayProps) {
       <button aria-label="다음 주" disabled={!next} onClick={() => select(next)}><MobileIcon name="right" /></button>
     </div>
     <div className="summary">
-      <img className="hills" src={svgImage(hills)} width="240" height="104" alt="" />
+      <img className="hills" src={landscape} decoding="async" width="240" height="104" alt="" />
       <strong>할 일 <em>{done}</em> / {tasks.length} 완료</strong>
       <progress aria-label="할 일 완료" value={done} max={tasks.length || 1} />
       {day === today ? <button onClick={focus}><ClockIcon />{data.timer ? '타이머 보기' : '집중 ' + (data.minutes[day] ?? 0) + '분'}<MobileIcon name="right" /></button>

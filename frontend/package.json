@@ -13,6 +13,7 @@
     "export:demo": "node export-demo.mjs"
   },
   "dependencies": {
+    "@mediapipe/selfie_segmentation": "0.1.1675465747",
     "preact": "10.29.8",
     "qrcode.react": "4.2.0",
     "react": "19.3.1",

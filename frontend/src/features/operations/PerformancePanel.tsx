@@ -74,6 +74,21 @@ function activityChart(days: Report['days']) {
   };
 }
 
+type Timing = {kind:'FCP'|'PLANNER'|'TODAY'|'RETURN'; mobile:boolean; count:number; p50:number; p75:number; p95:number};
+function BrowserTimes({accountId,active,checkSession}: {accountId:string;active:boolean;checkSession:()=>void}) {
+  const read = useCallback((signal:AbortSignal)=>readTeamJson<Timing[]>('/api/operator/performance/browser',signal,accountId),[accountId]);
+  const {result,reload}=useTeamQuery(read,active,checkSession);
+  return <section><h3>브라우저 체감 시간</h3>
+    <p>통계에 동의한 로그인 사용자 · 서버 재시작 이후 · 10ms 단위 올림</p>
+    <button type="button" onClick={reload}>다시 조회</button>
+    {result.kind==='ready'? <div style={{overflowX:'auto'}}><table><thead><tr><th>화면</th><th>표본</th><th>중앙값</th><th>P75</th><th>P95</th></tr></thead>
+      <tbody>{result.data.map(t=><tr key={t.kind+String(t.mobile)}>
+        <th>{t.mobile?'모바일':'웹'} {{FCP:'첫 표시',PLANNER:'일정 요약',TODAY:'오늘',RETURN:'복귀 메뉴'}[t.kind]}</th>
+        <td>{t.count}</td>{[t.p50,t.p75,t.p95].map((v,i)=><td key={i}>{t.count?v+'ms':'–'}</td>)}
+      </tr>)}</tbody></table></div>:<p>{result.kind==='error'?'집계를 불러오지 못했어요.':'확인 중…'}</p>}
+  </section>
+}
+
 export function PerformancePanel({ accountId, active, checkSession }: {
   accountId: string; active: boolean; checkSession: () => void;
 }) {
