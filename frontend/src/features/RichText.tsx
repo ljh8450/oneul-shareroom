@@ -1,5 +1,4 @@
 import { lazy, Suspense, useState } from 'react';
-import './rich.css';
 
 // Preserve the message and any unsent draft when a stale tab cannot fetch the formatter.
 const Formatted = lazy(() => import('./Formatted').catch(() => ({

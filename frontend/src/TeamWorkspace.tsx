@@ -1,3 +1,9 @@
+// Keep these shared styles in their original cascade order, in the single
+// workspace stylesheet already required by every authenticated screen.
+import './features/ai/fieldAssistant.css';
+import './features/rich.css';
+import './features/team/friend-invites.css';
+import './features/today/today.css';
 import { measureVisits } from './visitTiming';
 import { Recent, RecentSummary, useRecentTabs } from './recentSummary';
 import { dashboard as scheduleModule, screen, today } from './screens';

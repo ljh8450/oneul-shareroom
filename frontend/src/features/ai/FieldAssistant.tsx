@@ -6,7 +6,6 @@ import { TeamApiError, teamErrorMessage } from '../../shared/api/http';
 import { AudioCapture } from './AiCapture';
 import { createAiWriter, exceedsAiLimit, getJob, getJobStatus, jobsPath, type Job } from './aiApi';
 import { assistKind, formatHint, isTemporal, validTemporal } from './fieldValue';
-import './fieldAssistant.css';
 
 type Field = HTMLTextAreaElement | HTMLInputElement;
 
