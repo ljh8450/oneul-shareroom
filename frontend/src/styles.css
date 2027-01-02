@@ -52,7 +52,6 @@ button, a {
   border: 1px solid #d4e1d8;
   border-radius: 1.75rem;
   background: #fff;
-  box-shadow: 0 .5rem 1rem #1a382812;
 }
 
 .site-header, .session-options {
@@ -230,20 +229,11 @@ button, a {
 .start-track {
   width: 10rem;
   height: 4px;
-  overflow: hidden;
   border-radius: 3px;
-  background: #d7e8e0;
-}
-.start-track::before {
-  content: '';
-  display: block;
-  height: 100%;
-  width: 40%;
-  border-radius: inherit;
-  background: #14735a;
+  background: linear-gradient(#14735a 0 0) left / 40% 100% no-repeat #d7e8e0;
   animation: opening-slide 1.2s ease-in-out .25s infinite alternate;
 }
-@keyframes opening-slide { to { transform: translateX(150%); } }
+@keyframes opening-slide { to { background-position: right; } }
 .page-opening strong { display: block; font-size: 1.7rem; line-height: 44px; margin: 0 0 1rem; }
 .opening-rows {
   display: grid;
@@ -266,7 +256,7 @@ button, a {
   .opening-rows i { animation: waiting-row .8s .25s ease-in-out infinite alternate; }
   @keyframes waiting-row { to { opacity: .42; } }
 }
-@media (prefers-reduced-motion: reduce) { .start-track::before { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .start-track { animation: none; } }
 
 .secondary-button {
   min-height: 2.75rem;

@@ -1,4 +1,3 @@
-import './today.css';
 import { MobileIcon } from '../../MobileIcon';
 import { createContext, useCallback, useContext, useId, useState } from 'react';
 import { readTeamJson, teamErrorMessage, write } from '../../shared/api/http';

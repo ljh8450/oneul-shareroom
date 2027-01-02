@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-title" content="오늘, 공유함" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" type="image/svg+xml" href="/icons/app-icon.svg" />
+    <link rel="icon" href="/icons/app-icon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <script>
       // Start the existing first read alongside the app download. Only the initial
@@ -96,7 +96,8 @@
           } catch { return; }
           const root = document.getElementById('root');
           const guest = document.getElementById('guest-home');
-          const content = guest?.content.cloneNode(true);
+          // Copy directly into the live document. Keep the inert image sources for React.
+          const content = guest && document.importNode(guest.content, true);
           login = content?.querySelector('.google-sign-in');
           if (!login || !root || root.contains(document.activeElement)) return;
           const opening = Array.from(root.childNodes);

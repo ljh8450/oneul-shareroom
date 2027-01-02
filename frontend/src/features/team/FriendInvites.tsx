@@ -5,7 +5,6 @@ import { RequestError } from '../../shared/ui/RequestError';
 import { teamPath } from '../../teamEntry';
 import { readTeamJson, TeamApiError } from '../../shared/api/http';
 import { acceptFriendInvite, teamApiPath } from './teamApi';
-import './friend-invites.css';
 
 type Invitee = { id: string; displayName: string; note: string | null; member: boolean };
 type Account = { accountId: string; checkSession: () => void };

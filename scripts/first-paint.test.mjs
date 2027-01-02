@@ -1,6 +1,6 @@
 // Run against the actual output of npm run build, after Vite has resolved @import.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { brotliCompressSync } from 'node:zlib';
@@ -19,6 +19,19 @@ test('the opening screen and sign-in controls have styles without a second reque
   }
   assert.match(html, /<a\b[^>]*href="\/demo\.html"/);
   assert.match(html, /<noscript>[\s\S]*?JavaScript[\s\S]*?<\/noscript>/);
+});
+
+test('shared workspace styles arrive in one stylesheet in their original cascade order', () => {
+  const files = readdirSync(new URL('../frontend/dist/assets/', import.meta.url));
+  const styles = files.filter(name => /^(TeamWorkspace|teamLabels)-[\w-]+\.css$/.test(name));
+  assert.equal(styles.length, 1);
+  const css = read('assets/' + styles[0]);
+  let last = -1;
+  for (const selector of ['.field-assist-trigger', '.formatted-text', '.friend-picker', '.today-date', '.cheer-choices']) {
+    const next = css.indexOf(selector);
+    assert.ok(next > last, 'Missing or reordered ' + selector);
+    last = next;
+  }
 });
 
 test('the hosted demo has its own complete script and styles in the first response', () => {
@@ -71,6 +84,7 @@ function start(pathname = '/', options = {}) {
   assert.ok(script, 'The entry request must be part of the initial document');
   const window = new EventTarget();
   const document = new EventTarget();
+  document.importNode = (source, deep) => { assert.equal(deep, true); return source.cloneNode(deep); };
   const link = new EventTarget();
   const root = {
     childNodes: ['opening'], contains: () => !!options.focused,
