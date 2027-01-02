@@ -1,6 +1,6 @@
 import { measureVisits } from './visitTiming';
 import { Recent, RecentSummary, useRecentTabs } from './recentSummary';
-import { dashboard as scheduleModule } from './screens';
+import { dashboard as scheduleModule, screen, today } from './screens';
 import { FieldAssistant } from './features/ai/FieldAssistant';
 import { MobileHelp } from './features/push/MobileHelp';
 import { BrandLogo } from './BrandLogo';
@@ -9,7 +9,6 @@ import { FriendsLoading, FriendsPage } from './features/chat/FriendsPage';
 import type { useRecentFriends } from './features/chat/useRecentFriends';
 import type { Team } from './features/team/teamApi';
 import { PageOpening } from './Opening';
-import { today } from './screens';
 import type { FriendList } from './features/chat/friendEntry';
 import type { TakeToday } from './features/today/entry';
 import { friendsPath, plannerPath } from './teamEntry';
@@ -21,16 +20,13 @@ import { TeamList } from './features/team/TeamList';
 import { MeetingPage } from './features/meeting/MeetingPage';
 import { PlannerSession, ReminderDestination } from './features/today/ConnectedPlanner';
 
-import { NotificationSettings } from './features/push/NotificationSettings';
+import './features/push/notifications.css'; // MeetingReminder uses these styles too.
 import { NoticeInbox } from './features/notice/NoticeInbox';
 import { InboxBadge } from './features/notice/InboxBadge';
-import { ProfileSettings } from './features/account/ProfileSettings';
 import { FirstGuide } from './features/account/FirstGuide';
-import { SupportPage } from './features/support/SupportPage';
 import { acceptInvite } from './features/team/teamApi';
 import { TeamApiError, teamErrorMessage } from './shared/api/http';
-import { clearInvite, clearTeamReturn, navigateTo, inboxPath, notificationsPath, operationsPath, personalReminderPath, profilePath, teamPath, workspaceLink } from './teamEntry';
-import type { readTeamEntry } from './teamEntry';
+import { readTeamEntry, clearInvite, clearTeamReturn, navigateTo, inboxPath, notificationsPath, operationsPath, personalReminderPath, profilePath, teamPath, workspaceLink } from './teamEntry';
 import { useTeamAction, WorkspaceRefresh } from './shared/api/useTeamRequests';
 import './features/team/teams.css';
 import './features/meeting/meetings.css';
@@ -39,6 +35,16 @@ import './features/support/support.css';
 import './mobile.css';
 import './features/chat/chat.css';
 import './features/team/workspace.css';
+
+// Direct links can start loading code during authentication. A Today visit
+// should not compete with settings or the support ticket workflow.
+const profile = screen(() => import('./features/account/ProfileSettings').then(m => m.ProfileSettings));
+const notifications = screen(() => import('./features/push/NotificationSettings').then(m => m.NotificationSettings));
+const support = screen(() => import('./features/support/SupportPage').then(m => m.SupportPage));
+const initialKind = readTeamEntry().kind;
+if (initialKind === 'profile') void profile.warm();
+if (initialKind === 'notifications') void notifications.warm();
+if (initialKind === 'support') void support.warm();
 
 // A tab may still reference an old hash after deployment. Keep navigation available
 // and never reload automatically while the user may have an unsaved draft.
@@ -230,7 +236,7 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {entry.kind === 'meeting' && <MeetingPage key={entry.id + ':' + entry.meetingId + ':' + entry.finalize}
               teamId={entry.id} meetingId={entry.meetingId} finalize={entry.finalize} accountId={account.id}
               device={device.state} active={active} checkSession={checkSession} />}
-            {entry.kind === 'notifications' && <NotificationSettings device={device} active={active}
+            {entry.kind === 'notifications' && <notifications.Screen fallback={<PageOpening kind="notifications" />} device={device} active={active}
               reminderReturn={reminderReturn} checkSession={checkSession} />}
             {entry.kind === 'inbox' && <NoticeInbox accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'friends' && (active || (navigating && !loadingFriends)) &&
@@ -239,12 +245,13 @@ export function TeamWorkspace({ account, active, entry, logoutFailed, checkSessi
             {active && entry.kind === 'study' && <Suspense fallback={<p role="status">공부 기록을 불러오고 있어요.</p>}>
               <StudyPage accountId={account.id} checkSession={checkSession} />
             </Suspense>}
-            {entry.kind === 'support' && <SupportPage accountId={account.id} active={active} checkSession={checkSession} />}
+            {entry.kind === 'support' && <support.Screen fallback={<PageOpening kind="support" />}
+              accountId={account.id} active={active} checkSession={checkSession} />}
             {entry.kind === 'operations' && <Suspense fallback={<p role="status">운영 화면을 준비하고 있어요.</p>}><OperationsPage
               key={JSON.stringify([account.id, account.operator, account.aiUsage, account.incidentOperator, account.master])}
               accountId={account.id} active={active}
               checkSession={checkSession} permitted={account.operator === true} incidentAccess={!!account.incidentOperator} master={!!account.master} aiUsage={!!account.aiUsage} /></Suspense>}
-            {entry.kind === 'profile' && <ProfileSettings account={account} active={active} checkSession={checkSession}
+            {entry.kind === 'profile' && <profile.Screen fallback={<PageOpening kind="profile" />} account={account} active={active} checkSession={checkSession}
               accountDeleted={accountDeleted} />}
             {entry.kind === 'list' && <TeamList accountId={account.id} active={active} checkSession={checkSession}
               memory={directory.current} takeTeams={takeTeams} />}

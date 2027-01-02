@@ -43,7 +43,8 @@ export default defineConfig({
       const guest = renderToString(createElement(GuestHome, { logo, landscape })).replace(/<link\b[^>]*>/g, '');
       // The first paint and the hydrated header use exactly the same image.
       // Neither should wait for an icon request behind the application modules.
-      // Compact only the static head. Do not change React's text boundaries.
+      // Strip indentation in the static shell before appending the React tree.
+      // Keep inline spaces and all of React's text boundaries intact.
       return html.replace(/<head>[\s\S]*?<\/head>/, head =>
         head.replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><'))
         .replace(/<script>([\s\S]*?)<\/script>/, (_, code: string) => {
@@ -51,7 +52,8 @@ export default defineConfig({
         const result = minifySync('opening.js', code);
         if (result.errors.length || !result.code) throw new Error('Could not minify opening script');
         return '<script>' + result.code.replace(/<\/script/gi, '<\\/script') + '</script>';
-      }).replace('</body>', () => '<template id="guest-home">' + guest + '</template></body>')
+      }).replace(/>\s*\n\s*</g, '><')
+        .replace('</body>', () => '<template id="guest-home">' + guest + '</template></body>')
         .replaceAll('src="/icons/wordmark.svg"', () => 'src="' + brand + '"');
     },
   }],

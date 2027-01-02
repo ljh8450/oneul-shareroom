@@ -2,7 +2,7 @@ import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 
 // Only code is shared. Never put session results, user data or page state here.
 // Render synchronously on a warm hit and directly on module resolution otherwise.
-function screen<P extends object>(load: () => Promise<ComponentType<P>>) {
+export function screen<P extends object>(load: () => Promise<ComponentType<P>>) {
   let ready: ComponentType<P> | undefined;
   let pending: Promise<void> | undefined;
   function warm() {
